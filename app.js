@@ -79,7 +79,8 @@ function productVisual(product) {
     return `<div class="card-img"><img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.name)}" loading="lazy" /></div>`;
   }
   const colors = Array.isArray(product.colors) && product.colors.length >= 2 ? product.colors : ["#c8b8a0", "#8a7458"];
-  return `<div class="card-img" style="--c1:${escapeHTML(colors[0])};--c2:${escapeHTML(colors[1])}" role="img" aria-label="${escapeHTML(product.name)}"></div>`;
+  const art = has(product.category) ? ` art-${escapeHTML(product.category)}` : "";
+  return `<div class="card-img${art}" style="--c1:${escapeHTML(colors[0])};--c2:${escapeHTML(colors[1])}" role="img" aria-label="${escapeHTML(product.name)}"></div>`;
 }
 
 function specsHTML(product) {

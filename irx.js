@@ -284,8 +284,8 @@ function kpiCards(k) {
     { label: t("kAlerts"), value: nf(k.openAlerts), sub: nf(k.critical) + " " + t("critical") }
   ];
 
-  return cards.map(function (card) {
-    return '<article class="kpi">' +
+  return cards.map(function (card, index) {
+    return '<article class="kpi' + (index === 0 ? " kpi-hero" : "") + '">' +
       '<p class="kpi-label">' + card.label + "</p>" +
       '<p class="kpi-value">' + card.value + "</p>" +
       '<p class="kpi-sub">' + card.sub + "</p>" +
@@ -960,8 +960,8 @@ function render() {
   const storage = byId("storage");
   if (storage) {
     storage.textContent = serverMode
-      ? (ui.lang === "fa" ? "ذخیره‌سازی: " : "Storage: ") + serverStorage
-      : (ui.lang === "fa" ? "بدون سرور · نسخه محلی" : "No server · local copy");
+      ? (ui.lang === "fa" ? "بانک: " : "DB: ") + serverStorage
+      : (ui.lang === "fa" ? "محلی" : "Local");
   }
 
   renderView();

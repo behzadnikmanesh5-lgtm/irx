@@ -99,10 +99,10 @@ html[data-theme="light"] .app-bar {
 .app-bar-actions { display: flex; align-items: center; gap: 8px; }
 
 .storage {
-  font-size: 0.68rem;
-  letter-spacing: 0.05em;
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
   color: var(--muted);
-  max-width: 11rem;
+  max-width: 6.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -255,12 +255,16 @@ html[data-theme="light"] .kpi { background: linear-gradient(180deg, #ffffff, #fb
 .kpi-sub { font-size: 0.7rem; color: var(--muted); }
 .kpi-grid.small .kpi-value { font-size: 1.15rem; }
 
-.kpi-grid .kpi:first-child {
+.kpi-grid .kpi-hero {
   grid-column: 1 / -1;
   background: radial-gradient(520px 160px at 88% 0%, rgba(201, 163, 90, 0.22), transparent 70%), linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01)), var(--surface);
+  border-color: rgba(201, 163, 90, 0.3);
 }
 
-.kpi-grid .kpi:first-child .kpi-value { font-size: 2.05rem; }
+html[data-theme="light"] .kpi-grid .kpi-hero { background: radial-gradient(520px 160px at 88% 0%, rgba(169, 131, 47, 0.16), transparent 70%), #ffffff; }
+
+.kpi-grid .kpi-hero .kpi-value { font-size: 2.15rem; }
+.kpi-grid .kpi-hero .kpi-label { color: var(--gold); }
 
 /* ---------------- panels ---------------- */
 
@@ -694,8 +698,8 @@ html[data-theme="light"] .tabbar { background: rgba(250, 249, 246, 0.9); }
 
 @media (min-width: 720px) {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .kpi-grid .kpi:first-child { grid-column: span 1; }
-  .kpi-grid .kpi:first-child .kpi-value { font-size: 1.65rem; }
+  .kpi-grid .kpi-hero { grid-column: span 1; }
+  .kpi-grid .kpi-hero .kpi-value { font-size: 1.7rem; }
   .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .span-2 { grid-column: span 2; }
   .span-3 { grid-column: 1 / -1; }
