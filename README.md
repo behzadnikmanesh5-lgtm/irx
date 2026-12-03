@@ -50,24 +50,31 @@ The dashboard shows which of these the server can actually see, under
 
 See `REPORT.md` for what is built, what remains and what needs access.
 
-## Publish on GitHub Pages
+## Publish: Netlify (the static site)
 
-The site needs no build, and Pages is served either way:
+`netlify.toml` is ready: publish directory `.`, and `/server/*`, `Dockerfile`
+and `package.json` answer 404, so the API code is not part of the public site.
 
-- **Build and deployment → Source: Deploy from a branch** with branch `main`
-  and folder `/ (root)`: Pages serves the files as they are, nothing else runs.
-- **Source: GitHub Actions**: `.github/workflows/pages.yml` uploads the same
-  files on every push to `main` (the deploy step simply has nothing to do when
-  a branch is the source, and does not fail the run).
-
-1. Open `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
-2. Pick one of the two sources above, then **Save**.
-3. About a minute later the site is at
-   `https://behzadnikmanesh5-lgtm.github.io/irx/`, the dashboard at
+1. https://app.netlify.com/start → **Sign up with GitHub**.
+2. **Add new site → Import an existing project → GitHub** →
+   `behzadnikmanesh5-lgtm/irx`.
+3. Build command: empty. Publish directory: `.`. Branch: `main`.
+4. Deploy; the site is at `https://<name>.netlify.app`, the dashboard at
    `.../irx.html`.
 
-Pages serves files only: the API and the database stay on Cloud Run through the
-`Dockerfile`, and on Pages the dashboard runs on its local copy (it says
-`No server · local copy`) while the order form uses Formester or the visitor's
-email app.
+Every push to `main` redeploys, so editing `content.js` and pushing is the
+whole workflow. Netlify serves files only: the API and the database stay on
+Cloud Run through the `Dockerfile`.
+
+## Publish: GitHub Pages (if its settings are available)
+
+Pages serves the same files, from the branch:
+
+1. Open `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
+2. **Build and deployment → Source: Deploy from a branch**, branch `main`,
+   folder `/ (root)`, then **Save**.
+3. `https://behzadnikmanesh5-lgtm.github.io/irx/`, dashboard `.../irx.html`.
+
+Use one address as the site's own and point your domain there, not both: two
+copies of the same pages split search results.
 

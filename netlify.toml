@@ -1,0 +1,26 @@
+# Netlify: the site is plain files, served as they are from the repository root.
+
+[build]
+  publish = "."
+
+# Keep the API code and the Dockerfile out of the public site.
+[[redirects]]
+  from = "/server/*"
+  to = "/"
+  status = 404
+
+[[redirects]]
+  from = "/Dockerfile"
+  to = "/"
+  status = 404
+
+[[redirects]]
+  from = "/package.json"
+  to = "/"
+  status = 404
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "SAMEORIGIN"
