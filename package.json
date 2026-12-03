@@ -1,0 +1,16 @@
+{
+  "name": "irx",
+  "private": true,
+  "version": "1.0.0",
+  "description": "IRX — command center, API and static site",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pg": "8.11.3"
+  }
+}

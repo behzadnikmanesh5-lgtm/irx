@@ -1,0 +1,1280 @@
+/* IRX — command center: state, rendering and actions. */
+
+const DB_KEY = "irx.state.v2";
+const UI_KEY = "irx.ui.v2";
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function readJSON(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeJSON(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    /* storage full or blocked: the session keeps working in memory */
+  }
+}
+
+const savedUI = readJSON(UI_KEY) || {};
+const ui = {
+  view: savedUI.view || "dashboard",
+  lang: savedUI.lang || "fa",
+  theme: savedUI.theme || "dark",
+  q: "",
+  unitFilter: "all",
+  draft: ""
+};
+
+let state = readJSON(DB_KEY);
+if (!state || state.version !== 2 || !Array.isArray(state.units) || !state.units.length) {
+  state = irxSeedState();
+}
+
+/* Server mode: the API owns the IRX document. Without a reachable API (for
+   example when irx.html is opened straight from static files) the dashboard keeps
+   working on the browser copy instead. */
+let serverMode = false;
+let serverStorage = "local";
+let serverVersion = 0;
+let systemInfo = null;
+
+/* ---------------- labels ---------------- */
+
+/* Labels, stage names, levels, icons and navigation live in irx-labels.js,
+   which loads before this file. */
+
+/* ---------------- helpers ---------------- */
+
+function t(key) {
+  const pack = DICT[ui.lang] || DICT.en;
+  return pack[key] || DICT.en[key] || key;
+}
+
+function L(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  return value[ui.lang] || value.en || value.fa || "";
+}
+
+function esc(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+    if (ch === "&") return "&amp;";
+    if (ch === "<") return "&lt;";
+    if (ch === ">") return "&gt;";
+    if (ch === '"') return "&quot;";
+    return "&#39;";
+  });
+}
+
+function nf(value) {
+  const number = Math.round(Number(value) || 0);
+  const locale = ui.lang === "fa" ? "fa-IR" : "en-US";
+  try {
+    return new Intl.NumberFormat(locale).format(number);
+  } catch (err) {
+    return String(number);
+  }
+}
+
+function money(value) {
+  const number = Math.round(Number(value) || 0);
+  return ui.lang === "fa" ? nf(number) + " دلار" : "$" + nf(number);
+}
+
+function pct(part, total) {
+  if (!total) return 0;
+  return Math.round((part / total) * 100);
+}
+
+function ago(at) {
+  const minutes = Math.max(1, Math.round((Date.now() - Number(at)) / 60000));
+  if (minutes < 60) {
+    return ui.lang === "fa" ? nf(minutes) + " دقیقه پیش" : nf(minutes) + " min ago";
+  }
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) {
+    return ui.lang === "fa" ? nf(hours) + " ساعت پیش" : nf(hours) + " h ago";
+  }
+  const days = Math.round(hours / 24);
+  return ui.lang === "fa" ? nf(days) + " روز پیش" : nf(days) + " d ago";
+}
+
+function dueLabel(days) {
+  const date = new Date(Date.now() + Number(days || 0) * 86400000);
+  try {
+    return date.toLocaleDateString(ui.lang === "fa" ? "fa-IR" : "en-GB", { day: "2-digit", month: "short" });
+  } catch (err) {
+    return String(days) + "d";
+  }
+}
+
+function toneOf(stage) {
+  const map = {
+    lead: "mute",
+    new: "mute",
+    verified: "info",
+    quoted: "gold",
+    matching: "gold",
+    negotiation: "warn",
+    deal: "ok",
+    contract: "ok",
+    inspection: "info",
+    shipping: "info",
+    closed: "ok"
+  };
+  return map[stage] || "mute";
+}
+
+/* ---------------- state writes ---------------- */
+
+function pushLog(fa, en) {
+  state.log.unshift({ at: Date.now(), fa: fa, en: en });
+  state.log = state.log.slice(0, 200);
+}
+
+function saveState() {
+  writeJSON(DB_KEY, state);
+}
+
+async function loadServer() {
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const payload = await res.json();
+    if (!payload || !payload.data) throw new Error("empty state");
+    state = payload.data;
+    serverVersion = payload.version || 0;
+    serverStorage = payload.storage || "server";
+    serverMode = true;
+  } catch (err) {
+    serverMode = false;
+    serverStorage = "local";
+  }
+}
+
+async function loadSystem() {
+  try {
+    const res = await fetch("/api/system", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    systemInfo = await res.json();
+  } catch (err) {
+    systemInfo = null;
+  }
+}
+
+async function postAction(pathname, body) {
+  const res = await fetch(pathname, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
+  const payload = await res.json();
+  if (!res.ok || !payload || payload.ok === false) {
+    throw new Error((payload && payload.error) || "HTTP " + res.status);
+  }
+  return payload;
+}
+
+async function serverAct(type, id, text) {
+  const payload = await postAction("/api/action", { type: type, id: id || null, text: text || "" });
+  if (payload.data) state = payload.data;
+  serverVersion = payload.version || serverVersion;
+  render();
+}
+
+function nextId(kind, prefix) {
+  state.seq[kind] = (state.seq[kind] || 1) + 1;
+  return prefix + "-" + String(state.seq[kind]).padStart(6, "0");
+}
+
+/* ---------------- numbers ---------------- */
+
+function kpis() {
+  const buyers = state.buyers;
+  const suppliers = state.suppliers;
+  const rfqs = state.rfqs;
+  const deals = state.deals;
+  const closed = deals.filter(function (deal) { return deal.stage === "closed"; });
+  const revenue = closed.reduce(function (sum, deal) { return sum + deal.commission + (deal.fee || 0); }, 0);
+  const pending = deals.filter(function (deal) { return deal.stage !== "closed"; });
+  const expected = pending.reduce(function (sum, deal) { return sum + deal.commission; }, 0);
+  const unitCost = state.units.reduce(function (sum, unit) { return sum + unit.monthCost; }, 0);
+  const marketing = state.channels.reduce(function (sum, channel) { return sum + channel.spend; }, 0);
+  const costs = unitCost + marketing + (state.fixedCost || 0);
+  const openTasks = state.tasks.filter(function (task) { return task.status !== "done"; });
+
+  return {
+    buyers: buyers.length,
+    verifiedBuyers: buyers.filter(function (buyer) { return buyer.verified; }).length,
+    suppliers: suppliers.length,
+    evaluated: suppliers.filter(function (supplier) { return supplier.level >= 2; }).length,
+    products: state.products.length,
+    rfqs: rfqs.length,
+    newRfq: rfqs.filter(function (rfq) { return rfq.stage === "new"; }).length,
+    negotiations: deals.filter(function (deal) { return deal.stage === "negotiation"; }).length,
+    activeDeals: pending.length,
+    quotes: rfqs.reduce(function (sum, rfq) { return sum + rfq.quotes; }, 0),
+    revenue: revenue,
+    expected: expected,
+    commission: closed.reduce(function (sum, deal) { return sum + deal.commission; }, 0),
+    costs: costs,
+    unitCost: unitCost,
+    marketing: marketing,
+    profit: revenue - costs,
+    overdue: openTasks.filter(function (task) { return task.dueInDays < 0; }).length,
+    openTasks: openTasks.length,
+    units: state.units.length,
+    activeUnits: state.units.filter(function (unit) { return unit.status === "active"; }).length,
+    openAlerts: state.alerts.filter(function (alert) { return !alert.done; }).length,
+    critical: state.alerts.filter(function (alert) { return !alert.done && alert.level === "critical"; }).length
+  };
+}
+
+/* ---------------- shared blocks ---------------- */
+
+function pageHead(title, sub, actions) {
+  return '<section class="page-head">' +
+    '<div>' +
+    '<p class="eyebrow">IRX · Iran Sourcing &amp; Trade</p>' +
+    "<h1>" + title + "</h1>" +
+    '<p class="sub">' + sub + "</p>" +
+    "</div>" +
+    '<div class="head-actions">' + (actions || "") + "</div>" +
+    "</section>";
+}
+
+function emptyHTML() {
+  return '<p class="muted">' + t("empty") + "</p>";
+}
+
+function stageTag(stage) {
+  return '<span class="tag tag-' + toneOf(stage) + '">' + esc(L(STAGE[stage]) || stage) + "</span>";
+}
+
+function matchesQuery(record) {
+  if (!ui.q) return true;
+  try {
+    return JSON.stringify(record).toLowerCase().indexOf(ui.q.toLowerCase()) !== -1;
+  } catch (err) {
+    return false;
+  }
+}
+
+function kpiCards(k) {
+  const cards = [
+    { label: t("kBuyers"), value: nf(k.buyers), sub: nf(k.verifiedBuyers) + " " + t("verified") },
+    { label: t("kSuppliers"), value: nf(k.suppliers), sub: nf(k.evaluated) + " " + t("evaluated") },
+    { label: t("kProducts"), value: nf(k.products), sub: nf(k.rfqs) + " " + t("openRfq") },
+    { label: t("kNewRfq"), value: nf(k.newRfq), sub: t("todayLabel") },
+    { label: t("kActiveDeals"), value: nf(k.activeDeals), sub: nf(k.negotiations) + " " + t("inTalks") },
+    { label: t("kQuotes"), value: nf(k.quotes), sub: t("outbound") },
+    { label: t("kRevenue"), value: money(k.revenue), sub: t("commission") + " " + money(k.commission) },
+    { label: t("kCosts"), value: money(k.costs), sub: t("monthly") },
+    { label: t("kProfit"), value: money(k.profit), sub: k.profit >= 0 ? t("positive") : t("negative") },
+    { label: t("kOverdue"), value: nf(k.overdue), sub: nf(k.openTasks) + " " + t("openTasks") },
+    { label: t("kUnits"), value: nf(k.activeUnits) + "/" + nf(k.units), sub: t("aiOnline") },
+    { label: t("kAlerts"), value: nf(k.openAlerts), sub: nf(k.critical) + " " + t("critical") }
+  ];
+
+  return cards.map(function (card) {
+    return '<article class="kpi">' +
+      '<p class="kpi-label">' + card.label + "</p>" +
+      '<p class="kpi-value">' + card.value + "</p>" +
+      '<p class="kpi-sub">' + card.sub + "</p>" +
+      "</article>";
+  }).join("");
+}
+
+function funnelHTML() {
+  const stages = ["lead", "verified", "quoted", "negotiation", "deal"];
+  const counts = stages.map(function (stage) {
+    return state.buyers.filter(function (buyer) { return buyer.stage === stage; }).length;
+  });
+  const max = Math.max.apply(null, counts.concat([1]));
+
+  return '<div class="funnel">' + stages.map(function (stage, index) {
+    const width = Math.max(6, Math.round((counts[index] / max) * 100));
+    return '<div class="funnel-row">' +
+      '<span class="funnel-label">' + esc(L(STAGE[stage])) + "</span>" +
+      '<span class="funnel-bar"><span style="width:' + width + '%"></span></span>' +
+      '<span class="funnel-value">' + nf(counts[index]) + "</span>" +
+      "</div>";
+  }).join("") + "</div>";
+}
+
+function donutHTML() {
+  const groups = [
+    { key: "active", color: "var(--ok)" },
+    { key: "waiting", color: "var(--info)" },
+    { key: "paused", color: "var(--muted)" },
+    { key: "error", color: "var(--bad)" }
+  ];
+  const segments = groups.map(function (group) {
+    return {
+      key: group.key,
+      color: group.color,
+      value: state.units.filter(function (unit) { return unit.status === group.key; }).length
+    };
+  });
+  const total = segments.reduce(function (sum, seg) { return sum + seg.value; }, 0) || 1;
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  const rings = segments.map(function (seg) {
+    const length = (seg.value / total) * circumference;
+    const circle = '<circle cx="66" cy="66" r="' + radius + '" fill="none" stroke="' + seg.color + '" stroke-width="14" stroke-dasharray="' + length.toFixed(2) + " " + (circumference - length).toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 66 66)" />';
+    offset += length;
+    return circle;
+  }).join("");
+
+  const legend = segments.map(function (seg) {
+    return '<li><span class="swatch" style="background:' + seg.color + '"></span>' +
+      '<span class="legend-label">' + t("status_" + seg.key) + "</span>" +
+      '<span class="legend-value">' + nf(seg.value) + "</span></li>";
+  }).join("");
+
+  return '<div class="donut-wrap">' +
+    '<svg viewBox="0 0 132 132" width="132" height="132" role="img" aria-label="' + t("unitsStatus") + '">' +
+    '<circle cx="66" cy="66" r="' + radius + '" fill="none" stroke="var(--panel-2)" stroke-width="14" />' +
+    rings +
+    '<text x="66" y="62" text-anchor="middle" class="donut-total">' + nf(total) + "</text>" +
+    '<text x="66" y="80" text-anchor="middle" class="donut-sub">' + t("unitsWord") + "</text>" +
+    "</svg>" +
+    '<ul class="legend">' + legend + "</ul>" +
+    "</div>";
+}
+
+function regionsHTML() {
+  const max = Math.max.apply(null, state.regions.map(function (region) { return region.buyers; }).concat([1]));
+
+  return '<ul class="regions">' + state.regions.map(function (region) {
+    const width = Math.max(6, Math.round((region.buyers / max) * 100));
+    return "<li>" +
+      '<div class="region-top"><span>' + esc(L(region)) + "</span><span class=\"muted\">" + nf(region.buyers) + " · " + nf(region.rfqs) + " RFQ</span></div>" +
+      '<span class="region-bar"><span style="width:' + width + '%"></span></span>' +
+      "</li>";
+  }).join("") + "</ul>";
+}
+
+function alertListHTML(list, compact) {
+  if (!list.length) return '<p class="muted">' + t("empty") + "</p>";
+
+  return '<ul class="alerts">' + list.map(function (alert) {
+    return '<li class="alert alert-' + alert.level + '">' +
+      "<div>" +
+      '<p class="alert-text">' + esc(L(alert)) + "</p>" +
+      '<p class="alert-meta"><span class="mono">' + esc(alert.ref) + "</span> · " + ago(Date.now() - alert.age * 60000) + "</p>" +
+      "</div>" +
+      (compact ? "" : '<button class="btn btn-mini" data-action="alert-resolve" data-id="' + alert.id + '">' + t("resolve") + "</button>") +
+      "</li>";
+  }).join("") + "</ul>";
+}
+
+function dealsTableHTML(list) {
+  if (!list.length) return emptyHTML();
+
+  const rows = list.map(function (deal) {
+    return "<tr>" +
+      '<td class="mono">' + deal.id + "</td>" +
+      "<td>" + esc(deal.product) + "</td>" +
+      "<td>" + esc(deal.buyerCompany) + "</td>" +
+      '<td class="hide-sm">' + esc(deal.supplierName) + "</td>" +
+      '<td class="num">' + money(deal.value) + "</td>" +
+      '<td class="num">' + money(deal.commission) + "</td>" +
+      "<td>" + stageTag(deal.stage) + "</td>" +
+      '<td class="num"><button class="btn btn-mini" data-action="deal-advance" data-id="' + deal.id + '"' + (deal.stage === "closed" ? " disabled" : "") + ">" + t("advance") + "</button></td>" +
+      "</tr>";
+  }).join("");
+
+  return '<div class="table-wrap"><table class="table">' +
+    "<thead><tr>" +
+    "<th>ID</th>" +
+    "<th>" + t("product") + "</th>" +
+    "<th>" + t("buyer") + "</th>" +
+    '<th class="hide-sm">' + t("supplier") + "</th>" +
+    '<th class="num">' + t("value") + "</th>" +
+    '<th class="num">' + t("commission") + "</th>" +
+    "<th>" + t("stage") + "</th>" +
+    "<th></th>" +
+    "</tr></thead><tbody>" + rows + "</tbody></table></div>";
+}
+
+function tasksMiniHTML() {
+  const list = state.tasks.filter(function (task) { return task.status !== "done"; }).slice(0, 4);
+  if (!list.length) return '<p class="muted">' + t("empty") + "</p>";
+
+  return '<ul class="tasks">' + list.map(function (task) {
+    const unit = state.units.find(function (item) { return item.id === task.owner; });
+    return "<li>" +
+      "<div>" +
+      '<p class="task-title">' + esc(task.title) + "</p>" +
+      '<p class="task-meta">' + esc(unit ? L(unit.name) : task.owner) + " · " + dueLabel(task.dueInDays) + "</p>" +
+      "</div>" +
+      (task.dueInDays < 0 ? '<span class="tag tag-bad">' + t("kOverdue") + "</span>" : '<button class="btn btn-mini" data-action="task-done" data-id="' + task.id + '">' + t("done") + "</button>") +
+      "</li>";
+  }).join("") + "</ul>";
+}
+
+/* ---------------- views ---------------- */
+
+function dashboardHTML() {
+  const k = kpis();
+
+  return '<section class="page-head">' +
+    "<div>" +
+    '<p class="eyebrow">IRX · Iran Sourcing &amp; Trade</p>' +
+    "<h1>" + t("dashTitle") + "</h1>" +
+    '<p class="sub">' + t("dashSub") + "</p>" +
+    "</div>" +
+    '<div class="head-actions">' +
+    '<span class="live"><span class="dot"></span>' + t("live") + "</span>" +
+    '<button class="btn btn-gold" data-action="nav" data-view="command">' + t("askAi") + "</button>" +
+    "</div>" +
+    "</section>" +
+
+    '<section class="kpi-grid">' + kpiCards(k) + "</section>" +
+
+    '<section class="panels">' +
+    '<article class="panel span-2">' +
+    '<div class="panel-head"><h2>' + t("funnel") + '</h2><span class="muted">' + t("buyerStages") + "</span></div>" +
+    funnelHTML() +
+    "</article>" +
+
+    '<article class="panel">' +
+    '<div class="panel-head"><h2>' + t("unitsStatus") + "</h2></div>" +
+    donutHTML() +
+    "</article>" +
+
+    '<article class="panel span-2">' +
+    '<div class="panel-head"><h2>' + t("navAlerts") + '</h2><button class="btn btn-mini" data-action="nav" data-view="alerts">' + t("seeAll") + "</button></div>" +
+    alertListHTML(state.alerts.filter(function (alert) { return !alert.done; }).slice(0, 4), true) +
+    "</article>" +
+
+    '<article class="panel">' +
+    '<div class="panel-head"><h2>' + t("markets") + "</h2></div>" +
+    regionsHTML() +
+    "</article>" +
+
+    '<article class="panel span-2">' +
+    '<div class="panel-head"><h2>' + t("dealsInMotion") + '</h2><button class="btn btn-mini" data-action="nav" data-view="deals">' + t("seeAll") + "</button></div>" +
+    dealsTableHTML(state.deals.filter(function (deal) { return deal.stage !== "closed"; }).slice(0, 5)) +
+    "</article>" +
+
+    '<article class="panel">' +
+    '<div class="panel-head"><h2>' + t("followUpsToday") + "</h2></div>" +
+    tasksMiniHTML() +
+    "</article>" +
+
+    '<article class="panel span-3">' +
+    '<div class="panel-head"><h2>' + t("activity") + "</h2></div>" +
+    '<ul class="feed">' + state.log.slice(0, 7).map(function (item) {
+      return '<li><span class="feed-dot"></span><p>' + esc(L(item)) + "</p><time>" + ago(item.at) + "</time></li>";
+    }).join("") + "</ul>" +
+    "</article>" +
+    "</section>";
+}
+
+function unitCard(unit) {
+  const tone = unit.status === "active" ? "ok" : unit.status === "waiting" ? "info" : unit.status === "paused" ? "mute" : "bad";
+  const rate = Math.max(4, Math.min(100, Number(unit.rate) || 0));
+
+  return '<article class="card">' +
+    '<div class="card-top">' +
+    "<div>" +
+    '<p class="card-id">' + unit.id.toUpperCase() + "</p>" +
+    "<h3>" + esc(L(unit.name)) + "</h3>" +
+    "</div>" +
+    '<span class="tag tag-' + tone + '">' + t("status_" + unit.status) + "</span>" +
+    "</div>" +
+    '<p class="card-task">' + esc(L(unit.task)) + "</p>" +
+    '<div class="meter"><span style="width:' + rate + '%"></span></div>' +
+    '<dl class="facts">' +
+    "<div><dt>" + t("outputs") + "</dt><dd>" + nf(unit.outputs) + "</dd></div>" +
+    "<div><dt>" + t("successRate") + "</dt><dd>" + nf(unit.rate) + "%</dd></div>" +
+    "<div><dt>" + t("costMonth") + "</dt><dd>" + money(unit.monthCost) + "</dd></div>" +
+    "<div><dt>" + t("lastActive") + "</dt><dd>" + ago(Date.now() - unit.last * 60000) + "</dd></div>" +
+    "</dl>" +
+    '<div class="card-actions">' +
+    '<button class="btn btn-mini" data-action="unit-toggle" data-id="' + unit.id + '">' +
+    (unit.status === "active" || unit.status === "waiting" ? t("pause") : t("resume")) +
+    "</button>" +
+    '<button class="btn btn-mini" data-action="unit-focus" data-id="' + unit.id + '">' + t("assign") + "</button>" +
+    "</div>" +
+    "</article>";
+}
+
+function unitsHTML() {
+  const filters = ["all", "active", "waiting", "paused", "error"];
+  const list = state.units.filter(function (unit) {
+    return ui.unitFilter === "all" || unit.status === ui.unitFilter;
+  });
+
+  return pageHead(t("navUnits"), t("unitsSub"), '<button class="btn btn-gold" data-action="nav" data-view="command">' + t("askAi") + "</button>") +
+    '<div class="chips">' + filters.map(function (filter) {
+      return '<button class="chip' + (ui.unitFilter === filter ? " is-active" : "") + '" data-action="unit-filter" data-value="' + filter + '">' + t("status_" + filter) + "</button>";
+    }).join("") + "</div>" +
+    '<div class="cards">' + (list.map(unitCard).join("") || emptyHTML()) + "</div>";
+}
+
+function buyersHTML() {
+  const list = state.buyers.filter(matchesQuery);
+
+  return pageHead(t("navBuyers"), t("buyersSub")) +
+    '<div class="cards">' + (list.map(function (buyer) {
+      return '<article class="card">' +
+        '<div class="card-top">' +
+        "<div>" +
+        '<p class="card-id">' + buyer.id + "</p>" +
+        "<h3>" + esc(buyer.company) + "</h3>" +
+        '<p class="muted">' + esc(L(buyer.country)) + " · " + esc(buyer.city) + "</p>" +
+        "</div>" +
+        stageTag(buyer.stage) +
+        "</div>" +
+        '<dl class="facts">' +
+        "<div><dt>" + t("product") + "</dt><dd>" + esc(buyer.product) + "</dd></div>" +
+        "<div><dt>" + t("value") + "</dt><dd>" + money(buyer.value) + "</dd></div>" +
+        "<div><dt>" + t("score") + "</dt><dd>" + nf(buyer.score) + "/100</dd></div>" +
+        "<div><dt>" + t("lastContact") + "</dt><dd>" + ago(Date.now() - buyer.last * 60000) + "</dd></div>" +
+        "</dl>" +
+        '<p class="card-note">' + esc(buyer.email) + " · " + (buyer.verified ? "✓ " + t("verified") : t("status_waiting")) + "</p>" +
+        '<div class="card-actions">' +
+        '<button class="btn btn-mini" data-action="buyer-advance" data-id="' + buyer.id + '">' + t("advance") + "</button>" +
+        '<button class="btn btn-mini" data-action="task-create" data-id="' + buyer.id + '">' + t("followUp") + "</button>" +
+        "</div>" +
+        "</article>";
+    }).join("") || emptyHTML()) + "</div>";
+}
+
+function suppliersHTML() {
+  const list = state.suppliers.filter(matchesQuery);
+
+  return pageHead(t("navSuppliers"), t("suppliersSub")) +
+    '<div class="cards">' + (list.map(function (supplier) {
+      return '<article class="card">' +
+        '<div class="card-top">' +
+        "<div>" +
+        '<p class="card-id">' + supplier.id + "</p>" +
+        "<h3>" + esc(supplier.name) + "</h3>" +
+        '<p class="muted">' + esc(L(supplier.city)) + " · " + esc(supplier.product) + "</p>" +
+        "</div>" +
+        '<span class="tag tag-' + (supplier.level >= 3 ? "ok" : supplier.level >= 2 ? "gold" : supplier.level >= 1 ? "info" : "mute") + '">' + esc(L(LEVEL[supplier.level])) + "</span>" +
+        "</div>" +
+        '<dl class="facts">' +
+        "<div><dt>" + t("capacity") + "</dt><dd>" + esc(supplier.capacity) + "</dd></div>" +
+        "<div><dt>" + t("moq") + "</dt><dd>" + esc(supplier.moq) + "</dd></div>" +
+        "<div><dt>" + t("score") + "</dt><dd>" + nf(supplier.score) + "/100</dd></div>" +
+        "<div><dt>" + t("confidential") + "</dt><dd>" + t("internalOnly") + "</dd></div>" +
+        "</dl>" +
+        '<div class="card-actions">' +
+        '<button class="btn btn-mini" data-action="supplier-verify" data-id="' + supplier.id + '"' + (supplier.level >= 3 ? " disabled" : "") + ">" + t("upgradeLevel") + "</button>" +
+        '<button class="btn btn-mini" data-action="supplier-quote" data-id="' + supplier.id + '">' + t("requestQuote") + "</button>" +
+        "</div>" +
+        "</article>";
+    }).join("") || emptyHTML()) + "</div>";
+}
+
+function rfqsHTML() {
+  const list = state.rfqs.filter(matchesQuery);
+
+  return pageHead(t("navRfqs"), t("rfqsSub")) +
+    '<div class="cards">' + (list.map(function (rfq) {
+      return '<article class="card">' +
+        '<div class="card-top">' +
+        "<div>" +
+        '<p class="card-id">' + rfq.id + "</p>" +
+        "<h3>" + esc(rfq.product) + "</h3>" +
+        '<p class="muted">' + esc(rfq.qty) + " → " + esc(L(rfq.dest)) + "</p>" +
+        "</div>" +
+        stageTag(rfq.stage) +
+        "</div>" +
+        '<dl class="facts">' +
+        "<div><dt>" + t("deadline") + "</dt><dd>" + dueLabel(rfq.dueInDays) + "</dd></div>" +
+        "<div><dt>" + t("matched") + "</dt><dd>" + nf(rfq.matched) + "</dd></div>" +
+        "<div><dt>" + t("quotes") + "</dt><dd>" + nf(rfq.quotes) + "</dd></div>" +
+        "<div><dt>" + t("buyer") + "</dt><dd>" + esc(rfq.buyer) + "</dd></div>" +
+        "</dl>" +
+        '<div class="card-actions">' +
+        '<button class="btn btn-gold" data-action="rfq-match" data-id="' + rfq.id + '">' + t("matchMore") + "</button>" +
+        '<button class="btn btn-mini" data-action="rfq-quote" data-id="' + rfq.id + '">' + t("sendQuote") + "</button>" +
+        "</div>" +
+        "</article>";
+    }).join("") || emptyHTML()) + "</div>";
+}
+
+function dealsHTML() {
+  const list = state.deals.filter(matchesQuery);
+  const k = kpis();
+
+  return pageHead(t("navDeals"), t("dealsSub")) +
+    '<section class="kpi-grid small">' +
+    '<article class="kpi"><p class="kpi-label">' + t("kActiveDeals") + '</p><p class="kpi-value">' + nf(k.activeDeals) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("expected") + '</p><p class="kpi-value">' + money(k.expected) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("commission") + '</p><p class="kpi-value">' + money(k.commission) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("revenue") + '</p><p class="kpi-value">' + money(k.revenue) + "</p></article>" +
+    "</section>" +
+    '<section class="panel">' + dealsTableHTML(list) + "</section>";
+}
+
+function alertsHTML() {
+  const open = state.alerts.filter(function (alert) { return !alert.done; });
+  const done = state.alerts.filter(function (alert) { return alert.done; });
+
+  return pageHead(t("navAlerts"), t("alertsSub")) +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("alerts") + '</h2><span class="muted">' + nf(open.length) + "</span></div>" +
+    alertListHTML(open, false) +
+    "</section>" +
+    (done.length
+      ? '<section class="panel"><div class="panel-head"><h2>' + t("done") + '</h2><span class="muted">' + nf(done.length) + "</span></div>" + alertListHTML(done, true) + "</section>"
+      : "");
+}
+
+function financeHTML() {
+  const k = kpis();
+  const topUnits = state.units.slice().sort(function (a, b) { return b.monthCost - a.monthCost; }).slice(0, 8);
+
+  return pageHead(t("navFinance"), t("financeSub")) +
+    '<section class="kpi-grid">' +
+    '<article class="kpi"><p class="kpi-label">' + t("revenue") + '</p><p class="kpi-value">' + money(k.revenue) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("unitCost") + '</p><p class="kpi-value">' + money(k.unitCost) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("spend") + '</p><p class="kpi-value">' + money(k.marketing + (state.fixedCost || 0)) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("profit") + '</p><p class="kpi-value">' + money(k.profit) + "</p></article>" +
+    "</section>" +
+
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("channelRoi") + "</h2></div>" +
+    '<div class="table-wrap"><table class="table">' +
+    "<thead><tr>" +
+    "<th>" + t("channelRoi") + "</th>" +
+    '<th class="num">' + t("spend") + "</th>" +
+    '<th class="num">' + t("leads") + "</th>" +
+    '<th class="num">' + t("deal") + "</th>" +
+    '<th class="num">' + t("cvr") + "</th>" +
+    "</tr></thead><tbody>" +
+    state.channels.map(function (channel) {
+      return "<tr>" +
+        "<td>" + esc(L(channel)) + "</td>" +
+        '<td class="num">' + money(channel.spend) + "</td>" +
+        '<td class="num">' + nf(channel.leads) + "</td>" +
+        '<td class="num">' + nf(channel.deals) + "</td>" +
+        '<td class="num">' + nf(pct(channel.deals, channel.leads)) + "%</td>" +
+        "</tr>";
+    }).join("") +
+    "</tbody></table></div>" +
+    "</section>" +
+
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("unitCost") + "</h2></div>" +
+    '<div class="table-wrap"><table class="table">' +
+    "<thead><tr><th>" + t("navUnits") + "</th><th>" + t("status") + '</th><th class="num">' + t("costMonth") + "</th></tr></thead><tbody>" +
+    topUnits.map(function (unit) {
+      return "<tr>" +
+        "<td>" + esc(L(unit.name)) + "</td>" +
+        "<td>" + t("status_" + unit.status) + "</td>" +
+        '<td class="num">' + money(unit.monthCost) + "</td>" +
+        "</tr>";
+    }).join("") +
+    "</tbody></table></div>" +
+    "</section>";
+}
+
+function findings() {
+  const list = [];
+
+  state.suppliers.forEach(function (supplier) {
+    if (supplier.level === 0) {
+      list.push({ level: "info", fa: "تأمین‌کننده ثبت‌شده اما ارزیابی‌نشده: " + supplier.name, en: "Registered but unevaluated supplier: " + supplier.name });
+    }
+  });
+
+  state.rfqs.forEach(function (rfq) {
+    if (rfq.matched === 0) {
+      list.push({ level: "critical", fa: "درخواست خرید بدون تأمین‌کننده تطبیق‌شده: " + rfq.id, en: "RFQ with no matched supplier: " + rfq.id });
+    }
+  });
+
+  state.units.forEach(function (unit) {
+    if (unit.status === "error") {
+      list.push({ level: "critical", fa: "واحد هوش مصنوعی در وضعیت خطا: " + L(unit.name), en: "AI unit in error state: " + L(unit.name) });
+    }
+  });
+
+  state.alerts.forEach(function (alert) {
+    if (!alert.done && alert.level === "critical") {
+      list.push({ level: "warning", fa: "هشدار بحرانی رسیدگی‌نشده: " + alert.fa, en: "Unresolved critical alert: " + alert.en });
+    }
+  });
+
+  return list;
+}
+
+function auditHTML() {
+  const list = findings();
+
+  return pageHead(t("navAudit"), t("auditSub")) +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("findings") + '</h2><span class="muted">' + nf(list.length) + "</span></div>" +
+    (list.length
+      ? '<ul class="alerts">' + list.map(function (item) {
+        return '<li class="alert alert-' + item.level + '"><div><p class="alert-text">' + esc(L(item)) + "</p></div></li>";
+      }).join("") + "</ul>"
+      : '<p class="muted">' + t("noFindings") + "</p>") +
+    "</section>" +
+
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("logTable") + "</h2></div>" +
+    '<div class="table-wrap"><table class="table">' +
+    "<thead><tr><th>" + t("activity") + "</th><th>" + t("lastActive") + "</th></tr></thead><tbody>" +
+    state.log.slice(0, 20).map(function (item) {
+      return "<tr><td>" + esc(L(item)) + '</td><td class="nowrap muted">' + ago(item.at) + "</td></tr>";
+    }).join("") +
+    "</tbody></table></div>" +
+    "</section>";
+}
+
+function commandHTML() {
+  const openTasks = state.tasks.filter(function (task) { return task.status !== "done"; });
+  const chips = [t("chip1"), t("chip2"), t("chip3")];
+
+  return pageHead(t("navCommand"), t("commandSub")) +
+    '<section class="panel">' +
+    '<form id="commandForm" class="command-form">' +
+    '<label class="sr-only" for="commandText">' + t("navCommand") + "</label>" +
+    '<textarea id="commandText" rows="3" placeholder="' + esc(t("commandPh")) + '">' + esc(ui.draft || "") + "</textarea>" +
+    '<div class="command-actions">' +
+    '<div class="chips">' + chips.map(function (chip) {
+      return '<button type="button" class="chip" data-action="command-chip" data-text="' + esc(chip) + '">' + esc(chip) + "</button>";
+    }).join("") + "</div>" +
+    '<button type="submit" class="btn btn-gold">' + t("run") + "</button>" +
+    "</div>" +
+    "</form>" +
+    "</section>" +
+
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("tasks") + '</h2><span class="muted">' + nf(openTasks.length) + "</span></div>" +
+    '<div class="table-wrap"><table class="table">' +
+    "<thead><tr>" +
+    "<th>ID</th>" +
+    "<th>" + t("tasks") + "</th>" +
+    "<th>" + t("owner") + "</th>" +
+    '<th class="nowrap">' + t("dueLabel") + "</th>" +
+    "<th></th>" +
+    "</tr></thead><tbody>" +
+    (state.tasks.map(function (task) {
+      const unit = state.units.find(function (item) { return item.id === task.owner; });
+      const overdue = task.status !== "done" && task.dueInDays < 0;
+      return "<tr>" +
+        '<td class="mono">' + task.id + "</td>" +
+        "<td>" + esc(task.title) + "</td>" +
+        '<td class="nowrap">' + esc(unit ? L(unit.name) : task.owner) + "</td>" +
+        '<td class="nowrap">' + (overdue ? '<span class="tag tag-bad">' + dueLabel(task.dueInDays) + "</span>" : dueLabel(task.dueInDays)) + "</td>" +
+        '<td class="num">' + (task.status === "done"
+          ? '<span class="tag tag-ok">' + t("done") + "</span>"
+          : '<button class="btn btn-mini" data-action="task-done" data-id="' + task.id + '">' + t("done") + "</button>") + "</td>" +
+        "</tr>";
+    }).join("")) +
+    "</tbody></table></div>" +
+    "</section>";
+}
+
+/* ---------------- system view ---------------- */
+
+const BUILT = [
+  { fa: "داشبورد فرماندهی، دوزبانه و ریسپانسیو", en: "Command dashboard, bilingual and responsive" },
+  { fa: "سرور و API روی پایگاه‌داده رابطه‌ای (خریدار، تأمین‌کننده، محصول، RFQ، معامله، وظیفه، هشدار، فعالیت)", en: "Server and API on a relational database (buyers, suppliers, products, RFQs, deals, tasks, alerts, activity)" },
+  { fa: "فرم واقعی درخواست خرید در سایت که مستقیم در بانک ثبت می‌شود", en: "Live website RFQ form saved straight into the database" },
+  { fa: "وضعیت واقعی سرویس‌ها از روی متغیرهای سرور", en: "Real service status read from the server's environment" },
+  { fa: "اصلاح خطاهای امنیتی: کلید نوشتن اختیاری، محدودیت ارسال فرم، پنهان بودن فایل‌های سرور", en: "Hardening: optional write key, form rate limit, server files not served" }
+];
+
+const MISSING = [
+  { fa: "ورود کاربران، نقش‌ها و سطح دسترسی", en: "Sign-in, roles and access levels" },
+  { fa: "عامل‌های کشف تأمین‌کننده و خریدار (جست‌وجو، استخراج، اعتبارسنجی)", en: "Supplier and buyer discovery agents (search, extract, verify)" },
+  { fa: "اتصال تلگرام، واتساپ، اینستاگرام و ارسال ایمیل واقعی", en: "Telegram, WhatsApp, Instagram and live email sending" },
+  { fa: "موتور تطبیق با امتیازدهی و مقایسه پیشنهادها", en: "Matching engine with scoring and quote comparison" },
+  { fa: "پرونده اسناد، بازرسی، لجستیک و قرارداد", en: "Documents, inspection, logistics and contract files" }
+];
+
+const ACCESS = [
+  { fa: "رشته اتصال Postgres در DATABASE_URL", en: "Postgres connection string in DATABASE_URL" },
+  { fa: "توکن ربات تلگرام و ادمین بودن در کانال‌ها", en: "Telegram bot token and channel admin rights" },
+  { fa: "حساب WhatsApp Business و توکن Meta", en: "WhatsApp Business account and Meta token" },
+  { fa: "صفحه تجاری اینستاگرام با دسترسی پیام", en: "Instagram business account with messaging access" },
+  { fa: "کلید سرویس ایمیل و مدل زبانی", en: "Email service and language-model API keys" }
+];
+
+function groupHTML(title, items) {
+  return '<article class="panel">' +
+    '<div class="panel-head"><h2>' + title + '</h2><span class="muted">' + nf(items.length) + "</span></div>" +
+    '<ul class="bullets">' + items.map(function (item) {
+      return "<li>" + esc(L(item)) + "</li>";
+    }).join("") + "</ul>" +
+    "</article>";
+}
+
+function systemHTML() {
+  const head = pageHead(t("navSystem"), t("systemSub"), '<button class="btn btn-quiet" data-action="system-refresh">' + t("refresh") + "</button>");
+
+  let services = '<section class="panel"><p class="muted">' + t("systemLoading") + "</p></section>";
+
+  if (systemInfo) {
+    const items = (systemInfo.integrations || []).map(function (item) {
+      const on = Boolean(item.status);
+      return '<li class="integration">' +
+        '<div class="integration-top">' +
+        "<strong>" + esc(item.name) + "</strong>" +
+        '<span class="tag tag-' + (on ? "ok" : "warn") + '">' + (on ? t("connected") : t("notConfigured")) + "</span>" +
+        "</div>" +
+        '<p class="muted">' + esc(L({ fa: item.needsFa, en: item.needsEn })) + "</p>" +
+        '<p class="card-note mono">' + esc((item.vars || []).join(", ")) + " · " +
+        '<a href="' + esc(item.link) + '" target="_blank" rel="noreferrer">' + esc(item.link) + "</a></p>" +
+        "</li>";
+    }).join("");
+
+    services = '<section class="panel">' +
+      '<div class="panel-head"><h2>' + t("integrationsTitle") + "</h2>" +
+      '<span class="muted">' + esc(systemInfo.storage || "") + " · v" + nf(systemInfo.version || 0) + "</span></div>" +
+      '<ul class="integrations">' + items + "</ul>" +
+      "</section>";
+  }
+
+  return head +
+    services +
+    '<section class="panels">' +
+    groupHTML(t("builtTitle"), BUILT) +
+    groupHTML(t("missingTitle"), MISSING) +
+    groupHTML(t("accessTitle"), ACCESS) +
+    "</section>";
+}
+
+/* ---------------- render ---------------- */
+
+function navHTML() {
+  const badges = {
+    alerts: state.alerts.filter(function (alert) { return !alert.done; }).length,
+    rfqs: state.rfqs.filter(function (rfq) { return rfq.stage === "new"; }).length
+  };
+
+  return NAV.map(function (item) {
+    const active = ui.view === item[0] ? " is-active" : "";
+    const badge = badges[item[0]] ? '<span class="nav-badge">' + nf(badges[item[0]]) + "</span>" : "";
+    return '<button class="nav-item' + active + '" data-action="nav" data-view="' + item[0] + '">' +
+      '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[item[2]] + "</svg>" +
+      "<span>" + t(item[1]) + "</span>" + badge +
+      "</button>";
+  }).join("");
+}
+
+function applyI18n() {
+  document.querySelectorAll("[data-i18n]").forEach(function (node) {
+    node.textContent = t(node.getAttribute("data-i18n"));
+  });
+  document.querySelectorAll("[data-i18n-ph]").forEach(function (node) {
+    node.setAttribute("placeholder", t(node.getAttribute("data-i18n-ph")));
+  });
+}
+
+function renderView() {
+  const map = {
+    dashboard: dashboardHTML,
+    units: unitsHTML,
+    buyers: buyersHTML,
+    suppliers: suppliersHTML,
+    rfqs: rfqsHTML,
+    deals: dealsHTML,
+    alerts: alertsHTML,
+    finance: financeHTML,
+    audit: auditHTML,
+    system: systemHTML,
+    command: commandHTML
+  };
+  const build = map[ui.view] || dashboardHTML;
+  byId("view").innerHTML = build();
+}
+
+function render() {
+  const root = document.documentElement;
+  root.lang = ui.lang;
+  root.dir = ui.lang === "fa" ? "rtl" : "ltr";
+  root.setAttribute("data-theme", ui.theme);
+
+  applyI18n();
+  byId("langBtn").textContent = ui.lang === "fa" ? "EN" : "FA";
+  byId("themeBtn").textContent = t(ui.theme === "dark" ? "light" : "dark");
+  byId("nav").innerHTML = navHTML();
+
+  const storage = byId("storage");
+  if (storage) {
+    storage.textContent = serverMode
+      ? (ui.lang === "fa" ? "ذخیره‌سازی: " : "Storage: ") + serverStorage
+      : (ui.lang === "fa" ? "بدون سرور · نسخه محلی" : "No server · local copy");
+  }
+
+  renderView();
+}
+
+let toastTimer = null;
+
+function toast(message) {
+  const node = byId("toast");
+  if (!node) return;
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () {
+    node.hidden = true;
+  }, 2400);
+}
+
+/* ---------------- commands ---------------- */
+
+function routeCommand(text) {
+  const value = String(text).toLowerCase();
+  if (/قیمت|quote|پیشنهاد|price/.test(value)) return "u11";
+  if (/خریدار|buyer|import/.test(value)) return "u03";
+  if (/تأمین|تامین|supplier|factory|کارخانه/.test(value)) return "u04";
+  if (/تلگرام|telegram|واتساپ|whatsapp|اینستاگرام|instagram/.test(value)) return "u14";
+  if (/حمل|لجستیک|logistic|freight|shipping/.test(value)) return "u23";
+  if (/هشدار|ریسک|risk|alert|تحریم/.test(value)) return "u27";
+  if (/ترجمه|translate|مکاتبه|email/.test(value)) return "u13";
+  return "u01";
+}
+
+function runCommand(text) {
+  const clean = String(text || "").trim();
+  if (!clean) {
+    toast(t("toastEmpty"));
+    return;
+  }
+
+  const unitId = routeCommand(clean);
+  const unit = state.units.find(function (item) { return item.id === unitId; }) || state.units[0];
+  const id = nextId("task", "TASK");
+
+  state.tasks.unshift({ id: id, title: clean, owner: unit.id, dueInDays: 0, status: "open" });
+  unit.task = { fa: clean, en: clean };
+  unit.outputs += 1;
+  unit.last = 0;
+  ui.draft = "";
+
+  pushLog("فرمان مرکزی: «" + clean + "» به " + unit.name.fa + " سپرده شد", "Command center: “" + clean + "” routed to " + unit.name.en);
+
+  saveState();
+  render();
+  toast(t("toastCommand") + " " + id);
+}
+
+/* ---------------- actions ---------------- */
+
+const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
+const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
+
+function onAction(event) {
+  const node = event.target.closest("[data-action]");
+  if (!node) return;
+
+  const action = node.getAttribute("data-action");
+  const id = node.getAttribute("data-id");
+
+  if (action === "system-refresh") {
+    loadSystem().then(function () {
+      render();
+    });
+    return;
+  }
+
+  const MUTATIONS = {
+    "unit-toggle": "toastUnit",
+    "buyer-advance": "toastStage",
+    "task-create": "toastTask",
+    "supplier-verify": "toastVerify",
+    "supplier-quote": "toastTask",
+    "rfq-match": "toastMatch",
+    "rfq-quote": "toastQuote",
+    "deal-advance": "toastAdvance",
+    "alert-resolve": "toastResolved",
+    "task-done": "toastDone"
+  };
+
+  if (serverMode && MUTATIONS[action]) {
+    const key = MUTATIONS[action];
+    serverAct(action, id).then(function () {
+      toast(t(key));
+    }).catch(function (err) {
+      toast(t("toastOffline") + " " + err.message);
+    });
+    return;
+  }
+
+  if (serverMode && action === "reset") {
+    postAction("/api/reset", {}).then(function (payload) {
+      state = payload.data;
+      serverVersion = payload.version || 0;
+      render();
+      toast(t("toastReset"));
+    }).catch(function (err) {
+      toast(t("toastOffline") + " " + err.message);
+    });
+    return;
+  }
+
+  if (action === "nav") {
+    ui.view = node.getAttribute("data-view") || "dashboard";
+    ui.draft = "";
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    document.body.classList.remove("nav-open");
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+
+  if (action === "sidebar") {
+    document.body.classList.toggle("nav-open");
+    return;
+  }
+
+  if (action === "toggle-lang") {
+    ui.lang = ui.lang === "fa" ? "en" : "fa";
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
+    return;
+  }
+
+  if (action === "toggle-theme") {
+    ui.theme = ui.theme === "dark" ? "light" : "dark";
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
+    return;
+  }
+
+  if (action === "reset") {
+    state = irxSeedState();
+    saveState();
+    render();
+    toast(t("toastReset"));
+    return;
+  }
+
+  if (action === "unit-filter") {
+    ui.unitFilter = node.getAttribute("data-value") || "all";
+    renderView();
+    return;
+  }
+
+  if (action === "unit-toggle") {
+    const unit = state.units.find(function (item) { return item.id === id; });
+    if (!unit) return;
+    unit.status = unit.status === "active" || unit.status === "waiting" ? "paused" : "active";
+    unit.last = 0;
+    pushLog("وضعیت واحد " + unit.name.fa + " به " + unit.status + " تغییر کرد", "Unit " + unit.name.en + " set to " + unit.status);
+    saveState();
+    render();
+    toast(t("toastUnit"));
+    return;
+  }
+
+  if (action === "unit-focus") {
+    const unit = state.units.find(function (item) { return item.id === id; });
+    if (!unit) return;
+    ui.view = "command";
+    ui.draft = L(unit.name) + ": ";
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
+    const textarea = byId("commandText");
+    if (textarea) {
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    }
+    return;
+  }
+
+  if (action === "command-chip") {
+    const text = node.getAttribute("data-text") || "";
+    const textarea = byId("commandText");
+    if (textarea) textarea.value = text;
+    if (serverMode) {
+      ui.draft = "";
+      serverAct("command", null, text).then(function () {
+        render();
+        toast(t("toastCommand"));
+      }).catch(function (err) {
+        toast(t("toastOffline") + " " + err.message);
+      });
+      return;
+    }
+    runCommand(text);
+    return;
+  }
+
+  if (action === "buyer-advance") {
+    const buyer = state.buyers.find(function (item) { return item.id === id; });
+    if (!buyer) return;
+    const index = BUYER_FLOW.indexOf(buyer.stage);
+    if (index === -1 || index === BUYER_FLOW.length - 1) {
+      toast(t("toastAdvance"));
+      return;
+    }
+    buyer.stage = BUYER_FLOW[index + 1];
+    buyer.last = 0;
+    if (buyer.stage === "verified") buyer.verified = true;
+    pushLog("خریدار " + buyer.company + " به مرحله " + L(STAGE[buyer.stage]) + " رفت", "Buyer " + buyer.company + " moved to " + STAGE[buyer.stage].en);
+    saveState();
+    render();
+    toast(t("toastStage"));
+    return;
+  }
+
+  if (action === "task-create") {
+    const buyer = state.buyers.find(function (item) { return item.id === id; });
+    if (!buyer) return;
+    const taskId = nextId("task", "TASK");
+    state.tasks.unshift({
+      id: taskId,
+      title: (ui.lang === "fa" ? "پیگیری با " : "Follow up with ") + buyer.company,
+      owner: "u03",
+      dueInDays: 1,
+      status: "open"
+    });
+    buyer.last = 0;
+    pushLog("وظیفه پیگیری برای " + buyer.company + " ساخته شد", "Follow-up task created for " + buyer.company);
+    saveState();
+    render();
+    toast(t("toastTask") + " " + taskId);
+    return;
+  }
+
+  if (action === "supplier-verify") {
+    const supplier = state.suppliers.find(function (item) { return item.id === id; });
+    if (!supplier || supplier.level >= 3) return;
+    supplier.level += 1;
+    pushLog("سطح ارزیابی " + supplier.name + " به " + L(LEVEL[supplier.level]) + " رسید", "Supplier " + supplier.name + " raised to " + LEVEL[supplier.level].en);
+    saveState();
+    render();
+    toast(t("toastVerify"));
+    return;
+  }
+
+  if (action === "supplier-quote") {
+    const supplier = state.suppliers.find(function (item) { return item.id === id; });
+    if (!supplier) return;
+    const taskId = nextId("task", "TASK");
+    state.tasks.unshift({
+      id: taskId,
+      title: (ui.lang === "fa" ? "دریافت قیمت از " : "Request a quote from ") + supplier.name,
+      owner: "u11",
+      dueInDays: 2,
+      status: "open"
+    });
+    pushLog("درخواست قیمت از " + supplier.name + " آماده شد", "Quote request prepared for " + supplier.name);
+    saveState();
+    render();
+    toast(t("toastTask") + " " + taskId);
+    return;
+  }
+
+  if (action === "rfq-match") {
+    const rfq = state.rfqs.find(function (item) { return item.id === id; });
+    if (!rfq) return;
+    rfq.matched += 1;
+    if (rfq.stage === "new") rfq.stage = "matching";
+    pushLog("یک تأمین‌کننده جدید برای " + rfq.id + " تطبیق داده شد", "One more supplier matched to " + rfq.id);
+    saveState();
+    render();
+    toast(t("toastMatch"));
+    return;
+  }
+
+  if (action === "rfq-quote") {
+    const rfq = state.rfqs.find(function (item) { return item.id === id; });
+    if (!rfq) return;
+    rfq.quotes += 1;
+    if (rfq.stage === "new" || rfq.stage === "matching") rfq.stage = "quoted";
+    pushLog("پیشنهاد قیمت برای " + rfq.id + " ثبت شد", "Quote logged for " + rfq.id);
+    saveState();
+    render();
+    toast(t("toastQuote"));
+    return;
+  }
+
+  if (action === "deal-advance") {
+    const deal = state.deals.find(function (item) { return item.id === id; });
+    if (!deal || deal.stage === "closed") return;
+    const index = DEAL_FLOW.indexOf(deal.stage);
+    deal.stage = DEAL_FLOW[Math.min(index === -1 ? 0 : index + 1, DEAL_FLOW.length - 1)];
+    pushLog("معامله " + deal.id + " به مرحله " + L(STAGE[deal.stage]) + " رفت", "Deal " + deal.id + " moved to " + STAGE[deal.stage].en);
+    saveState();
+    render();
+    toast(t("toastAdvance"));
+    return;
+  }
+
+  if (action === "alert-resolve") {
+    const alert = state.alerts.find(function (item) { return item.id === id; });
+    if (!alert) return;
+    alert.done = true;
+    pushLog("هشدار رسیدگی شد: " + alert.fa, "Alert resolved: " + alert.en);
+    saveState();
+    render();
+    toast(t("toastResolved"));
+    return;
+  }
+
+  if (action === "task-done") {
+    const task = state.tasks.find(function (item) { return item.id === id; });
+    if (!task) return;
+    task.status = "done";
+    pushLog("وظیفه انجام شد: " + task.title, "Task completed: " + task.title);
+    saveState();
+    render();
+    toast(t("toastDone"));
+  }
+}
+
+function onSubmit(event) {
+  if (event.target && event.target.id === "commandForm") {
+    event.preventDefault();
+    const textarea = byId("commandText");
+    const text = textarea ? textarea.value : "";
+
+    if (serverMode) {
+      ui.draft = "";
+      serverAct("command", null, text).then(function () {
+        render();
+        toast(t("toastCommand"));
+      }).catch(function (err) {
+        toast(t("toastOffline") + " " + err.message);
+      });
+      return;
+    }
+
+    runCommand(text);
+  }
+}
+
+function init() {
+  const search = byId("search");
+  if (search) {
+    search.addEventListener("input", function (event) {
+      ui.q = event.target.value;
+      renderView();
+    });
+  }
+
+  document.addEventListener("click", onAction);
+  document.addEventListener("submit", onSubmit);
+
+  Promise.all([loadServer(), loadSystem()]).then(function () {
+    render();
+  });
+}
+
+document.addEventListener("DOMContentLoaded", init);

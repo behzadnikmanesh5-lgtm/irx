@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bazaar Export — Iranian goods for international buyers</title>
+  <meta name="description" content="Direct from Iranian workshops: saffron, Persian rugs, copperwork, ceramics and rosewater, shipped worldwide with documents, certificates and DHL delivery." />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="30" height="30">
+          <path d="M16 2 30 10v12L16 30 2 22V10z" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M16 9.5 22.5 16 16 22.5 9.5 16z" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <strong>Bazaar Export</strong>
+        <small>بازار صادرات</small>
+      </span>
+    </a>
+
+    <button class="nav-toggle" aria-expanded="false" aria-controls="site-nav">Menu</button>
+
+    <nav id="site-nav" class="site-nav">
+      <a href="#products">Products</a>
+      <a href="#how">How ordering works</a>
+      <a href="#about">About</a>
+      <a href="irx.html">Command center</a>
+      <a class="nav-cta" href="#contact">Request a quote</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-inner">
+        <p class="eyebrow">Iranian workshops · international delivery</p>
+        <h1>Iranian goods, straight from the workshops — to your warehouse.</h1>
+        <p class="hero-copy">
+          Saffron from Khorasan, hand-knotted rugs from Tabriz, hammered copper from Isfahan.
+          We buy at the workshop, document every shipment, and ship to your door as a single pallet
+          or a full container.
+        </p>
+        <p class="hero-fa" lang="fa" dir="rtl">از بازار ایران تا انبار شما</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#products">Browse the catalogue</a>
+          <a class="btn btn-ghost" href="#contact">Send an inquiry</a>
+        </div>
+        <ul class="hero-facts">
+          <li><strong>48 h</strong><span>quote on most items</span></li>
+          <li><strong>DHL / air / sea</strong><span>door to door</span></li>
+          <li><strong>COO + lab reports</strong><span>on every shipment</span></li>
+        </ul>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="tile t1"></div>
+        <div class="tile t2"></div>
+        <div class="tile t3"></div>
+      </div>
+    </section>
+
+    <section id="products" class="section">
+      <div class="section-head">
+        <h2>Catalogue</h2>
+        <p>Indicative wholesale prices in USD, FOB Tehran or ex-works. Ask for the current price list — it moves with the harvest and the exchange rate.</p>
+      </div>
+
+      <div class="filters" role="group" aria-label="Filter products">
+        <button class="chip is-active" data-filter="all">All</button>
+        <button class="chip" data-filter="saffron">Saffron &amp; spices</button>
+        <button class="chip" data-filter="rugs">Rugs &amp; kilims</button>
+        <button class="chip" data-filter="handicrafts">Handicrafts</button>
+        <button class="chip" data-filter="food">Food</button>
+        <button class="chip" data-filter="textiles">Textiles</button>
+      </div>
+
+      <div id="product-grid" class="grid"></div>
+
+      <p class="grid-note">
+        Looking for something not listed? Send a photo or a description — we source from bazaars in Tehran,
+        Isfahan, Tabriz and Mashhad and send you photos and a price before anything is bought.
+      </p>
+    </section>
+
+    <section id="how" class="section section-alt">
+      <div class="section-head">
+        <h2>How ordering works</h2>
+        <p>No account, no checkout button. One person on our side handles your order from the first message to delivery.</p>
+      </div>
+
+      <ol class="steps">
+        <li>
+          <span class="step-n">1</span>
+          <h3>Tell us what you need</h3>
+          <p>Product, quantity, packaging and your delivery city. Photos help. We confirm what is in stock and send samples if you want them.</p>
+        </li>
+        <li>
+          <span class="step-n">2</span>
+          <h3>Get a fixed quote</h3>
+          <p>Price per unit, packaging, freight and documents in one sheet, valid for 14 days. Payment by bank transfer or against a letter of credit for larger orders.</p>
+        </li>
+        <li>
+          <span class="step-n">3</span>
+          <h3>We pack and ship</h3>
+          <p>Inspection photos before packing, then DHL, air freight or sea freight with a tracked number at your door. Certificate of origin and lab reports go with it.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="about" class="section">
+      <div class="about-grid">
+        <div>
+          <h2>Who you are buying from</h2>
+          <p>
+            We work with 34 workshops and family farms across Iran — saffron growers in Khorasan,
+            knotters in Tabriz, copper beaters in Isfahan. We buy from them directly, pay in rials,
+            and handle export documents ourselves, so there is one invoice and one person to write to.
+          </p>
+          <p>
+            Everything is checked before it leaves: weight and grade on saffron, knot count and size on rugs,
+            photos of the actual piece for one-off items.
+          </p>
+        </div>
+        <ul class="badges">
+          <li><strong>Export licence</strong><span>Iranian Chamber of Commerce member</span></li>
+          <li><strong>Certificates</strong><span>Certificate of origin, organic and lab reports on request</span></li>
+          <li><strong>Wholesale only</strong><span>From 1 kg saffron, 5 kg nuts, 1 rug</span></li>
+          <li><strong>Payment</strong><span>Bank transfer (EUR, USD, AED) or letter of credit</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="contact" class="section section-alt">
+      <div class="section-head">
+        <h2>Request a quote</h2>
+        <p>Fill this in and it goes straight into the IRX request desk — you get a request number and an answer within two working days.</p>
+      </div>
+
+      <form id="inquiry" class="form" novalidate>
+        <div class="field">
+          <label for="name">Your name</label>
+          <input id="name" name="name" type="text" autocomplete="name" required />
+        </div>
+        <div class="field">
+          <label for="company">Company (optional)</label>
+          <input id="company" name="company" type="text" autocomplete="organization" />
+        </div>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required />
+        </div>
+        <div class="field">
+          <label for="country">Country / city</label>
+          <input id="country" name="country" type="text" autocomplete="country-name" required />
+        </div>
+        <div class="field">
+          <label for="product">Product</label>
+          <input id="product" name="product" type="text" placeholder="e.g. Saffron, Negin grade" required />
+        </div>
+        <div class="field">
+          <label for="quantity">Quantity</label>
+          <input id="quantity" name="quantity" type="text" placeholder="e.g. 20 kg" />
+        </div>
+        <div class="field field-wide">
+          <label for="message">Anything else? (optional)</label>
+          <textarea id="message" name="message" rows="4" placeholder="Packaging, labelling, delivery date, samples"></textarea>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">Send request</button>
+          <p class="form-hint">Or write directly: <a href="mailto:export@bazaarexport.example">export@bazaarexport.example</a></p>
+        </div>
+        <p id="form-error" class="form-error" role="alert" hidden>Please fill in your name, email, country and the product you need.</p>
+        <p id="form-status" class="form-status" role="status" hidden></p>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-brand">
+      <strong>Bazaar Export</strong>
+      <p>Iranian goods for international buyers. Tehran · Isfahan · Tabriz.</p>
+    </div>
+    <div class="footer-links">
+      <a href="#products">Catalogue</a>
+      <a href="#how">Ordering</a>
+      <a href="#contact">Contact</a>
+    </div>
+    <p class="footer-legal">Prices indicative. Export licence and certificates available with every shipment.</p>
+  </footer>
+</body>
+</html>

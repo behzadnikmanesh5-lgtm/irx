@@ -1,0 +1,358 @@
+/* IRX — HTTP server: the JSON API for the command center, the public RFQ
+   intake for the website, and the static site itself. */
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const store = require("./store.js");
+
+const PORT = Number(process.env.PORT || 8080);
+const ROOT = path.resolve(__dirname, "..");
+const WRITE_KEY = process.env.IRX_API_KEY || "";
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json"
+};
+
+const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/"];
+
+/* One small limiter for the public form: 10 requests per address per hour. */
+const hits = new Map();
+const HOUR = 60 * 60 * 1000;
+
+function limited(address) {
+  const now = Date.now();
+  const list = (hits.get(address) || []).filter(function (at) {
+    return now - at < HOUR;
+  });
+  list.push(now);
+  hits.set(address, list);
+  if (hits.size > 2000) hits.clear();
+  return list.length > 10;
+}
+
+function sendJSON(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(text)
+  });
+  res.end(text);
+}
+
+function readBody(req) {
+  return new Promise(function (resolve, reject) {
+    let size = 0;
+    const chunks = [];
+    req.on("data", function (chunk) {
+      size += chunk.length;
+      if (size > 20000) {
+        reject(new Error("body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", function () {
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    });
+    req.on("error", function (err) {
+      reject(err);
+    });
+  });
+}
+
+function authorized(req) {
+  if (!WRITE_KEY) return true;
+  return req.headers["x-irx-key"] === WRITE_KEY;
+}
+
+function integrations() {
+  const has = function (name) {
+    return Boolean(process.env[name]);
+  };
+
+  return [
+    {
+      key: "database",
+      name: "Central database",
+      status: has("DATABASE_URL"),
+      vars: ["DATABASE_URL"],
+      needsFa: "یک دیتابیس رایگان Postgres در neon.tech بساز و رشته اتصال را در DATABASE_URL بگذار.",
+      needsEn: "Create a free Postgres database at neon.tech and put its connection string in DATABASE_URL.",
+      link: "https://neon.tech"
+    },
+    {
+      key: "telegram",
+      name: "Telegram",
+      status: has("TELEGRAM_BOT_TOKEN"),
+      vars: ["TELEGRAM_BOT_TOKEN"],
+      needsFa: "توکن ربات از BotFather و ادمین بودن ربات در کانال عمومی و کانال خصوصی.",
+      needsEn: "A bot token from BotFather and the bot as admin in the public and private channels.",
+      link: "https://t.me/BotFather"
+    },
+    {
+      key: "whatsapp",
+      name: "WhatsApp Business",
+      status: has("WHATSAPP_TOKEN") && has("WHATSAPP_PHONE_ID"),
+      vars: ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_ID"],
+      needsFa: "حساب WhatsApp Business، شماره تأییدشده و توکن دائمی Meta.",
+      needsEn: "A WhatsApp Business account, a verified number and a permanent Meta token.",
+      link: "https://developers.facebook.com/docs/whatsapp"
+    },
+    {
+      key: "instagram",
+      name: "Instagram",
+      status: has("INSTAGRAM_TOKEN"),
+      vars: ["INSTAGRAM_TOKEN"],
+      needsFa: "صفحه تجاری، اتصال به Meta App و توکن دسترسی پیام دایرکت.",
+      needsEn: "A business account, a Meta app with messaging access and its access token.",
+      link: "https://developers.facebook.com/docs/instagram-api"
+    },
+    {
+      key: "divar",
+      name: "Divar",
+      status: has("DIVAR_TOKEN"),
+      vars: ["DIVAR_TOKEN"],
+      needsFa: "دیوار API عمومی ندارد؛ باید مجوز رسمی بگیری یا منابع مجاز را دستی بررسی کنیم.",
+      needsEn: "Divar has no public API; official permission is needed, or the allowed sources are read manually.",
+      link: "https://divar.ir"
+    },
+    {
+      key: "email",
+      name: "Email (SMTP)",
+      status: has("SMTP_URL"),
+      vars: ["SMTP_URL"],
+      needsFa: "یک سرویس ارسال ایمیل و دامنه رسمی IRX.",
+      needsEn: "An email sending service and the official IRX domain.",
+      link: "https://resend.com"
+    },
+    {
+      key: "ai",
+      name: "AI provider",
+      status: has("AI_API_KEY"),
+      vars: ["AI_API_KEY"],
+      needsFa: "کلید یک سرویس مدل زبانی برای تحلیل، ترجمه و خلاصه‌سازی.",
+      needsEn: "A language-model API key for analysis, translation and summaries.",
+      link: "https://platform.openai.com/api-keys"
+    }
+  ];
+}
+
+async function serveStatic(req, res, pathname) {
+  let clean;
+  try {
+    clean = decodeURIComponent(pathname);
+  } catch (err) {
+    res.writeHead(400);
+    res.end("Bad request");
+    return;
+  }
+
+  if (clean === "/" || clean === "") clean = "/index.html";
+  if (clean.indexOf("..") !== -1) {
+    res.writeHead(403);
+    res.end("Forbidden");
+    return;
+  }
+
+  for (let i = 0; i < HIDDEN.length; i += 1) {
+    if (clean.indexOf(HIDDEN[i]) === 0) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
+  }
+
+  const file = path.join(ROOT, clean);
+  if (path.relative(ROOT, file).startsWith("..")) {
+    res.writeHead(403);
+    res.end("Forbidden");
+    return;
+  }
+
+  const type = TYPES[path.extname(file).toLowerCase()];
+  if (!type) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+    return;
+  }
+
+  fs.readFile(file, function (err, buffer) {
+    if (err) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
+    res.writeHead(200, {
+      "content-type": type,
+      "cache-control": "no-cache",
+      "content-length": buffer.length
+    });
+    res.end(buffer);
+  });
+}
+
+async function handler(req, res) {
+  const url = new URL(req.url || "/", "http://localhost");
+  const pathname = url.pathname;
+
+  if (pathname === "/api/health") {
+    const snap = store.snapshot();
+    sendJSON(res, 200, { ok: true, storage: snap.storage, version: snap.version });
+    return;
+  }
+
+  if (pathname === "/api/system") {
+    const snap = store.snapshot();
+    sendJSON(res, 200, {
+      ok: true,
+      storage: snap.storage,
+      version: snap.version,
+      writeKey: Boolean(WRITE_KEY),
+      integrations: integrations()
+    });
+    return;
+  }
+
+  if (pathname === "/api/state") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    sendJSON(res, 200, store.snapshot());
+    return;
+  }
+
+  if (pathname === "/api/public/rfq") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+
+    const address = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown";
+    if (limited(String(address))) {
+      sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
+      return;
+    }
+
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+
+    try {
+      const result = await store.intake(body);
+      if (!result.ok) {
+        sendJSON(res, 400, result);
+        return;
+      }
+      sendJSON(res, 200, { ok: true, id: result.id });
+    } catch (err) {
+      console.error("[irx] intake failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "request could not be saved" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/action") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
+      return;
+    }
+
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+
+    if (!body || typeof body.type !== "string") {
+      sendJSON(res, 400, { ok: false, error: "missing action type" });
+      return;
+    }
+
+    try {
+      const result = await store.act(body);
+      if (!result.ok) {
+        sendJSON(res, 400, result);
+        return;
+      }
+      sendJSON(res, 200, { ok: true, id: result.id || null, version: result.version, data: result.data });
+    } catch (err) {
+      console.error("[irx] action failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "action failed" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/reset") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
+      return;
+    }
+    try {
+      const snap = await store.reset();
+      sendJSON(res, 200, { ok: true, version: snap.version, data: snap.data, storage: snap.storage });
+    } catch (err) {
+      console.error("[irx] reset failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "reset failed" });
+    }
+    return;
+  }
+
+  if (pathname.indexOf("/api/") === 0) {
+    sendJSON(res, 404, { ok: false, error: "unknown endpoint" });
+    return;
+  }
+
+  await serveStatic(req, res, pathname);
+}
+
+async function main() {
+  const info = await store.init();
+  console.log("[irx] store ready: " + info.mode + " version " + info.version);
+
+  http
+    .createServer(function (req, res) {
+      handler(req, res).catch(function (err) {
+        console.error("[irx] request failed:", err.message);
+        if (!res.headersSent) {
+          res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+          res.end('{"ok":false,"error":"server error"}');
+        }
+      });
+    })
+    .listen(PORT, "0.0.0.0", function () {
+      console.log("[irx] listening on 0.0.0.0:" + PORT);
+    });
+}
+
+main().catch(function (err) {
+  console.error("[irx] startup failed:", err.message);
+  process.exit(1);
+});
