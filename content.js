@@ -13,7 +13,15 @@ const SITE = {
   gmail: "",            // e.g. "irx.export@gmail.com"
   telegram: "",         // e.g. "https://t.me/irx_export"  (channel or account)
   whatsapp: "",         // e.g. "https://wa.me/98912xxxxxxx"
-  phone: ""             // e.g. "+98 21 0000 0000"
+  phone: "",            // e.g. "+98 21 0000 0000"
+
+  /* Order form. Paste Formester's embed link and the site shows that form
+     instead of its own: Formester → your form → Share/Publish → Embed → copy
+     the iframe src. Leave both empty to use the IRX request desk. */
+  form: {
+    embed: "",          // e.g. "https://formester.com/f/your-form"
+    endpoint: ""        // optional: Formester's own POST endpoint, if you have one
+  }
 };
 
 const PRODUCTS = [

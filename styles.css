@@ -521,6 +521,20 @@ a { color: var(--teal); }
 
 .footer-contact .contact-link { padding: 6px 12px; font-size: 0.84rem; }
 
+/* Formester embed: the site shows the form you built there, in place of its own. */
+
+.embed { max-width: 760px; }
+
+.embed-frame {
+  display: block;
+  width: 100%;
+  min-height: 780px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
 /* ---------- footer ---------- */
 
 .site-footer {

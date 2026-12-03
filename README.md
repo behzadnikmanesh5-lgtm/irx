@@ -39,6 +39,10 @@ The dashboard shows which of these the server can actually see, under
   (email, Gmail, Telegram, WhatsApp, phone) and every product with its photo,
   specs, price and MOQ. An empty field is hidden, so a channel or a photo that
   is not ready yet never shows up empty on the site.
+- **The order form: `content.js` → `SITE.form`.** Paste the embed link from
+  Formester (your form → Share/Publish → Embed → the iframe `src`) and the site
+  shows that form in place of its own. Or paste Formester's POST endpoint in
+  `endpoint`. Both empty: the site uses the IRX request desk.
 - Colours and type: `:root` in `irx.css` (dashboard) and `styles.css` (site).
 - Seed data for the dashboard and the API: `irx-data.js`, read by both.
 - Action rules: `server/actions.js` — one branch per action.
@@ -48,19 +52,18 @@ See `REPORT.md` for what is built, what remains and what needs access.
 
 ## Publish on GitHub Pages
 
-If the app's own publishing keeps failing, the static site goes live from GitHub
-instead: `.github/workflows/pages.yml` publishes the public catalogue and the
-dashboard on every push to `main`.
+The site needs no build, so Pages serves the repository as it is:
 
-1. Sign in to GitHub in the app's settings.
-2. Ask for the repository to be created and pushed.
-3. The workflow runs, and the site is at
-   `https://<account>.github.io/<repository>/` with the dashboard at
+1. Open `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
+2. **Build and deployment → Source**: *Deploy from a branch*.
+3. **Branch**: `main`, folder `/ (root)` → **Save**.
+4. About a minute later the site is at
+   `https://behzadnikmanesh5-lgtm.github.io/irx/`, the dashboard at
    `.../irx.html`.
 
-What Pages can and cannot do: it serves files only, so the API, the central
-database and the RFQ intake are not there. The dashboard then runs on its local
-copy (it says `No server · local copy` above the page) and the RFQ form falls
-back to the visitor's email app. The server, the database and the intake live on
-Cloud Run through the `Dockerfile`.
+No workflow is needed for that, so the failing Actions run is gone. Pages
+serves files only: the API and the database stay on Cloud Run through the
+`Dockerfile`, and on Pages the dashboard runs on its local copy (it says
+`No server · local copy`) while the order form uses Formester or the visitor's
+email app.
 

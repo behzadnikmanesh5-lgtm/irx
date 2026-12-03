@@ -145,16 +145,46 @@ function setupNav() {
 }
 
 async function sendInquiry(payload) {
-  const response = await fetch("/api/public/rfq", {
+  const form = CONTACT.form || {};
+  const endpoint = has(form.endpoint) ? form.endpoint : "/api/public/rfq";
+  const response = await fetch(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload)
   });
-  const data = await response.json();
-  if (!response.ok || !data || !data.ok) {
-    throw new Error((data && data.error) || "the request desk is not reachable");
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const data = await response.json();
+      detail = (data && data.error) || "";
+    } catch (err) {
+      detail = "";
+    }
+    throw new Error(detail || "the request desk is not reachable");
   }
-  return data;
+  try {
+    return await response.json();
+  } catch (err) {
+    return { ok: true, id: "" };
+  }
+}
+
+function mountEmbeddedForm() {
+  const form = document.getElementById("inquiry");
+  const embed = CONTACT.form && CONTACT.form.embed;
+  if (!form || !has(embed)) return false;
+
+  const frame = document.createElement("iframe");
+  frame.src = embed;
+  frame.title = "Request a quote";
+  frame.loading = "lazy";
+  frame.className = "embed-frame";
+
+  const wrap = document.createElement("div");
+  wrap.className = "embed";
+  wrap.appendChild(frame);
+  form.replaceWith(wrap);
+  return true;
 }
 
 function setupForm() {
@@ -216,7 +246,9 @@ function setupForm() {
       form.reset();
       if (status) {
         status.hidden = false;
-        status.textContent = `Saved as ${data.id}. We answer within two working days.`;
+        status.textContent = data && data.id
+          ? `Saved as ${data.id}. We answer within two working days.`
+          : "Thank you — your request is with us. We answer within two working days.";
       }
     } catch (err) {
       const mail = contactLinks().find((link) => link.href.startsWith("mailto:"));
@@ -257,5 +289,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderProducts("all");
   setupFilters();
   setupNav();
-  setupForm();
+  if (!mountEmbeddedForm()) {
+    setupForm();
+  }
 });
