@@ -74,9 +74,44 @@ function inquiryLink(productName) {
   return `mailto:${CONTACT.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
+/* A photograph per product: the one in content.js if it has one, otherwise the
+   picture that matches its name, otherwise the first of its group. */
+const CATEGORY_PHOTO = {
+  saffron: "images/saffron.jpg",
+  rugs: "images/rug.jpg",
+  handicrafts: "images/ceramic.jpg",
+  food: "images/pistachio.jpg",
+  textiles: "images/kilim.jpg",
+  petro: "images/refinery.jpg"
+};
+
+const NAME_PHOTO = [
+  [/copper/i, "images/copper.jpg"],
+  [/ceramic|bowl/i, "images/ceramic.jpg"],
+  [/kilim|tablecloth/i, "images/kilim.jpg"],
+  [/rug|carpet|tabriz/i, "images/rug.jpg"],
+  [/kernel/i, "images/pistachio-close.jpg"],
+  [/pistach/i, "images/pistachio.jpg"],
+  [/date/i, "images/dates.jpg"],
+  [/rose/i, "images/rosewater.jpg"],
+  [/barberr|zereshk/i, "images/barberry.jpg"],
+  [/bitumen|petro/i, "images/refinery.jpg"],
+  [/saffron|sargol|negin/i, "images/saffron.jpg"]
+];
+
+function photoFor(product) {
+  if (has(product.image)) return product.image;
+  const name = String(product.name || "");
+  for (let i = 0; i < NAME_PHOTO.length; i += 1) {
+    if (NAME_PHOTO[i][0].test(name)) return NAME_PHOTO[i][1];
+  }
+  return CATEGORY_PHOTO[product.category] || "";
+}
+
 function productVisual(product) {
-  if (has(product.image)) {
-    return `<div class="card-img"><img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.name)}" loading="lazy" /></div>`;
+  const photo = photoFor(product);
+  if (photo) {
+    return `<div class="card-img"><img src="${escapeHTML(photo)}" alt="${escapeHTML(product.name)}" loading="lazy" /></div>`;
   }
   const colors = Array.isArray(product.colors) && product.colors.length >= 2 ? product.colors : ["#c8b8a0", "#8a7458"];
   const art = has(product.category) ? ` art-${escapeHTML(product.category)}` : "";

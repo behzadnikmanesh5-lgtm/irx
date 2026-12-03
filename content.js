@@ -13,8 +13,8 @@ const SITE = {
      this is published. */
 
   /* Contact: fill any of these and it appears on the site at once. */
-  email: "",            // e.g. "export@yourdomain.com"
-  gmail: "",            // e.g. "irx.export@gmail.com"
+  email: "behzadnikmanesh5@gmail.com",
+  gmail: "",
   telegram: "",         // e.g. "https://t.me/irx_export"  (channel or account)
   whatsapp: "",         // e.g. "https://wa.me/98912xxxxxxx"
   phone: "",            // e.g. "+98 21 0000 0000"
@@ -178,5 +178,19 @@ const PRODUCTS = [
       ["Sorting", "Cleaned, hand-picked"]
     ],
     colors: ["#b8323c", "#6d1620"]
+  },
+  {
+    name: "Bitumen 60/70",
+    category: "petro",
+    cat: "Oil & petrochemicals",
+    blurb: "Penetration-grade bitumen in 180 kg drums or 1 MT jumbo bags, with the test certificate of each lot.",
+    image: "images/refinery.jpg",
+    moq: "MOQ 20 t",
+    specs: [
+      ["Grade", "60/70"],
+      ["Packing", "180 kg drums"],
+      ["Certificate", "Test report per lot"]
+    ],
+    colors: ["#2a2f38", "#0d1014"]
   }
 ];

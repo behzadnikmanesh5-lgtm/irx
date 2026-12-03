@@ -1050,3 +1050,17 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 @media (max-width: 900px) {
   .hero-figure { max-width: 380px; margin-inline: auto; }
 }
+
+
+/* ---------------- hero photograph ---------------- */
+
+.hero {
+  background-image:
+    linear-gradient(96deg, rgba(6, 18, 32, 0.96) 0%, rgba(6, 18, 32, 0.86) 44%, rgba(6, 18, 32, 0.42) 100%),
+    url(images/hero-ship.jpg);
+  background-size: auto, cover;
+  background-position: center right;
+  background-repeat: no-repeat;
+}
+
+.card-img img { filter: saturate(1.03) contrast(1.02); }
