@@ -2,6 +2,19 @@
 
 One server app: the public catalogue, the command dashboard and the JSON API.
 
+## Live now (no settings needed)
+
+While the app's own publishing and Pages are unavailable, the site is served
+straight from this repository, and a push updates it:
+
+- Site: `https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/index.html`
+- Dashboard: `https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/irx.html`
+
+`main` follows the latest commit; put a commit SHA in place of `main` for a
+cached copy of one version. This is a free proxy over GitHub files, enough to
+show the site and take inquiries by email or Formester; Netlify or a domain of
+your own is the permanent address.
+
 ## Run
 
 Tap **Run**. The server builds from the `Dockerfile` and serves:
