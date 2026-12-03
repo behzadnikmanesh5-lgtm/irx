@@ -52,17 +52,21 @@ See `REPORT.md` for what is built, what remains and what needs access.
 
 ## Publish on GitHub Pages
 
-The site needs no build, so Pages serves the repository as it is:
+The site needs no build, and Pages is served either way:
+
+- **Build and deployment → Source: Deploy from a branch** with branch `main`
+  and folder `/ (root)`: Pages serves the files as they are, nothing else runs.
+- **Source: GitHub Actions**: `.github/workflows/pages.yml` uploads the same
+  files on every push to `main` (the deploy step simply has nothing to do when
+  a branch is the source, and does not fail the run).
 
 1. Open `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
-2. **Build and deployment → Source**: *Deploy from a branch*.
-3. **Branch**: `main`, folder `/ (root)` → **Save**.
-4. About a minute later the site is at
+2. Pick one of the two sources above, then **Save**.
+3. About a minute later the site is at
    `https://behzadnikmanesh5-lgtm.github.io/irx/`, the dashboard at
    `.../irx.html`.
 
-No workflow is needed for that, so the failing Actions run is gone. Pages
-serves files only: the API and the database stay on Cloud Run through the
+Pages serves files only: the API and the database stay on Cloud Run through the
 `Dockerfile`, and on Pages the dashboard runs on its local copy (it says
 `No server · local copy`) while the order form uses Formester or the visitor's
 email app.

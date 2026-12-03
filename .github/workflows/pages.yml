@@ -1,0 +1,42 @@
+name: Pages
+
+# Works with either Pages source: "GitHub Actions" deploys from here, and
+# "Deploy from a branch" serves main directly, where the deploy step has
+# nothing to do and does not fail the run.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Collect the static site
+        run: |
+          mkdir -p _site
+          cp index.html irx.html app.js content.js irx.js irx-data.js irx-labels.js styles.css irx.css _site/
+          touch _site/.nojekyll
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
