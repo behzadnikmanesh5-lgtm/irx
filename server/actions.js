@@ -170,8 +170,8 @@ function applyAction(doc, action) {
   if (type === "command") {
     const clean = String(text || "").trim();
     if (!clean) return fail("empty command");
-    const unitId = routeCommand(clean);
-    const unit = findById(doc.units, unitId) || doc.units[0];
+    const unitId = action && action.unit ? action.unit : routeCommand(clean);
+    const unit = findById(doc.units, unitId) || findById(doc.units, routeCommand(clean)) || doc.units[0];
     const taskId = nextId(doc, "task", "TASK");
     doc.tasks.unshift({ id: taskId, title: clean, owner: unit.id, dueInDays: 0, status: "open" });
     unit.task = { fa: clean, en: clean };

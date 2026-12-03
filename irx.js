@@ -30,6 +30,7 @@ const ui = {
   theme: savedUI.theme || "dark",
   q: "",
   unitFilter: "all",
+  unit: null,
   draft: ""
 };
 
@@ -189,8 +190,8 @@ async function postAction(pathname, body) {
   return payload;
 }
 
-async function serverAct(type, id, text) {
-  const payload = await postAction("/api/action", { type: type, id: id || null, text: text || "" });
+async function serverAct(type, id, text, unit) {
+  const payload = await postAction("/api/action", { type: type, id: id || null, text: text || "", unit: unit || null });
   if (payload.data) state = payload.data;
   serverVersion = payload.version || serverVersion;
   render();
@@ -435,15 +436,16 @@ function tasksMiniHTML() {
 function dashboardHTML() {
   const k = kpis();
 
-  return '<section class="page-head">' +
-    "<div>" +
-    '<p class="eyebrow">IRX · Iran Sourcing &amp; Trade</p>' +
+  return '<section class="command-banner">' +
+    '<div class="banner-globe" aria-hidden="true"></div>' +
+    '<p class="eyebrow">IRX · International Trade</p>' +
     "<h1>" + t("dashTitle") + "</h1>" +
-    '<p class="sub">' + t("dashSub") + "</p>" +
-    "</div>" +
-    '<div class="head-actions">' +
+    '<p class="banner-line">Source · Represent · Inspect · Deliver</p>' +
+    '<p class="banner-note">' + t("dashSub") + "</p>" +
+    '<div class="banner-actions">' +
     '<span class="live"><span class="dot"></span>' + t("live") + "</span>" +
-    '<button class="btn btn-gold" data-action="nav" data-view="command">' + t("askAi") + "</button>" +
+    '<button class="btn btn-gold" data-action="nav" data-view="command">' + t("navCommand") + "</button>" +
+    '<button class="btn btn-quiet" data-action="nav" data-view="org">' + t("navOrg") + "</button>" +
     "</div>" +
     "</section>" +
 
@@ -942,6 +944,7 @@ function renderView() {
     alerts: alertsHTML,
     finance: financeHTML,
     audit: auditHTML,
+    org: orgHTML,
     system: systemHTML,
     command: secretaryHTML
   };
@@ -1009,7 +1012,7 @@ function runCommand(text) {
     return;
   }
 
-  const unitId = routeCommand(clean);
+  const unitId = ui.unit || routeCommand(clean);
   const unit = state.units.find(function (item) { return item.id === unitId; }) || state.units[0];
   const id = nextId("task", "TASK");
 
@@ -1158,14 +1161,32 @@ function onAction(event) {
     const unit = state.units.find(function (item) { return item.id === id; });
     if (!unit) return;
     ui.view = "command";
+    ui.unit = unit.id;
     ui.draft = L(unit.name) + ": ";
     writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
     render();
-    const textarea = byId("commandText");
+    const textarea = byId("secretaryInput");
     if (textarea) {
       textarea.focus();
       textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }
+    return;
+  }
+
+  if (action === "unit-clear") {
+    ui.unit = null;
+    render();
+    return;
+  }
+
+  if (action === "org-report") {
+    const unit = state.units.find(function (item) { return item.id === id; });
+    if (!unit) return;
+    ui.view = "command";
+    ui.unit = unit.id;
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
+    runSecretary((ui.lang === "fa" ? "گزارش " : "report ") + L(unit.name));
     return;
   }
 
@@ -1311,6 +1332,62 @@ function onAction(event) {
   }
 }
 
+/* ---------------- the organisation ---------------- */
+
+const ORG = [
+  { fa: "ریاست و مدیریت", en: "Leadership & management", units: ["u01"] },
+  { fa: "حراست، امنیت و حقوقی", en: "Security, safety & legal", units: ["u26", "u27", "u28"] },
+  { fa: "هوش بازار و کشف فرصت", en: "Market intelligence & discovery", units: ["u02", "u07", "u08", "u09", "u20"] },
+  { fa: "خریداران، قیمت و مذاکره", en: "Buyers, pricing & negotiation", units: ["u03", "u05", "u10", "u11", "u21"] },
+  { fa: "تأمین، تولید و بازرسی", en: "Supply, production & inspection", units: ["u04", "u06", "u22"] },
+  { fa: "ارتباطات، ترجمه و بازاریابی", en: "Communication, translation & marketing", units: ["u12", "u13", "u14", "u15", "u16", "u17", "u18", "u19"] },
+  { fa: "عملیات، اسناد و لجستیک", en: "Operations, documents & logistics", units: ["u23", "u24"] },
+  { fa: "مالی، نظارت و تداوم", en: "Finance, audit & continuity", units: ["u25", "u29", "u30"] }
+];
+
+function orgTone(status) {
+  return status === "active" ? "ok" : status === "waiting" ? "info" : status === "paused" ? "mute" : "bad";
+}
+
+function orgRow(unit) {
+  const fa = ui.lang === "fa";
+  const rate = Math.max(4, Math.min(100, Number(unit.rate) || 0));
+
+  return '<li class="org-row">' +
+    '<div class="org-name">' +
+    "<strong>" + esc(L(unit.name)) + "</strong>" +
+    '<span class="mono">' + unit.id.toUpperCase() + " · " + t("outputs") + " " + nf(unit.outputs) + "</span>" +
+    "</div>" +
+    '<div class="org-task">' +
+    "<p>" + esc(L(unit.task)) + "</p>" +
+    '<span class="meter"><span style="width:' + rate + '%"></span></span>' +
+    "</div>" +
+    '<span class="tag tag-' + orgTone(unit.status) + '">' + t("status_" + unit.status) + "</span>" +
+    '<div class="org-actions">' +
+    '<button class="btn btn-mini" data-action="unit-focus" data-id="' + unit.id + '">' + t("orgAssign") + "</button>" +
+    '<button class="btn btn-mini" data-action="org-report" data-id="' + unit.id + '">' + t("orgReport") + "</button>" +
+    "</div>" +
+    "</li>";
+}
+
+function orgHTML() {
+  return pageHead(t("navOrg"), t("orgSub"), '<button class="btn btn-gold" data-action="nav" data-view="command">' + t("navCommand") + "</button>") +
+    ORG.map(function (group) {
+      const list = state.units.filter(function (unit) {
+        return group.units.indexOf(unit.id) !== -1;
+      });
+      const active = list.filter(function (unit) { return unit.status === "active"; }).length;
+
+      return '<section class="panel org">' +
+        '<div class="panel-head">' +
+        "<h2>" + esc(L(group)) + "</h2>" +
+        '<span class="muted">' + nf(active) + "/" + nf(list.length) + " " + t("status_active") + "</span>" +
+        "</div>" +
+        '<ul class="org-list">' + list.map(orgRow).join("") + "</ul>" +
+        "</section>";
+    }).join("");
+}
+
 /* ---------------- the secretary ---------------- */
 
 function pushChat(role, text, card) {
@@ -1453,6 +1530,20 @@ function secretaryAnswer(text) {
     };
   }
 
+  if (/گزارش|report/.test(value)) {
+    const unit = unitFromText(value) || state.units.find(function (item) { return item.id === ui.unit; });
+    if (unit) {
+      const open = state.tasks.filter(function (task) {
+        return task.owner === unit.id && task.status !== "done";
+      });
+      return {
+        text: fa
+          ? L(unit.name) + ": " + t("status_" + unit.status) + "، " + t("outputs") + " " + nf(unit.outputs) + "، " + t("successRate") + " " + nf(unit.rate) + "٪، " + t("costMonth") + " " + money(unit.monthCost) + "، " + nf(open.length) + " وظیفه باز. کار جاری: " + L(unit.task)
+          : L(unit.name) + ": " + t("status_" + unit.status) + ", outputs " + nf(unit.outputs) + ", success " + nf(unit.rate) + "%, month cost " + money(unit.monthCost) + ", " + nf(open.length) + " open tasks. Current task: " + L(unit.task)
+      };
+    }
+  }
+
   if (/هشدار|alert/.test(value)) {
     const list = state.alerts.filter(function (alert) { return !alert.done; }).slice(0, 3);
     if (!list.length) {
@@ -1516,12 +1607,13 @@ async function runSecretary(text) {
   let card = null;
 
   if (answer.order) {
-    const unitId = routeCommand(answer.order);
+    const forced = ui.unit ? state.units.find(function (item) { return item.id === ui.unit; }) : null;
+    const unitId = forced ? forced.id : routeCommand(answer.order);
     const unit = state.units.find(function (item) { return item.id === unitId; }) || state.units[0];
 
     if (serverMode) {
       try {
-        await serverAct("command", null, answer.order);
+        await serverAct("command", null, answer.order, forced ? forced.id : null);
       } catch (err) {
         toast(t("toastOffline") + " " + err.message);
       }
@@ -1534,6 +1626,7 @@ async function runSecretary(text) {
     replyText = fa
       ? "ثبت شد و به «" + L(unit.name) + "» سپرده شد. امروز پیگیری می‌شود و نتیجه را همین‌جا گزارش می‌دهم."
       : "Filed and handed to " + L(unit.name) + ". It is followed up today, and I report the result here.";
+    ui.unit = null;
   }
 
   if (answer.pauseUnit) {
@@ -1595,6 +1688,11 @@ function secretaryHTML() {
     '<div class="chat-thread" id="chatThread">' + greeting + messages + (thinking ? typingHTML() : "") + "</div>" +
     '<div class="chips">' + suggestions + "</div>" +
     '<form id="secretaryForm" class="composer">' +
+    (ui.unit
+      ? '<div class="target">' + t("orgTarget") + " <strong>" +
+        esc(L(state.units.find(function (item) { return item.id === ui.unit; }) || { fa: "", en: "" })) +
+        '</strong><button type="button" data-action="unit-clear">' + t("orgClear") + "</button></div>"
+      : "") +
     '<textarea id="secretaryInput" rows="1" placeholder="' + esc(t("secPlaceholder")) + '"></textarea>' +
     '<button class="composer-send" type="submit" aria-label="' + t("secSend") + '">↑</button>' +
     "</form>" +

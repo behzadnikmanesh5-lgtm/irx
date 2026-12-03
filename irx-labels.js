@@ -11,6 +11,12 @@ const DICT = {
     navAlerts: "هشدارها",
     navFinance: "مالی و کمیسیون",
     navAudit: "نظارت و حسابرسی",
+    navOrg: "سازمان",
+    orgSub: "چیدمان شرکت از مدیریت تا حراست؛ هر واحد زیر نظر شما، با وضعیت، وظیفه و گزارش.",
+    orgTarget: "دستور به:",
+    orgClear: "برداشتن",
+    orgReport: "گزارش",
+    orgAssign: "واگذاری",
     navCommand: "منشی",
     secOnline: "آنلاین · آماده دستور",
     secHello: "سلام. من منشی IRX هستم. دستور را بنویسید؛ خودم آن را ثبت میکنم و به واحد مربوطه میسپارم. میتوانید بپرسید: «وضعیت»، «هشدارها»، «معاملات در جریان».",
@@ -171,6 +177,12 @@ const DICT = {
     navAlerts: "Alerts",
     navFinance: "Finance & commission",
     navAudit: "Audit",
+    navOrg: "Organisation",
+    orgSub: "The company chart from the top to security: every unit under your eye, with its status, task and report.",
+    orgTarget: "Order to:",
+    orgClear: "Clear",
+    orgReport: "Report",
+    orgAssign: "Assign",
     navCommand: "Secretary",
     secOnline: "Online · ready for an order",
     secHello: "Hello. I am the IRX secretary. Write the order and I file it and hand it to the right unit. Ask me for “status”, “alerts” or “deals in motion”.",
@@ -356,7 +368,8 @@ const ICON = {
   shield: '<path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
   plug: '<path d="M9 3v6M15 3v6"/><path d="M6 9h12v3a6 6 0 0 1-12 0z"/><path d="M12 18v3"/>',
-  more: '<path d="M4 7h16M4 12h16M4 17h16"/>'
+  more: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  org: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2h12v2"/>'
 };
 
 const NAV = [
@@ -369,6 +382,7 @@ const NAV = [
   ["alerts", "navAlerts", "bell"],
   ["finance", "navFinance", "coin"],
   ["audit", "navAudit", "shield"],
+  ["org", "navOrg", "org"],
   ["system", "navSystem", "plug"],
   ["command", "navCommand", "terminal"]
 ];
