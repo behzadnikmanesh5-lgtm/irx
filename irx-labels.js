@@ -144,7 +144,16 @@ const DICT = {
     missingTitle: "باقی‌مانده",
     accessTitle: "نیازمند دسترسی تو",
     refresh: "به‌روزرسانی",
-    systemLoading: "وضعیت سرویس‌ها در دسترس نیست؛ سرور پاسخ نداد."
+    systemLoading: "وضعیت سرویس‌ها در دسترس نیست؛ سرور پاسخ نداد.",
+    tabDash: "خانه",
+    tabRfqs: "درخواست‌ها",
+    tabBuyers: "خریداران",
+    tabSuppliers: "تأمین",
+    tabMore: "بیشتر",
+    moreTitle: "بخش‌ها",
+    language: "زبان",
+    appearance: "ظاهر",
+    close: "بستن"
   },
   en: {
     navDash: "Command dashboard",
@@ -289,7 +298,16 @@ const DICT = {
     missingTitle: "Remaining",
     accessTitle: "Needs your access",
     refresh: "Refresh",
-    systemLoading: "Service status is unavailable: the server did not answer."
+    systemLoading: "Service status is unavailable: the server did not answer.",
+    tabDash: "Home",
+    tabRfqs: "Requests",
+    tabBuyers: "Buyers",
+    tabSuppliers: "Supply",
+    tabMore: "More",
+    moreTitle: "Sections",
+    language: "Language",
+    appearance: "Appearance",
+    close: "Close"
   }
 };
 
@@ -325,7 +343,8 @@ const ICON = {
   coin: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M9.5 9.5h3.2a2 2 0 0 1 0 4H10"/>',
   shield: '<path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
-  plug: '<path d="M9 3v6M15 3v6"/><path d="M6 9h12v3a6 6 0 0 1-12 0z"/><path d="M12 18v3"/>'
+  plug: '<path d="M9 3v6M15 3v6"/><path d="M6 9h12v3a6 6 0 0 1-12 0z"/><path d="M12 18v3"/>',
+  more: '<path d="M4 7h16M4 12h16M4 17h16"/>'
 };
 
 const NAV = [

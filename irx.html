@@ -2,57 +2,44 @@
 <html lang="fa" dir="rtl" data-theme="dark">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#070d16" />
   <meta name="robots" content="noindex" />
-  <title>IRX — Command Center</title>
+  <title>IRX — Command Centre</title>
   <link rel="stylesheet" href="irx.css" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar" id="sidebar">
-      <a class="brand" href="index.html">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="30" height="30">
-            <path d="M16 2 30 10v12L16 30 2 22V10z" fill="none" stroke="currentColor" stroke-width="1.6" />
-            <path d="M16 9 22 13v6l-6 4-6-4v-6z" fill="currentColor" />
-          </svg>
-        </span>
-        <span class="brand-text">
-          <strong>IRX</strong>
-          <small>Iran Sourcing &amp; Trade</small>
-        </span>
+  <header class="app-bar">
+    <div class="app-bar-row">
+      <a class="wordmark" href="index.html" aria-label="IRX">
+        <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+          <path d="M16 2 30 10v12L16 30 2 22V10z" fill="none" stroke="currentColor" stroke-width="1.4" />
+          <path d="M16 9 22 13v6l-6 4-6-4v-6z" fill="currentColor" />
+        </svg>
+        <span>IRX</span>
       </a>
 
-      <nav id="nav" class="nav" aria-label="Sections"></nav>
-
-      <div class="sidebar-foot">
-        <p>Your Trade Partner in Iran</p>
-        <button class="btn btn-quiet" data-action="reset" data-i18n="reset">Reset data</button>
+      <div class="app-bar-actions">
+        <span id="storage" class="storage"></span>
+        <button class="icon-btn" data-action="toggle-lang" id="langBtn" aria-label="Language">EN</button>
+        <button class="icon-btn" data-action="toggle-theme" id="themeBtn" data-i18n="light">Light</button>
       </div>
-    </aside>
-
-    <div class="main">
-      <header class="topbar">
-        <button class="icon-btn mobile-only" data-action="sidebar" aria-label="Menu">≡</button>
-        <label class="search">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="M16.5 16.5 21 21" />
-          </svg>
-          <input id="search" type="search" autocomplete="off" data-i18n-ph="searchPh" />
-        </label>
-        <div class="topbar-right">
-          <span class="live"><span class="dot"></span><span data-i18n="operational">Operational</span></span>
-          <span id="storage" class="muted storage"></span>
-          <button class="btn btn-quiet" data-action="toggle-lang" id="langBtn">EN</button>
-          <button class="btn btn-quiet" data-action="toggle-theme" id="themeBtn" data-i18n="light">Light</button>
-        </div>
-      </header>
-
-      <main id="view" class="view"></main>
     </div>
-  </div>
 
+    <label class="search">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="M16.5 16.5 21 21" />
+      </svg>
+      <input id="search" type="search" autocomplete="off" data-i18n-ph="searchPh" />
+    </label>
+  </header>
+
+  <main id="view" class="view"></main>
+
+  <nav id="tabbar" class="tabbar" aria-label="Sections"></nav>
+
+  <div id="sheet" class="sheet" hidden></div>
   <div id="toast" class="toast" hidden></div>
 
   <script src="irx-data.js"></script>

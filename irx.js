@@ -858,20 +858,62 @@ function systemHTML() {
 
 /* ---------------- render ---------------- */
 
-function navHTML() {
+const TABS = [
+  ["dashboard", "tabDash", "grid"],
+  ["rfqs", "tabRfqs", "doc"],
+  ["buyers", "tabBuyers", "users"],
+  ["suppliers", "tabSuppliers", "factory"],
+  ["more", "tabMore", "more"]
+];
+
+const SHEET_VIEWS = ["units", "deals", "alerts", "finance", "audit", "system", "command"];
+
+function tabbarHTML() {
   const badges = {
-    alerts: state.alerts.filter(function (alert) { return !alert.done; }).length,
     rfqs: state.rfqs.filter(function (rfq) { return rfq.stage === "new"; }).length
   };
 
-  return NAV.map(function (item) {
+  return TABS.map(function (item) {
+    if (item[0] === "more") {
+      const active = SHEET_VIEWS.indexOf(ui.view) !== -1 ? " is-active" : "";
+      return '<button class="tab' + active + '" data-action="more">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[item[2]] + "</svg>" +
+        "<span>" + t(item[1]) + "</span></button>";
+    }
+
     const active = ui.view === item[0] ? " is-active" : "";
-    const badge = badges[item[0]] ? '<span class="nav-badge">' + nf(badges[item[0]]) + "</span>" : "";
-    return '<button class="nav-item' + active + '" data-action="nav" data-view="' + item[0] + '">' +
-      '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[item[2]] + "</svg>" +
-      "<span>" + t(item[1]) + "</span>" + badge +
+    const badge = badges[item[0]] ? '<span class="tab-badge">' + nf(badges[item[0]]) + "</span>" : "";
+
+    return '<button class="tab' + active + '" data-action="nav" data-view="' + item[0] + '">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[item[2]] + "</svg>" +
+      "<span>" + t(item[1]) + "</span>" + badge + "</button>";
+  }).join("");
+}
+
+function sheetHTML() {
+  const rows = NAV.filter(function (item) {
+    return SHEET_VIEWS.indexOf(item[0]) !== -1;
+  }).map(function (item) {
+    const active = ui.view === item[0] ? " is-active" : "";
+    return '<button class="sheet-row' + active + '" data-action="nav" data-view="' + item[0] + '">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[item[2]] + "</svg>" +
+      t(item[1]) +
       "</button>";
   }).join("");
+
+  return '<div class="sheet-backdrop" data-action="sheet-close"></div>' +
+    '<div class="sheet-panel" role="dialog" aria-modal="true" aria-label="' + esc(t("moreTitle")) + '">' +
+    '<div class="sheet-grip"></div>' +
+    '<h2 class="sheet-title">' + t("moreTitle") + "</h2>" +
+    '<div class="sheet-list">' + rows + "</div>" +
+    '<div class="sheet-list">' +
+    '<button class="sheet-row" data-action="toggle-lang">' + t("language") +
+    "<span>" + (ui.lang === "fa" ? "فارسی" : "English") + "</span></button>" +
+    '<button class="sheet-row" data-action="toggle-theme">' + t("appearance") +
+    "<span>" + t(ui.theme) + "</span></button>" +
+    "</div>" +
+    '<button class="btn btn-quiet sheet-done" data-action="sheet-close">' + t("close") + "</button>" +
+    "</div>";
 }
 
 function applyI18n() {
@@ -910,7 +952,10 @@ function render() {
   applyI18n();
   byId("langBtn").textContent = ui.lang === "fa" ? "EN" : "FA";
   byId("themeBtn").textContent = t(ui.theme === "dark" ? "light" : "dark");
-  byId("nav").innerHTML = navHTML();
+  byId("tabbar").innerHTML = tabbarHTML();
+
+  const sheet = byId("sheet");
+  if (sheet) sheet.innerHTML = sheetHTML();
 
   const storage = byId("storage");
   if (storage) {
@@ -985,6 +1030,18 @@ function onAction(event) {
   const action = node.getAttribute("data-action");
   const id = node.getAttribute("data-id");
 
+  if (action === "more") {
+    const sheet = byId("sheet");
+    if (sheet) sheet.hidden = false;
+    return;
+  }
+
+  if (action === "sheet-close") {
+    const sheet = byId("sheet");
+    if (sheet) sheet.hidden = true;
+    return;
+  }
+
   if (action === "system-refresh") {
     loadSystem().then(function () {
       render();
@@ -1032,6 +1089,8 @@ function onAction(event) {
     ui.draft = "";
     writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
     document.body.classList.remove("nav-open");
+    const sheet = byId("sheet");
+    if (sheet) sheet.hidden = true;
     render();
     window.scrollTo(0, 0);
     return;
