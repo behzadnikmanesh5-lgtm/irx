@@ -31,6 +31,7 @@ const ui = {
   q: "",
   unitFilter: "all",
   unit: null,
+  buyerId: null,
   draft: ""
 };
 
@@ -874,7 +875,7 @@ const TABS = [
   ["more", "tabMore", "more"]
 ];
 
-const SHEET_VIEWS = ["units", "suppliers", "deals", "alerts", "finance", "audit", "system"];
+const SHEET_VIEWS = ["overview", "units", "buyers", "suppliers", "deals", "alerts", "finance", "audit", "org", "system"];
 
 function tabbarHTML() {
   const badges = {
@@ -935,7 +936,9 @@ function applyI18n() {
 
 function renderView() {
   const map = {
-    dashboard: dashboardHTML,
+    dashboard: deskHTML,
+    buyer: buyerHTML,
+    overview: dashboardHTML,
     units: unitsHTML,
     buyers: buyersHTML,
     suppliers: suppliersHTML,
@@ -1057,6 +1060,41 @@ function onAction(event) {
     loadSystem().then(function () {
       render();
     });
+    return;
+  }
+
+  if (action === "open-buyer") {
+    ui.buyerId = id;
+    ui.view = "buyer";
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+
+  if (action === "buyer-back") {
+    ui.view = "dashboard";
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+
+  if (action === "copy-message") {
+    const field = byId("outreach");
+    if (field) {
+      const text = field.value || "";
+      field.select();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          toast(t("outreachCopy") + " ✓");
+        }).catch(function () {
+          toast(t("outreachCopy"));
+        });
+      } else {
+        toast(t("outreachCopy"));
+      }
+    }
     return;
   }
 
@@ -1330,6 +1368,142 @@ function onAction(event) {
     render();
     toast(t("toastDone"));
   }
+}
+
+/* ---------------- the buyers desk ---------------- */
+
+function siteLink() {
+  if (typeof SITE !== "undefined" && SITE.link) return SITE.link;
+  return "https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/index.html";
+}
+
+function telegramLink() {
+  if (typeof SITE !== "undefined" && SITE.telegram) return SITE.telegram;
+  return "";
+}
+
+function buyerMessage(buyer) {
+  const fa = ui.lang === "fa";
+  const product = buyer.product || (fa ? "محصول مورد نیاز شما" : "the product you need");
+  const telegram = telegramLink();
+  const site = siteLink();
+
+  if (fa) {
+    return "با سلام و احترام،\n\n" +
+      "ما IRX هستیم، نماینده تأمین و تجارت بینالملل در ایران. با شمار زیادی تولیدکننده و تأمینکننده ایرانی در ارتباط هستیم و با آنها کار میکنیم؛ " +
+      "میتوانیم " + product + " را با کیفیت بررسیشده، اسناد کامل و قیمت رقابتی برای شما تأمین کنیم.\n\n" +
+      "اگر مایل باشید، عکس و نمونه میفرستیم و پیشفاکتور را آماده میکنیم. برای مذاکره سریعتر در تلگرام در دسترس هستیم" +
+      (telegram ? ": " + telegram : " (نشانی تلگرام را همینجا برایتان میفرستم).") + "\n\n" +
+      "کاتالوگ ما: " + site + "\n\n" +
+      "با احترام\nIRX — Your Trade Partner in Iran";
+  }
+
+  return "Dear " + (buyer.company || "Sir or Madam") + ",\n\n" +
+    "We are IRX, an independent sourcing and trade representation house in Iran. We work with a wide network of Iranian producers and suppliers, " +
+    "and we can source " + product + " for you with checked quality, complete documents and a competitive price.\n\n" +
+    "On request we send photographs and samples, and prepare a proforma invoice. For a faster conversation we are on Telegram" +
+    (telegram ? ": " + telegram : " (we will send the address with the first reply).") + "\n\n" +
+    "Our catalogue: " + site + "\n\n" +
+    "Kind regards,\nIRX — Your Trade Partner in Iran";
+}
+
+function leadCard(buyer) {
+  const fa = ui.lang === "fa";
+  return '<button class="lead" data-action="open-buyer" data-id="' + buyer.id + '">' +
+    '<div class="lead-top">' +
+    "<strong>" + esc(buyer.company) + "</strong>" +
+    '<span class="tag tag-' + toneOf(buyer.stage) + '">' + esc(L(STAGE[buyer.stage])) + "</span>" +
+    "</div>" +
+    '<p class="lead-line">' + esc(L(buyer.country)) + " · " + esc(buyer.city) + " · " + esc(L(buyer.industry)) + "</p>" +
+    '<p class="lead-want">' + (fa ? "میخواهد: " : "Wants: ") + esc(buyer.product) + "</p>" +
+    '<div class="lead-meta"><span>' + t("score") + " " + nf(buyer.score) + "/100</span><span>" + ago(Date.now() - buyer.last * 60000) + "</span></div>" +
+    "</button>";
+}
+
+function deskHTML() {
+  const k = kpis();
+  const fa = ui.lang === "fa";
+  const list = state.buyers.filter(matchesQuery);
+
+  const strip = '<section class="kpi-grid small">' +
+    '<article class="kpi"><p class="kpi-label">' + t("kBuyers") + '</p><p class="kpi-value">' + nf(k.buyers) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("kNewRfq") + '</p><p class="kpi-value">' + nf(k.newRfq) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("kActiveDeals") + '</p><p class="kpi-value">' + nf(k.activeDeals) + "</p></article>" +
+    '<article class="kpi"><p class="kpi-label">' + t("kOverdue") + '</p><p class="kpi-value">' + nf(k.overdue) + "</p></article>" +
+    "</section>";
+
+  return pageHead(t("deskTitle"), t("deskSub"), '<button class="btn btn-gold" data-action="nav" data-view="command">' + t("navCommand") + "</button>") +
+    strip +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + (fa ? "برای تماس" : "To contact") + '</h2><span class="muted">' + nf(list.length) + "</span></div>" +
+    '<div class="leads">' + (list.map(leadCard).join("") || emptyHTML()) + "</div>" +
+    "</section>";
+}
+
+function buyerHTML() {
+  const buyer = state.buyers.find(function (item) { return item.id === ui.buyerId; });
+  if (!buyer) {
+    ui.view = "dashboard";
+    return deskHTML();
+  }
+
+  const fa = ui.lang === "fa";
+  const telegram = telegramLink();
+  const mail = (typeof SITE !== "undefined" && SITE.email) ? SITE.email : "";
+  const report = state.log.filter(function (item) {
+    return (item.fa + " " + item.en).indexOf(buyer.company) !== -1;
+  }).slice(0, 5);
+  const tasks = state.tasks.filter(function (task) {
+    return task.title.indexOf(buyer.company) !== -1;
+  });
+
+  const specs = [
+    [fa ? "شرکت" : "Company", buyer.company],
+    [fa ? "کشور" : "Country", L(buyer.country) + " · " + buyer.city],
+    [fa ? "زمینه فعالیت" : "Industry", L(buyer.industry)],
+    [fa ? "میخواهد" : "Wants", buyer.product],
+    [fa ? "مرحله" : "Stage", L(STAGE[buyer.stage])],
+    [fa ? "امتیاز" : "Score", nf(buyer.score) + "/100"],
+    [fa ? "آخرین تماس" : "Last contact", ago(Date.now() - buyer.last * 60000)],
+    [fa ? "ایمیل" : "Email", buyer.email || "—"]
+  ].map(function (row) {
+    return "<div><dt>" + esc(row[0]) + "</dt><dd>" + esc(row[1]) + "</dd></div>";
+  }).join("");
+
+  const reportList = (report.length ? report : tasks.map(function (task) {
+    return { fa: "وظیفه: " + task.title, en: "Task: " + task.title };
+  })).map(function (item) {
+    return '<li class="feed-line"><span class="feed-dot"></span>' + esc(L(item)) + "</li>";
+  }).join("");
+
+  return '<section class="page-head">' +
+    '<div><p class="eyebrow">' + esc(buyer.id) + "</p><h1>" + esc(buyer.company) + "</h1>" +
+    '<p class="sub">' + esc(L(buyer.country)) + " · " + esc(L(buyer.industry)) + "</p></div>" +
+    '<div class="head-actions"><button class="btn btn-quiet" data-action="buyer-back">' + t("deskBack") + "</button></div>" +
+    "</section>" +
+
+    '<section class="panel"><dl class="facts wide">' + specs + "</dl>" +
+    '<div class="card-actions">' +
+    '<button class="btn btn-mini" data-action="task-create" data-id="' + buyer.id + '">' + t("followUp") + "</button>" +
+    '<button class="btn btn-mini" data-action="buyer-advance" data-id="' + buyer.id + '">' + t("advance") + "</button>" +
+    "</div></section>" +
+
+    '<section class="panel"><div class="panel-head"><h2>' + t("outreachTitle") + "</h2></div>" +
+    '<textarea id="outreach" class="outreach" rows="10">' + esc(buyerMessage(buyer)) + "</textarea>" +
+    '<div class="card-actions">' +
+    '<button class="btn btn-mini" data-action="copy-message">' + t("outreachCopy") + "</button>" +
+    (mail ? '<a class="btn btn-mini" href="mailto:' + esc(mail) + "?subject=" + encodeURIComponent((fa ? "همکاری با IRX — " : "IRX — ") + buyer.company) + "&body=" + encodeURIComponent(buyerMessage(buyer)) + '">' + t("outreachMail") + "</a>" : "") +
+    (telegram ? '<a class="btn btn-mini" href="' + esc(telegram) + '" target="_blank" rel="noreferrer">' + t("outreachTelegram") + "</a>" : "") +
+    "</div></section>" +
+
+    '<section class="panel"><div class="panel-head"><h2>' + t("reportTitle") + "</h2></div>" +
+    '<ul class="feed">' + (reportList || '<li class="muted">' + t("empty") + "</li>") + "</ul></section>" +
+
+    '<section class="panel"><div class="panel-head"><h2>' + t("orderTitle") + "</h2></div>" +
+    '<form id="buyerOrder" class="command-form">' +
+    '<textarea id="buyerOrderText" rows="2" placeholder="' + esc(t("secPlaceholder")) + '">' + "</textarea>" +
+    '<div class="command-actions"><button class="btn btn-gold" type="submit" data-id="' + buyer.id + '">' + t("orderSend") + "</button></div>" +
+    "</form></section>";
 }
 
 /* ---------------- the organisation ---------------- */
@@ -1703,6 +1877,29 @@ function secretaryHTML() {
 }
 
 function onSubmit(event) {
+  if (event.target && event.target.id === "buyerOrder") {
+    event.preventDefault();
+    const input = byId("buyerOrderText");
+    const text = input ? input.value.trim() : "";
+    if (input) input.value = "";
+    if (!text) return;
+
+    const buyer = state.buyers.find(function (item) { return item.id === ui.buyerId; });
+    const order = (buyer ? buyer.company + " — " : "") + text;
+
+    if (serverMode) {
+      serverAct("command", null, order).then(function () {
+        render();
+        toast(t("toastCommand"));
+      }).catch(function (err) {
+        toast(t("toastOffline") + " " + err.message);
+      });
+    } else {
+      runCommand(order);
+    }
+    return;
+  }
+
   if (event.target && event.target.id === "secretaryForm") {
     event.preventDefault();
     const input = byId("secretaryInput");
