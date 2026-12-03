@@ -35,8 +35,12 @@ The dashboard shows which of these the server can actually see, under
 
 ## Where to change things
 
+- **The site's own content: `content.js`** — brand line, contact details
+  (email, Gmail, Telegram, WhatsApp, phone) and every product with its photo,
+  specs, price and MOQ. An empty field is hidden, so a channel or a photo that
+  is not ready yet never shows up empty on the site.
 - Colours and type: `:root` in `irx.css` (dashboard) and `styles.css` (site).
-- Seed data: `irx-data.js`, read by both the browser and the server.
+- Seed data for the dashboard and the API: `irx-data.js`, read by both.
 - Action rules: `server/actions.js` — one branch per action.
 - Tables: `server/db.js` (`SCHEMA`), written inside one transaction per change.
 

@@ -27,7 +27,7 @@ jobs:
       - name: Collect the static site
         run: |
           mkdir -p _site
-          cp index.html irx.html app.js irx.js irx-data.js irx-labels.js styles.css irx.css _site/
+          cp index.html irx.html app.js content.js irx.js irx-data.js irx-labels.js styles.css irx.css _site/
           touch _site/.nojekyll
 
       - name: Upload the site

@@ -6,6 +6,7 @@
   <title>Bazaar Export — Iranian goods for international buyers</title>
   <meta name="description" content="Direct from Iranian workshops: saffron, Persian rugs, copperwork, ceramics and rosewater, shipped worldwide with documents, certificates and DHL delivery." />
   <link rel="stylesheet" href="styles.css" />
+  <script src="content.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -139,6 +140,8 @@
         <p>Fill this in and it goes straight into the IRX request desk — you get a request number and an answer within two working days.</p>
       </div>
 
+      <div class="contact-links" data-contact></div>
+
       <form id="inquiry" class="form" novalidate>
         <div class="field">
           <label for="name">Your name</label>
@@ -170,7 +173,7 @@
         </div>
         <div class="form-actions">
           <button class="btn btn-primary" type="submit">Send request</button>
-          <p class="form-hint">Or write directly: <a href="mailto:export@bazaarexport.example">export@bazaarexport.example</a></p>
+          <p class="form-hint" data-contact-hint></p>
         </div>
         <p id="form-error" class="form-error" role="alert" hidden>Please fill in your name, email, country and the product you need.</p>
         <p id="form-status" class="form-status" role="status" hidden></p>
@@ -188,6 +191,7 @@
       <a href="#how">Ordering</a>
       <a href="#contact">Contact</a>
     </div>
+    <p class="footer-contact" data-contact></p>
     <p class="footer-legal">Prices indicative. Export licence and certificates available with every shipment.</p>
   </footer>
 </body>

@@ -1,101 +1,60 @@
-// Bazaar Export — catalogue rendering, filtering and inquiry emails.
+// Site behaviour. Everything you would change — contact details, products,
+// photos, specs — lives in content.js.
 
-const CONTACT_EMAIL = "export@bazaarexport.example";
+const CONTACT = typeof SITE !== "undefined" ? SITE : {};
 
-const PRODUCTS = [
-  {
-    name: "Saffron, Negin grade 1",
-    category: "saffron",
-    cat: "Saffron & spices",
-    blurb: "Deep red threads, cut at the top of the stigma. Packed in 100 g and 1 kg food-grade tins with a lab report on every lot.",
-    price: "USD 1,050 / kg",
-    moq: "MOQ 1 kg",
-    colors: ["#e0a233", "#a8531a"]
-  },
-  {
-    name: "Saffron, Sargol grade",
-    category: "saffron",
-    cat: "Saffron & spices",
-    blurb: "All-red threads for retail packing and spice blending. Sieved, metal-detected and filled under nitrogen.",
-    price: "USD 890 / kg",
-    moq: "MOQ 2 kg",
-    colors: ["#d99a2b", "#8e4a16"]
-  },
-  {
-    name: "Hand-knotted Tabriz rug",
-    category: "rugs",
-    cat: "Rugs & kilims",
-    blurb: "Wool pile on a cotton warp, 250 × 350 cm, around 500,000 knots. Photos and measurements of the exact piece before you pay.",
-    price: "from USD 1,900 / piece",
-    moq: "MOQ 1 piece",
-    colors: ["#9c3f2b", "#4a1f18"]
-  },
-  {
-    name: "Kilim runner, flat weave",
-    category: "rugs",
-    cat: "Rugs & kilims",
-    blurb: "Handwoven wool runner, 80 × 300 cm, natural dyes. Rolls into a 12 kg carton; ten runners fit one pallet.",
-    price: "USD 145 / piece",
-    moq: "MOQ 10 pieces",
-    colors: ["#b5562f", "#6b2a1d"]
-  },
-  {
-    name: "Hammered copper tray",
-    category: "handicrafts",
-    cat: "Handicrafts",
-    blurb: "Hand-beaten copper from Isfahan, 40 cm, sealed food-safe inside. Each tray is slightly different — photos of the batch before shipping.",
-    price: "USD 38 / piece",
-    moq: "MOQ 20 pieces",
-    colors: ["#c98a4b", "#7b4620"]
-  },
-  {
-    name: "Nishapur turquoise bowl",
-    category: "handicrafts",
-    cat: "Handicrafts",
-    blurb: "Glazed ceramic with turquoise inlay, 22 cm. Packed in individual foam boxes; 24 bowls per carton.",
-    price: "USD 26 / piece",
-    moq: "MOQ 24 pieces",
-    colors: ["#3d8a84", "#1c4644"]
-  },
-  {
-    name: "Ghalamkar tablecloth",
-    category: "textiles",
-    cat: "Textiles",
-    blurb: "Hand block-printed cotton, 150 × 220 cm, colourfast and machine washable at 30 °C. Six patterns in the current range.",
-    price: "USD 21 / piece",
-    moq: "MOQ 30 pieces",
-    colors: ["#3f5f8a", "#22334d"]
-  },
-  {
-    name: "Double-distilled rosewater",
-    category: "food",
-    cat: "Food",
-    blurb: "From Qamsar rose fields, double distilled, in 1 L glass bottles with tamper seals. 12 bottles per carton.",
-    price: "USD 7.50 / bottle",
-    moq: "MOQ 60 bottles",
-    colors: ["#c98ba4", "#7d4257"]
-  },
-  {
-    name: "Akbari pistachios, roasted",
-    category: "food",
-    cat: "Food",
-    blurb: "Long Akbari nuts, roasted and lightly salted, 5 kg vacuum bags. Lab report for aflatoxin with every lot.",
-    price: "USD 14 / kg",
-    moq: "MOQ 50 kg",
-    colors: ["#8f9a4a", "#4b5324"]
-  },
-  {
-    name: "Dried barberries (zereshk)",
-    category: "food",
-    cat: "Food",
-    blurb: "Sun-dried, cleaned and sorted, 1 kg bags. Common in rice dishes and as a sour note for spice blenders.",
-    price: "USD 6.80 / kg",
-    moq: "MOQ 25 kg",
-    colors: ["#b8323c", "#6d1620"]
-  }
-];
+function has(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function escapeHTML(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => {
+    if (ch === "&") return "&amp;";
+    if (ch === "<") return "&lt;";
+    if (ch === ">") return "&gt;";
+    if (ch === '"') return "&quot;";
+    return "&#39;";
+  });
+}
+
+function contactLinks() {
+  const links = [];
+  if (has(CONTACT.email)) links.push({ label: CONTACT.email, href: `mailto:${CONTACT.email}` });
+  if (has(CONTACT.gmail)) links.push({ label: CONTACT.gmail, href: `mailto:${CONTACT.gmail}` });
+  if (has(CONTACT.telegram)) links.push({ label: "Telegram", href: CONTACT.telegram });
+  if (has(CONTACT.whatsapp)) links.push({ label: "WhatsApp", href: CONTACT.whatsapp });
+  if (has(CONTACT.phone)) links.push({ label: CONTACT.phone, href: `tel:${CONTACT.phone.replace(/[^\d+]/g, "")}` });
+  return links;
+}
+
+function renderContact() {
+  const links = contactLinks();
+
+  document.querySelectorAll("[data-contact]").forEach((node) => {
+    if (!links.length) {
+      node.innerHTML = '<p class="contact-empty">Contact details are being set up. Send your request with the form and we will answer.</p>';
+      return;
+    }
+    node.innerHTML = links.map((link) => {
+      const external = link.href.startsWith("http") ? ' target="_blank" rel="noreferrer"' : "";
+      return `<a class="contact-link" href="${escapeHTML(link.href)}"${external}>${escapeHTML(link.label)}</a>`;
+    }).join("");
+  });
+
+  document.querySelectorAll("[data-contact-hint]").forEach((node) => {
+    const mail = links.find((link) => link.href.startsWith("mailto:"));
+    if (!mail) {
+      node.hidden = true;
+      node.innerHTML = "";
+      return;
+    }
+    node.hidden = false;
+    node.innerHTML = `Or write directly: <a href="${escapeHTML(mail.href)}">${escapeHTML(mail.label)}</a>`;
+  });
+}
 
 function inquiryLink(productName) {
+  if (!has(CONTACT.email)) return "#contact";
   const subject = productName
     ? `Inquiry: ${productName}`
     : "Inquiry from the Bazaar Export catalogue";
@@ -112,29 +71,46 @@ function inquiryLink(productName) {
     "",
     "Thank you."
   ].join("\n");
-  return `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  return `mailto:${CONTACT.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function productVisual(product) {
+  if (has(product.image)) {
+    return `<div class="card-img"><img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.name)}" loading="lazy" /></div>`;
+  }
+  const colors = Array.isArray(product.colors) && product.colors.length >= 2 ? product.colors : ["#c8b8a0", "#8a7458"];
+  return `<div class="card-img" style="--c1:${escapeHTML(colors[0])};--c2:${escapeHTML(colors[1])}" role="img" aria-label="${escapeHTML(product.name)}"></div>`;
+}
+
+function specsHTML(product) {
+  if (!Array.isArray(product.specs) || !product.specs.length) return "";
+  return '<dl class="specs">' + product.specs.map((row) => {
+    const label = Array.isArray(row) ? row[0] : "";
+    const value = Array.isArray(row) ? row[1] : "";
+    return `<div><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`;
+  }).join("") + "</dl>";
 }
 
 function renderProducts(filter) {
   const grid = document.getElementById("product-grid");
   if (!grid) return;
 
-  const list = filter === "all"
-    ? PRODUCTS
-    : PRODUCTS.filter((p) => p.category === filter);
+  const all = typeof PRODUCTS !== "undefined" ? PRODUCTS : [];
+  const list = filter === "all" ? all : all.filter((product) => product.category === filter);
 
-  grid.innerHTML = list.map((p) => `
+  grid.innerHTML = list.map((product) => `
     <article class="card">
-      <div class="card-img" style="--c1:${p.colors[0]};--c2:${p.colors[1]}" role="img" aria-label="${p.name}"></div>
+      ${productVisual(product)}
       <div class="card-body">
-        <p class="card-cat">${p.cat}</p>
-        <h3>${p.name}</h3>
-        <p>${p.blurb}</p>
+        <p class="card-cat">${escapeHTML(product.cat || "")}</p>
+        <h3>${escapeHTML(product.name)}</h3>
+        ${specsHTML(product)}
+        <p class="card-blurb">${escapeHTML(product.blurb || "")}</p>
         <div class="card-meta">
-          <span class="card-price">${p.price}</span>
-          <span class="card-moq">${p.moq}</span>
+          <span class="card-price">${escapeHTML(product.price || "")}</span>
+          <span class="card-moq">${escapeHTML(product.moq || "")}</span>
         </div>
-        <a class="card-ask" href="${inquiryLink(p.name)}">Ask for a quote →</a>
+        <a class="card-ask" href="${escapeHTML(inquiryLink(product.name))}">Ask for a quote →</a>
       </div>
     </article>
   `).join("");
@@ -144,7 +120,7 @@ function setupFilters() {
   const chips = Array.from(document.querySelectorAll(".chip"));
   chips.forEach((chip) => {
     chip.addEventListener("click", () => {
-      chips.forEach((c) => c.classList.toggle("is-active", c === chip));
+      chips.forEach((other) => other.classList.toggle("is-active", other === chip));
       renderProducts(chip.dataset.filter || "all");
     });
   });
@@ -243,23 +219,29 @@ function setupForm() {
         status.textContent = `Saved as ${data.id}. We answer within two working days.`;
       }
     } catch (err) {
-      const lines = [
-        `Name: ${payload.name}`,
-        `Company: ${payload.company || "—"}`,
-        `Email: ${payload.email}`,
-        `Country / city: ${payload.country}`,
-        `Product: ${payload.product}`,
-        `Quantity: ${payload.quantity || "—"}`,
-        "",
-        "Notes:",
-        payload.message || "—"
-      ];
-      const subject = `Quote request — ${payload.name}${payload.company ? ", " + payload.company : ""}`;
-      window.location.href =
-        `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
-      if (status) {
+      const mail = contactLinks().find((link) => link.href.startsWith("mailto:"));
+      if (mail) {
+        const lines = [
+          `Name: ${payload.name}`,
+          `Company: ${payload.company || "—"}`,
+          `Email: ${payload.email}`,
+          `Country / city: ${payload.country}`,
+          `Product: ${payload.product}`,
+          `Quantity: ${payload.quantity || "—"}`,
+          "",
+          "Notes:",
+          payload.message || "—"
+        ];
+        const subject = `Quote request — ${payload.name}${payload.company ? ", " + payload.company : ""}`;
+        window.location.href =
+          `${mail.href}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
+        if (status) {
+          status.hidden = false;
+          status.textContent = "The request desk did not answer, so the same request is ready in your email app.";
+        }
+      } else if (status) {
         status.hidden = false;
-        status.textContent = "The request desk did not answer, so your email app has the same request ready to send.";
+        status.textContent = "The request could not be sent just now. Please try again in a moment.";
       }
     } finally {
       if (button) {
@@ -271,6 +253,7 @@ function setupForm() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  renderContact();
   renderProducts("all");
   setupFilters();
   setupNav();
