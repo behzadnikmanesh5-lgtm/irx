@@ -30,11 +30,6 @@ jobs:
           cp index.html irx.html app.js irx.js irx-data.js irx-labels.js styles.css irx.css _site/
           touch _site/.nojekyll
 
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
       - name: Upload the site
         uses: actions/upload-pages-artifact@v3
         with:
