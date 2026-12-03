@@ -108,8 +108,8 @@ function renderProducts(filter) {
         ${specsHTML(product)}
         <p class="card-blurb">${escapeHTML(product.blurb || "")}</p>
         <div class="card-meta">
-          <span class="card-price">${escapeHTML(product.price || "")}</span>
           <span class="card-moq">${escapeHTML(product.moq || "")}</span>
+          <span class="card-quote">Price on request</span>
         </div>
         <a class="card-ask" href="${escapeHTML(inquiryLink(product.name))}">Ask for a quote →</a>
       </div>

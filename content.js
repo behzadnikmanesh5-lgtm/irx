@@ -5,8 +5,12 @@
    so nothing broken is shown to a customer. Fill it in when you have it. */
 
 const SITE = {
-  brand: "Bazaar Export",
-  tagline: "Iranian goods for international buyers",
+  brand: "IRX",
+  tagline: "Your Trade Partner in Iran",
+
+  /* No prices are shown on the site: every product is quoted on request.
+     Keep your own numbers here if you want them near the product; nothing of
+     this is published. */
 
   /* Contact: fill any of these and it appears on the site at once. */
   email: "",            // e.g. "export@yourdomain.com"
