@@ -46,6 +46,12 @@ let serverStorage = "local";
 let serverVersion = 0;
 let systemInfo = null;
 
+/* The secretary: the conversation with the desk, kept on the device. */
+const CHAT_KEY = "irx.chat.v1";
+let chat = readJSON(CHAT_KEY) || [];
+if (!Array.isArray(chat)) chat = [];
+let thinking = false;
+
 /* ---------------- labels ---------------- */
 
 /* Labels, stage names, levels, icons and navigation live in irx-labels.js,
@@ -861,12 +867,12 @@ function systemHTML() {
 const TABS = [
   ["dashboard", "tabDash", "grid"],
   ["rfqs", "tabRfqs", "doc"],
+  ["command", "navCommand", "terminal"],
   ["buyers", "tabBuyers", "users"],
-  ["suppliers", "tabSuppliers", "factory"],
   ["more", "tabMore", "more"]
 ];
 
-const SHEET_VIEWS = ["units", "deals", "alerts", "finance", "audit", "system", "command"];
+const SHEET_VIEWS = ["units", "suppliers", "deals", "alerts", "finance", "audit", "system"];
 
 function tabbarHTML() {
   const badges = {
@@ -937,7 +943,7 @@ function renderView() {
     finance: financeHTML,
     audit: auditHTML,
     system: systemHTML,
-    command: commandHTML
+    command: secretaryHTML
   };
   const build = map[ui.view] || dashboardHTML;
   byId("view").innerHTML = build();
@@ -965,6 +971,8 @@ function render() {
   }
 
   renderView();
+
+  if (ui.view === "command") scrollChat();
 }
 
 let toastTimer = null;
@@ -1046,6 +1054,11 @@ function onAction(event) {
     loadSystem().then(function () {
       render();
     });
+    return;
+  }
+
+  if (action === "secretary-chip") {
+    runSecretary(node.getAttribute("data-text") || "");
     return;
   }
 
@@ -1298,24 +1311,306 @@ function onAction(event) {
   }
 }
 
-function onSubmit(event) {
-  if (event.target && event.target.id === "commandForm") {
-    event.preventDefault();
-    const textarea = byId("commandText");
-    const text = textarea ? textarea.value : "";
+/* ---------------- the secretary ---------------- */
+
+function pushChat(role, text, card) {
+  chat.push({ role: role, at: Date.now(), text: text, card: card || null });
+  chat = chat.slice(-40);
+  writeJSON(CHAT_KEY, chat);
+}
+
+function messageHTML(message) {
+  const mine = message.role === "user";
+  return '<div class="bubble ' + (mine ? "me" : "sec") + '">' +
+    "<p>" + esc(message.text) + "</p>" +
+    (message.card
+      ? '<div class="bubble-card"><span>' + esc(message.card.label) + "</span><strong>" + esc(message.card.value) + "</strong></div>"
+      : "") +
+    "<time>" + ago(message.at) + "</time>" +
+    "</div>";
+}
+
+function typingHTML() {
+  return '<div class="bubble sec typing" aria-label="…"><span></span><span></span><span></span></div>';
+}
+
+function scrollChat() {
+  const thread = byId("chatThread");
+  if (thread) thread.scrollTop = thread.scrollHeight;
+}
+
+function unitFromText(text) {
+  const value = String(text).toLowerCase();
+  let found = null;
+  state.units.forEach(function (unit) {
+    if (found) return;
+    const words = (L(unit.name) + " " + unit.name.fa + " " + unit.name.en)
+      .toLowerCase()
+      .split(/[\s،,·—\/]+/);
+    const hit = words.some(function (word) {
+      return word.length > 3 && value.indexOf(word) !== -1;
+    });
+    if (hit) found = unit;
+  });
+  return found;
+}
+
+function secretaryAnswer(text) {
+  const value = String(text).toLowerCase();
+  const fa = ui.lang === "fa";
+  const k = kpis();
+
+  if (/^(سلام|درود|hi|hello|hey|salam)/.test(value.trim())) {
+    return {
+      text: fa
+        ? "سلام. من منشی IRX هستم: درخواستها را ثبت میکنم، تأمینکننده و خریدار را پیدا میکنم، قیمت میگیرم و پرونده را تا معامله دنبال میکنم. بپرسید: «وضعیت»، «خریداران»، «تأمینکنندگان»، «معاملات»، «هشدارها»، «مالی»."
+        : "Hello. I am the IRX secretary: I file requests, find suppliers and buyers, collect prices and follow a file to the deal. Try “status”, “buyers”, “suppliers”, “deals”, “alerts” or “finance”."
+    };
+  }
+
+  if (/چه کار|کمک|help|what can you|abilities/.test(value)) {
+    return {
+      text: fa
+        ? "اینها را میتوانم: ۱) ثبت دستور و سپردن آن به واحد مربوطه ۲) گزارش وضعیت، خریداران، تأمینکنندگان، درخواستها و معاملات ۳) نشان دادن هشدارها و وظایف ۴) خلاصه مالی ۵) توقف یا ادامهی یک واحد. هر کدام را بنویسید."
+        : "I can: 1) file an order and hand it to the right unit; 2) report status, buyers, suppliers, requests and deals; 3) show alerts and tasks; 4) summarise the money; 5) pause or resume a unit. Ask for any of them."
+    };
+  }
+
+  if (/وضعیت|خلاصه|گزارش|status|overview|summary|how are/.test(value)) {
+    return {
+      text: fa
+        ? "الان " + nf(k.buyers) + " خریدار (" + nf(k.verifiedBuyers) + " معتبر)، " + nf(k.suppliers) + " تأمینکننده (" + nf(k.evaluated) + " ارزیابی‌شده)، " + nf(k.newRfq) + " درخواست جدید، " + nf(k.activeDeals) + " معامله در جریان و " + nf(k.openAlerts) + " هشدار باز. کدام را باز کنم؟"
+        : "Right now: " + nf(k.buyers) + " buyers (" + nf(k.verifiedBuyers) + " verified), " + nf(k.suppliers) + " suppliers (" + nf(k.evaluated) + " evaluated), " + nf(k.newRfq) + " new requests, " + nf(k.activeDeals) + " deals in motion and " + nf(k.openAlerts) + " open alerts. Which should I open?"
+    };
+  }
+
+  if (/خریدار|buyer|importer/.test(value) && !/قیمت|quote|price/.test(value)) {
+    const list = state.buyers.slice(0, 4);
+    return {
+      text: fa
+        ? "خریداران در پرونده: " + list.map(function (buyer) {
+            return buyer.company + " (" + L(buyer.country) + "، " + t("stage") + " " + L(STAGE[buyer.stage]) + ")";
+          }).join(" · ") + ". یکی را بگویید تا پروندهاش را باز کنم."
+        : "Buyers on file: " + list.map(function (buyer) {
+            return buyer.company + " (" + L(buyer.country) + ", " + L(STAGE[buyer.stage]) + ")";
+          }).join(" · ") + ". Name one and I open the file."
+    };
+  }
+
+  if (/تأمین|تامین|supplier|factory|کارخانه/.test(value) && !/قیمت|quote|price/.test(value)) {
+    const list = state.suppliers.slice(0, 4);
+    return {
+      text: fa
+        ? "تأمین‌کنندگان: " + list.map(function (supplier) {
+            return supplier.name + " (" + L(supplier.city) + "، " + L(LEVEL[supplier.level]) + ")";
+          }).join(" · ") + ". اطلاعات تماس محرمانه است؛ با دستور شما درخواست قیمت می‌فرستم."
+        : "Suppliers: " + list.map(function (supplier) {
+            return supplier.name + " (" + L(supplier.city) + ", " + L(LEVEL[supplier.level]) + ")";
+          }).join(" · ") + ". Contacts stay confidential; on your order I request a price."
+    };
+  }
+
+  if (/معامله|deal|contract/.test(value)) {
+    const list = state.deals.filter(function (deal) { return deal.stage !== "closed"; }).slice(0, 4);
+    return {
+      text: fa
+        ? "در جریان: " + list.map(function (deal) {
+            return deal.id + " " + deal.product + " (" + L(STAGE[deal.stage]) + "، " + money(deal.value) + ")";
+          }).join(" · ")
+        : "In motion: " + list.map(function (deal) {
+            return deal.id + " " + deal.product + " (" + L(STAGE[deal.stage]) + ", " + money(deal.value) + ")";
+          }).join(" · ")
+    };
+  }
+
+  if (/درخواست|rfq|request|tender/.test(value)) {
+    const list = state.rfqs.filter(function (rfq) { return rfq.stage === "new" || rfq.stage === "matching"; }).slice(0, 4);
+    return {
+      text: fa
+        ? "درخواست‌های باز: " + list.map(function (rfq) {
+            return rfq.id + " " + rfq.product + " (" + rfq.qty + "، " + esc(L(rfq.dest)) + ")";
+          }).join(" · ")
+        : "Open requests: " + list.map(function (rfq) {
+            return rfq.id + " " + rfq.product + " (" + rfq.qty + ", " + L(rfq.dest) + ")";
+          }).join(" · ")
+    };
+  }
+
+  if (/مالی|درآمد|هزینه|سود|finance|money|revenue|profit|cost/.test(value)) {
+    return {
+      text: fa
+        ? "درآمد خدماتی " + money(k.revenue) + "، هزینه‌های ماه " + money(k.costs) + " و سود " + money(k.profit) + ". کمیسیون معاملات بسته‌شده " + money(k.commission) + " و در انتظار " + money(k.expected) + "."
+        : "Service revenue " + money(k.revenue) + ", monthly costs " + money(k.costs) + ", profit " + money(k.profit) + ". Commission closed " + money(k.commission) + ", pending " + money(k.expected) + "."
+    };
+  }
+
+  if (/محصول|کالا|product|catalog|صنعت/.test(value)) {
+    const groups = state.products.slice(0, 6).map(function (product) { return L(product); });
+    return {
+      text: fa
+        ? "گروه‌های فعال: " + groups.join(" · ") + ". برای هر کدام تأمین‌کننده و درخواست واقعی داریم."
+        : "Live groups: " + groups.join(" · ") + ". We have suppliers and real requests behind each one."
+    };
+  }
+
+  if (/هشدار|alert/.test(value)) {
+    const list = state.alerts.filter(function (alert) { return !alert.done; }).slice(0, 3);
+    if (!list.length) {
+      return { text: fa ? "هشدار بازی نمانده؛ همه رسیدگی شده‌اند." : "No open alerts: all resolved." };
+    }
+    return { text: (fa ? "مهم‌ترین‌ها: " : "The most important: ") + list.map(function (alert) { return L(alert); }).join(" · ") };
+  }
+
+  if (/وظیفه|کارها|کارهای|task|files/.test(value)) {
+    const open = state.tasks.filter(function (task) { return task.status !== "done"; });
+    return {
+      text: fa
+        ? nf(open.length) + " وظیفه باز دارید و " + nf(k.overdue) + " تا عقب‌افتاده است."
+        : nf(open.length) + " open tasks, " + nf(k.overdue) + " of them overdue."
+    };
+  }
+
+  if (/متوقف|توقف|ادامه|pause|resume/.test(value)) {
+    const unit = unitFromText(value);
+    if (!unit) {
+      return { text: fa ? "کدام واحد را متوقف یا ادامه کنم؟ نامش را بنویسید." : "Which unit should I pause or resume? Name it." };
+    }
+    return { pauseUnit: unit.id };
+  }
+
+  if (/برو|باز کن|show|open |go to|take me/.test(value)) {
+    const map = [
+      [/تعامل|deal/, "deals"],
+      [/خریدار|buyer/, "buyers"],
+      [/تأمین|تامین|supplier/, "suppliers"],
+      [/هشدار|alert/, "alerts"],
+      [/مالی|finance/, "finance"],
+      [/واحد|unit/, "units"],
+      [/اتصال|integration|status/, "system"]
+    ];
+    let view = null;
+    map.forEach(function (pair) {
+      if (!view && pair[0].test(value)) view = pair[1];
+    });
+    if (view) return { view: view };
+  }
+
+  if (/قیمت|quote|price/.test(value)) {
+    return { order: text, quote: true };
+  }
+
+  return { order: text };
+}
+
+async function runSecretary(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return;
+
+  pushChat("user", clean);
+  thinking = true;
+  render();
+
+  const answer = secretaryAnswer(clean);
+  const fa = ui.lang === "fa";
+  let replyText = answer.text || "";
+  let card = null;
+
+  if (answer.order) {
+    const unitId = routeCommand(answer.order);
+    const unit = state.units.find(function (item) { return item.id === unitId; }) || state.units[0];
 
     if (serverMode) {
-      ui.draft = "";
-      serverAct("command", null, text).then(function () {
-        render();
-        toast(t("toastCommand"));
-      }).catch(function (err) {
+      try {
+        await serverAct("command", null, answer.order);
+      } catch (err) {
         toast(t("toastOffline") + " " + err.message);
-      });
-      return;
+      }
+    } else {
+      runCommand(answer.order);
     }
 
-    runCommand(text);
+    const task = state.tasks[0];
+    card = { label: fa ? "وظیفه" : "Task", value: task ? task.id : "—" };
+    replyText = fa
+      ? "ثبت شد و به «" + L(unit.name) + "» سپرده شد. امروز پیگیری می‌شود و نتیجه را همین‌جا گزارش می‌دهم."
+      : "Filed and handed to " + L(unit.name) + ". It is followed up today, and I report the result here.";
+  }
+
+  if (answer.pauseUnit) {
+    const unit = state.units.find(function (item) { return item.id === answer.pauseUnit; });
+    if (serverMode) {
+      try {
+        await serverAct("unit-toggle", unit.id);
+      } catch (err) {
+        toast(t("toastOffline") + " " + err.message);
+      }
+    } else {
+      unit.status = unit.status === "active" || unit.status === "waiting" ? "paused" : "active";
+      unit.last = 0;
+      pushLog("وضعیت واحد " + unit.name.fa + " به " + unit.status + " تغییر کرد", "Unit " + unit.name.en + " set to " + unit.status);
+      saveState();
+    }
+    replyText = fa
+      ? "وضعیت «" + L(unit.name) + "» به " + t("status_" + unit.status) + " تغییر کرد."
+      : "Unit " + L(unit.name) + " is now " + t("status_" + unit.status) + ".";
+  }
+
+  if (answer.view) {
+    ui.view = answer.view;
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    replyText = fa ? "باز شد؛ بالای صفحه." : "Opened, at the top.";
+  }
+
+  if (answer.quote && replyText) {
+    replyText += fa
+      ? " قیمت هر محصول روی درخواست است؛ پیش‌فاکتور را برایتان آماده می‌کنم."
+      : " Every price is quoted on request; I prepare a proforma for you.";
+  }
+
+  thinking = false;
+  pushChat("sec", replyText, card);
+  render();
+}
+
+function secretaryHTML() {
+  const fa = ui.lang === "fa";
+  const greeting = chat.length
+    ? ""
+    : '<div class="bubble sec"><p>' + t("secHello") + "</p></div>";
+  const messages = chat.map(messageHTML).join("");
+  const suggestions = [t("chip2"), t("chip1"), t("chip3")].map(function (chip) {
+    return '<button class="chip" data-action="secretary-chip" data-text="' + esc(chip) + '">' + esc(chip) + "</button>";
+  }).join("");
+
+  const open = state.tasks.filter(function (task) { return task.status !== "done"; }).slice(0, 4);
+
+  return pageHead(t("navCommand"), t("commandSub")) +
+    '<section class="chat">' +
+    '<div class="chat-head">' +
+    '<span class="chat-avatar" aria-hidden="true">' +
+    '<svg viewBox="0 0 32 32" width="22" height="22"><path d="M16 2 30 10v12L16 30 2 22V10z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M16 9 22 13v6l-6 4-6-4v-6z" fill="currentColor"/></svg>' +
+    "</span>" +
+    '<div class="chat-id"><strong>' + (fa ? "منشی IRX" : "IRX Secretary") + "</strong><span>" + t("secOnline") + "</span></div>" +
+    "</div>" +
+    '<div class="chat-thread" id="chatThread">' + greeting + messages + (thinking ? typingHTML() : "") + "</div>" +
+    '<div class="chips">' + suggestions + "</div>" +
+    '<form id="secretaryForm" class="composer">' +
+    '<textarea id="secretaryInput" rows="1" placeholder="' + esc(t("secPlaceholder")) + '"></textarea>' +
+    '<button class="composer-send" type="submit" aria-label="' + t("secSend") + '">↑</button>' +
+    "</form>" +
+    "</section>" +
+    (open.length
+      ? '<section class="panel"><div class="panel-head"><h2>' + t("secOrders") + '</h2><span class="muted">' + nf(open.length) + "</span></div>" + tasksMiniHTML() + "</section>"
+      : "");
+}
+
+function onSubmit(event) {
+  if (event.target && event.target.id === "secretaryForm") {
+    event.preventDefault();
+    const input = byId("secretaryInput");
+    const text = input ? input.value : "";
+    if (input) input.value = "";
+    runSecretary(text);
   }
 }
 
