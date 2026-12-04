@@ -9,6 +9,7 @@ const telegram = require("./telegram.js");
 const translate = require("./translate.js");
 const assistant = require("./assistant.js");
 const risk = require("./risk.js");
+const auth = require("./auth.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = path.resolve(__dirname, "..");
@@ -75,9 +76,13 @@ function readBody(req) {
   });
 }
 
+/* Who may change a record: the owner's session (signed in with the password on
+   the server), or the write key; with neither set the server stays open, as it
+   was, so nothing that works today stops working. A change made with a session
+   must come from this page's own fetch, never from another site. */
 function authorized(req) {
-  if (!WRITE_KEY) return true;
-  return req.headers["x-irx-key"] === WRITE_KEY;
+  if (!auth.canEdit(req, WRITE_KEY)) return false;
+  return auth.sameOrigin(req);
 }
 
 function integrations() {
@@ -86,6 +91,15 @@ function integrations() {
   };
 
   return [
+    {
+      key: "owner",
+      name: "Owner sign-in",
+      status: auth.enabled() || Boolean(WRITE_KEY),
+      vars: ["OWNER_PASSWORD", "OWNER_PASSWORD_HASH"],
+      needsFa: "رمز مدیر را در OWNER_PASSWORD بگذار، یا هش آن را در OWNER_PASSWORD_HASH، تا ورود و نشست امن فعال شود.",
+      needsEn: "Put the owner password in OWNER_PASSWORD, or its hash in OWNER_PASSWORD_HASH, to switch on the sign-in and the secure session.",
+      link: "https://github.com/behzadnikmanesh5-lgtm/irx#configuration"
+    },
     {
       key: "database",
       name: "Central database",
@@ -212,7 +226,12 @@ async function handler(req, res) {
 
   if (pathname === "/api/health") {
     const snap = store.snapshot();
-    sendJSON(res, 200, { ok: true, storage: snap.storage, version: snap.version });
+    sendJSON(res, 200, {
+      ok: true,
+      storage: snap.storage,
+      version: snap.version,
+      auth: auth.enabled()
+    });
     return;
   }
 
@@ -225,6 +244,57 @@ async function handler(req, res) {
       writeKey: Boolean(WRITE_KEY),
       integrations: integrations()
     });
+    return;
+  }
+
+  /* ---- the owner's sign-in: the password is checked here, the cookie is
+     signed, and every attempt is written down. ---- */
+  if (pathname === "/api/auth/me") {
+    const who = auth.session(req);
+    sendJSON(res, 200, {
+      ok: true,
+      configured: auth.enabled(),
+      signedIn: Boolean(who),
+      open: !auth.enabled() && !WRITE_KEY,
+      user: who ? who.user : "",
+      mfa: false,
+      recent: auth.audit()
+    });
+    return;
+  }
+
+  if (pathname === "/api/auth/login") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const address = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown");
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const result = auth.login(body && body.password, address);
+    if (!result.ok) {
+      sendJSON(res, result.status || 401, { ok: false, error: result.error });
+      return;
+    }
+    res.setHeader("set-cookie", auth.cookieHeader(req));
+    sendJSON(res, 200, { ok: true, user: result.user, mfa: false });
+    return;
+  }
+
+  if (pathname === "/api/auth/logout") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    auth.note("signed out", String(req.headers["x-forwarded-for"] || "unknown"));
+    res.setHeader("set-cookie", auth.clearHeader(req));
+    sendJSON(res, 200, { ok: true });
     return;
   }
 

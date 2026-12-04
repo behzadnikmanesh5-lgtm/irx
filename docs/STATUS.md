@@ -33,6 +33,9 @@ Nothing here is called Operational because a page exists: a page is a page.
 | Assistant answering from records | AI Intelligence | Operational |
 | Knowledge base notes | AI Intelligence | In Development |
 | Roles list | System Administration | Planned (sign-in is Phase 2) |
+| Owner sign-in: scrypt hash, signed cookie, 5 tries per 10 min, CSRF header | `server/auth.js` + the gate | In Development (needs `OWNER_PASSWORD`) |
+| Sign-out, and the sign-in state on the settings page | the app | In Development |
+| MFA | — | Planned |
 | Language, storage, integrations status, sample reset | System Administration | Operational |
 | Server health check | System Administration, Logs | Pending Integration |
 | Database records and backup download | System Administration | In Development |

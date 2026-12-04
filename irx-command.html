@@ -249,6 +249,12 @@
     background:#0f2130; color:#d8f0e4; font-size:.78rem;
     box-shadow:0 18px 40px rgba(0,0,0,.5); }
 
+  /* ---- the owner's sign-in, when the server asks for one ---- */
+  .gate { display:none; position:fixed; inset:0; z-index:90; padding:16px;
+    background:rgba(2,6,12,.82); backdrop-filter:blur(8px);
+    -webkit-backdrop-filter:blur(8px); align-items:center; justify-content:center; }
+  .gate.open { display:flex; }
+
   /* ---- the page's own path, the phase of a page not built yet, the
      calculator and the big map ---- */
   .crumb { display:flex; align-items:center; gap:6px; font-size:.64rem; color:var(--muted); }
@@ -333,6 +339,16 @@
     </header>
     <main class="wrap" id="view"></main>
   </div>
+</div>
+
+<div class="gate" id="gate">
+  <form class="sheet" id="gateForm">
+    <h3 id="gateTitle">Owner sign-in</h3>
+    <label class="field"><span id="gateLabel">Password</span>
+      <input id="gatePass" type="password" autocomplete="current-password" required /></label>
+    <p class="err" id="gateNote"></p>
+    <div class="actions"><button class="btn gold" type="submit" id="gateButton">Sign in</button></div>
+  </form>
 </div>
 
 <div class="modal" id="modal"><form class="sheet" id="sheet" novalidate></form></div>
@@ -486,6 +502,10 @@
       calculate: "Recalculate", results: "Result", alerts: "Alerts",
       pipeline: "Business Pipeline", growth: "Trade Growth",
       openPage: "Open", other: "Other", closedDeals: "closed", openDeals: "open",
+      gateTitle: "Owner sign-in", gateLabel: "Password",
+      gateNote: "The server checks the password and keeps the session; nothing is stored on this page.",
+      gateButton: "Sign in", gateWrong: "Wrong password.",
+      signOut: "Sign out", signedIn: "Signed in",
       aiFind: "Find suppliers", aiOverdue: "Overdue tasks", aiPipeline: "Pipeline value",
       purchasePrice: "Purchase price / unit", packagingCost: "Packaging / unit",
       inlandCost: "Inland freight", inspectionCost: "Inspection", documentsCost: "Documents",
@@ -552,6 +572,10 @@
       calculate: "محاسبهٔ دوباره", results: "نتیجه", alerts: "اعلان‌ها",
       pipeline: "خط لولهٔ کسب‌وکار", growth: "رشد تجارت",
       openPage: "باز کردن", other: "سایر", closedDeals: "بسته‌شده", openDeals: "باز",
+      gateTitle: "ورود مدیر", gateLabel: "رمز عبور",
+      gateNote: "سرور رمز را بررسی می‌کند و نشست را نگه می‌دارد؛ چیزی در این صفحه ذخیره نمی‌شود.",
+      gateButton: "ورود", gateWrong: "رمز اشتباه است.",
+      signOut: "خروج", signedIn: "وارد شده",
       aiFind: "یافتن تأمین‌کننده", aiOverdue: "وظایف عقب‌افتاده", aiPipeline: "ارزش خط لوله",
       purchasePrice: "قیمت خرید هر واحد", packagingCost: "بسته‌بندی هر واحد",
       inlandCost: "حمل داخلی", inspectionCost: "بازرسی", documentsCost: "اسناد",
@@ -1170,6 +1194,13 @@
       "</h2></div><div class='lang' style='max-width:320px'>" +
       "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
       "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("gateTitle")) + "</h2>" +
+      "<span class='tag " + (serverLine().ok ? "good" : "") + "'>" + esc(serverLine().text) +
+      "</span></div>" +
+      (state.server && state.server.configured && state.server.signedIn
+        ? "<p class='mut'>" + esc(state.server.user || "") + "</p>" +
+          "<button class='btn' data-signout='1'>" + esc(t("signOut")) + "</button>"
+        : "<p class='mut'>" + esc(t("gateNote")) + "</p>") + "</section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2></div>" +
       "<p class='mut'>" + esc(t("storageLocal")) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("integrations")) + "</h2></div>" +
@@ -2099,6 +2130,12 @@
     }
     if (target.hasAttribute("data-health")) { checkHealth(); return; }
     if (target.hasAttribute("data-print")) { window.print(); return; }
+    if (target.hasAttribute("data-signout")) {
+      fetch("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
+        .then(function () { location.reload(); })
+        .catch(function () { toast(t("notReachable")); });
+      return;
+    }
     if (target.hasAttribute("data-close")) {
       state.form = null;
       document.getElementById("modal").classList.remove("open"); return;
@@ -2150,6 +2187,52 @@
     }
   }
 
+  /* ---- the owner's sign-in: the server checks the password and holds the
+     session; this page only asks for it, and keeps working alone when the
+     server is not there. ---- */
+  function serverLine() {
+    var server = state.server;
+    if (!server) return { ok: false, text: t("notReachable") };
+    if (!server.configured) return { ok: false, text: t("notConfigured") };
+    return {
+      ok: Boolean(server.signedIn),
+      text: server.signedIn ? (server.user || t("signedIn")) : t("gateButton")
+    };
+  }
+
+  function gate() {
+    var box = document.getElementById("gate");
+    if (!box) return;
+    fetch("/api/auth/me", { headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        state.server = data || null;
+        if (!data || !data.configured || data.signedIn) return;
+        ["gateTitle", "gateLabel", "gateNote", "gateButton"].forEach(function (id) {
+          var node = document.getElementById(id);
+          if (node) node.textContent = t(id);
+        });
+        box.classList.add("open");
+        var input = document.getElementById("gatePass");
+        if (input) input.focus();
+      })
+      .catch(function () { state.server = null; });
+  }
+
+  function signIn(password) {
+    var note = document.getElementById("gateNote");
+    fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: password })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (data && data.ok) { location.reload(); return; }
+      if (note) note.textContent = (data && data.error) || t("gateWrong");
+    }).catch(function () {
+      if (note) note.textContent = t("notReachable");
+    });
+  }
+
   function boot() {
     document.getElementById("burger").addEventListener("click", function () {
       document.body.classList.toggle("nav-open");
@@ -2186,6 +2269,13 @@
       state.errors = state.errors.slice(0, 20);
     });
     window.addEventListener("hashchange", render);
+    var gateForm = document.getElementById("gateForm");
+    if (gateForm) gateForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = document.getElementById("gatePass");
+      signIn(input ? input.value : "");
+    });
+    gate();
     render();
   }
 

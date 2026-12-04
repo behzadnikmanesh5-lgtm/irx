@@ -43,6 +43,18 @@ Set these in the app's API keys, never in a file:
 - `IRX_API_KEY` — optional. When set, `/api/action` and `/api/reset` need the
   header `x-irx-key`, which the dashboard does not send, so set it only once a
   sign-in exists.
+- `OWNER_PASSWORD` — the owner's password for the sign-in. Set it and the server
+  keeps a scrypt hash of it, signs a session cookie (HttpOnly, SameSite, Secure
+  on https) and refuses a change without that session. Unset, with no
+  `IRX_API_KEY` either, the server stays open as it was before.
+- `OWNER_PASSWORD_HASH` — instead of the password: `salt:hash`, printed by
+  `node server/auth.js hash '<password>'`; the password itself is then nowhere.
+- `OWNER_NAME` — the name the session carries (default Behzad Nikmanesh).
+- `SESSION_SECRET` — optional extra secret for the cookie's signature; change the
+  password to end every session at once.
+
+Sign-in attempts: five per address per ten minutes, then 429; the last 30 are
+kept and shown by `/api/auth/me`.
 
 The dashboard shows which of these the server can actually see, under
 **Integrations & status**: `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`,
