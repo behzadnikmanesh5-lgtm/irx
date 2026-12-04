@@ -179,8 +179,10 @@
   .cats i { width:8px; height:8px; border-radius:2px; }
   .cats b { margin-inline-start:auto; color:#f4f8ff; font-weight:600; }
 
-  .ship { height:58px; margin-top:8px; border-radius:10px;
-    background:linear-gradient(90deg,rgba(6,17,32,.15),rgba(6,17,32,.85)),url(images/hero-ship.jpg) center 62%/cover; }
+  .ship { height:58px; margin-top:8px; border-radius:10px; position:relative;
+    background:#0b1a2c url(images/ship.jpg) center 58%/cover no-repeat; }
+  .ship::after { content:""; position:absolute; inset:0; border-radius:10px;
+    background:linear-gradient(180deg,rgba(7,15,30,0),rgba(7,15,30,.55)); }
 
   .feed { display:flex; flex-direction:column; gap:9px; margin-top:2px; }
   .feed li { display:flex; align-items:center; gap:9px; }
@@ -243,6 +245,17 @@
 
   a { color:inherit; text-decoration:none; }
 
+  /* ---- the size control, bottom-left, for your own hand ---- */
+  .zoom { position:fixed; left:12px; bottom:calc(14px + env(safe-area-inset-bottom)); z-index:60;
+    display:flex; align-items:center; gap:2px; padding:3px;
+    border:1px solid rgba(255,255,255,.14); border-radius:999px;
+    background:rgba(9,19,32,.82); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); }
+  .zoom button { width:30px; height:30px; border:0; border-radius:50%;
+    background:transparent; color:#c6d4e4; font-size:1rem; line-height:1; }
+  .zoom b { min-width:46px; text-align:center; font-size:.7rem; font-weight:600;
+    color:var(--gold); font-variant-numeric:tabular-nums; }
+  .zoom button:active { background:rgba(255,255,255,.1); }
+
   /* ---- the phone: a drawer, and cards stacked one under the other ---- */
   .burger { display:flex; align-items:center; justify-content:center;
     width:34px; height:34px; flex:none; border:1px solid var(--line);
@@ -275,6 +288,11 @@
 </head>
 <body>
 <div class="veil" id="veil"></div>
+<div class="zoom" id="zoom" aria-label="اندازه / size">
+  <button type="button" data-zoom="-">−</button>
+  <b id="zoomValue" title="لمس کن تا ۱۰۰٪ / tap for 100%">100%</b>
+  <button type="button" data-zoom="+">+</button>
+</div>
 <div class="board">
   <aside class="side">
     <div class="brand">
@@ -440,6 +458,36 @@
   document.querySelectorAll(".side .item").forEach(function (item) {
     item.addEventListener("click", closeDrawer);
   });
+
+  /* The size control: your own hand, from 60 % to 160 %, kept for next time. */
+  var zoomKey = "irx.zoom";
+  var zoomValue = document.getElementById("zoomValue");
+  var zoom = 1;
+  try { zoom = Number(localStorage.getItem(zoomKey)) || 1; } catch (err) {}
+
+  function applyZoom() {
+    if (!zoom || isNaN(zoom)) zoom = 1;
+    zoom = Math.max(0.6, Math.min(1.6, zoom));
+    document.documentElement.style.zoom = zoom;
+    if (zoomValue) zoomValue.textContent = Math.round(zoom * 100) + "%";
+    try { localStorage.setItem(zoomKey, String(zoom)); } catch (err) {}
+  }
+
+  document.querySelectorAll("[data-zoom]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      zoom += button.getAttribute("data-zoom") === "+" ? 0.05 : -0.05;
+      applyZoom();
+    });
+  });
+
+  if (zoomValue) {
+    zoomValue.addEventListener("click", function () {
+      zoom = 1;
+      applyZoom();
+    });
+  }
+
+  applyZoom();
 </script>
 </body>
 </html>
