@@ -7,7 +7,7 @@ write the address in `image` in `content.js`, and the card follows.
 
 | File | Source | Used for |
 |---|---|---|
-| `images/hero-ship.jpg` | [Port Jersey container ship sunset 2018](https://commons.wikimedia.org/wiki/File:Port_Jersey_container_ship_sunset_2018.jpg) | the hero band |
+| `images/hero-ship.jpg` | [Port Jersey container ship sunset 2018](https://commons.wikimedia.org/wiki/File:Port_Jersey_container_ship_sunset_2018.jpg) | the hero band, and the ship in logistics |
 | `images/saffron.jpg` | [Saffron-spice adjusted](https://commons.wikimedia.org/wiki/File:Saffron-spice_adjusted.jpg) | Saffron, Negin |
 | `images/saffron-threads.jpg` | [Iran saffron threads](https://commons.wikimedia.org/wiki/File:Iran_saffron_threads.jpg) | Saffron, Sargol |
 | `images/pistachio.jpg` | [Pistachio macro white background](https://commons.wikimedia.org/wiki/File:Pistachio_macro_whitebackground_NS.jpg) | Akbari pistachios |
@@ -22,8 +22,8 @@ write the address in `image` in `content.js`, and the card follows.
 | `images/refinery.jpg` | [Anacortes Refinery](https://commons.wikimedia.org/wiki/File:Anacortes_Refinery_31911.JPG) | Bitumen |
 
 
-| `images/earth-globe.jpg` | [Blue Marble 2001–2002](https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg) | the globe in the trade overview |
-| `images/ship-model.jpg` | [Therese Delmas container ship model](https://commons.wikimedia.org/wiki/File:Therese_Delmas_container_ship_model.jpg) | the ship in logistics |
+| `images/earth-globe.jpg` | [Blue Marble 2001–2002](https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg) | the globe in the trade overview — the left of its two globes, the circle showing that half |
+| `images/ship-model.jpg` | [Therese Delmas container ship model](https://commons.wikimedia.org/wiki/File:Therese_Delmas_container_ship_model.jpg) | kept in `images/`, not on a page |
 
 
 | `images/robot.jpg` | [Pepper the Robot](https://commons.wikimedia.org/wiki/File:Pepper_the_Robot.jpg) | the assistant's face |

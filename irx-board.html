@@ -116,7 +116,7 @@
   .big { font:600 1.7rem var(--serif); color:#f4f8ff; }
   .mut { font-size:.74rem; color:var(--muted); }
 
-  .map { position:relative; min-height:190px; border-radius:14px; overflow:hidden;
+  .map { position:relative; min-height:230px; border-radius:14px; overflow:hidden;
     background:
       radial-gradient(120% 90% at 50% 116%, rgba(47,167,224,.14), transparent 62%),
       radial-gradient(circle at 12% 22%, rgba(255,255,255,.5) 0 1px, transparent 1.6px),
@@ -127,12 +127,14 @@
     background-size: auto, 46px 46px, 68px 68px, 54px 54px, 62px 62px, auto; }
   .map::before, .map::after { content:none; }
 
-  /* The photograph holds two globes; only the left one is shown, as one sphere
-     with a light from the top-left and a shadow falling to the right. */
+  /* The photograph holds two globes side by side; the box is kept square so the
+     left one shows whole, exactly round, lit from the top-left, shadow to the
+     right. Twice the width, so the left half of the picture fills the circle. */
   .map .globe {
-    position:absolute; inset:4% 15%; border-radius:50%; overflow:hidden;
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    height:calc(100% - 14px); aspect-ratio:1 / 1; border-radius:50%; overflow:hidden;
     box-shadow:
-      inset -34px -22px 56px rgba(2, 8, 16, .92),
+      inset -30px -20px 52px rgba(2, 8, 16, .92),
       inset 12px 10px 40px rgba(150, 205, 255, .2),
       0 22px 44px rgba(0, 0, 0, .55);
   }
@@ -148,6 +150,14 @@
   .map path { fill:none; stroke:rgba(240,205,130,.85); stroke-width:1.3;
     filter:drop-shadow(0 0 4px rgba(240,200,120,.75)); }
   .map circle { fill:#ffe2a6; }
+
+  /* The map and the growth curve side by side; on a phone one under the other,
+     so the globe is never squeezed into a sliver. */
+  .maprow { display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:10px; }
+  @media (max-width:760px){
+    .maprow { grid-template-columns:minmax(0,1fr); }
+    .map { min-height:250px; }
+  }
 
   .growth { padding:12px; border:1px solid var(--line); border-radius:12px; }
   .growth h3 { font-size:.76rem; color:#d5e2f2; margin-bottom:4px; }
@@ -204,9 +214,9 @@
   .cats i { width:8px; height:8px; border-radius:2px; }
   .cats b { margin-inline-start:auto; color:#f4f8ff; font-weight:600; }
 
-  .ship { height:58px; margin-top:8px; border-radius:10px; position:relative;
-    background:#0b1a2c url(images/ship-model.jpg) center 62%/cover no-repeat;
-    box-shadow:inset 0 -18px 26px rgba(4, 10, 18, .7); }
+  .ship { height:62px; margin-top:8px; border-radius:10px; position:relative;
+    background:#0b1a2c url(images/hero-ship.jpg) center 56%/cover no-repeat;
+    box-shadow:inset 0 -18px 26px rgba(4, 10, 18, .55); }
   .ship::after { content:""; position:absolute; inset:0; border-radius:10px;
     background:linear-gradient(180deg,rgba(7,15,30,0),rgba(7,15,30,.45)); }
 
@@ -373,7 +383,7 @@
       <section class="row3">
         <article class="panel span2">
           <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg>Global Trade Overview <small>نمای کلی تجارت جهانی</small></h2></div>
-          <div style="display:grid;grid-template-columns:1fr 220px;gap:10px">
+          <div class="maprow">
             <div class="map">
               <div class="grid"></div>
               <div class="globe" aria-hidden="true">
