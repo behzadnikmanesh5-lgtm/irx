@@ -869,17 +869,17 @@ function systemHTML() {
 
 const TABS = [
   ["dashboard", "tabDash", "grid"],
-  ["rfqs", "tabRfqs", "doc"],
+  ["inbox", "tabRfqs", "doc"],
   ["command", "navCommand", "terminal"],
   ["buyers", "tabBuyers", "users"],
   ["more", "tabMore", "more"]
 ];
 
-const SHEET_VIEWS = ["overview", "units", "buyers", "suppliers", "deals", "alerts", "finance", "audit", "org", "system"];
+const SHEET_VIEWS = ["overview", "rfqs", "suppliers", "units", "deals", "alerts", "finance", "audit", "org", "system"];
 
 function tabbarHTML() {
   const badges = {
-    rfqs: state.rfqs.filter(function (rfq) { return rfq.stage === "new"; }).length
+    inbox: inbox.filter(function (message) { return message.dir === "in" && !message.read; }).length
   };
 
   return TABS.map(function (item) {
@@ -964,7 +964,8 @@ function render() {
   applyI18n();
   byId("langBtn").textContent = ui.lang === "fa" ? "EN" : "FA";
   byId("themeBtn").textContent = t(ui.theme === "dark" ? "light" : "dark");
-  byId("tabbar").innerHTML = tabbarHTML();
+  const tabbar = byId("tabbar");
+  if (tabbar) tabbar.innerHTML = tabbarHTML();
 
   const sheet = byId("sheet");
   if (sheet) sheet.innerHTML = sheetHTML();
@@ -1095,6 +1096,71 @@ function onAction(event) {
         toast(t("outreachCopy"));
       }
     }
+    return;
+  }
+
+  if (action === "inbox-translate") {
+    const field = byId("inboxFa");
+    if (field) compose.fa = field.value;
+    compose.en = toEnglish(compose.fa);
+    compose.preview = true;
+    render();
+    return;
+  }
+
+  if (action === "inbox-send") {
+    const faField = byId("inboxFa");
+    const enField = byId("inboxEn");
+    if (faField) compose.fa = faField.value;
+    if (enField && enField.value.trim()) compose.en = enField.value;
+    if (!has(compose.en)) compose.en = toEnglish(compose.fa);
+    if (!compose.fa.trim() && !compose.en.trim()) return;
+
+    const to = compose.buyer ? (compose.buyer.name || compose.buyer.company || "IRX") : "IRX";
+    pushInbox(compose.fa.trim(), compose.en, to, "out");
+    openTelegram(compose.en);
+    compose = { buyer: null, fa: "", en: "", preview: false };
+    render();
+    toast(t("inboxSend"));
+    return;
+  }
+
+  if (action === "inbox-tab") {
+    ui.inbox = node.getAttribute("data-value") || "in";
+    renderView();
+    return;
+  }
+
+  if (action === "inbox-mark") {
+    const message = inbox.find(function (item) { return item.id === id; });
+    if (!message || message.read) return;
+    message.read = true;
+    writeJSON(INBOX_KEY, inbox);
+    render();
+    return;
+  }
+
+  if (action === "inbox-clear") {
+    compose = { buyer: null, fa: "", en: "", preview: false };
+    render();
+    return;
+  }
+
+  if (action === "supplier-compose" || action === "supplier-price") {
+    const supplier = state.suppliers.find(function (item) { return item.id === id; });
+    if (!supplier) return;
+    ui.view = "inbox";
+    ui.inbox = "out";
+    compose = {
+      buyer: supplier,
+      fa: node.getAttribute("data-action") === "supplier-price"
+        ? "سلام، " + supplier.product + " را با چه قیمتی و در چه مقدار می‌فروشید؟"
+        : "سلام، در مورد " + supplier.product + " می‌خواهم در تلگرام صحبت کنیم.",
+      en: "",
+      preview: false
+    };
+    writeJSON(UI_KEY, { view: ui.view, lang: ui.lang, theme: ui.theme });
+    render();
     return;
   }
 
@@ -1422,6 +1488,193 @@ function todayHTML() {
     '<section class="panel">' +
     '<div class="panel-head"><h2>' + (fa ? "عامل‌های هوش مصنوعی" : "The AI agents") + "</h2></div>" +
     '<ul class="today-agents">' + agents + "</ul>" +
+    "</section>";
+}
+
+/* ---------------- messages: inbox and sent ---------------- */
+
+const INBOX_KEY = "irx.inbox.v1";
+let inbox = readJSON(INBOX_KEY) || [];
+if (!Array.isArray(inbox)) inbox = [];
+let compose = { buyer: null, fa: "", en: "", preview: false };
+
+const TRADE_WORDS = {
+  "سلام": "hello", "قیمت": "price", "استعلام": "price", "پسته": "pistachios",
+  "زعفران": "saffron", "خرما": "dates", "فرش": "rugs", "گلیم": "kilim",
+  "پلیمر": "polymers", "قیر": "bitumen", "متانول": "methanol", "کود": "fertiliser",
+  "مس": "copper", "سفال": "ceramics", "نمونه": "sample", "عکس": "photograph",
+  "کاتالوگ": "catalogue", "همکاری": "cooperation", "محموله": "shipment",
+  "کیفیت": "quality", "تن": "ton", "کیلو": "kg", "مذاکره": "negotiation",
+  "تلگرام": "Telegram", "ارسال": "delivery", "پیش‌فاکتور": "proforma invoice",
+  "بسته‌بندی": "packing", "بندر": "port", "تأمین": "supply", "کارخانه": "factory"
+};
+
+const PRODUCT_WORDS = [
+  ["پسته", "pistachios"], ["زعفران", "saffron"], ["خرما", "dates"],
+  ["فرش", "rugs"], ["گلیم", "kilim"], ["قیر", "bitumen"],
+  ["پلیمر", "polymers"], ["متانول", "methanol"], ["کود", "fertiliser"],
+  ["مس", "copper"], ["سفال", "ceramics"], ["سنگ آهن", "iron ore"]
+];
+
+function siteLink() {
+  return "https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/index.html";
+}
+
+function toEnglish(fa) {
+  const text = String(fa || "");
+  let product = "";
+  PRODUCT_WORDS.forEach(function (pair) {
+    if (text.indexOf(pair[0]) !== -1) product = pair[1];
+  });
+
+  const head = "Dear Sir or Madam,\n\n";
+  const sign = "\n\nKind regards,\nBehzad Nikmanesh — IRX\nYour Trade Partner in Iran\n" + siteLink();
+
+  if (/قیمت|استعلام|نرخ/.test(text)) {
+    return head +
+      "We are IRX, an independent sourcing and trade house in Iran. Please send us your best price and terms for " +
+      (product || "the goods you sell") +
+      ", with the quantity, packing and the destination port. We reply with a proforma within two working days." + sign;
+  }
+
+  if (/همکاری|نمایندگی|تأمین/.test(text)) {
+    return head +
+      "We are IRX, an independent sourcing and trade representation house in Iran, working with producers and suppliers across the country. " +
+      "We would like to work with you as our supplier for " + (product || "the goods you make") +
+      ". Could you send your product list, capacity, packing and the FOB price?" + sign;
+  }
+
+  if (/نمونه|عکس|کاتالوگ/.test(text)) {
+    return head +
+      "Could you send a sample, photographs and the specification sheet for " + (product || "the goods") +
+      ", together with the minimum order and the lead time?" + sign;
+  }
+
+  return head + cleanSentence(text) + sign;
+}
+
+function cleanSentence(fa) {
+  const words = String(fa || "").split(/\s+/).map(function (word) {
+    const clean = word.replace(/[.,!?؛،«»"]/g, "");
+    const mapped = TRADE_WORDS[clean] || (PRODUCT_WORDS.filter(function (pair) {
+      return pair[0] === clean;
+    })[0] || [null, clean])[1];
+    if (!mapped) return clean;
+    return word.replace(clean, mapped);
+  });
+  return words.join(" ");
+}
+
+function pushInbox(fa, en, buyer, dir) {
+  inbox.unshift({
+    id: "MSG-" + Date.now(),
+    dir: dir,
+    at: Date.now(),
+    fa: fa,
+    en: en,
+    buyer: buyer || null,
+    read: dir === "out"
+  });
+  writeJSON(INBOX_KEY, inbox.slice(0, 80));
+  inbox = inbox.slice(0, 80);
+}
+
+function openTelegram(text) {
+  const url = "https://t.me/share/url?url=" + encodeURIComponent(siteLink()) +
+    "&text=" + encodeURIComponent(text);
+  window.open(url, "_blank");
+}
+
+function unreadCount() {
+  return inbox.filter(function (message) { return message.dir === "in" && !message.read; }).length;
+}
+
+function inboxMessage(message) {
+  const unread = message.dir === "in" && !message.read;
+  return '<button class="msg' + (unread ? " unread" : "") + '" data-action="inbox-mark" data-id="' + message.id + '">' +
+    '<span class="msg-side">' + (message.dir === "in" ? "در" : "به") + "</span>" +
+    '<div class="msg-body">' +
+    "<strong>" + esc(message.buyer || "IRX") + "</strong>" +
+    '<p dir="rtl" lang="fa">' + esc(message.fa) + "</p>" +
+    '<p class="msg-en" dir="ltr" lang="en">' + esc(message.en) + "</p>" +
+    "</div>" +
+    '<div class="msg-meta">' +
+    (unread ? '<span class="tick" aria-label="' + t("inboxUnread") + '"></span>' : "") +
+    "<time>" + ago(message.at) + "</time>" +
+    "</div>" +
+    "</button>";
+}
+
+function inboxHTML() {
+  const fa = ui.lang === "fa";
+  const tab = ui.inbox === "out" ? "out" : "in";
+  const list = inbox.filter(function (message) {
+    return tab === "out" ? message.dir === "out" : message.dir === "in";
+  });
+
+  const tabs = [
+    ["in", t("inboxIn")],
+    ["out", t("inboxOut")]
+  ].map(function (item) {
+    return '<button class="chip' + (tab === item[0] ? " is-active" : "") + '" data-action="inbox-tab" data-value="' + item[0] + '">' +
+      item[1] + (item[0] === "in" && unreadCount() ? " (" + nf(unreadCount()) + ")" : "") + "</button>";
+  }).join("");
+
+  const target = compose.buyer
+    ? '<div class="target">' + t("inboxTo") + " <strong>" + esc(compose.buyer.name || compose.buyer.company || "") +
+      '</strong><button type="button" data-action="inbox-clear">×</button></div>'
+    : "";
+
+  return pageHead(t("tabRfqs"), t("inboxSub"), '<button class="btn btn-gold" data-action="nav" data-view="suppliers">' + t("navSuppliers") + "</button>") +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("inboxCompose") + "</h2></div>" +
+    '<form id="inboxForm" class="compose">' +
+    target +
+    '<textarea id="inboxFa" rows="4" dir="rtl" lang="fa" placeholder="' + esc(fa ? "فارسی بنویسید؛ خودم انگلیسی‌اش را می‌سازم…" : "Write in Persian; the English is written for you…") + '">' + esc(compose.fa) + "</textarea>" +
+    (compose.preview
+      ? '<label class="compose-label" for="inboxEn">English before sending</label>' +
+        '<textarea id="inboxEn" rows="6" dir="ltr" lang="en">' + esc(compose.en) + "</textarea>"
+      : "") +
+    '<div class="command-actions">' +
+    '<button type="button" class="btn btn-quiet" data-action="inbox-translate">' + t("inboxTranslate") + "</button>" +
+    '<button type="button" class="btn btn-gold" data-action="inbox-send">' + t("inboxSend") + "</button>" +
+    "</div>" +
+    "</form>" +
+    "</section>" +
+    '<section class="panel">' +
+    '<div class="panel-head"><div class="chips">' + tabs + '</div><span class="muted">' + nf(list.length) + "</span></div>" +
+    '<div class="messages">' + (list.map(inboxMessage).join("") || '<p class="muted">' + t("inboxEmpty") + "</p>") + "</div>" +
+    "</section>";
+}
+
+/* ---------------- the wholesalers directory ---------------- */
+
+function supplierRow(supplier) {
+  const fa = ui.lang === "fa";
+  return '<article class="supplier-row">' +
+    "<div>" +
+    "<strong>" + esc(supplier.name) + "</strong>" +
+    '<span class="mono">' + esc(L(supplier.city)) + " · " + esc(supplier.product) + " · " + esc(supplier.capacity) + "</span>" +
+    "</div>" +
+    '<span class="tag tag-' + (supplier.level >= 3 ? "ok" : supplier.level >= 2 ? "gold" : "info") + '">' + esc(L(LEVEL[supplier.level])) + "</span>" +
+    '<p class="supplier-phone">' + (supplier.phone ? '<a href="tel:' + esc(supplier.phone) + '">' + esc(supplier.phone) + "</a>" : t("supplierPhone")) + "</p>" +
+    '<div class="card-actions">' +
+    '<button class="btn btn-mini" data-action="supplier-compose" data-id="' + supplier.id + '">' + t("supplierTg") + "</button>" +
+    '<button class="btn btn-mini" data-action="supplier-price" data-id="' + supplier.id + '">' + t("supplierPrice") + "</button>" +
+    "</div></article>";
+}
+
+function directoryHTML() {
+  const fa = ui.lang === "fa";
+  const list = state.suppliers.filter(matchesQuery);
+
+  return pageHead(t("navSuppliers"), t("suppliersSub")) +
+    '<div class="search-row">' +
+    '<input id="supplierSearch" type="search" autocomplete="off" class="supplier-search" placeholder="' + esc(t("supplierSearch")) + '" value="' + esc(ui.q) + '" />' +
+    "</div>" +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + (fa ? "عمده‌فروشان ایران" : "Wholesalers in Iran") + '</h2><span class="muted">' + nf(list.length) + "</span></div>" +
+    '<div class="suppliers">' + (list.map(supplierRow).join("") || '<p class="muted">' + t("empty") + "</p>") + "</div>" +
     "</section>";
 }
 
@@ -1932,6 +2185,13 @@ function secretaryHTML() {
 }
 
 function onSubmit(event) {
+  if (event.target && event.target.id === "inboxForm") {
+    event.preventDefault();
+    const button = document.querySelector('[data-action="inbox-send"]');
+    if (button) onAction({ target: button });
+    return;
+  }
+
   if (event.target && event.target.id === "buyerOrder") {
     event.preventDefault();
     const input = byId("buyerOrderText");
@@ -1975,6 +2235,17 @@ function init() {
 
   document.addEventListener("click", onAction);
   document.addEventListener("submit", onSubmit);
+  document.addEventListener("input", function (event) {
+    if (event.target && event.target.id === "supplierSearch") {
+      ui.q = event.target.value;
+      renderView();
+      const again = byId("supplierSearch");
+      if (again) {
+        again.focus();
+        again.setSelectionRange(again.value.length, again.value.length);
+      }
+    }
+  });
 
   Promise.all([loadServer(), loadSystem()]).then(function () {
     render();
