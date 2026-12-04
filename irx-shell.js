@@ -2,6 +2,35 @@
    this only switches sections, keeps the settings, and puts the Telegram
    channel link where the dashboard can reach it. */
 
+const DESIGN_WIDTH = 1400;
+
+function fitBoard() {
+  const shell = document.querySelector(".shell");
+  if (!shell) return;
+  const room = window.innerWidth;
+  const scale = Math.min(1, room / DESIGN_WIDTH);
+  shell.style.transform = "scale(" + scale + ")";
+  shell.style.marginBottom = "-" + Math.round((1 - scale) * shell.offsetHeight) + "px";
+}
+
+let boardZoom = false;
+
+function toggleZoom() {
+  const shell = document.querySelector(".shell");
+  if (!shell) return;
+  boardZoom = !boardZoom;
+  if (boardZoom) {
+    shell.style.transform = "none";
+    shell.style.marginBottom = "0";
+    document.documentElement.style.overflowX = "auto";
+  } else {
+    document.documentElement.style.overflowX = "hidden";
+    fitBoard();
+  }
+  const button = document.getElementById("zoomBtn");
+  if (button) button.textContent = boardZoom ? "Fit" : "100%";
+}
+
 const SETTINGS_KEY = "irx.settings.v1";
 
 function settings() {
@@ -218,3 +247,27 @@ function setupAssistant() {
 }
 
 document.addEventListener("DOMContentLoaded", setupAssistant);
+
+
+/* The board is drawn at its design width; on a phone it is scaled to fit, and
+   the button in the bar switches between the whole board and 100 % with a pan. */
+function setupZoom() {
+  const actions = document.querySelector(".top-actions");
+  if (actions && !document.getElementById("zoomBtn")) {
+    const button = document.createElement("button");
+    button.id = "zoomBtn";
+    button.className = "icon-btn";
+    button.textContent = "100%";
+    button.title = "نمای کامل / Fit to screen";
+    button.addEventListener("click", toggleZoom);
+    actions.insertBefore(button, actions.querySelector(".bell"));
+  }
+
+  document.documentElement.style.overflowX = "hidden";
+  fitBoard();
+  window.addEventListener("resize", function () {
+    if (!boardZoom) fitBoard();
+  });
+}
+
+document.addEventListener("DOMContentLoaded", setupZoom);

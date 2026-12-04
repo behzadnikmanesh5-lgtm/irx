@@ -1,5 +1,6 @@
-/* IRX — International Trade Command Center. Tokens first: change these and the
-   whole dashboard follows. */
+/* IRX — International Trade Command Center, drawn at the design's own width
+   (1400 × 860) and scaled to fit the phone, so every block sits exactly where
+   the design puts it. Change these tokens and the whole board follows. */
 
 :root {
   --bg: #070f1e;
@@ -50,17 +51,23 @@ svg { display: block; }
 
 .shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-height: 100dvh;
+  grid-template-columns: 226px minmax(0, 1fr);
+  width: 1400px;
+  min-height: 860px;
+  margin: 0 auto;
+  transform-origin: top center;
 }
 
 /* ---------------- sidebar ---------------- */
 
 .side {
-  display: none;
+  display: flex;
   flex-direction: column;
   gap: 18px;
-  padding: calc(env(safe-area-inset-top) + 18px) 16px 18px;
+  position: sticky;
+  top: 0;
+  height: 860px;
+  padding: 18px 16px;
   background: linear-gradient(180deg, var(--side), #081220);
   border-inline-end: 1px solid var(--line);
 }
@@ -307,7 +314,7 @@ svg { display: block; }
   letter-spacing: 0.02em;
 }
 
-.profile-id { display: none; flex-direction: column; line-height: 1.25; }
+.profile-id { display: flex; flex-direction: column; line-height: 1.25; }
 .profile-id strong { font-size: 0.78rem; font-weight: 600; color: var(--text); }
 .profile-id small { font-size: 0.66rem; color: var(--muted); }
 .chevron { color: var(--muted); }
@@ -318,15 +325,13 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 14px calc(env(safe-area-inset-bottom) + 24px);
-  max-width: 1560px;
+  padding: 14px;
   width: 100%;
-  margin: 0 auto;
 }
 
 /* ---------------- kpi ---------------- */
 
-.kpi-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.kpi-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
 
 .kpi {
   display: flex;
@@ -377,8 +382,9 @@ svg { display: block; }
 
 /* ---------------- grid and panels ---------------- */
 
-.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.span-2, .span-3 { grid-column: auto; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.span-2 { grid-column: span 2; }
+.span-3 { grid-column: 1 / -1; }
 
 .panel {
   padding: 15px 16px;
@@ -418,8 +424,7 @@ svg { display: block; }
 
 /* ---------------- map ---------------- */
 
-.map-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-@media (min-width: 1100px) { .map-wrap { grid-template-columns: minmax(0, 1fr) 220px; } }
+.map-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 236px; gap: 12px; }
 
 .world-map {
   position: relative;
@@ -645,7 +650,7 @@ svg { display: block; }
 .quick-panel h2 { font-size: 0.9rem; font-weight: 600; color: #eef4fd; margin-bottom: 10px; display: flex; gap: 6px; }
 .quick-panel h2 small { font-size: 0.66rem; color: var(--muted); font-weight: 400; }
 
-.quick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.quick-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 
 .quick {
   display: flex;
@@ -744,14 +749,11 @@ svg { display: block; }
 /* ---------------- wide screens ---------------- */
 
 @media (min-width: 720px) {
-  .kpi-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .quick-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .profile-id { display: flex; }
 }
 
 @media (min-width: 1100px) {
-  .shell { grid-template-columns: 226px minmax(0, 1fr); }
-  .side { display: flex; position: sticky; top: 0; height: 100dvh; }
+  .side { display: flex; }
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .span-2 { grid-column: span 2; }
   .span-3 { grid-column: 1 / -1; }
