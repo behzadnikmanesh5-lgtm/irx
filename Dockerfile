@@ -12,6 +12,10 @@ COPY . .
 # content.js here, so one edit there reaches every page on the next publish.
 RUN node tools/pages.js
 
+# The rules of P1 are checked in the build: a broken rule fails the publish
+# instead of reaching the owner.
+RUN node tools/selftest.js
+
 ENV PORT=8080
 EXPOSE 8080
 

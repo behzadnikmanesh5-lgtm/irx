@@ -358,6 +358,7 @@
 <script src="irx-data.js"></script>
 <script src="content.js"></script>
 <script src="vendor/three.min.js"></script>
+<script src="shared/p1.js"></script>
 <script>
 (function () {
   "use strict";
@@ -511,6 +512,7 @@
       signOut: "Sign out", signedIn: "Signed in",
       aiFind: "Find suppliers", aiOverdue: "Overdue tasks", aiPipeline: "Pipeline value",
       growthEngine: "AI Growth Engine",
+      duplicateFound: "Already in the records:",
       pGrowthEngine: "Scope: it reads the eleven product pages of the site and the records here, names every content and SEO gap it finds, drafts English text for a buyer (a draft, never published), groups the buyer requests by destination, and lists the next actions. Every suggestion needs the owner's approval before anything is published or sent.",
       restore: "Restore from a backup file", restored: "The backup was restored.",
       restoreBad: "This file is not an IRX backup.",
@@ -589,6 +591,7 @@
       signOut: "خروج", signedIn: "وارد شده",
       aiFind: "یافتن تأمین‌کننده", aiOverdue: "وظایف عقب‌افتاده", aiPipeline: "ارزش خط لوله",
       growthEngine: "موتور رشد هوشمند",
+      duplicateFound: "قبلاً ثبت شده:",
       pGrowthEngine: "دامنه: یازده صفحهٔ محصول سایت و رکوردهای همین‌جا را می‌خواند، هر ایراد محتوا و سئو را نام می‌برد، متن انگلیسی پیش‌نویس برای خریدار می‌نویسد (فقط پیش‌نویس)، درخواست خریداران را بر اساس مقصد دسته می‌کند و اقدام بعدی را فهرست می‌کند. هر پیشنهاد پیش از انتشار یا ارسال، تأیید تو را می‌خواهد.",
       restore: "بازیابی از فایل پشتیبان", restored: "پشتیبان بازیابی شد.",
       restoreBad: "این فایل پشتیبان IRX نیست.",
@@ -685,6 +688,12 @@
     try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
   }
   state.data = loadData();
+
+  /* Old records and old backups get the new fields here, once. */
+  if (window.IRX_P1) {
+    IRX_P1.all(state.data.buyers, "buyer");
+    IRX_P1.all(state.data.suppliers, "supplier");
+  }
 
   function log(en, fa) {
     state.data.log.unshift({ at: Date.now(), en: en, fa: fa });
@@ -870,6 +879,11 @@
     "فلزات": "Metals", "غذایی": "Processed food", "کشاورزی": "Agriculture",
     "صنایع‌دستی": "Handicrafts"
   };
+  function buyerScore(buyer) {
+    if (!window.IRX_P1) return Number(buyer.score) || 0;
+    return IRX_P1.score(buyer).score;
+  }
+
   function groupName(group) {
     return state.lang === "fa" ? group : (GROUP_EN[group] || group);
   }
@@ -1034,7 +1048,7 @@
         "<td><b>" + esc(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
         "<td>" + esc(pick(b.country)) + "<br><small>" + esc(b.city || "") + "</small></td>" +
         "<td>" + stageTag(b.stage) + "</td><td>" + money(b.value) + "</td>" +
-        "<td>" + num(b.score) + "</td><td>" +
+        "<td>" + num(buyerScore(b)) + "</td><td>" +
         (b.verified ? "<span class='tag good'>" + esc(t("verified")) + "</span>"
           : "<span class='tag'>" + esc(t("unverified")) + "</span>") + "</td></tr>";
     }).join("") || emptyRow(6);
@@ -1865,6 +1879,15 @@
 
   function addRecord(kind, v) {
     var d = state.data;
+    /* A company already here is not added twice: an email or a name, with the
+       legal form dropped, is enough to recognise it. */
+    if (window.IRX_P1 && (kind === "buyer" || kind === "supplier")) {
+      var twin = IRX_P1.duplicate(kind === "buyer" ? d.buyers : d.suppliers, v);
+      if (twin) {
+        toast(t("duplicateFound") + " " + (twin.company || twin.name || ""));
+        return;
+      }
+    }
     if (kind === "buyer") {
       d.buyers.unshift({ id: nextId("BUY", d.buyers), company: v.company,
         country: { fa: v.country, en: v.country }, city: v.city,
