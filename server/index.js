@@ -372,7 +372,7 @@ async function handler(req, res) {
       sendJSON(res, 200, { ok: true, en: answer.en, fa: answer.fa });
     } catch (err) {
       console.error("[irx] assistant failed:", err.message);
-      sendJSON(res, 502, { ok: false, error: err.message });
+      sendJSON(res, 502, { ok: false, error: "the assistant could not answer" });
     }
     return;
   }
