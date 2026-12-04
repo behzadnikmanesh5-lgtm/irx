@@ -156,7 +156,6 @@
   .maprow { display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:10px; }
   @media (max-width:760px){
     .maprow { grid-template-columns:minmax(0,1fr); }
-    .map { min-height:250px; }
   }
 
   .growth { padding:12px; border:1px solid var(--line); border-radius:12px; }
@@ -319,6 +318,69 @@
     .row3 { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
     .span2 { grid-column:span 2 !important; }
     .qgrid { grid-template-columns:repeat(6,minmax(0,1fr)) !important; }
+  }
+
+  /* ---- the phone: the same board, in its own smaller model ----
+     Every size in rem steps down together from the root, then the ones in
+     pixels step down here, and the top bar, drawer and globe are made to fit
+     a hand. The wide screen is left exactly as it is. */
+  @media (max-width:760px){
+    html { font-size:14px; }
+    body { font-size:13px; }
+    .wrap { padding:10px; gap:9px; }
+    .top { gap:7px; padding:8px 10px; }
+    .search { min-width:0; padding:8px 10px; font-size:.72rem; }
+    .search svg { width:14px; height:14px; }
+    .right .pill { display:none; }
+    .me b { font-size:.7rem; }
+    .me small { font-size:.58rem; }
+    .me i { width:28px; height:28px; }
+    .kpis { gap:7px; }
+    .kpi { padding:9px 8px; gap:6px; border-radius:11px; }
+    .kpi i { width:26px; height:26px; border-radius:8px; }
+    .kpi svg { width:14px; height:14px; }
+    .kpi p { font-size:.72rem; }
+    .panel, .card, .chat { padding:10px 9px; border-radius:12px; }
+    .head { margin-bottom:7px; }
+    .head h2 { font-size:.82rem; }
+    .head h2 svg { width:13px; height:13px; }
+    .row3 { gap:9px; }
+    .maprow { gap:9px; }
+    .map { min-height:190px; }
+    .growth { padding:9px; }
+    .growth svg { height:44px; }
+    .seg { gap:3px; }
+    .seg span { padding:3px 0; font-size:.58rem; }
+    .ai-avatar { width:36px; height:36px; }
+    .chat .who { gap:7px; }
+    .say { padding:7px 9px; font-size:.76rem; }
+    .tiles { gap:6px; margin:8px 0; }
+    .tiles span { padding:7px 8px; gap:6px; font-size:.66rem; }
+    .tiles svg { width:14px; height:14px; }
+    .ask { padding:5px 5px 5px 9px; font-size:.72rem; }
+    .ask b { padding:4px 7px; font-size:.74rem; }
+    .cats { gap:9px; }
+    .cats svg { width:62px; height:62px; }
+    .cats ul { font-size:.64rem; gap:4px; }
+    .ship { height:48px; }
+    .feed { gap:7px; }
+    .feed i { width:22px; height:22px; border-radius:7px; }
+    .feed b { font-size:.72rem; }
+    .feed small { font-size:.58rem; }
+    .feed time { font-size:.56rem; }
+    .qgrid { gap:6px; }
+    .q { padding:7px 8px; gap:6px; }
+    .q b { font-size:.68rem; }
+    .q i { width:24px; height:24px; }
+    .q svg { width:14px; height:14px; }
+    .side { width:206px; gap:11px; padding:12px 10px 18px; }
+    .brand svg { width:32px; height:32px; }
+    .item { padding:8px 9px; }
+    .item b { font-size:.82rem; }
+    .promo { height:96px; }
+    .zoom { bottom:calc(10px + env(safe-area-inset-bottom)); padding:2px; }
+    .zoom button { width:26px; height:26px; font-size:.9rem; }
+    .zoom b { min-width:40px; font-size:.64rem; }
   }
 </style>
 </head>
@@ -498,8 +560,11 @@
     item.addEventListener("click", closeDrawer);
   });
 
-  /* The size control: your own hand, from 60 % to 160 %, kept for next time. */
-  var zoomKey = "irx.zoom";
+  /* The size control: your own hand, from 60 % to 160 %, kept for next time —
+     and kept apart for the phone and the wide screen, each starting at 100 %
+     of its own model, so a size set on one never lands on the other. */
+  var phone = window.matchMedia("(max-width:760px)").matches;
+  var zoomKey = phone ? "irx.zoom.phone" : "irx.zoom";
   var zoomValue = document.getElementById("zoomValue");
   var zoom = 1;
   try { zoom = Number(localStorage.getItem(zoomKey)) || 1; } catch (err) {}
