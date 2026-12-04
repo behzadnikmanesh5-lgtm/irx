@@ -690,7 +690,14 @@
   state.data = loadData();
 
   /* Old records and old backups get the new fields here, once. */
+  /* A copy of the records as they were before the P1 fields are added, kept
+     once in this browser, so a migration can always be undone. */
   if (window.IRX_P1) {
+    try {
+      if (!localStorage.getItem("irx.backup.before-p1")) {
+        localStorage.setItem("irx.backup.before-p1", JSON.stringify(state.data));
+      }
+    } catch (err) {}
     IRX_P1.all(state.data.buyers, "buyer");
     IRX_P1.all(state.data.suppliers, "supplier");
   }
