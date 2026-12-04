@@ -27,10 +27,15 @@
   .board { display:flex; width:100%; max-width:1400px; min-height:100vh; margin:0 auto; }
 
   /* ---- sidebar ---- */
-  .side { display:flex; flex-direction:column; gap:12px; width:186px; flex:none;
-    position:sticky; top:0; height:100vh; overflow:hidden;
-    padding:12px 10px; background:linear-gradient(180deg,var(--side),#081220);
-    border-right:1px solid var(--line); }
+  /* ---- phone: a slide-in drawer, then a stack of full-width cards ---- */
+  .side { display:flex; flex-direction:column; gap:14px; width:230px; flex:none;
+    position:fixed; top:0; bottom:0; left:0; z-index:40; overflow-y:auto;
+    padding:14px 12px 22px; background:linear-gradient(180deg,var(--side),#081220);
+    border-right:1px solid var(--line);
+    transform:translateX(-100%); transition:transform .22s ease; }
+  body.nav-open .side { transform:none; box-shadow:0 0 70px rgba(0,0,0,.6); }
+  body.nav-open .veil { display:block; }
+  .veil { display:none; position:fixed; inset:0; z-index:35; background:rgba(2,6,12,.6); }
   .brand { display:flex; align-items:center; gap:10px; }
   .brand svg { width:38px; height:38px; color:var(--gold); }
   .brand b { display:block; font:600 1.05rem var(--serif); letter-spacing:.24em; }
@@ -82,7 +87,7 @@
   .wrap { padding:14px; display:grid; gap:12px; }
 
   /* ---- kpi ---- */
-  .kpis { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
+  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
   .kpi { display:flex; align-items:center; gap:10px; padding:12px 13px;
     border:1px solid var(--line); border-radius:14px;
     background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.008)),var(--panel); }
@@ -100,8 +105,8 @@
   .kpi small { font-size:.63rem; }
 
   /* ---- panels ---- */
-  .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
-  .span2 { grid-column: span 2; }
+  .row3 { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+  .span2 { grid-column:auto; }
   .panel { padding:14px 15px; border:1px solid var(--line); border-radius:14px;
     background:var(--panel); }
   .head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
@@ -189,7 +194,7 @@
 
   .quick h2 { font-size:.88rem; font-weight:600; color:#eef4fd; margin-bottom:10px; }
   .quick h2 small { font-size:.64rem; }
-  .qgrid { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
+  .qgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
 
   html, body { overflow-x:hidden; max-width:100%; }
 
@@ -237,9 +242,39 @@
   .q small { display:block; font-size:.6rem; }
 
   a { color:inherit; text-decoration:none; }
+
+  /* ---- the phone: a drawer, and cards stacked one under the other ---- */
+  .burger { display:flex; align-items:center; justify-content:center;
+    width:34px; height:34px; flex:none; border:1px solid var(--line);
+    border-radius:9px; background:rgba(255,255,255,.04); color:var(--text); }
+  .burger svg { width:18px; height:18px; }
+
+  @media (max-width:1199px){
+    .board { max-width:100%; }
+    .main { width:100%; }
+    .kpis { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+    .row3 { grid-template-columns:minmax(0,1fr) !important; }
+    .span2 { grid-column:auto !important; }
+    .qgrid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
+    .kpi b { font-size:1.15rem; }
+    .kpi p { font-size:.72rem; }
+    .big { font-size:1.5rem; }
+    .map { min-height:210px; }
+  }
+
+  @media (min-width:1200px){
+    .board { max-width:1400px; }
+    .side { position:sticky; transform:none; height:100vh; width:226px; }
+    .veil, .burger { display:none; }
+    .kpis { grid-template-columns:repeat(5,minmax(0,1fr)) !important; }
+    .row3 { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
+    .span2 { grid-column:span 2 !important; }
+    .qgrid { grid-template-columns:repeat(6,minmax(0,1fr)) !important; }
+  }
 </style>
 </head>
 <body>
+<div class="veil" id="veil"></div>
 <div class="board">
   <aside class="side">
     <div class="brand">
@@ -268,6 +303,9 @@
 
   <div class="main">
     <header class="top">
+      <button class="burger" id="burger" aria-label="منو / Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
         <span>Search buyers, suppliers, products… / جست‌وجو در خریداران، تأمین‌کنندگان و محصولات…</span>
@@ -389,6 +427,20 @@
     </div>
   </div>
 </div>
+<script>
+  /* On the phone the sidebar is a drawer behind the button, as in any phone app;
+     on a wide screen the board is the design's own, left to right. */
+  var burger = document.getElementById("burger");
+  var veil = document.getElementById("veil");
+  function closeDrawer() { document.body.classList.remove("nav-open"); }
+  if (burger) burger.addEventListener("click", function () {
+    document.body.classList.toggle("nav-open");
+  });
+  if (veil) veil.addEventListener("click", closeDrawer);
+  document.querySelectorAll(".side .item").forEach(function (item) {
+    item.addEventListener("click", closeDrawer);
+  });
+</script>
 </body>
 </html>
 
