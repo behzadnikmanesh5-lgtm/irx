@@ -356,6 +356,7 @@
 <div class="toast" id="toast"><span id="toastText"></span></div>
 
 <script src="irx-data.js"></script>
+<script src="content.js"></script>
 <script src="vendor/three.min.js"></script>
 <script>
 (function () {
@@ -509,6 +510,13 @@
       gateWait: "Too many attempts; wait ten minutes.",
       signOut: "Sign out", signedIn: "Signed in",
       aiFind: "Find suppliers", aiOverdue: "Overdue tasks", aiPipeline: "Pipeline value",
+      growthEngine: "AI Growth Engine",
+      pGrowthEngine: "Scope: it reads the eleven product pages of the site and the records here, names every content and SEO gap it finds, drafts English text for a buyer (a draft, never published), groups the buyer requests by destination, and lists the next actions. Every suggestion needs the owner's approval before anything is published or sent.",
+      restore: "Restore from a backup file", restored: "The backup was restored.",
+      restoreBad: "This file is not an IRX backup.",
+      gapPhoto: "No photo on the site", gapTitle: "Title too short or too long",
+      gapDesc: "Description too short or too long", gapSpecs: "Fewer than three specifications",
+      gapMoq: "No minimum order", scoreLabel: "Page score",
       purchasePrice: "Purchase price / unit", packagingCost: "Packaging / unit",
       inlandCost: "Inland freight", inspectionCost: "Inspection", documentsCost: "Documents",
       freightCost: "International freight", insurancePct: "Insurance %",
@@ -580,6 +588,13 @@
       gateWait: "تلاش‌های زیاد؛ ده دقیقه صبر کن.",
       signOut: "خروج", signedIn: "وارد شده",
       aiFind: "یافتن تأمین‌کننده", aiOverdue: "وظایف عقب‌افتاده", aiPipeline: "ارزش خط لوله",
+      growthEngine: "موتور رشد هوشمند",
+      pGrowthEngine: "دامنه: یازده صفحهٔ محصول سایت و رکوردهای همین‌جا را می‌خواند، هر ایراد محتوا و سئو را نام می‌برد، متن انگلیسی پیش‌نویس برای خریدار می‌نویسد (فقط پیش‌نویس)، درخواست خریداران را بر اساس مقصد دسته می‌کند و اقدام بعدی را فهرست می‌کند. هر پیشنهاد پیش از انتشار یا ارسال، تأیید تو را می‌خواهد.",
+      restore: "بازیابی از فایل پشتیبان", restored: "پشتیبان بازیابی شد.",
+      restoreBad: "این فایل پشتیبان IRX نیست.",
+      gapPhoto: "بدون عکس در سایت", gapTitle: "عنوان کوتاه یا بلند",
+      gapDesc: "توضیح کوتاه یا بلند", gapSpecs: "کمتر از سه مشخصه",
+      gapMoq: "بدون حداقل سفارش", scoreLabel: "امتیاز صفحه",
       purchasePrice: "قیمت خرید هر واحد", packagingCost: "بسته‌بندی هر واحد",
       inlandCost: "حمل داخلی", inspectionCost: "بازرسی", documentsCost: "اسناد",
       freightCost: "حمل بین‌المللی", insurancePct: "بیمه ٪",
@@ -696,8 +711,8 @@
       ["documents", 5], ["contracts", 5]]],
     ["gLogistics", [["logistics", 0], ["freight", 4], ["inspections", 5], ["risk", 0]]],
     ["gComms", [["emailMgmt", 5], ["aiNegotiation", 6], ["messaging", 5], ["followup", 0]]],
-    ["gAI", [["ai", 0], ["aiFinder", 0], ["aiResearch", 6], ["aiAutomation", 6],
-      ["knowledge", 0]]],
+    ["gAI", [["ai", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
+      ["aiAutomation", 6], ["knowledge", 0]]],
     ["gManage", [["reports", 0], ["finance", 0], ["tasks", 0], ["notifications", 0],
       ["audit", 0]]],
     ["gSystem", [["users", 2], ["settings", 0], ["integrations", 0], ["database", 2],
@@ -1541,7 +1556,9 @@
       "<span class='tag' id='healthState'>—</span></div>" +
       "<p class='mut'>" + esc(t("backupNote")) + "</p>" +
       "<div class='chips'><button class='btn' data-backup='1'>" + esc(t("backup")) + "</button>" +
-      "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div></section>";
+      "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div>" +
+      "<label class='field' style='margin-top:10px'><span>" + esc(t("restore")) + "</span>" +
+      "<input id='restoreFile' type='file' accept='application/json' /></label></section>";
   };
 
   VIEWS.logs = function () {
@@ -1583,6 +1600,105 @@
       "</th><th>" + esc(t("product")) + "</th><th>" + esc(t("value")) + "</th>" +
       "<th>" + esc(t("score")) + "</th><th>" + esc(t("verified")) +
       "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  /* ---- AI Growth Engine: it reads the site's own catalogue and the records
+     here, names every content gap, drafts English text and lists the next
+     actions. It publishes nothing and sends nothing: that needs the owner. ---- */
+  VIEWS.growthEngine = function () {
+    var words = state.lang === "fa" ? {
+      gaps: "ایرادهای صفحهٔ محصول", drafts: "پیش‌نویس محتوا (نیازمند تأیید)",
+      requests: "درخواست خریداران بر اساس مقصد", actions: "اقدام‌های بعدی",
+      approve: "هر پیشنهاد این صفحه پیش از انتشار یا ارسال، تأیید تو را می‌خواهد.",
+      ready: "بدون ایراد", sample: "دادهٔ نمونه"
+    } : {
+      gaps: "Product page gaps", drafts: "Content drafts (need approval)",
+      requests: "Buyer requests by destination", actions: "Next actions",
+      approve: "Every suggestion here needs your approval before anything is published or sent.",
+      ready: "No gap", sample: "Sample data"
+    };
+
+    if (typeof PRODUCTS === "undefined" || !PRODUCTS.length) {
+      return pageHead("growthEngine") + "<section class='panel'><div class='empty'><b>" +
+        esc(t("emptyTitle")) + "</b>" + esc(t("emptyText")) + "</div></section>";
+    }
+
+    var rows = PRODUCTS.map(function (product) {
+      var issues = [];
+      var title = String(product.name || "");
+      var desc = String(product.blurb || "");
+      if (title.length < 20 || title.length > 60) issues.push(t("gapTitle"));
+      if (desc.length < 70 || desc.length > 170) issues.push(t("gapDesc"));
+      if (!(product.specs && product.specs.length >= 3)) issues.push(t("gapSpecs"));
+      if (!product.image) issues.push(t("gapPhoto"));
+      if (!product.moq) issues.push(t("gapMoq"));
+      return { product: product, issues: issues };
+    }).sort(function (a, b) { return b.issues.length - a.issues.length; });
+
+    var gapCount = rows.filter(function (row) { return row.issues.length; }).length;
+    var photoGap = rows.filter(function (row) {
+      return row.issues.indexOf(t("gapPhoto")) >= 0;
+    }).length;
+
+    var table = rows.map(function (row) {
+      var score = Math.max(0, 100 - row.issues.length * 14);
+      return "<tr><td><b>" + esc(row.product.name) + "</b><br><small>" +
+        esc(row.product.cat || "") + "</small></td><td>" +
+        (row.issues.length ? row.issues.map(function (issue) {
+          return "<span class='tag warn'>" + esc(issue) + "</span>";
+        }).join(" ") : "<span class='tag good'>" + esc(words.ready) + "</span>") +
+        "</td><td>" + num(score) + "</td></tr>";
+    }).join("");
+
+    var drafts = PRODUCTS.slice(0, 3).map(function (product) {
+      var draft = "IRX — " + product.name + ". " + String(product.blurb || "") +
+        (product.moq ? " " + product.moq + "." : "") +
+        " Reply with your quantity and destination for a written offer.";
+      return "<li><i class='b2'>" + icon(I_MAIL) + "</i><div><b>" + esc(draft) +
+        "</b><small>" + esc(words.sample) + "</small></div></li>";
+    }).join("");
+
+    var places = {};
+    state.data.rfqs.forEach(function (rfq) {
+      var where = pick(rfq.dest);
+      places[where] = (places[where] || 0) + 1;
+    });
+    var requests = Object.keys(places).map(function (where) {
+      return "<li><i class='b4'>" + icon(I_CHECK) + "</i><div><b>" + esc(where) +
+        "</b><small>" + num(places[where]) + " " + esc(t("rfqs")) + " · " +
+        esc(words.sample) + "</small></div></li>";
+    }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>";
+
+    var actions = [];
+    if (photoGap) actions.push(t("gapPhoto") + ": " + num(photoGap));
+    actions.push(t("exportCsv") + ": " + t("reports"));
+    if (state.data.tasks.filter(function (task) {
+      return task.status === "open" && task.dueInDays <= 0;
+    }).length) {
+      actions.push(t("followup"));
+    }
+
+    return pageHead("growthEngine") +
+      "<section class='kpis'>" +
+      kpi("b1", I_BOX, num(PRODUCTS.length), t("products")) +
+      kpi("b4", I_MAIL, num(gapCount), words.gaps) +
+      kpi("b2", I_USER, num(photoGap), t("gapPhoto")) +
+      "</section>" +
+      "<p class='mut'>" + esc(words.approve) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(words.gaps) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("product")) +
+      "</th><th>" + esc(t("results")) + "</th><th>" + esc(t("scoreLabel")) +
+      "</th></tr></thead><tbody>" + table + "</tbody></table></div></section>" +
+      "<section class='row3'>" +
+      "<article class='panel'><div class='head'><h2>" + esc(words.drafts) + "</h2></div>" +
+      "<ul class='feed'>" + drafts + "</ul></article>" +
+      "<article class='panel'><div class='head'><h2>" + esc(words.requests) + "</h2></div>" +
+      "<ul class='feed'>" + requests + "</ul></article></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(words.actions) +
+      "</h2><a class='btn mini' href='#/reports'>" + esc(t("reports")) + "</a></div>" +
+      "<div class='chips'>" + actions.map(function (line) {
+        return "<span class='tag blue'>" + esc(line) + "</span>";
+      }).join("") + "</div></section>";
   };
 
   VIEWS.logistics = VIEWS.carriers;
@@ -2078,6 +2194,27 @@
       saveData();
       toast(t("saved"));
       render();
+    });
+
+    var restoreInput = document.getElementById("restoreFile");
+    if (restoreInput) restoreInput.addEventListener("change", function () {
+      var file = restoreInput.files && restoreInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var data = null;
+        try { data = JSON.parse(String(reader.result || "")); } catch (err) { data = null; }
+        if (!data || !data.buyers || !data.suppliers || !data.rfqs) {
+          toast(t("restoreBad"));
+          return;
+        }
+        if (!window.confirm(t("restore"))) return;
+        state.data = data;
+        saveData();
+        toast(t("restored"));
+        render();
+      };
+      reader.readAsText(file);
     });
 
     var askForm = document.getElementById("askForm");
