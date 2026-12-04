@@ -1087,3 +1087,67 @@ html[data-theme="light"] .outreach { background: #fbfaf7; }
 @media (min-width: 720px) {
   .leads { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+
+/* ---------------- today: the work report ---------------- */
+
+.today-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.today-stat {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.012)), var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.today-value {
+  font-family: var(--display);
+  font-size: 2.4rem;
+  letter-spacing: -0.02em;
+  color: var(--gold);
+  margin: 4px 0 3px;
+}
+
+.today-mail { font-size: 1rem; margin: 0 0 6px; word-break: break-word; }
+.today-mail a { color: var(--text); border-bottom: 1px solid rgba(201, 163, 90, 0.5); }
+
+.today-feed { display: flex; flex-direction: column; }
+
+.today-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+.today-line:last-child { border-bottom: 0; }
+.today-line p { flex: 1; min-width: 0; line-height: 1.45; }
+.today-line time { color: var(--muted); font-size: 0.72rem; white-space: nowrap; }
+
+.today-agents { display: flex; flex-direction: column; }
+
+.today-agent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.today-agent:last-child { border-bottom: 0; }
+.today-agent div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.today-agent strong { font-size: 0.9rem; font-weight: 600; }
+.today-agent .mono { font-size: 0.68rem; }
+
+@media (min-width: 720px) {
+  .today-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

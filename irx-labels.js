@@ -2,7 +2,14 @@
 
 const DICT = {
   fa: {
-    navDash: "داشبورد فرماندهی",
+    navDash: "امروز",
+    todaySub: "کار امروز، بی‌شلوغی: چند خریدار شناسایی شد، چند پیام آماده است، و کدام پرونده منتظر جواب توست.",
+    todayBuyers: "خریدار شناسایی‌شده",
+    todayReady: "پیام آماده",
+    todayWaiting: "منتظر جواب",
+    todaySender: "ایمیل فرستنده",
+    todayWork: "کار امروز",
+    todayOpen: "پرونده‌ها",
     navUnits: "واحدهای هوش مصنوعی",
     navBuyers: "خریداران خارجی",
     navSuppliers: "تأمین‌کنندگان",
@@ -180,7 +187,14 @@ const DICT = {
     close: "بستن"
   },
   en: {
-    navDash: "Command dashboard",
+    navDash: "Today",
+    todaySub: "Today's work, plainly: how many buyers were found, how many messages are ready, and which file waits for your reply.",
+    todayBuyers: "Buyers found",
+    todayReady: "Messages ready",
+    todayWaiting: "Waiting for a reply",
+    todaySender: "Sending email",
+    todayWork: "Today's work",
+    todayOpen: "Files",
     navUnits: "AI units",
     navBuyers: "Foreign buyers",
     navSuppliers: "Suppliers",

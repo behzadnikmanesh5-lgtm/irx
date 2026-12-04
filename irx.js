@@ -936,7 +936,7 @@ function applyI18n() {
 
 function renderView() {
   const map = {
-    dashboard: deskHTML,
+    dashboard: todayHTML,
     buyer: buyerHTML,
     overview: dashboardHTML,
     units: unitsHTML,
@@ -1368,6 +1368,61 @@ function onAction(event) {
     render();
     toast(t("toastDone"));
   }
+}
+
+/* ---------------- today: the work report ---------------- */
+
+function todayHTML() {
+  const fa = ui.lang === "fa";
+  const buyers = state.buyers;
+  const ready = buyers.filter(function (buyer) { return buyer.email && buyer.email.length > 3; });
+  const waiting = buyers.filter(function (buyer) { return buyer.stage === "quoted" || buyer.stage === "negotiation"; });
+  const mail = (typeof SITE !== "undefined" && SITE.email) ? SITE.email : "";
+  const site = siteLink();
+
+  const stats = [
+    { label: t("todayBuyers"), value: nf(buyers.length), note: nf(buyers.filter(function (b) { return b.verified; }).length) + " " + t("verified") },
+    { label: t("todayReady"), value: nf(ready.length), note: mail ? mail : t("notConfigured") },
+    { label: t("todayWaiting"), value: nf(waiting.length), note: nf(state.deals.filter(function (d) { return d.stage !== "closed"; }).length) + " " + t("dealsInMotion") }
+  ].map(function (stat) {
+    return '<article class="today-stat">' +
+      '<p class="kpi-label">' + stat.label + "</p>" +
+      '<p class="today-value">' + stat.value + "</p>" +
+      '<p class="kpi-sub">' + esc(stat.note) + "</p>" +
+      "</article>";
+  }).join("");
+
+  const feed = state.log.slice(0, 8).map(function (item) {
+    return '<li class="today-line"><span class="feed-dot"></span><p>' + esc(L(item)) + "</p><time>" + ago(item.at) + "</time></li>";
+  }).join("");
+
+  const agents = state.units.filter(function (unit) {
+    return ["u03", "u04", "u08", "u19"].indexOf(unit.id) !== -1;
+  }).map(function (unit) {
+    const on = unit.status === "active";
+    return '<li class="today-agent">' +
+      "<div><strong>" + esc(L(unit.name)) + "</strong>" +
+      '<span class="mono">' + nf(unit.outputs) + " " + t("outputs") + " · " + ago(Date.now() - unit.last * 60000) + "</span></div>" +
+      '<button class="btn btn-mini" data-action="unit-toggle" data-id="' + unit.id + '">' +
+      (on ? t("pause") : t("resume")) + "</button>" +
+      "</li>";
+  }).join("");
+
+  return pageHead(t("navDash"), t("todaySub")) +
+    '<section class="today-stats">' + stats + "</section>" +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("todaySender") + "</h2></div>" +
+    '<p class="today-mail">' + (mail ? '<a href="mailto:' + esc(mail) + '">' + esc(mail) + "</a>" : t("notConfigured")) + "</p>" +
+    '<p class="muted">' + esc(fa ? "لینک معرفی در پیام: " : "The link used in the message: ") + esc(site) + "</p>" +
+    "</section>" +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + t("todayWork") + '</h2><button class="btn btn-quiet" data-action="nav" data-view="dashboard">' + t("todayOpen") + "</button></div>" +
+    '<ul class="today-feed">' + (feed || '<li class="muted">' + t("empty") + "</li>") + "</ul>" +
+    "</section>" +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + (fa ? "عامل‌های هوش مصنوعی" : "The AI agents") + "</h2></div>" +
+    '<ul class="today-agents">' + agents + "</ul>" +
+    "</section>";
 }
 
 /* ---------------- the buyers desk ---------------- */
