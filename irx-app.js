@@ -277,6 +277,9 @@ function settingsPage() {
 
 /* ---------------- the board ---------------- */
 
+const BOARD = document.getElementById("view");
+const DASHBOARD = BOARD ? BOARD.innerHTML : "";
+
 function route() {
   const hash = location.hash.replace(/^#\/?/, "");
   const parts = hash.split("/");
@@ -284,7 +287,7 @@ function route() {
   const id = parts[1] || "";
 
   const map = {
-    dashboard: function () { return document.getElementById("tpl-dash").innerHTML; },
+    dashboard: function () { return DASHBOARD; },
     buyers: function () { return id ? buyerPage(id) : buyersPage(); },
     suppliers: function () { return id ? directoryDetail("suppliers", id) : suppliersPage(); },
     logistics: function () { return id ? directoryDetail("logistics", id) : logisticsPage(); },
@@ -387,14 +390,67 @@ const DESIGN_WIDTH = 1400;
 function fitBoard() {
   const shell = document.querySelector(".shell");
   if (!shell) return;
-  const scale = Math.min(1, window.innerWidth / DESIGN_WIDTH);
+
+  const width = window.innerWidth || document.documentElement.clientWidth || DESIGN_WIDTH;
+  const room = Math.max(width, 320);
+  const scale = Math.max(0.34, Math.min(1, room / DESIGN_WIDTH));
+
   shell.style.transformOrigin = "top left";
   shell.style.transform = "scale(" + scale + ")";
   shell.style.marginBottom = "-" + Math.round((1 - scale) * shell.offsetHeight) + "px";
 }
 
 window.addEventListener("resize", fitBoard);
+window.addEventListener("orientationchange", function () {
+  setTimeout(fitBoard, 120);
+});
+
 document.addEventListener("DOMContentLoaded", function () {
   fitBoard();
-  setTimeout(fitBoard, 60);
+  setTimeout(fitBoard, 80);
+  setTimeout(fitBoard, 400);
+});
+
+
+/* The assistant writes the first message in the design: cooperation, and it
+   asks what the buyer needs. No quantity and no price go with it. */
+const READY = {
+  fa: "با سلام و احترام،\n\nما IRX هستیم، نماینده تأمین و تجارت بین‌الملل در ایران. با شبکه‌ای از تولیدکنندگان و تأمین‌کنندگان ایرانی در ارتباط هستیم و می‌توانیم کالای مورد نیاز شما را با کیفیت بررسی‌شده و اسناد کامل تأمین کنیم.\n\nلطفاً بفرمایید دقیقاً چه کالایی لازم دارید، بسته‌بندی و مقصدتان کجاست تا پیشنهاد همکاری و شرایط را برایتان آماده کنیم.\n\nبا احترام\nIRX — Your Trade Partner in Iran",
+  en: "Dear Sir or Madam,\n\nWe are IRX, an independent sourcing and trade representation house in Iran. We work with a network of Iranian producers and suppliers, and we can source what you need with checked quality and complete documents.\n\nPlease tell us which goods you are looking for, your packing and your destination, and we will prepare our cooperation and terms.\n\nKind regards,\nIRX — Your Trade Partner in Iran"
+};
+
+function assistantReply() {
+  const panel = document.querySelector(".chat-panel");
+  const field = document.getElementById("aiText");
+  if (!panel || !field) return;
+
+  const question = field.value.trim();
+  if (!question) return;
+  field.value = "";
+
+  const mine = document.createElement("div");
+  mine.className = "chat-line me";
+  mine.innerHTML = '<div class="bubble me">' + esc(question) + "</div>";
+
+  const reply = document.createElement("div");
+  reply.className = "chat-line ai";
+  reply.innerHTML = '<span class="ai-mini"></span><div class="bubble">' +
+    esc(/(قیمت|تعداد|price|quantity|\d{2,})/i.test(question)
+      ? L({ fa: "قیمت و تعداد در پیام اول نمی‌آید؛ اول نیاز خریدار را می‌پرسیم.\n\n", en: "A quantity and a price do not go in the first message; first we ask what the buyer needs.\n\n" }) + READY[lang]
+      : READY[lang]) + "</div>";
+
+  panel.insertBefore(mine, panel.querySelector(".chat-input"));
+  panel.insertBefore(reply, panel.querySelector(".chat-input"));
+  reply.scrollIntoView({ block: "nearest" });
+}
+
+document.addEventListener("click", function (event) {
+  if (event.target.closest("#aiSend")) assistantReply();
+});
+
+document.addEventListener("keydown", function (event) {
+  if (event.target && event.target.id === "aiText" && event.key === "Enter") {
+    event.preventDefault();
+    assistantReply();
+  }
 });

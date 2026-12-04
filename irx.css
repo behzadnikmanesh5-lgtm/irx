@@ -934,3 +934,7 @@ svg { display: block; }
 @media (min-width: 900px) {
   .detail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+
+.chat-line.me { justify-content: flex-end; }
+.chat-line.me .bubble { background: rgba(216, 176, 85, 0.16); border-color: rgba(216, 176, 85, 0.3); }
