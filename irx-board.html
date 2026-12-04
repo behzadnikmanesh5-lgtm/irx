@@ -126,7 +126,7 @@
       #030b16;
     background-size: auto, 46px 46px, 68px 68px, 54px 54px, 62px 62px, auto; }
   .map::before { content:""; position:absolute; inset:5% 16%; border-radius:50%;
-    background:#0a1a2c url(images/earth-globe.jpg) center/cover no-repeat;
+    background:#0a1a2c url(images/earth-globe.jpg) left center/cover no-repeat;
     box-shadow:
       inset -40px -26px 60px rgba(2, 8, 16, .92),
       inset 14px 12px 44px rgba(140, 200, 255, .22),
@@ -159,6 +159,10 @@
   .chat { padding:14px; border-radius:14px; border:1px solid var(--line);
     background:linear-gradient(180deg,#101d31,#0b1626); }
   .chat .who { display:flex; align-items:center; gap:9px; margin-bottom:10px; }
+  .ai-avatar { flex:none; width:34px; height:34px; border-radius:50%; overflow:hidden;
+    border:1px solid rgba(255,255,255,.16);
+    box-shadow:0 0 0 3px rgba(47,167,224,.12), inset 0 0 12px rgba(4,10,18,.35); }
+  .ai-avatar img { display:block; width:100%; height:100%; object-fit:cover; }
   .chat .who svg { width:34px; height:34px; }
   .chat .who b { display:block; font-size:.88rem; font-weight:600; }
   .chat .who small { font-size:.64rem; }
@@ -388,7 +392,7 @@
 
         <article class="chat">
           <div class="who">
-            <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#16243c"/><circle cx="24" cy="22" r="11" fill="#2b4162" stroke="#6f9de0" stroke-width="1.5"/><circle cx="19.5" cy="20" r="2.6" fill="#8fd8ff"/><circle cx="28.5" cy="20" r="2.6" fill="#8fd8ff"/><path d="M19 27c3 2.5 7 2.5 10 0" fill="none" stroke="#8fd8ff" stroke-width="1.5"/></svg>
+            <span class="ai-avatar" aria-hidden="true"><img src="images/robot.jpg" alt="" /></span>
             <span><b>IRX AI Assistant</b><small>دستیار هوش مصنوعی</small></span>
             <span class="on2"><i></i>Online</span>
           </div>

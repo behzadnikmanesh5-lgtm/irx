@@ -24,3 +24,6 @@ write the address in `image` in `content.js`, and the card follows.
 
 | `images/earth-globe.jpg` | [Blue Marble 2001–2002](https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg) | the globe in the trade overview |
 | `images/ship-model.jpg` | [Therese Delmas container ship model](https://commons.wikimedia.org/wiki/File:Therese_Delmas_container_ship_model.jpg) | the ship in logistics |
+
+
+| `images/robot.jpg` | [Pepper the Robot](https://commons.wikimedia.org/wiki/File:Pepper_the_Robot.jpg) | the assistant's face |
