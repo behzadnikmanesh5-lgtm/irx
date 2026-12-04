@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="ltr">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -24,13 +24,13 @@
   ul { list-style:none; }
   small { font-size:.7rem; color:var(--muted); font-weight:400; }
 
-  .board { display:flex; min-height:100vh; width:100%; }
+  .board { display:flex; min-height:100vh; width:1400px; transform-origin:top left; }
 
   /* ---- sidebar ---- */
-  .side { display:none; flex-direction:column; gap:16px; width:226px; flex:none;
+  .side { display:flex; flex-direction:column; gap:16px; width:226px; flex:none;
+    position:sticky; top:0; height:100vh;
     padding:18px 14px; background:linear-gradient(180deg,var(--side),#081220);
     border-right:1px solid var(--line); }
-  @media (min-width:1000px){ .side{ display:flex; position:sticky; top:0; height:100vh; } }
   .brand { display:flex; align-items:center; gap:10px; }
   .brand svg { width:38px; height:38px; color:var(--gold); }
   .brand b { display:block; font:600 1.05rem var(--serif); letter-spacing:.24em; }
@@ -81,8 +81,7 @@
   .wrap { padding:14px; display:grid; gap:12px; }
 
   /* ---- kpi ---- */
-  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
-  @media (min-width:820px){ .kpis{ grid-template-columns:repeat(5,1fr); } }
+  .kpis { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
   .kpi { display:flex; align-items:center; gap:10px; padding:12px 13px;
     border:1px solid var(--line); border-radius:14px;
     background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.008)),var(--panel); }
@@ -100,9 +99,8 @@
   .kpi small { font-size:.63rem; }
 
   /* ---- panels ---- */
-  .row3 { display:grid; grid-template-columns:1fr; gap:12px; }
-  @media (min-width:820px){ .row3{ grid-template-columns:1fr 1fr; } }
-  @media (min-width:1200px){ .row3{ grid-template-columns:2fr 1fr 1fr; } }
+  .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .span2 { grid-column: span 2; }
   .panel { padding:14px 15px; border:1px solid var(--line); border-radius:14px;
     background:var(--panel); }
   .head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
@@ -184,8 +182,7 @@
 
   .quick h2 { font-size:.88rem; font-weight:600; color:#eef4fd; margin-bottom:10px; }
   .quick h2 small { font-size:.64rem; }
-  .qgrid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
-  @media (min-width:820px){ .qgrid{ grid-template-columns:repeat(6,1fr); } }
+  .qgrid { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
   .q { display:flex; align-items:center; gap:8px; padding:9px 10px;
     border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.025); }
   .q i { width:29px; height:29px; border-radius:8px; display:flex; align-items:center;
@@ -247,7 +244,7 @@
       </section>
 
       <section class="row3">
-        <article class="panel">
+        <article class="panel span2">
           <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg>Global Trade Overview <small>نمای کلی تجارت جهانی</small></h2></div>
           <div style="display:grid;grid-template-columns:1fr 220px;gap:10px">
             <div class="map">
@@ -322,7 +319,7 @@
       </section>
 
       <section class="row3">
-        <article class="panel">
+        <article class="panel span2">
           <div class="head"><h2>Recent Activity <small>فعالیت‌های اخیر</small></h2></div>
           <ul class="feed">
             <li><i class="b1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg></i><div><b>New inquiry from Germany</b><small>درخواست جدید از آلمان</small></div><time>2m</time></li>
@@ -347,5 +344,21 @@
     </div>
   </div>
 </div>
+<script>
+  /* The board is the design's own 1400 px wide, scaled to the phone from its
+     top-left corner, so every block sits where the design puts it. */
+  (function () {
+    var board = document.querySelector(".board");
+    function fit() {
+      var width = window.innerWidth || document.documentElement.clientWidth || 1400;
+      var scale = Math.max(0.34, Math.min(1, (width - 8) / 1400));
+      board.style.transformOrigin = "top left";
+      board.style.transform = "scale(" + scale + ")";
+      board.style.marginBottom = "-" + Math.round((1 - scale) * board.offsetHeight) + "px";
+    }
+    window.addEventListener("resize", fit);
+    document.addEventListener("DOMContentLoaded", function () { fit(); setTimeout(fit, 80); });
+  })();
+</script>
 </body>
 </html>
