@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — International Trade Command Center</title>
+<style>
+  :root {
+    --bg:#070f1e; --side:#0a1526; --panel:#0e1a2c; --panel-2:#122138;
+    --line:rgba(255,255,255,.07); --line-2:rgba(255,255,255,.13);
+    --text:#e9eff8; --muted:#8497ae; --gold:#d8b055; --gold-2:#f0cf85;
+    --blue:#2fa7e0; --green:#35c98a; --amber:#e0a33c; --red:#e2566a;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; padding:0; background:var(--bg); color:var(--text);
+    font-family:var(--font); font-size:15px; line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  svg { display:block; }
+  p, h1, h2, h3, ul { margin:0; padding:0; }
+  ul { list-style:none; }
+  small { font-size:.7rem; color:var(--muted); font-weight:400; }
+
+  .board { display:flex; min-height:100vh; width:100%; }
+
+  /* ---- sidebar ---- */
+  .side { display:none; flex-direction:column; gap:16px; width:226px; flex:none;
+    padding:18px 14px; background:linear-gradient(180deg,var(--side),#081220);
+    border-right:1px solid var(--line); }
+  @media (min-width:1000px){ .side{ display:flex; position:sticky; top:0; height:100vh; } }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .brand svg { width:38px; height:38px; color:var(--gold); }
+  .brand b { display:block; font:600 1.05rem var(--serif); letter-spacing:.24em; }
+  .brand em { display:block; font:400 .58rem var(--font); letter-spacing:.16em;
+    text-transform:uppercase; color:var(--muted); font-style:normal; line-height:1.5; }
+  .nav { display:flex; flex-direction:column; gap:3px; flex:1; }
+  .item { display:flex; align-items:center; gap:10px; padding:9px 11px;
+    border:1px solid transparent; border-radius:10px; color:#a9b9cd; }
+  .item svg { width:17px; height:17px; color:var(--muted); }
+  .item b { font-size:.83rem; font-weight:600; }
+  .item em { display:block; font:400 .65rem var(--font); color:#66798f; font-style:normal; }
+  .item.on { background:linear-gradient(90deg,rgba(216,176,85,.24),rgba(216,176,85,.05));
+    border-color:rgba(216,176,85,.26); color:#f2e4c4; }
+  .item.on svg { color:var(--gold); }
+  .item.ai { border:1px solid rgba(120,170,255,.22); background:rgba(47,167,224,.08); }
+  .nb { margin-inline-start:auto; min-width:18px; height:18px; border-radius:99px;
+    background:var(--red); color:#fff; font-size:.62rem; line-height:18px; text-align:center; }
+  .promo { position:relative; overflow:hidden; padding:16px 14px; border-radius:14px;
+    border:1px solid rgba(216,176,85,.28); color:#f6e8c8;
+    background:linear-gradient(180deg,rgba(10,21,38,.2),rgba(10,21,38,.94)),url(images/handshake.jpg) center/cover; }
+  .promo svg { width:100%; height:52px; margin-bottom:8px; opacity:0; }
+  .promo b { position:relative; display:block; font:400 .96rem var(--serif); line-height:1.4;
+    text-shadow:0 2px 12px rgba(4,10,18,.85); }
+  .promo span { color:var(--gold); }
+
+  /* ---- main ---- */
+  .main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .top { display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+    padding:10px 14px; border-bottom:1px solid var(--line);
+    background:rgba(8,17,31,.94); }
+  .search { flex:1; min-width:180px; display:flex; align-items:center; gap:8px;
+    padding:9px 13px; border:1px solid var(--line); border-radius:10px;
+    background:rgba(255,255,255,.04); color:var(--muted); font-size:.82rem; }
+  .search svg { width:16px; height:16px; }
+  .right { display:flex; align-items:center; gap:8px; }
+  .pill { padding:6px 10px; border:1px solid var(--line); border-radius:8px;
+    font-size:.72rem; color:var(--muted); }
+  .pill.on { background:var(--gold); color:#142038; font-weight:700; }
+  .me { display:flex; align-items:center; gap:8px; }
+  .me i { width:32px; height:32px; border-radius:50%; display:flex; align-items:center;
+    justify-content:center; font:700 .7rem var(--font); color:#f0e4c8;
+    border:1px solid rgba(216,176,85,.5);
+    background:linear-gradient(180deg,#2c4767,#172a40); }
+  .me b { display:block; font-size:.76rem; font-weight:600; }
+  .me small { font-size:.64rem; }
+  .me svg { width:14px; height:14px; color:var(--muted); }
+
+  .wrap { padding:14px; display:grid; gap:12px; }
+
+  /* ---- kpi ---- */
+  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
+  @media (min-width:820px){ .kpis{ grid-template-columns:repeat(5,1fr); } }
+  .kpi { display:flex; align-items:center; gap:10px; padding:12px 13px;
+    border:1px solid var(--line); border-radius:14px;
+    background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.008)),var(--panel); }
+  .kpi i { width:36px; height:36px; border-radius:11px; display:flex; align-items:center;
+    justify-content:center; flex:none; }
+  .kpi svg { width:18px; height:18px; }
+  .b1 { color:#6cc6f2; background:rgba(47,167,224,.14); }
+  .b2 { color:#efc977; background:rgba(216,176,85,.14); }
+  .b3 { color:#4fd6c0; background:rgba(60,200,180,.12); }
+  .b4 { color:#f0b95c; background:rgba(224,163,60,.14); }
+  .b5 { color:#5fe0a8; background:rgba(53,201,138,.14); }
+  .kpi b { font:600 1.18rem var(--serif); color:#f4f8ff; }
+  .kpi u { text-decoration:none; font-size:.66rem; font-weight:700; color:#4fe0a0; margin-right:5px; }
+  .kpi p { font-size:.75rem; color:#b8c6d8; }
+  .kpi small { font-size:.63rem; }
+
+  /* ---- panels ---- */
+  .row3 { display:grid; grid-template-columns:1fr; gap:12px; }
+  @media (min-width:820px){ .row3{ grid-template-columns:1fr 1fr; } }
+  @media (min-width:1200px){ .row3{ grid-template-columns:2fr 1fr 1fr; } }
+  .panel { padding:14px 15px; border:1px solid var(--line); border-radius:14px;
+    background:var(--panel); }
+  .head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+  .head h2 { display:flex; align-items:center; gap:7px; font-size:.88rem; font-weight:600; color:#eef4fd; }
+  .head h2 svg { width:16px; height:16px; color:var(--gold); }
+  .head h2 small { font-size:.64rem; }
+  .big { font:600 1.7rem var(--serif); color:#f4f8ff; }
+  .mut { font-size:.74rem; color:var(--muted); }
+
+  .map { position:relative; min-height:190px; border-radius:12px; overflow:hidden;
+    background:radial-gradient(400px 220px at 30% 40%,rgba(47,167,224,.2),transparent 68%),
+      radial-gradient(380px 200px at 74% 46%,rgba(216,176,85,.18),transparent 68%),
+      linear-gradient(180deg,#0a1a2d,#061120); }
+  .map .grid { position:absolute; inset:0;
+    background-image:radial-gradient(circle at 1px 1px,rgba(140,180,225,.16) 1px,transparent 0);
+    background-size:14px 14px; }
+  .map svg { position:absolute; inset:0; width:100%; height:100%; }
+  .map path { fill:none; stroke:rgba(216,176,85,.65); stroke-width:1.2; }
+  .map circle { fill:#f6db9a; }
+
+  .growth { padding:12px; border:1px solid var(--line); border-radius:12px; }
+  .growth h3 { font-size:.76rem; color:#d5e2f2; margin-bottom:4px; }
+  .growth h3 small { display:block; font-size:.63rem; }
+  .growth b { font:600 1.5rem var(--serif); color:#f6db9a; }
+  .growth u { text-decoration:none; color:#4fe0a0; font-size:.9rem; }
+  .growth svg { width:100%; height:56px; margin-top:4px; }
+  .growth path.line { stroke:#e8c46a; stroke-width:1.6; fill:none; }
+  .growth path.area { fill:rgba(232,196,106,.12); stroke:none; }
+  .seg { display:flex; gap:4px; margin-top:6px; }
+  .seg span { flex:1; padding:4px 0; text-align:center; border:1px solid var(--line);
+    border-radius:6px; font-size:.62rem; color:var(--muted); }
+  .seg span.on { background:rgba(255,255,255,.08); color:#f4f8ff; }
+
+  .chat { padding:14px; border-radius:14px; border:1px solid var(--line);
+    background:linear-gradient(180deg,#101d31,#0b1626); }
+  .chat .who { display:flex; align-items:center; gap:9px; margin-bottom:10px; }
+  .chat .who svg { width:34px; height:34px; }
+  .chat .who b { display:block; font-size:.88rem; font-weight:600; }
+  .chat .who small { font-size:.64rem; }
+  .on2 { margin-inline-start:auto; display:flex; align-items:center; gap:5px; font-size:.63rem; color:#4fe0a0; }
+  .on2 i { width:6px; height:6px; border-radius:50%; background:#35c98a; }
+  .say { padding:9px 12px; border:1px solid rgba(255,255,255,.1); border-radius:10px;
+    background:rgba(255,255,255,.05); font-size:.8rem; color:#e2ebf7; }
+  .say small { display:block; font-size:.64rem; }
+  .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; }
+  .tiles span { display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 4px;
+    border:1px solid var(--line); border-radius:9px; color:#dbe6f5; font-size:.62rem; text-align:center; }
+  .tiles svg { width:15px; height:15px; color:var(--gold); }
+  .ask { display:flex; align-items:center; gap:8px; padding:6px 6px 6px 12px;
+    border:1px solid var(--line); border-radius:10px; color:var(--muted); font-size:.78rem; }
+  .ask b { margin-inline-start:auto; padding:5px 9px; border-radius:7px;
+    background:linear-gradient(180deg,var(--gold-2),var(--gold)); color:#142038; font-size:.8rem; }
+
+  .bar { height:9px; border-radius:99px; overflow:hidden; display:flex; margin-top:10px; }
+  .bar i { height:100%; }
+  .bar i.a { width:44%; background:#2fa7e0; }
+  .bar i.b { width:34%; background:#d8b055; }
+  .bar i.c { width:22%; background:#c9d3e2; }
+
+  .cats { display:flex; align-items:center; gap:12px; }
+  .cats svg { width:94px; height:94px; flex:none; }
+  .cats ul { display:flex; flex-direction:column; gap:6px; font-size:.74rem; color:#c3d1e2; }
+  .cats li { display:flex; align-items:center; gap:7px; }
+  .cats i { width:8px; height:8px; border-radius:2px; }
+  .cats b { margin-inline-start:auto; color:#f4f8ff; font-weight:600; }
+
+  .ship { height:58px; margin-top:8px; border-radius:10px;
+    background:linear-gradient(90deg,rgba(6,17,32,.15),rgba(6,17,32,.85)),url(images/hero-ship.jpg) center 62%/cover; }
+
+  .feed { display:flex; flex-direction:column; gap:9px; margin-top:2px; }
+  .feed li { display:flex; align-items:center; gap:9px; }
+  .feed i { width:28px; height:28px; border-radius:8px; display:flex; align-items:center;
+    justify-content:center; flex:none; }
+  .feed svg { width:14px; height:14px; }
+  .feed div { flex:1; min-width:0; }
+  .feed b { display:block; font-size:.77rem; font-weight:400; color:#dbe6f4; }
+  .feed small { font-size:.63rem; }
+  .feed time { font-size:.63rem; color:var(--muted); }
+
+  .quick h2 { font-size:.88rem; font-weight:600; color:#eef4fd; margin-bottom:10px; }
+  .quick h2 small { font-size:.64rem; }
+  .qgrid { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+  @media (min-width:820px){ .qgrid{ grid-template-columns:repeat(6,1fr); } }
+  .q { display:flex; align-items:center; gap:8px; padding:9px 10px;
+    border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.025); }
+  .q i { width:29px; height:29px; border-radius:8px; display:flex; align-items:center;
+    justify-content:center; flex:none; }
+  .q svg { width:16px; height:16px; }
+  .q b { display:block; font-size:.73rem; font-weight:600; color:#e4edf9; }
+  .q small { display:block; font-size:.6rem; }
+
+  a { color:inherit; text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="board">
+  <aside class="side">
+    <div class="brand">
+      <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="none" stroke="currentColor" stroke-width="1" opacity=".5"/><ellipse cx="20" cy="20" rx="8" ry="18" fill="none" stroke="currentColor" stroke-width=".8" opacity=".55"/><ellipse cx="20" cy="20" rx="18" ry="8" fill="none" stroke="currentColor" stroke-width=".8" opacity=".55"/></svg>
+      <span><b>IRX</b><em>International Trade<br />Command Center</em></span>
+    </div>
+
+    <nav class="nav">
+      <a class="item on" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span><b>Dashboard</b><em>داشبورد</em></span></a>
+      <a class="item ai" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg><span><b>AI Assistant</b><em>دستیار هوش مصنوعی</em></span><span class="nb">1</span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M17 5.5a3 3 0 0 1 0 6"/></svg><span><b>Buyers</b><em>خریداران</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 20V10l5 3V9l5 4V4h4v16z"/><path d="M3 20h18"/></svg><span><b>Suppliers</b><em>تأمین‌کنندگان</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l8 4.5v9L12 21 4 16.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg><span><b>Products</b><em>محصولات</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h6M10 16h6"/></svg><span><b>RFQ &amp; Quotations</b><em>درخواست و قیمت</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="7" width="11" height="9" rx="1"/><path d="M13 10h4l3 3v3h-7z"/></svg><span><b>Logistics</b><em>حمل و نقل</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12l4-4 4 3 3-3 4 4"/><path d="M7 15l3 3 3-2 3 2"/></svg><span><b>Deals</b><em>معاملات</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg><span><b>Reports</b><em>گزارش‌ها</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg><span><b>Documents</b><em>اسناد</em></span></a>
+      <a class="item" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg><span><b>Settings</b><em>تنظیمات</em></span></a>
+    </nav>
+
+    <div class="promo">
+      <b>Grow Your Business<br />Globally<br /><span>with IRX</span></b>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+        <span>Search buyers, suppliers, products… / جست‌وجو در خریداران، تأمین‌کنندگان و محصولات…</span>
+      </div>
+      <div class="right">
+        <span class="pill on">EN</span>
+        <span class="pill">فارسی</span>
+        <div class="me"><i>BN</i><span><b>Behzad Nikmanesh</b><small>Administrator</small></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9l6 6 6-6"/></svg></div>
+      </div>
+    </header>
+
+    <div class="wrap">
+      <section class="kpis">
+        <article class="kpi"><i class="b1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/></svg></i><div><b>2,580</b><u>↑ 12%</u><p>Active Buyers</p><small>خریداران فعال</small></div></article>
+        <article class="kpi"><i class="b2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12l4-4 4 3 3-3 4 4"/><path d="M7 15l3 3 3-2 3 2"/></svg></i><div><b>1,820</b><u>↑ 8%</u><p>Active Suppliers</p><small>تأمین‌کنندگان فعال</small></div></article>
+        <article class="kpi"><i class="b3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l8 4.5v9L12 21 4 16.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/></svg></i><div><b>428</b><u>↑ 15%</u><p>Products</p><small>محصولات</small></div></article>
+        <article class="kpi"><i class="b4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg></i><div><b>156</b><u>↑ 20%</u><p>New Inquiries</p><small>درخواست‌های جدید</small></div></article>
+        <article class="kpi"><i class="b5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg></i><div><b>98</b><u>↑ 18%</u><p>Active Deals</p><small>معاملات فعال</small></div></article>
+      </section>
+
+      <section class="row3">
+        <article class="panel">
+          <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg>Global Trade Overview <small>نمای کلی تجارت جهانی</small></h2></div>
+          <div style="display:grid;grid-template-columns:1fr 220px;gap:10px">
+            <div class="map">
+              <div class="grid"></div>
+              <svg viewBox="0 0 600 260" preserveAspectRatio="none">
+                <path d="M96 120C170 40 300 44 350 92" />
+                <path d="M96 130C180 170 300 150 360 104" />
+                <path d="M150 168C240 190 330 160 372 116" />
+                <circle cx="96" cy="120" r="3.5" /><circle cx="350" cy="92" r="3.5" />
+                <circle cx="150" cy="168" r="2.5" /><circle cx="300" cy="70" r="2.5" />
+              </svg>
+            </div>
+            <div class="growth">
+              <h3>Trade Growth <small>رشد تجارت</small></h3>
+              <b>+24% <u>↗</u></b>
+              <svg viewBox="0 0 180 60" preserveAspectRatio="none">
+                <path class="area" d="M6 50 40 44 74 46 108 34 142 22 174 12V60H6z" />
+                <path class="line" d="M6 50 40 44 74 46 108 34 142 22 174 12" />
+              </svg>
+              <div class="seg"><span class="on">1M</span><span>3M</span><span>6M</span><span>1Y</span></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="chat">
+          <div class="who">
+            <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#16243c"/><circle cx="24" cy="22" r="11" fill="#2b4162" stroke="#6f9de0" stroke-width="1.5"/><circle cx="19.5" cy="20" r="2.6" fill="#8fd8ff"/><circle cx="28.5" cy="20" r="2.6" fill="#8fd8ff"/><path d="M19 27c3 2.5 7 2.5 10 0" fill="none" stroke="#8fd8ff" stroke-width="1.5"/></svg>
+            <span><b>IRX AI Assistant</b><small>دستیار هوش مصنوعی</small></span>
+            <span class="on2"><i></i>Online</span>
+          </div>
+          <div class="say">How can I help you today?<small>چطور می‌توانم به شما کمک کنم؟</small></div>
+          <div class="tiles">
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>Find Suppliers</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg>Prepare RFQ</span>
+            <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg>Analyze Market</span>
+          </div>
+          <div class="ask">Ask me anything… / از من بپرس…<b>➤</b></div>
+        </article>
+      </section>
+
+      <section class="row3">
+        <article class="panel">
+          <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 5h18l-3 15H6z"/><path d="M8 10h8"/></svg>Business Pipeline <small>خط لوله کسب‌وکار</small></h2></div>
+          <p class="big">$1.8M</p>
+          <p class="mut">Total Value / ارزش کل</p>
+          <div class="bar"><i class="a"></i><i class="b"></i><i class="c"></i></div>
+        </article>
+
+        <article class="panel">
+          <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="9" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>By Product Category <small>بر اساس دسته‌بندی</small></h2></div>
+          <div class="cats">
+            <svg viewBox="0 0 120 120">
+              <circle cx="60" cy="60" r="46" stroke="#1c2a44" stroke-width="16" fill="none" />
+              <circle cx="60" cy="60" r="46" stroke="#2fa7e0" stroke-width="16" fill="none" stroke-dasharray="137 152" transform="rotate(-90 60 60)" />
+              <circle cx="60" cy="60" r="46" stroke="#d8b055" stroke-width="16" fill="none" stroke-dasharray="115 174" stroke-dashoffset="-137" transform="rotate(-90 60 60)" />
+              <circle cx="60" cy="60" r="46" stroke="#e2e6ee" stroke-width="16" fill="none" stroke-dasharray="37 252" stroke-dashoffset="-252" transform="rotate(-90 60 60)" />
+            </svg>
+            <ul>
+              <li><i style="background:#2fa7e0"></i>Petrochemicals<b>38%</b></li>
+              <li><i style="background:#d8b055"></i>Food Products<b>32%</b></li>
+              <li><i style="background:#e2e6ee"></i>Metals<b>30%</b></li>
+            </ul>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="7" width="11" height="9" rx="1"/><path d="M13 10h4l3 3v3h-7z"/></svg>Logistics Requests <small>درخواست‌های لجستیک</small></h2></div>
+          <p class="big">72</p>
+          <p class="mut">Active Requests / درخواست فعال</p>
+          <div class="ship"></div>
+        </article>
+      </section>
+
+      <section class="row3">
+        <article class="panel">
+          <div class="head"><h2>Recent Activity <small>فعالیت‌های اخیر</small></h2></div>
+          <ul class="feed">
+            <li><i class="b1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg></i><div><b>New inquiry from Germany</b><small>درخواست جدید از آلمان</small></div><time>2m</time></li>
+            <li><i class="b5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 12.5l4 4L19 7"/></svg></i><div><b>Quotation approved</b><small>پیشنهاد قیمت تأیید شد</small></div><time>5m</time></li>
+            <li><i class="b4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="10" height="9" rx="1"/><path d="M13 10h4l2.5 2.5V17H13z"/></svg></i><div><b>Shipment updated</b><small>وضعیت محموله به‌روزرسانی شد</small></div><time>8m</time></li>
+            <li><i class="b3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12l4-4 4 3 3-3 4 4"/><path d="M7 15l3 3 3-2 3 2"/></svg></i><div><b>New deal registered</b><small>معامله جدید ثبت شد</small></div><time>12m</time></li>
+          </ul>
+        </article>
+
+        <article class="panel">
+          <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Quick Actions <small>عملیات سریع</small></h2></div>
+          <div class="qgrid">
+            <span class="q"><i class="b4"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12l16-8-8 16-2-6z"/></svg></i><span><b>Send RFQ</b><small>ارسال درخواست</small></span></span>
+            <span class="q"><i class="b1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg></i><span><b>Find Suppliers</b><small>یافتن تأمین‌کننده</small></span></span>
+            <span class="q"><i class="b5"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="9" r="3.4"/><path d="M4 20c0-3.4 2.7-5.6 6-5.6"/><path d="M17 10v6M14 13h6"/></svg></i><span><b>Add Buyer</b><small>افزودن خریدار</small></span></span>
+            <span class="q"><i class="b3"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="10" height="9" rx="1"/><path d="M13 10h4l2.5 2.5V17H13z"/></svg></i><span><b>Track Shipment</b><small>پیگیری حمل</small></span></span>
+            <span class="q"><i class="b1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg></i><span><b>Generate Report</b><small>تهیه گزارش</small></span></span>
+            <span class="q"><i class="b2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg></i><span><b>View Contracts</b><small>مشاهده قراردادها</small></span></span>
+          </div>
+        </article>
+      </section>
+    </div>
+  </div>
+</div>
+</body>
+</html>
