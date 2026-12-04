@@ -33,6 +33,9 @@ Nothing here is called Operational because a page exists: a page is a page.
 | Assistant answering from records | AI Intelligence | Operational |
 | Knowledge base notes | AI Intelligence | In Development |
 | Roles list | System Administration | Planned (sign-in is Phase 2) |
+| AI Growth Engine: page gaps, English drafts, request groups, next actions | AI Intelligence | In Development (needs the owner's approval for anything published) |
+| Backup: download and restore from the file | System Administration | In Development (restore not yet tested) |
+| Social Intelligence: Instagram and other channels | Communication Center, AI Intelligence | Planned — `docs/SOCIAL.md` |
 | Owner sign-in: scrypt hash, signed cookie, 5 tries per 10 min, CSRF header | `server/auth.js` + the gate | In Development (needs `OWNER_PASSWORD`) |
 | Sign-out, and the sign-in state on the settings page | the app | In Development |
 | MFA | — | Planned |
