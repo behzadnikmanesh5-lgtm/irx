@@ -756,3 +756,23 @@ svg { display: block; }
   .span-2 { grid-column: span 2; }
   .span-3 { grid-column: 1 / -1; }
 }
+
+
+/* ---------------- the assistant's thread ---------------- */
+
+.ai-thread { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
+
+.ai-me {
+  align-self: flex-end;
+  max-width: 88%;
+  background: rgba(216, 176, 85, 0.16);
+  border-color: rgba(216, 176, 85, 0.3);
+}
+
+.ai-reply {
+  white-space: pre-line;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: #dfe8f4;
+}

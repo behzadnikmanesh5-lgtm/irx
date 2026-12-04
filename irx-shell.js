@@ -121,3 +121,100 @@ document.addEventListener("DOMContentLoaded", function () {
   telegramLogin(current.telegram || "");
   if (current.view) setSection(current.view);
 });
+
+
+/* ---------------- the AI assistant ----------------
+   The first message to a buyer carries no quantity and no price: the desk asks
+   what the buyer needs, and the numbers are agreed privately after the reply. */
+
+const ASSISTANT_MESSAGES = {
+  buyer: {
+    fa: "با سلام و احترام،\n\nما IRX هستیم، نماینده تأمین و تجارت بین‌الملل در ایران. با شبکه‌ای از تولیدکنندگان و تأمین‌کنندگان ایرانی در ارتباط هستیم و می‌توانیم کالای مورد نیاز شما را با کیفیت بررسی‌شده و اسناد کامل تأمین کنیم.\n\nلطفاً بفرمایید دقیقاً چه کالایی لازم دارید، بسته‌بندی و مقصدتان کجاست تا پیشنهاد همکاری و شرایط را برایتان آماده کنیم. نمونه و عکس هم در صورت تمایل می‌فرستیم.\n\nبا احترام\nIRX — Your Trade Partner in Iran",
+    en: "Dear Sir or Madam,\n\nWe are IRX, an independent sourcing and trade representation house in Iran. We work with a network of Iranian producers and suppliers, and we can source what you need with checked quality and complete documents.\n\nPlease tell us which goods you are looking for, your packing and your destination, and we will prepare our cooperation and terms. Photographs and samples on request.\n\nKind regards,\nIRX — Your Trade Partner in Iran"
+  },
+  supplier: {
+    fa: "با سلام و احترام،\n\nما IRX هستیم، نماینده تأمین و تجارت بین‌الملل در ایران و با خریداران خارجی کار می‌کنیم. می‌خواهیم با شما به‌عنوان تأمین‌کننده همکاری کنیم.\n\nلطفاً فهرست محصولات، ظرفیت تولید، بسته‌بندی و شرایط تحویل را برایمان بفرستید تا درخواست‌های خریداران را به شما وصل کنیم.\n\nبا احترام\nIRX — Your Trade Partner in Iran",
+    en: "Dear Sir or Madam,\n\nWe are IRX, an independent sourcing and trade representation house in Iran, working with international buyers. We would like to work with you as our supplier.\n\nPlease send your product list, production capacity, packing and delivery terms, and we will bring the buyers' requests to you.\n\nKind regards,\nIRX — Your Trade Partner in Iran"
+  },
+  market: {
+    fa: "با سلام،\n\nما IRX هستیم و برای بازار ایران به‌روزرسانی تقاضا، قیمت‌های مرجع و فرصت‌های تجاری تهیه می‌کنیم.\n\nاگر مایل به همکاری اطلاعاتی هستید، بفرمایید تا جزئیات را برایتان بفرستیم.\n\nبا احترام\nIRX — Your Trade Partner in Iran",
+    en: "Hello,\n\nWe are IRX. We prepare demand updates, reference prices and trade opportunities for the Iranian market.\n\nIf you would like to work with us on this, tell us and we will send the details.\n\nKind regards,\nIRX — Your Trade Partner in Iran"
+  }
+};
+
+const NUMBERS = /(قیمت|تعداد|نرخ|دلار|یورو|\$|\d{2,}|price|quantity|amount|USD|EUR)/i;
+
+function assistantIntent(text) {
+  const value = String(text || "").toLowerCase();
+  if (/تأمین|تامین|supplier|factory|کارخانه|تولید/.test(value)) return "supplier";
+  if (/بازار|market|تحلیل|فرصت/.test(value)) return "market";
+  return "buyer";
+}
+
+function assistantAnswer(text) {
+  const intent = assistantIntent(text);
+  const language = /فارسی|fa|persian/.test(String(text || "").toLowerCase()) ? "fa" : "en";
+  const message = ASSISTANT_MESSAGES[intent][language];
+
+  if (NUMBERS.test(String(text || ""))) {
+    return "قیمت و تعداد در پیام اول فرستاده نمی‌شود؛ اول نیاز خریدار را می‌پرسیم و بعد در گفت‌وگوی خصوصی توافق می‌کنیم.\n\n" + message;
+  }
+
+  return message;
+}
+
+function pushAssistant(question, answer) {
+  const panel = document.querySelector(".ai-panel");
+  if (!panel) return;
+
+  const wrap = document.createElement("div");
+  wrap.className = "ai-thread";
+
+  const mine = document.createElement("div");
+  mine.className = "ai-bubble ai-me";
+  mine.textContent = question;
+
+  const reply = document.createElement("div");
+  reply.className = "ai-bubble ai-reply";
+  reply.textContent = answer;
+
+  wrap.appendChild(mine);
+  wrap.appendChild(reply);
+  panel.insertBefore(wrap, panel.querySelector(".ai-input"));
+  wrap.scrollIntoView({ block: "nearest" });
+}
+
+function setupAssistant() {
+  const panel = document.querySelector(".ai-panel");
+  if (!panel) return;
+
+  const field = panel.querySelector(".ai-input input");
+  const send = panel.querySelector(".ai-input button");
+  if (!field || !send) return;
+
+  const submit = function () {
+    const text = field.value.trim();
+    if (!text) return;
+    field.value = "";
+    pushAssistant(text, assistantAnswer(text));
+  };
+
+  send.addEventListener("click", submit);
+  field.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submit();
+    }
+  });
+
+  panel.querySelectorAll(".ai-tile, .quick").forEach(function (button) {
+    button.addEventListener("click", function () {
+      const label = button.querySelector("strong");
+      const text = label ? label.textContent : "";
+      field.value = text;
+      submit();
+    });
+  });
+}
+
+document.addEventListener("DOMContentLoaded", setupAssistant);
