@@ -8,6 +8,10 @@ RUN npm install --omit=dev --no-audit --no-fund
 
 COPY . .
 
+# The product pages, the catalogue, the sitemap and robots.txt are built from
+# content.js here, so one edit there reaches every page on the next publish.
+RUN node tools/pages.js
+
 ENV PORT=8080
 EXPOSE 8080
 

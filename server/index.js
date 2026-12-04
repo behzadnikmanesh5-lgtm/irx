@@ -20,6 +20,7 @@ const TYPES = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -203,6 +204,9 @@ async function serveStatic(req, res, pathname) {
   }
 
   if (clean === "/" || clean === "") clean = "/index.html";
+  /* A folder asks for its own index: /products/ is /products/index.html. */
+  if (clean.slice(-1) === "/") clean += "index.html";
+  else if (clean.indexOf(".") === -1) clean += "/index.html";
   if (clean.indexOf("..") !== -1) {
     res.writeHead(403);
     res.end("Forbidden");
@@ -215,6 +219,23 @@ async function serveStatic(req, res, pathname) {
       res.end("Not found");
       return;
     }
+  }
+
+  /* The dashboards show business records, so they open only for the owner;
+     the public site, the product pages and the sign-in page stay open. */
+  if (auth.enabled() && !auth.session(req) &&
+      (clean === "/irx-board.html" || clean === "/irx.html")) {
+    const page = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\" />" +
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />" +
+      "<title>IRX — sign in</title></head><body style=\"margin:0;min-height:100vh;" +
+      "display:flex;align-items:center;justify-content:center;background:#070f1e;" +
+      "color:#e9eff8;font-family:-apple-system,Helvetica,Arial,sans-serif\">" +
+      "<p>IRX — the dashboard opens after sign-in at " +
+      "<a style=\"color:#f0cf85\" href=\"/irx-command.html\">the Command Center</a>.</p>" +
+      "</body></html>";
+    res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(page);
+    return;
   }
 
   const file = path.join(ROOT, clean);
@@ -327,6 +348,10 @@ async function handler(req, res) {
   if (pathname === "/api/state") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (auth.enabled() && !auth.session(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
     sendJSON(res, 200, store.snapshot());
