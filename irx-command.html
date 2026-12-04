@@ -346,6 +346,7 @@
     <h3 id="gateTitle">Owner sign-in</h3>
     <label class="field"><span id="gateLabel">Password</span>
       <input id="gatePass" type="password" autocomplete="current-password" required /></label>
+    <p class="mut" id="gateHint"></p>
     <p class="err" id="gateNote"></p>
     <div class="actions"><button class="btn gold" type="submit" id="gateButton">Sign in</button></div>
   </form>
@@ -505,6 +506,7 @@
       gateTitle: "Owner sign-in", gateLabel: "Password",
       gateNote: "The server checks the password and keeps the session; nothing is stored on this page.",
       gateButton: "Sign in", gateWrong: "Wrong password.",
+      gateWait: "Too many attempts; wait ten minutes.",
       signOut: "Sign out", signedIn: "Signed in",
       aiFind: "Find suppliers", aiOverdue: "Overdue tasks", aiPipeline: "Pipeline value",
       purchasePrice: "Purchase price / unit", packagingCost: "Packaging / unit",
@@ -575,6 +577,7 @@
       gateTitle: "ورود مدیر", gateLabel: "رمز عبور",
       gateNote: "سرور رمز را بررسی می‌کند و نشست را نگه می‌دارد؛ چیزی در این صفحه ذخیره نمی‌شود.",
       gateButton: "ورود", gateWrong: "رمز اشتباه است.",
+      gateWait: "تلاش‌های زیاد؛ ده دقیقه صبر کن.",
       signOut: "خروج", signedIn: "وارد شده",
       aiFind: "یافتن تأمین‌کننده", aiOverdue: "وظایف عقب‌افتاده", aiPipeline: "ارزش خط لوله",
       purchasePrice: "قیمت خرید هر واحد", packagingCost: "بسته‌بندی هر واحد",
@@ -2208,10 +2211,12 @@
       .then(function (data) {
         state.server = data || null;
         if (!data || !data.configured || data.signedIn) return;
-        ["gateTitle", "gateLabel", "gateNote", "gateButton"].forEach(function (id) {
+        ["gateTitle", "gateLabel", "gateHint", "gateButton"].forEach(function (id) {
           var node = document.getElementById(id);
-          if (node) node.textContent = t(id);
+          if (node) node.textContent = t(id === "gateHint" ? "gateNote" : id);
         });
+        var wrong = document.getElementById("gateNote");
+        if (wrong) wrong.textContent = "";
         box.classList.add("open");
         var input = document.getElementById("gatePass");
         if (input) input.focus();
@@ -2221,13 +2226,16 @@
 
   function signIn(password) {
     var note = document.getElementById("gateNote");
+    if (note) note.textContent = "";
     fetch("/api/auth/login", {
       method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify({ password: password })
     }).then(function (res) { return res.json(); }).then(function (data) {
       if (data && data.ok) { location.reload(); return; }
-      if (note) note.textContent = (data && data.error) || t("gateWrong");
+      var text = t("gateWrong");
+      if (data && data.error === "too many attempts; wait ten minutes") text = t("gateWait");
+      if (note) note.textContent = text;
     }).catch(function () {
       if (note) note.textContent = t("notReachable");
     });

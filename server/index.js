@@ -85,10 +85,24 @@ function authorized(req) {
   return auth.sameOrigin(req);
 }
 
-function integrations() {
+/* The client's address: the last hop of the forwarded chain is the one our own
+   proxy wrote; anything before it can be typed by the client, so a prefix is
+   never trusted — otherwise a wrong password could be retried without end. */
+function clientAddress(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "");
+  const parts = forwarded.split(",").map(function (part) {
+    return part.trim();
+  }).filter(Boolean);
+  if (parts.length) return parts[parts.length - 1];
+  return String(req.socket.remoteAddress || "unknown");
+}
+
+function integrations(snap) {
   const has = function (name) {
     return Boolean(process.env[name]);
   };
+  const stored = snap && snap.storage === "postgres";
+  const reason = (snap && snap.reason) || "";
 
   return [
     {
@@ -103,10 +117,22 @@ function integrations() {
     {
       key: "database",
       name: "Central database",
-      status: has("DATABASE_URL"),
+      status: stored,
+      configured: has("DATABASE_URL"),
+      reason: reason,
       vars: ["DATABASE_URL"],
-      needsFa: "یک دیتابیس رایگان Postgres در neon.tech بساز و رشته اتصال را در DATABASE_URL بگذار.",
-      needsEn: "Create a free Postgres database at neon.tech and put its connection string in DATABASE_URL.",
+      needsFa: stored
+        ? "متصل است و رکوردها در Postgres نوشته می‌شوند."
+        : (has("DATABASE_URL")
+          ? "DATABASE_URL تنظیم شده ولی اتصال برقرار نشد" + (reason ? " (" + reason + ")" : "") +
+            "؛ رکوردها فقط در حافظه‌اند و با ری‌استارت پاک می‌شوند."
+          : "یک دیتابیس رایگان Postgres در neon.tech بساز و رشته اتصال را در DATABASE_URL بگذار."),
+      needsEn: stored
+        ? "Connected; records are written to Postgres."
+        : (has("DATABASE_URL")
+          ? "DATABASE_URL is set but the connection failed" + (reason ? " (" + reason + ")" : "") +
+            "; records stay in memory and are lost on restart."
+          : "Create a free Postgres database at neon.tech and put its connection string in DATABASE_URL."),
       link: "https://neon.tech"
     },
     {
@@ -242,7 +268,7 @@ async function handler(req, res) {
       storage: snap.storage,
       version: snap.version,
       writeKey: Boolean(WRITE_KEY),
-      integrations: integrations()
+      integrations: integrations(snap)
     });
     return;
   }
@@ -268,7 +294,7 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    const address = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown");
+    const address = clientAddress(req);
     let body = null;
     try {
       const raw = await readBody(req);
@@ -292,7 +318,7 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    auth.note("signed out", String(req.headers["x-forwarded-for"] || "unknown"));
+    auth.note("signed out", clientAddress(req));
     res.setHeader("set-cookie", auth.clearHeader(req));
     sendJSON(res, 200, { ok: true });
     return;
@@ -313,7 +339,7 @@ async function handler(req, res) {
       return;
     }
 
-    const address = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown";
+    const address = clientAddress(req);
     if (limited(String(address))) {
       sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
       return;
@@ -354,7 +380,7 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    const address = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown";
+    const address = clientAddress(req);
     if (limited(String(address))) {
       sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
       return;

@@ -12,6 +12,19 @@ let mode = "memory";
 let doc = null;
 let version = 1;
 let pool = null;
+let reason = "";
+
+/* Why the connection failed, in one word, so it can be shown safely without
+   exposing a host, a user or a driver's message. */
+function why(err) {
+  const text = String((err && err.message) || "");
+  if (/ETIMEDOUT|timed out|timeout/i.test(text)) return "timeout";
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo|dns/i.test(text)) return "dns";
+  if (/certificate|TLS|SSL|self.signed/i.test(text)) return "tls";
+  if (/SASL|password|authentication|role .* does not exist/i.test(text)) return "credentials";
+  if (/ECONNREFUSED|refused/i.test(text)) return "refused";
+  return "unknown";
+}
 
 async function init() {
   const url = process.env.DATABASE_URL;
@@ -45,6 +58,7 @@ async function init() {
       }
       pool = null;
       mode = "memory";
+      reason = why(err);
     }
   }
 
@@ -55,7 +69,7 @@ async function init() {
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
-  return { mode: mode, version: version };
+  return { mode: mode, version: version, reason: reason };
 }
 
 async function reload() {
@@ -97,7 +111,7 @@ async function commit(full) {
 }
 
 function snapshot() {
-  return { storage: mode, version: version, data: doc };
+  return { storage: mode, version: version, data: doc, reason: reason };
 }
 
 async function act(action) {
