@@ -24,12 +24,12 @@
   ul { list-style:none; }
   small { font-size:.7rem; color:var(--muted); font-weight:400; }
 
-  .board { display:flex; min-height:100vh; width:1400px; transform-origin:top left; }
+  .board { display:flex; width:100%; max-width:1400px; min-height:100vh; margin:0 auto; }
 
   /* ---- sidebar ---- */
-  .side { display:flex; flex-direction:column; gap:16px; width:226px; flex:none;
-    position:sticky; top:0; height:100vh;
-    padding:18px 14px; background:linear-gradient(180deg,var(--side),#081220);
+  .side { display:flex; flex-direction:column; gap:12px; width:186px; flex:none;
+    position:sticky; top:0; height:100vh; overflow:hidden;
+    padding:12px 10px; background:linear-gradient(180deg,var(--side),#081220);
     border-right:1px solid var(--line); }
   .brand { display:flex; align-items:center; gap:10px; }
   .brand svg { width:38px; height:38px; color:var(--gold); }
@@ -190,6 +190,44 @@
   .quick h2 { font-size:.88rem; font-weight:600; color:#eef4fd; margin-bottom:10px; }
   .quick h2 small { font-size:.64rem; }
   .qgrid { display:grid; grid-template-columns:repeat(6,1fr); gap:8px; }
+
+  html, body { overflow-x:hidden; max-width:100%; }
+
+  /* On a phone the same blocks stay in place; only the type steps down so the
+     five numbers and the three panels still fit across. */
+  @media (max-width:1100px){
+    .kpi { padding:10px 9px; gap:7px; border-radius:12px; }
+    .kpi i { width:28px; height:28px; border-radius:9px; }
+    .kpi b { font-size:1rem; }
+    .kpi u { font-size:.6rem; }
+    .kpi p { font-size:.65rem; }
+    .kpi small { font-size:.56rem; }
+    .panel { padding:11px 10px; border-radius:12px; }
+    .head { margin-bottom:8px; }
+    .head h2 { font-size:.76rem; gap:5px; }
+    .head h2 small { font-size:.56rem; }
+    .big { font-size:1.35rem; }
+    .mut { font-size:.66rem; }
+    .feed b, .feed small { font-size:.66rem; }
+    .feed time { font-size:.58rem; }
+    .feed i { width:24px; height:24px; }
+    .q b { font-size:.64rem; }
+    .q small { display:none; }
+    .q i { width:24px; height:24px; }
+    .item b { font-size:.74rem; }
+    .item em { font-size:.56rem; }
+    .brand b { font-size:.9rem; letter-spacing:.18em; }
+    .brand em { font-size:.5rem; letter-spacing:.1em; }
+    .promo b { font-size:.7rem; }
+    .promo { height:104px; }
+    .card, .chat { padding:11px; }
+    .cats svg { width:74px; height:74px; }
+    .cats ul { font-size:.66rem; }
+    .chat .who b { font-size:.78rem; }
+    .say { font-size:.72rem; }
+    .tiles span { font-size:.62rem; padding:8px 9px; }
+    .ask { font-size:.7rem; }
+  }
   .q { display:flex; align-items:center; gap:8px; padding:9px 10px;
     border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.025); }
   .q i { width:29px; height:29px; border-radius:8px; display:flex; align-items:center;
@@ -351,21 +389,7 @@
     </div>
   </div>
 </div>
-<script>
-  /* The board is the design's own 1400 px wide, scaled to the phone from its
-     top-left corner, so every block sits where the design puts it. */
-  (function () {
-    var board = document.querySelector(".board");
-    function fit() {
-      var width = window.innerWidth || document.documentElement.clientWidth || 1400;
-      var scale = Math.max(0.34, Math.min(1, (width - 8) / 1400));
-      board.style.transformOrigin = "top left";
-      board.style.transform = "scale(" + scale + ")";
-      board.style.marginBottom = "-" + Math.round((1 - scale) * board.offsetHeight) + "px";
-    }
-    window.addEventListener("resize", fit);
-    document.addEventListener("DOMContentLoaded", function () { fit(); setTimeout(fit, 80); });
-  })();
-</script>
 </body>
 </html>
+
+
