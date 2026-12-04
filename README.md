@@ -74,6 +74,8 @@ The dashboard shows which of these the server can actually see, under
 - Tables: `server/db.js` (`SCHEMA`), written inside one transaction per change.
 
 See `REPORT.md` for what is built, what remains and what needs access.
+The proposal of the next steps, with cost, dependencies and a test for each:
+`docs/ROADMAP.md`.
 
 ## Publish: Netlify (the static site)
 
