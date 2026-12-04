@@ -116,10 +116,25 @@
   .big { font:600 1.7rem var(--serif); color:#f4f8ff; }
   .mut { font-size:.74rem; color:var(--muted); }
 
-  .map { position:relative; min-height:190px; border-radius:12px; overflow:hidden;
-    background:#050c17 url(images/world-night.jpg) center/cover no-repeat; }
-  .map::before { content:""; position:absolute; inset:0;
-    background:radial-gradient(80% 70% at 50% 40%,rgba(7,15,30,0),rgba(7,15,30,.55) 85%); }
+  .map { position:relative; min-height:190px; border-radius:14px; overflow:hidden;
+    background:
+      radial-gradient(120% 90% at 50% 116%, rgba(47,167,224,.14), transparent 62%),
+      radial-gradient(circle at 12% 22%, rgba(255,255,255,.5) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 62% 12%, rgba(255,255,255,.4) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 82% 66%, rgba(255,255,255,.35) 0 1px, transparent 1.6px),
+      radial-gradient(circle at 34% 78%, rgba(255,255,255,.3) 0 1px, transparent 1.6px),
+      #030b16;
+    background-size: auto, 46px 46px, 68px 68px, 54px 54px, 62px 62px, auto; }
+  .map::before { content:""; position:absolute; inset:5% 16%; border-radius:50%;
+    background:#0a1a2c url(images/earth-globe.jpg) center/cover no-repeat;
+    box-shadow:
+      inset -40px -26px 60px rgba(2, 8, 16, .92),
+      inset 14px 12px 44px rgba(140, 200, 255, .22),
+      0 24px 46px rgba(0, 0, 0, .6);
+  }
+  .map::after { content:""; position:absolute; inset:5% 16%; border-radius:50%;
+    background:radial-gradient(circle at 34% 24%, rgba(255,255,255,.22), transparent 46%);
+    mix-blend-mode:screen; pointer-events:none; }
   .map .grid { position:absolute; inset:0; opacity:.35;
     background-image:radial-gradient(circle at 1px 1px,rgba(140,180,225,.2) 1px,transparent 0);
     background-size:14px 14px; mix-blend-mode:screen; }
@@ -180,9 +195,10 @@
   .cats b { margin-inline-start:auto; color:#f4f8ff; font-weight:600; }
 
   .ship { height:58px; margin-top:8px; border-radius:10px; position:relative;
-    background:#0b1a2c url(images/ship.jpg) center 58%/cover no-repeat; }
+    background:#0b1a2c url(images/ship-model.jpg) center 62%/cover no-repeat;
+    box-shadow:inset 0 -18px 26px rgba(4, 10, 18, .7); }
   .ship::after { content:""; position:absolute; inset:0; border-radius:10px;
-    background:linear-gradient(180deg,rgba(7,15,30,0),rgba(7,15,30,.55)); }
+    background:linear-gradient(180deg,rgba(7,15,30,0),rgba(7,15,30,.45)); }
 
   .feed { display:flex; flex-direction:column; gap:9px; margin-top:2px; }
   .feed li { display:flex; align-items:center; gap:9px; }

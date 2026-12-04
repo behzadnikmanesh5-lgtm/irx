@@ -20,3 +20,7 @@ write the address in `image` in `content.js`, and the card follows.
 | `images/dates.jpg` | [Dates fruit](https://commons.wikimedia.org/wiki/File:Dates_fruit.jpg) | Mazafati dates |
 | `images/barberry.jpg` | [Barberry bush and berry](https://commons.wikimedia.org/wiki/File:Barberry_bush_and_berry.JPG) | Barberries |
 | `images/refinery.jpg` | [Anacortes Refinery](https://commons.wikimedia.org/wiki/File:Anacortes_Refinery_31911.JPG) | Bitumen |
+
+
+| `images/earth-globe.jpg` | [Blue Marble 2001–2002](https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg) | the globe in the trade overview |
+| `images/ship-model.jpg` | [Therese Delmas container ship model](https://commons.wikimedia.org/wiki/File:Therese_Delmas_container_ship_model.jpg) | the ship in logistics |
