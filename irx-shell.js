@@ -9,6 +9,7 @@ function fitBoard() {
   if (!shell) return;
   const room = window.innerWidth;
   const scale = Math.min(1, room / DESIGN_WIDTH);
+  shell.style.transformOrigin = "top left";
   shell.style.transform = "scale(" + scale + ")";
   shell.style.marginBottom = "-" + Math.round((1 - scale) * shell.offsetHeight) + "px";
 }

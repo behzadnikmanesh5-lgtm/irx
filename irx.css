@@ -54,8 +54,8 @@ svg { display: block; }
   grid-template-columns: 226px minmax(0, 1fr);
   width: 1400px;
   min-height: 860px;
-  margin: 0 auto;
-  transform-origin: top center;
+  margin: 0;
+  transform-origin: top left;
 }
 
 /* ---------------- sidebar ---------------- */
