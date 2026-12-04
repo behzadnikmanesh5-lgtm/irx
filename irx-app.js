@@ -419,7 +419,20 @@ const READY = {
   en: "Dear Sir or Madam,\n\nWe are IRX, an independent sourcing and trade representation house in Iran. We work with a network of Iranian producers and suppliers, and we can source what you need with checked quality and complete documents.\n\nPlease tell us which goods you are looking for, your packing and your destination, and we will prepare our cooperation and terms.\n\nKind regards,\nIRX — Your Trade Partner in Iran"
 };
 
-function assistantReply() {
+async function postAction(pathname, body) {
+  const res = await fetch(pathname, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
+  const payload = await res.json();
+  if (!res.ok || !payload || payload.ok === false) {
+    throw new Error((payload && payload.error) || "HTTP " + res.status);
+  }
+  return payload;
+}
+
+async function assistantReply() {
   const panel = document.querySelector(".chat-panel");
   const field = document.getElementById("aiText");
   if (!panel || !field) return;
@@ -434,13 +447,37 @@ function assistantReply() {
 
   const reply = document.createElement("div");
   reply.className = "chat-line ai";
-  reply.innerHTML = '<span class="ai-mini"></span><div class="bubble">' +
-    esc(/(قیمت|تعداد|price|quantity|\d{2,})/i.test(question)
-      ? L({ fa: "قیمت و تعداد در پیام اول نمی‌آید؛ اول نیاز خریدار را می‌پرسیم.\n\n", en: "A quantity and a price do not go in the first message; first we ask what the buyer needs.\n\n" }) + READY[lang]
-      : READY[lang]) + "</div>";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = "…";
+  reply.innerHTML = '<span class="ai-mini"></span>';
+  reply.appendChild(bubble);
 
   panel.insertBefore(mine, panel.querySelector(".chat-input"));
   panel.insertBefore(reply, panel.querySelector(".chat-input"));
+  reply.scrollIntoView({ block: "nearest" });
+
+  let answer = "";
+  let note = "";
+
+  if (serverMode) {
+    try {
+      const response = await postAction("/api/assistant", { text: question, history: chat.slice(-8) });
+      answer = lang === "fa" ? response.fa || response.en : response.en || response.fa;
+    } catch (err) {
+      note = lang === "fa"
+        ? "\n\n( بدون اتصال به ChatGPT جواب قالب آماده است: " + err.message + " )"
+        : "\n\n(The ChatGPT answer is unavailable; this is the prepared template: " + err.message + " )";
+    }
+  }
+
+  if (!answer) {
+    answer = /(قیمت|تعداد|price|quantity|\d{2,})/i.test(question)
+      ? L({ fa: "قیمت و تعداد در پیام اول نمی‌آید؛ اول نیاز خریدار را می‌پرسیم.\n\n", en: "A quantity and a price do not go in the first message; first we ask what the buyer needs.\n\n" }) + READY[lang]
+      : READY[lang];
+  }
+
+  bubble.textContent = answer + note;
   reply.scrollIntoView({ block: "nearest" });
 }
 

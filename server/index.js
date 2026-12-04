@@ -7,6 +7,7 @@ const path = require("path");
 const store = require("./store.js");
 const telegram = require("./telegram.js");
 const translate = require("./translate.js");
+const assistant = require("./assistant.js");
 const risk = require("./risk.js");
 
 const PORT = Number(process.env.PORT || 8080);
@@ -274,6 +275,34 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] intake failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "request could not be saved" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/assistant") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const address = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown";
+    if (limited(String(address))) {
+      sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const answer = await assistant.chat(body && body.text, body && body.history);
+      sendJSON(res, 200, { ok: true, en: answer.en, fa: answer.fa });
+    } catch (err) {
+      console.error("[irx] assistant failed:", err.message);
+      sendJSON(res, 502, { ok: false, error: err.message });
     }
     return;
   }
