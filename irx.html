@@ -3,48 +3,289 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#070d16" />
-  <meta name="robots" content="noindex" />
-  <title>IRX — Command Centre</title>
+  <meta name="theme-color" content="#070f1e" />
+  <title>IRX — International Trade Command Center</title>
   <link rel="stylesheet" href="irx.css" />
 </head>
 <body>
-  <header class="app-bar">
-    <div class="app-bar-row">
-      <a class="wordmark" href="index.html" aria-label="IRX">
-        <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
-          <path d="M16 2 30 10v12L16 30 2 22V10z" fill="none" stroke="currentColor" stroke-width="1.4" />
-          <path d="M16 9 22 13v6l-6 4-6-4v-6z" fill="currentColor" />
-        </svg>
-        <span>IRX</span>
-      </a>
+  <div class="shell">
+    <aside class="side" id="side">
+      <div class="side-brand">
+        <span class="side-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="34" height="34">
+            <circle cx="20" cy="20" r="18" fill="none" stroke="currentColor" stroke-width="1" opacity="0.5" />
+            <ellipse cx="20" cy="20" rx="8" ry="18" fill="none" stroke="currentColor" stroke-width="0.8" opacity="0.55" />
+            <ellipse cx="20" cy="20" rx="18" ry="8" fill="none" stroke="currentColor" stroke-width="0.8" opacity="0.55" />
+          </svg>
+          <span>IRX</span>
+        </span>
+        <span class="side-sub">International Trade<br />Command Center</span>
+      </div>
 
-      <div class="app-bar-actions">
-        <span id="storage" class="storage"></span>
-        <button class="icon-btn" data-action="toggle-lang" id="langBtn" aria-label="Language">EN</button>
-        <button class="icon-btn" data-action="toggle-theme" id="themeBtn" data-i18n="light">Light</button>
+      <nav class="side-nav" id="sideNav">
+        <button class="nav-item is-active" data-view="dashboard">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span><strong>Dashboard</strong><small>داشبورد</small></span>
+        </button>
+
+        <button class="nav-item nav-ai" data-view="assistant">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2.5"/></svg>
+          <span><strong>AI Assistant</strong><small>دستیار هوش مصنوعی</small></span>
+          <span class="nav-badge">1</span>
+        </button>
+
+        <button class="nav-item" data-view="buyers">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 5.5a3 3 0 0 1 0 6"/><path d="M18.5 20c0-2.6-.8-4.2-2-5.2"/></svg>
+          <span><strong>Buyers</strong><small>خریداران</small></span>
+        </button>
+
+        <button class="nav-item" data-view="suppliers">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20V10l5 3V9l5 4V4h4v16z"/><path d="M3 20h18"/></svg>
+          <span><strong>Suppliers</strong><small>تأمین‌کنندگان</small></span>
+        </button>
+
+        <button class="nav-item" data-view="products">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21 4 16.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+          <span><strong>Products</strong><small>محصولات</small></span>
+        </button>
+
+        <button class="nav-item" data-view="rfqs">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h6M10 16h6"/></svg>
+          <span><strong>RFQ &amp; Quotations</strong><small>درخواست و قیمت</small></span>
+        </button>
+
+        <button class="nav-item" data-view="logistics">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="11" height="9" rx="1"/><path d="M13 10h4l3 3v3h-7z"/><circle cx="6" cy="18.5" r="1.7"/><circle cx="17" cy="18.5" r="1.7"/></svg>
+          <span><strong>Logistics</strong><small>حمل و نقل</small></span>
+        </button>
+
+        <button class="nav-item" data-view="deals">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l4-4 4 3 3-3 4 4"/><path d="M7 15l3 3 3-2 3 2"/></svg>
+          <span><strong>Deals</strong><small>معاملات</small></span>
+        </button>
+
+        <button class="nav-item" data-view="reports">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg>
+          <span><strong>Reports</strong><small>گزارش‌ها</small></span>
+        </button>
+
+        <button class="nav-item" data-view="documents">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg>
+          <span><strong>Documents</strong><small>اسناد</small></span>
+        </button>
+
+        <button class="nav-item" data-view="settings">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+          <span><strong>Settings</strong><small>تنظیمات</small></span>
+        </button>
+      </nav>
+
+      <div class="side-promo">
+        <div class="promo-art" aria-hidden="true"></div>
+        <strong>Grow Your Business<br />Globally<br /><span>with IRX</span></strong>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="top">
+        <label class="search">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+          <input type="search" placeholder="Search buyers, suppliers, products... / جست‌وجو در خریداران، تأمین‌کنندگان و محصولات..." autocomplete="off" />
+          <kbd>/</kbd>
+        </label>
+
+        <div class="top-actions">
+          <button class="icon-btn" aria-label="Language">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 4.5 6.5 4.5 9S15 17.5 12 21c-3-3.5-4.5-6.5-4.5-9S9 6.5 12 3z"/></svg>
+          </button>
+
+          <div class="lang-switch">
+            <button class="is-active">EN</button>
+            <button>فارسی</button>
+          </div>
+
+          <button class="icon-btn bell" aria-label="Notifications">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 16V10a6 6 0 1 1 12 0v6l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+            <span class="bell-badge">2</span>
+          </button>
+
+          <div class="profile">
+            <span class="avatar">BN</span>
+            <div class="profile-id">
+              <strong>Behzad Nikmanesh</strong>
+              <small>Administrator</small>
+            </div>
+            <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+          </div>
+        </div>
+      </header>
+
+      <main class="content">
+        <section class="kpi-row">
+          <article class="kpi">
+            <span class="kpi-ico blue"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M17 5.5a3 3 0 0 1 0 6"/></svg></span>
+            <div><strong>2,580</strong><span class="growth">↑ 12%</span><p>Active Buyers</p><small>خریداران فعال</small></div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico gold"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12l4-4 4 3 3-3 4 4"/><path d="M7 15l3 3 3-2 3 2"/></svg></span>
+            <div><strong>1,820</strong><span class="growth">↑ 8%</span><p>Active Suppliers</p><small>تأمین‌کنندگان فعال</small></div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico teal"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l8 4.5v9L12 21 4 16.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5"/></svg></span>
+            <div><strong>428</strong><span class="growth">↑ 15%</span><p>Products</p><small>محصولات</small></div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico amber"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg></span>
+            <div><strong>156</strong><span class="growth">↑ 20%</span><p>New Inquiries</p><small>درخواست‌های جدید</small></div>
+          </article>
+          <article class="kpi">
+            <span class="kpi-ico green"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg></span>
+            <div><strong>98</strong><span class="growth">↑ 18%</span><p>Active Deals</p><small>معاملات فعال</small></div>
+          </article>
+        </section>
+
+        <section class="grid">
+          <article class="panel map-panel span-2">
+            <div class="panel-head">
+              <h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg> Global Trade Overview <small>نمای کلی تجارت جهانی</small></h2>
+            </div>
+            <div class="map-wrap">
+              <div class="world-map" aria-hidden="true">
+                <div class="map-grid"></div>
+                <svg class="map-arcs" viewBox="0 0 600 260" preserveAspectRatio="none">
+                  <path d="M96 120C170 40 300 44 350 92" />
+                  <path d="M96 130C180 170 300 150 360 104" />
+                  <path d="M150 168C240 190 330 160 372 116" />
+                  <path d="M96 120C160 100 240 84 300 70" />
+                  <circle cx="96" cy="120" r="3.5" />
+                  <circle cx="350" cy="92" r="3.5" />
+                  <circle cx="150" cy="168" r="2.5" />
+                  <circle cx="300" cy="70" r="2.5" />
+                </svg>
+              </div>
+
+              <div class="growth-box">
+                <p class="growth-title">Trade Growth <small>رشد تجارت</small></p>
+                <p class="growth-value">+24% <span>↗</span></p>
+                <svg class="growth-chart" viewBox="0 0 180 84" preserveAspectRatio="none">
+                  <path class="back" d="M6 66 40 58 74 60 108 46 142 30 174 18" />
+                  <path class="line" d="M6 66 40 58 74 60 108 46 142 30 174 18" />
+                  <path class="area" d="M6 66 40 58 74 60 108 46 142 30 174 18V84H6z" />
+                </svg>
+                <div class="seg">
+                  <button class="is-active">1M</button><button>3M</button><button>6M</button><button>1Y</button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel ai-panel">
+            <div class="ai-head">
+              <span class="ai-avatar" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="34" height="34"><circle cx="24" cy="24" r="22" fill="#16243c"/><circle cx="24" cy="22" r="11" fill="#2b4162" stroke="#6f9de0" stroke-width="1.5"/><circle cx="19.5" cy="20" r="2.6" fill="#8fd8ff"/><circle cx="28.5" cy="20" r="2.6" fill="#8fd8ff"/><path d="M19 27c3 2.5 7 2.5 10 0" fill="none" stroke="#8fd8ff" stroke-width="1.5" stroke-linecap="round"/><path d="M24 33v8" stroke="#6f9de0" stroke-width="2"/></svg>
+              </span>
+              <div>
+                <strong>IRX AI Assistant</strong>
+                <small>دستیار هوش مصنوعی</small>
+              </div>
+              <span class="online"><span class="dot"></span>Online</span>
+            </div>
+            <div class="ai-bubble">How can I help you today?<small>چطور می‌توانم به شما کمک کنم؟</small></div>
+            <div class="ai-tiles">
+              <button class="ai-tile"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg><strong>Find Suppliers</strong><small>تأمین‌کنندگان</small></button>
+              <button class="ai-tile"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg><strong>Prepare RFQ</strong><small>تهیه درخواست قیمت</small></button>
+              <button class="ai-tile"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg><strong>Analyze Market</strong><small>تحلیل بازار</small></button>
+            </div>
+            <div class="ai-input">
+              <input type="text" placeholder="Ask me anything... / از من بپرس..." />
+              <button aria-label="Send"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 12l16-8-8 16-2-6z"/></svg></button>
+            </div>
+          </article>
+
+          <article class="panel pipe-panel">
+            <div class="panel-head"><h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 5h18l-3 15H6z"/><path d="M8 10h8"/></svg> Business Pipeline <small>خط لوله کسب‌وکار</small></h2></div>
+            <p class="big">$1.8M</p>
+            <p class="muted">Total Value <small>ارزش کل</small></p>
+            <div class="seg-bar"><span class="s1"></span><span class="s2"></span><span class="s3"></span></div>
+          </article>
+
+          <article class="panel cat-panel">
+            <div class="panel-head"><h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="9" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg> By Product Category <small>بر اساس دسته‌بندی محصول</small></h2></div>
+            <div class="cat-body">
+              <svg class="donut" viewBox="0 0 120 120">
+                <circle cx="60" cy="60" r="46" stroke="#1c2a44" stroke-width="16" fill="none" />
+                <circle cx="60" cy="60" r="46" stroke="#2fa7e0" stroke-width="16" fill="none" stroke-dasharray="137 152" transform="rotate(-90 60 60)" />
+                <circle cx="60" cy="60" r="46" stroke="#d8b055" stroke-width="16" fill="none" stroke-dasharray="115 174" stroke-dashoffset="-137" transform="rotate(-90 60 60)" />
+                <circle cx="60" cy="60" r="46" stroke="#e2e6ee" stroke-width="16" fill="none" stroke-dasharray="37 252" stroke-dashoffset="-252" transform="rotate(-90 60 60)" />
+              </svg>
+              <ul class="donut-legend">
+                <li><span class="sw blue"></span>Petrochemicals<strong>38%</strong></li>
+                <li><span class="sw gold"></span>Food Products<strong>32%</strong></li>
+                <li><span class="sw grey"></span>Metals<strong>30%</strong></li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="panel log-panel">
+            <div class="panel-head"><h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="7" width="11" height="9" rx="1"/><path d="M13 10h4l3 3v3h-7z"/></svg> Logistics Requests <small>درخواست‌های لجستیک</small></h2></div>
+            <p class="big">72</p>
+            <p class="muted">Active Requests <small>درخواست فعال</small></p>
+            <div class="log-art" aria-hidden="true"></div>
+          </article>
+
+          <article class="panel activity-panel">
+            <div class="panel-head"><h2>Recent Activity <small>فعالیت‌های اخیر</small></h2><a href="#" class="see-all">View All <span>←</span></a></div>
+            <ul class="activity">
+              <li><span class="act-ico blue"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18v12H3z"/><path d="M3 8l9 6 9-6"/></svg></span><div><p>New inquiry from Germany</p><small>درخواست جدید از آلمان</small></div><time>2m ago</time></li>
+              <li><span class="act-ico green"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 12.5l4 4L19 7"/></svg></span><div><p>Quotation approved</p><small>پیشنهاد قیمت تأیید شد</small></div><time>5m ago</time></li>
+              <li><span class="act-ico amber"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="10" height="9" rx="1"/><path d="M13 10h4l2.5 2.5V17H13z"/></svg></span><div><p>Shipment updated</p><small>وضعیت محموله به‌روزرسانی شد</small></div><time>8m ago</time></li>
+              <li><span class="act-ico grey"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12l4-4 4 3 3-3 4 4"/><path d="M7 15l3 3 3-2 3 2"/></svg></span><div><p>New deal registered</p><small>معامله جدید ثبت شد</small></div><time>12m ago</time></li>
+            </ul>
+          </article>
+
+          <article class="panel quick-panel span-3">
+            <h2>Quick Actions <small>عملیات سریع</small></h2>
+            <div class="quick-grid">
+              <button class="quick"><span class="q-ico amber"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12l16-8-8 16-2-6z"/></svg></span><strong>Send RFQ</strong><small>ارسال درخواست قیمت</small></button>
+              <button class="quick"><span class="q-ico blue"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg></span><strong>Find Suppliers</strong><small>یافتن تأمین‌کنندگان</small></button>
+              <button class="quick"><span class="q-ico green"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="9" r="3.4"/><path d="M4 20c0-3.4 2.7-5.6 6-5.6"/><path d="M17 10v6M14 13h6"/></svg></span><strong>Add Buyer</strong><small>افزودن خریدار</small></button>
+              <button class="quick"><span class="q-ico grey"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="10" height="9" rx="1"/><path d="M13 10h4l2.5 2.5V17H13z"/></svg></span><strong>Track Shipment</strong><small>پیگیری حمل و نقل</small></button>
+              <button class="quick"><span class="q-ico blue"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg></span><strong>Generate Report</strong><small>تهیه گزارش</small></button>
+              <button class="quick"><span class="q-ico gold"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6"/></svg></span><strong>View Contracts</strong><small>مشاهده قراردادها</small></button>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="sheet" id="settingsSheet" hidden>
+    <div class="sheet-card">
+      <h2>Settings <small>تنظیمات</small></h2>
+
+      <label class="field">
+        <span>Telegram channel link / لینک کانال تلگرام</span>
+        <input id="tgChannel" type="url" placeholder="https://t.me/your_channel" autocomplete="off" dir="ltr" />
+      </label>
+      <p class="hint">
+        لینک کانال تلگرامت را اینجا بگذار تا بعداً با حساب خودت وارد شوی و پیام خریداران
+        <span dir="ltr" lang="en">(Put your Telegram channel link here; you sign in with it later and read the buyers' messages.)</span>
+      </p>
+
+      <label class="field">
+        <span>Sender email / ایمیل فرستنده</span>
+        <input id="senderEmail" type="email" placeholder="behzadnikmanesh5@gmail.com" autocomplete="off" dir="ltr" />
+      </label>
+
+      <div class="sheet-actions">
+        <button class="btn btn-quiet" data-action="sheet-close">بستن</button>
+        <button class="btn btn-gold" data-action="settings-save">ذخیره</button>
       </div>
     </div>
+  </div>
 
-    <label class="search">
-      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-        <circle cx="11" cy="11" r="7" />
-        <path d="M16.5 16.5 21 21" />
-      </svg>
-      <input id="search" type="search" autocomplete="off" data-i18n-ph="searchPh" />
-    </label>
-  </header>
-
-  <main id="view" class="view"></main>
-
-  <nav id="tabbar" class="tabbar" aria-label="Sections"></nav>
-
-  <div id="sheet" class="sheet" hidden></div>
   <div id="toast" class="toast" hidden></div>
 
-  <script src="content.js"></script>
-  <script src="irx-data.js"></script>
-  <script src="irx-labels.js"></script>
-  <script src="irx.js"></script>
+  <script src="irx-shell.js"></script>
 </body>
 </html>
