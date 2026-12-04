@@ -279,9 +279,22 @@ async function handler(req, res) {
      the host is shortened, and only an error code comes back. ---- */
   if (pathname === "/api/net") {
     const dns = require("dns").promises;
-    const url = process.env.DATABASE_URL || "";
+    const raw = String(process.env.DATABASE_URL || "").trim();
+    /* Only the shape is judged, never the value: absent, a scheme missing, a
+       host missing, or unreadable. */
+    let shape = "absent";
     let host = "";
-    try { host = url ? new URL(url).hostname : ""; } catch (err) { host = ""; }
+    if (raw) {
+      if (!/^postgres(ql)?:\/\//i.test(raw)) shape = "no-scheme";
+      else {
+        try {
+          host = new URL(raw).hostname || "";
+          shape = host ? "ok" : "no-host";
+        } catch (err) {
+          shape = "invalid";
+        }
+      }
+    }
     const masked = host
       ? (host.length > 14 ? host.slice(0, 6) + "…" + host.slice(-6) : host)
       : "";
@@ -294,13 +307,15 @@ async function handler(req, res) {
         return { host: name, ok: false, code: err.code || "error" };
       }
     }));
-    let database = null;
+    let database = { shape: shape, resolves: null, code: "" };
     if (host) {
+      database.host = masked;
       try {
         await dns.lookup(host);
-        database = { host: masked, resolves: true };
+        database.resolves = true;
       } catch (err) {
-        database = { host: masked, resolves: false, code: err.code || "error" };
+        database.resolves = false;
+        database.code = err.code || "error";
       }
     }
     sendJSON(res, 200, { ok: true, outbound: outbound, database: database });
