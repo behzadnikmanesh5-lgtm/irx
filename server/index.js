@@ -28,7 +28,10 @@ const TYPES = {
   ".webmanifest": "application/manifest+json"
 };
 
-const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/"];
+/* The reports, the tools and the project's own notes stay off the public site:
+   the site needs `content.js` and the pages, not its plans and secrets. */
+const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/",
+  "/docs/", "/tools/", "/REPORT.md", "/README.md", "/CREDITS.md", "/netlify.toml"];
 
 /* One small limiter for the public form: 10 requests per address per hour. */
 const hits = new Map();
@@ -270,6 +273,39 @@ async function serveStatic(req, res, pathname) {
 async function handler(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const pathname = url.pathname;
+
+  /* ---- a read-only diagnosis of the network: does this container resolve
+     names at all, and does the database's host resolve? No secret is shown:
+     the host is shortened, and only an error code comes back. ---- */
+  if (pathname === "/api/net") {
+    const dns = require("dns").promises;
+    const url = process.env.DATABASE_URL || "";
+    let host = "";
+    try { host = url ? new URL(url).hostname : ""; } catch (err) { host = ""; }
+    const masked = host
+      ? (host.length > 14 ? host.slice(0, 6) + "…" + host.slice(-6) : host)
+      : "";
+    const probes = ["example.com", "api.telegram.org", "neon.tech"];
+    const outbound = await Promise.all(probes.map(async function (name) {
+      try {
+        await dns.lookup(name);
+        return { host: name, ok: true };
+      } catch (err) {
+        return { host: name, ok: false, code: err.code || "error" };
+      }
+    }));
+    let database = null;
+    if (host) {
+      try {
+        await dns.lookup(host);
+        database = { host: masked, resolves: true };
+      } catch (err) {
+        database = { host: masked, resolves: false, code: err.code || "error" };
+      }
+    }
+    sendJSON(res, 200, { ok: true, outbound: outbound, database: database });
+    return;
+  }
 
   if (pathname === "/api/health") {
     const snap = store.snapshot();
