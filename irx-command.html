@@ -245,6 +245,20 @@
     background:#0f2130; color:#d8f0e4; font-size:.78rem;
     box-shadow:0 18px 40px rgba(0,0,0,.5); }
 
+  /* ---- the page's own path, the phase of a page not built yet, the
+     calculator and the big map ---- */
+  .crumb { display:flex; align-items:center; gap:6px; font-size:.64rem; color:var(--muted); }
+  .crumb i { color:#42546a; }
+  .crumb b { color:#a9b9cd; font-weight:600; }
+  .ph { margin-inline-start:auto; padding:1px 5px; border-radius:5px; font-size:.54rem;
+    font-weight:600; color:#8b9db4; border:1px solid var(--line); }
+  .calcgrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .calcgrid .field { margin:0; }
+  @media (min-width:900px){ .calcgrid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+  .map.tall { min-height:420px; }
+  @media (max-width:760px){ .map.tall { min-height:320px; } }
+  .planned { padding:18px; }
+
   /* ---- phone ---- */
   .veil { display:none; position:fixed; inset:0; z-index:35; background:rgba(2,6,12,.6); }
   @media (max-width:1100px) {
@@ -445,6 +459,140 @@
     }
   };
 
+  /* ---- the nine sections, every page, and the scope of the pages whose
+     module is not built yet: added to the same dictionary, so a word is never
+     written twice in the interface. ---- */
+  var MORE = {
+    en: {
+      gCommand: "Command Center", gNetwork: "Business Network", gMarket: "Market Intelligence",
+      gCommercial: "Commercial Operations", gLogistics: "Logistics & Control",
+      gComms: "Communication Center", gAI: "AI Intelligence",
+      gManage: "Management & Reports", gSystem: "System Administration",
+      map: "Global Trade Map", aiStatus: "AI Performance",
+      globalResearch: "Global Market Research", opportunities: "Export Opportunity Discovery",
+      competitors: "Competitor Intelligence", priceIntel: "Price Intelligence",
+      tradeData: "Trade Data & Research", exportCost: "Export Cost Calculator",
+      risk: "Risk & Compliance", emailMgmt: "Email Management",
+      aiNegotiation: "AI Negotiation Assistant", messaging: "Messaging",
+      followup: "Follow-up Management", aiFinder: "AI Opportunity Finder",
+      aiResearch: "AI Research Agent", aiAutomation: "AI Automation",
+      knowledge: "AI Knowledge Base", audit: "Activity & Audit",
+      database: "Database & Backup", aiSettings: "AI Settings", logs: "Logs & Health",
+      scope: "Scope", download: "Download", exportCsv: "Export CSV",
+      calculate: "Recalculate", results: "Result", alerts: "Alerts",
+      purchasePrice: "Purchase price / unit", packagingCost: "Packaging / unit",
+      inlandCost: "Inland freight", inspectionCost: "Inspection", documentsCost: "Documents",
+      freightCost: "International freight", insurancePct: "Insurance %",
+      bankPct: "Bank charges %", commissionPct: "Commission %", marginPct: "Margin %",
+      totalCost: "Total landed cost", unitCost: "Unit cost", suggested: "Suggested price",
+      profit: "Gross profit", perUnit: "per unit",
+      calcNote: "The Incoterm decides which costs are already inside the price you enter: the calculator adds both only when you enter both.",
+      matchingWhy: "Why this match", confidence: "Confidence",
+      reasonProduct: "Product matches", reasonLevel: "Supplier level",
+      reasonScore: "Supplier score", reasonVerified: "Buyer verified",
+      noMatches: "No supplier matches this product yet.",
+      riskNote: "These are checks on your own records, not a legal screening; the decision stays with you.",
+      claimed: "Claimed", unknown: "Unknown", underReview: "Under review",
+      notConfigured: "Not configured", notReachable: "Not reachable",
+      checking: "Checking…", health: "Server health", serverStatus: "Server",
+      backup: "Download backup (JSON)",
+      backupNote: "A copy of every record in this browser; the server keeps its own backup separately.",
+      recordCounts: "Records in this browser", roles: "Roles",
+      roleNote: "The roles are prepared; none is enforced until sign-in arrives in Phase 2.",
+      knowledgeAdd: "Save a note", knowledgeNote: "A note for the team, with who wrote it and when.",
+      realized: "Realized", expected: "Expected", conversion: "Deals per 100 RFQs",
+      noQuotes: "No quote yet", openRfq: "Awaiting response", errorLog: "Errors",
+      aiRules: "What the assistant may not do",
+      aiRule1: "It never fixes a price, signs a contract or makes a payment.",
+      aiRule2: "It never sends a message outside the system without your approval.",
+      aiRule3: "It never changes a permission, a limit or a security setting.",
+      aiRule4: "Every action it takes is written to the activity log.",
+      localModel: "Local answer engine", externalModel: "External AI provider",
+      pGlobalResearch: "Country demand, market size and import and export trends — each line with its source and its date.",
+      pCompetitors: "Competitor prices, product specifications and the advantage IRX can defend.",
+      pPriceIntel: "Prices by country with the source and the date; an estimate is never shown as a confirmed price.",
+      pTradeData: "Import and export figures and customs data where lawful access exists, always naming the source.",
+      pQuotations: "Supplier offers compared in one table: lowest price, quality and lead time, never assumed.",
+      pDocuments: "Contracts, invoices, certificates and catalogues with versions, expiry and access control.",
+      pContracts: "Purchase, sales, freight and inspection agreements with obligations, deadlines and approvals.",
+      pFreight: "Freight requests to approved providers, with the offers compared on cost and transit time.",
+      pInspections: "Inspection requests, the report and real photos, kept with the deal and the product.",
+      pEmailMgmt: "Business mail filed under its buyer and its deal, with the history of every thread.",
+      pAiNegotiation: "Drafts and replies in Persian and English, with the tone and the requests it finds — never sent without your approval.",
+      pMessaging: "Messages from connected services, linked to the buyer, supplier or deal they belong to.",
+      pAiResearch: "Company and product research with its sources, dates and confidence, saved to the knowledge base.",
+      pAiAutomation: "Approved workflows that follow up, remind and update a status, each with a log and a stop.",
+      pSecurity: "Sign-in, roles, MFA, keys and access review, with every sensitive action in the audit log.",
+      pAiSettings: "Model, permissions and usage, with every AI action kept inside the user's own access."
+    },
+    fa: {
+      gCommand: "مرکز فرماندهی", gNetwork: "شبکه تجاری", gMarket: "هوش بازار",
+      gCommercial: "عملیات تجاری", gLogistics: "لجستیک و کنترل",
+      gComms: "مرکز ارتباطات", gAI: "هوش مصنوعی",
+      gManage: "مدیریت و گزارش‌ها", gSystem: "مدیریت سیستم",
+      map: "نقشه تجارت جهانی", aiStatus: "عملکرد هوش مصنوعی",
+      globalResearch: "تحقیق بازار جهانی", opportunities: "کشف فرصت صادراتی",
+      competitors: "هوش رقبا", priceIntel: "هوش قیمت",
+      tradeData: "داده و تحقیق تجاری", exportCost: "محاسبه‌گر قیمت صادرات",
+      risk: "ریسک و انطباق", emailMgmt: "مدیریت ایمیل",
+      aiNegotiation: "دستیار مذاکره", messaging: "پیام‌رسانی",
+      followup: "مدیریت پیگیری", aiFinder: "فرصت‌یاب هوشمند",
+      aiResearch: "عامل تحقیق هوشمند", aiAutomation: "اتوماسیون هوشمند",
+      knowledge: "پایگاه دانش", audit: "فعالیت و حسابرسی",
+      database: "پایگاه داده و پشتیبان", aiSettings: "تنظیمات هوش مصنوعی",
+      logs: "لاگ و سلامت",
+      scope: "دامنه", download: "دانلود", exportCsv: "خروجی CSV",
+      calculate: "محاسبهٔ دوباره", results: "نتیجه", alerts: "اعلان‌ها",
+      purchasePrice: "قیمت خرید هر واحد", packagingCost: "بسته‌بندی هر واحد",
+      inlandCost: "حمل داخلی", inspectionCost: "بازرسی", documentsCost: "اسناد",
+      freightCost: "حمل بین‌المللی", insurancePct: "بیمه ٪",
+      bankPct: "هزینهٔ بانکی ٪", commissionPct: "کمیسیون ٪", marginPct: "حاشیهٔ سود ٪",
+      totalCost: "قیمت تمام‌شده", unitCost: "قیمت هر واحد", suggested: "قیمت پیشنهادی",
+      profit: "سود ناخالص", perUnit: "برای هر واحد",
+      calcNote: "اینکوترمز تعیین می‌کند کدام هزینه‌ها در قیمت وارد‌شده هست؛ ماشین‌حساب هر دو را تنها وقتی جمع می‌زند که هر دو را وارد کنی.",
+      matchingWhy: "دلیل تطبیق", confidence: "اطمینان",
+      reasonProduct: "تطابق محصول", reasonLevel: "سطح تأمین‌کننده",
+      reasonScore: "امتیاز تأمین‌کننده", reasonVerified: "خریدار تأییدشده",
+      noMatches: "هنوز تأمین‌کننده‌ای برای این محصول پیدا نشد.",
+      riskNote: "این‌ها بررسی رکوردهای خودت است، نه غربالگری حقوقی؛ تصمیم نهایی با توست.",
+      claimed: "اعلام‌شده", unknown: "نامشخص", underReview: "در بررسی",
+      notConfigured: "تنظیم نشده", notReachable: "دسترسی ندارد",
+      checking: "در حال بررسی…", health: "سلامت سرور", serverStatus: "سرور",
+      backup: "دانلود پشتیبان (JSON)",
+      backupNote: "یک نسخه از همهٔ رکوردهای همین مرورگر؛ سرور پشتیبان خودش را جدا نگه می‌دارد.",
+      recordCounts: "رکوردهای همین مرورگر", roles: "نقش‌ها",
+      roleNote: "نقش‌ها آماده‌اند؛ تا ورود کاربر در فاز ۲ هیچ‌کدام اعمال نمی‌شود.",
+      knowledgeAdd: "ثبت یادداشت", knowledgeNote: "یادداشتی برای تیم، با نام نویسنده و تاریخ.",
+      realized: "وصول‌شده", expected: "انتظاری", conversion: "معامله در هر ۱۰۰ درخواست",
+      noQuotes: "بدون پیشنهاد", openRfq: "در انتظار پاسخ", errorLog: "خطاها",
+      aiRules: "دستیار چه کاری نمی‌کند",
+      aiRule1: "هیچ‌وقت قیمت را قطعی نمی‌کند، قرارداد امضا نمی‌کند و پرداختی انجام نمی‌دهد.",
+      aiRule2: "هیچ پیامی را بدون تأیید تو به بیرون از سیستم نمی‌فرستد.",
+      aiRule3: "هیچ دسترسی، سقف ریسک یا تنظیم امنیتی را تغییر نمی‌دهد.",
+      aiRule4: "هر اقدامی که انجام می‌دهد در تاریخچهٔ فعالیت ثبت می‌شود.",
+      localModel: "موتور پاسخ محلی", externalModel: "سرویس هوش مصنوعی بیرونی",
+      pGlobalResearch: "تقاضای هر کشور، اندازهٔ بازار و روند واردات و صادرات — هر خط با منبع و تاریخ.",
+      pCompetitors: "قیمت رقبا، مشخصات محصول و مزیتی که IRX می‌تواند از آن دفاع کند.",
+      pPriceIntel: "قیمت هر کشور با منبع و تاریخ؛ قیمت تخمینی هیچ‌وقت به‌جای قیمت تأییدشده نشان داده نمی‌شود.",
+      pTradeData: "آمار واردات و صادرات و دادهٔ گمرکی در حد دسترسی قانونی، همیشه با نام منبع.",
+      pQuotations: "پیشنهاد تأمین‌کنندگان در یک جدول: کمترین قیمت، کیفیت و زمان تحویل، بدون حدس.",
+      pDocuments: "قرارداد، فاکتور، گواهی و کاتالوگ با نسخه، تاریخ انقضا و کنترل دسترسی.",
+      pContracts: "قرارداد خرید، فروش، حمل و بازرسی با تعهدها، مهلت‌ها و تأییدها.",
+      pFreight: "درخواست حمل از شرکت‌های تأییدشده و مقایسهٔ پیشنهادها بر پایهٔ هزینه و زمان.",
+      pInspections: "درخواست بازرسی، گزارش بازرس و تصاویر واقعی، همراه معامله و محصول.",
+      pEmailMgmt: "مکاتبات تجاری زیر پروندهٔ خریدار و معامله، با تاریخچهٔ هر رشته.",
+      pAiNegotiation: "پیش‌نویس و پاسخ فارسی و انگلیسی با لحن و درخواست‌های استخراج‌شده — بدون تأیید تو ارسال نمی‌شود.",
+      pMessaging: "پیام سرویس‌های متصل، متصل به خریدار، تأمین‌کننده یا معاملهٔ مربوط.",
+      pAiResearch: "تحقیق دربارهٔ شرکت و محصول با منبع، تاریخ و اطمینان، ذخیره در پایگاه دانش.",
+      pAiAutomation: "گردش‌کارهای تأییدشده که پیگیری می‌کنند، یادآوری می‌سازند و وضعیت را به‌روز می‌کنند، با لاگ و توقف.",
+      pSecurity: "ورود، نقش‌ها، MFA، کلیدها و بازبینی دسترسی، با ثبت هر اقدام حساس.",
+      pAiSettings: "مدل، دسترسی‌ها و مصرف، با نگه‌داشتن هر اقدام هوش مصنوعی در سطح دسترسی کاربر."
+    }
+  };
+  ["en", "fa"].forEach(function (lang) {
+    Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
+  });
+
   function t(key) {
     return (T[state.lang] && T[state.lang][key]) || T.en[key] || key;
   }
@@ -499,18 +647,24 @@
     return prefix + "-" + ("000000" + (max + 1)).slice(-6);
   }
 
-  /* ---- the navigation: the groups of the specification, and the phase of
-     each module, so a module that is not built yet says so instead of
-     pretending. ---- */
+  /* ---- the nine sections of the structure, and the phase that completes each
+     page: 0 is a page of this release, a number is the phase that will finish
+     it, so nothing is offered as working before it is. ---- */
   var NAV = [
-    ["gOverview", [["dashboard", 1], ["ai", 1], ["notifications", 1], ["tasks", 1]]],
-    ["gNetwork", [["buyers", 1], ["suppliers", 1], ["carriers", 1], ["contacts", 2]]],
-    ["gMarket", [["products", 1], ["productIntel", 2], ["marketIntel", 2], ["leads", 3]]],
-    ["gCommercial", [["rfqs", 1], ["quotations", 3], ["matching", 4], ["deals", 1], ["pricing", 4]]],
-    ["gLogistics", [["freight", 4], ["freightQuotes", 4], ["shipments", 5], ["inspections", 5]]],
-    ["gComms", [["commCenter", 3], ["telegram", 3], ["email", 3], ["messages", 3]]],
-    ["gManagement", [["documents", 5], ["contracts", 5], ["finance", 5], ["reports", 6]]],
-    ["gAdmin", [["integrations", 2], ["users", 2], ["security", 2], ["settings", 1]]]
+    ["gCommand", [["dashboard", 0], ["map", 0], ["aiStatus", 0]]],
+    ["gNetwork", [["buyers", 0], ["suppliers", 0], ["products", 0], ["matching", 0]]],
+    ["gMarket", [["globalResearch", 4], ["opportunities", 0], ["competitors", 4],
+      ["priceIntel", 4], ["tradeData", 4]]],
+    ["gCommercial", [["rfqs", 0], ["quotations", 3], ["exportCost", 0], ["deals", 0],
+      ["documents", 5], ["contracts", 5]]],
+    ["gLogistics", [["logistics", 0], ["freight", 4], ["inspections", 5], ["risk", 0]]],
+    ["gComms", [["emailMgmt", 5], ["aiNegotiation", 6], ["messaging", 5], ["followup", 0]]],
+    ["gAI", [["ai", 0], ["aiFinder", 0], ["aiResearch", 6], ["aiAutomation", 6],
+      ["knowledge", 0]]],
+    ["gManage", [["reports", 0], ["finance", 0], ["tasks", 0], ["notifications", 0],
+      ["audit", 0]]],
+    ["gSystem", [["users", 2], ["settings", 0], ["integrations", 0], ["database", 2],
+      ["security", 7], ["aiSettings", 6], ["logs", 0]]]
   ];
 
   var ICON = {
@@ -553,10 +707,11 @@
           var late = state.data.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; }).length;
           if (late) badge = "<span class='nb'>" + num(late) + "</span>";
         }
-        html += "<a class='link" + (state.view === view ? " on" : "") + (phase > 1 ? " later" : "") +
+        html += "<a class='link" + (state.view === view ? " on" : "") + (phase ? " later" : "") +
           "' href='#/" + view + "'>" +
           "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6'>" +
-          (ICON[view] || ICON.more) + "</svg><span>" + esc(t(view)) + "</span>" + badge + "</a>";
+          (ICON[view] || ICON.more) + "</svg><span>" + esc(t(view)) + "</span>" + badge +
+          (phase ? "<b class='ph'>P" + phase + "</b>" : "") + "</a>";
       });
     });
     var nav = document.getElementById("nav");
@@ -580,8 +735,19 @@
 
   function crumbs() { return document.getElementById("view"); }
 
+  function sectionOf(key) {
+    var found = "";
+    NAV.forEach(function (group) {
+      group[1].forEach(function (item) { if (item[0] === key) found = group[0]; });
+    });
+    return found ? t(found) : "";
+  }
+
   function pageHead(key, actions) {
-    return "<div class='title'><h1>" + esc(t(key)) + "</h1>" +
+    var section = sectionOf(key);
+    return "<div class='crumb'>" + (section ? "<span>" + esc(section) + "</span><i>/</i>" : "") +
+      "<b>" + esc(t(key)) + "</b></div>" +
+      "<div class='title'><h1>" + esc(t(key)) + "</h1>" +
       (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>";
   }
 
@@ -712,10 +878,34 @@
     }).join("") || "<li><div><b>" + esc(t("noActivity")) + "</b></div></li>";
 
     var quick = [["buyer", "addBuyer"], ["supplier", "addSupplier"], ["product", "addProduct"],
-      ["rfq", "createRfq"], ["task", "addTask"], ["deal", "addDeal"]].map(function (item) {
+      ["rfq", "createRfq"], ["deal", "addDeal"]].map(function (item) {
       return "<button class='btn' data-add='" + item[0] + "'>" +
         "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8'><path d='M12 5v14M5 12h14'/></svg>" +
         esc(t(item[1])) + "</button>";
+    }).join("") +
+      "<a class='btn' href='#/exportCost'>" + esc(t("exportCost")) + "</a>" +
+      "<a class='btn' href='#/aiFinder'>" + esc(t("aiFinder")) + "</a>";
+
+    var verifiedBuyers = d.buyers.filter(function (b) { return b.verified; }).length;
+    var verifiedSuppliers = d.suppliers.filter(function (s) { return Number(s.level) > 0; }).length;
+    var awaiting = d.rfqs.filter(function (r) { return r.quotes === 0; }).length;
+    var negotiating = d.deals.filter(function (x) { return x.stage === "negotiation"; }).length;
+    var realized = d.deals.reduce(function (sum, x) {
+      return sum + (x.stage === "closed" ? (Number(x.commission) || 0) : 0);
+    }, 0);
+    var late = d.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; }).length;
+    var unread = d.alerts.filter(function (a) { return !a.done; }).length;
+    var strip = [
+      [t("verified") + " · " + t("buyers"), verifiedBuyers, verifiedBuyers ? "good" : "warn"],
+      [t("verified") + " · " + t("suppliers"), verifiedSuppliers, verifiedSuppliers ? "good" : "warn"],
+      [t("openRfq"), awaiting, awaiting ? "warn" : "good"],
+      [t("negotiation"), negotiating, "blue"],
+      [t("realized"), money(realized), "good"],
+      [t("overdue"), late, late ? "bad" : "good"],
+      [t("notifications"), unread, unread ? "bad" : "good"]
+    ].map(function (item) {
+      return "<span class='tag " + item[2] + "'>" + esc(item[0]) + " " +
+        (typeof item[1] === "number" ? num(item[1]) : item[1]) + "</span>";
     }).join("");
 
     var trend = state.data.deals.length > 1
@@ -730,6 +920,9 @@
       kpi("b4", I_MAIL, num(d.rfqs.length), t("kpiRfqs")) +
       kpi("b5", I_CHECK, num(dealsOpen), t("kpiDeals")) +
       "</section>" +
+      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) + esc(t("reports")) +
+      "</h2><a class='btn mini' href='#/reports'>" + esc(t("reports")) + "</a></div>" +
+      "<div class='chips'>" + strip + "</div></section>" +
       "<section class='row3'>" +
       "<article class='panel span2'><div class='head'><h2>" + icon("<path d='M3 12l4-4 4 3 3-3 4 4'/><path d='M7 15l3 3 3-2 3 2'/>") +
       esc(t("gto")) + "</h2></div><div class='maprow'>" +
@@ -985,14 +1178,465 @@
   };
 
   function plannedView(key) {
-    var phase = 2;
+    var phase = 3;
     NAV.forEach(function (group) {
       group[1].forEach(function (item) { if (item[0] === key) phase = item[1]; });
     });
-    return "<div class='title'><h1>" + esc(t(key)) + "</h1>" +
-      "<span class='sample'>" + esc(t("phase")) + " " + num(phase) + "</span></div>" +
+    var scopeKey = "p" + key.charAt(0).toUpperCase() + key.slice(1);
+    var scope = t(scopeKey);
+    if (scope === scopeKey) scope = t("plannedText");
+    return pageHead(key) +
       "<section class='panel planned'><div class='head'><h2>" + esc(t("plannedTitle")) +
-      "</h2></div><p class='mut'>" + esc(t("plannedText")) + "</p></section>";
+      "</h2><span class='tag warn'>" + esc(t("phase")) + " " + num(phase) + "</span></div>" +
+      "<p class='mut'><b>" + esc(t("scope")) + ":</b> " + esc(scope) + "</p>" +
+      "<p class='mut' style='margin-top:8px'>" + esc(t("plannedText")) + "</p></section>";
+  }
+
+  /* ---- pages of this release that read the records and compute ---- */
+
+  VIEWS.map = function () {
+    var rows = state.data.regions.map(function (region) {
+      return "<tr><td><b>" + esc(pick(region)) + "</b></td><td>" + num(region.buyers) +
+        "</td><td>" + num(region.rfqs) + "</td></tr>";
+    }).join("");
+    return pageHead("map") +
+      "<section class='panel'><div class='map tall'>" +
+      "<div class='globe' id='globe' aria-hidden='true'><img src='images/earth-globe.jpg' alt='' /></div>" +
+      "</div><p class='mut' style='margin-top:8px'>" + esc(t("aiRule4")) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("map")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("country")) +
+      "</th><th>" + esc(t("buyers")) + "</th><th>" + esc(t("rfqs")) + "</th></tr></thead><tbody>" +
+      rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.aiStatus = function () {
+    var asked = (state.ai || []).length;
+    var logRows = state.data.log.slice(0, 6).map(function (item) {
+      return "<li><i class='b1'>" + icon(I_CHECK) + "</i><div><b>" +
+        esc(state.lang === "fa" ? item.fa : item.en) + "</b></div><time>" +
+        ageText(Math.round((Date.now() - item.at) / 60000)) + "</time></li>";
+    }).join("");
+    return pageHead("aiStatus") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("localModel")) + "</h2>" +
+      "<span class='tag good'>" + esc(t("open")) + "</span></div>" +
+      "<p class='mut'>" + esc(t("aiSource")) + " · " + num(asked) + " " + esc(t("messages")) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("externalModel")) + "</h2>" +
+      "<span class='tag'>" + esc(t("notConfigured")) + "</span></div>" +
+      "<p class='mut'>AI_API_KEY</p></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("aiRules")) + "</h2></div>" +
+      "<ul class='planned'>" + [t("aiRule1"), t("aiRule2"), t("aiRule3"), t("aiRule4")].map(function (line) {
+        return "<li>" + esc(line) + "</li>";
+      }).join("") + "</ul></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("activity")) + "</h2></div>" +
+      "<ul class='feed'>" + logRows + "</ul></section>";
+  };
+
+  function rankMatches(rfq) {
+    var words = String(rfq.product || "").toLowerCase().split(/\s+/)
+      .filter(function (word) { return word.length > 3; });
+    return state.data.suppliers.map(function (supplier) {
+      var text = String(supplier.product || "").toLowerCase();
+      var reasons = [];
+      var score = 0;
+      if (words.length && words.some(function (word) { return text.indexOf(word.slice(0, 5)) >= 0; })) {
+        score += 55;
+        reasons.push(t("reasonProduct"));
+      }
+      var level = Number(supplier.level) || 0;
+      score += Math.min(30, level * 10);
+      reasons.push(t("reasonLevel") + " " + num(level));
+      score += Math.round((Number(supplier.score) || 0) * 0.15);
+      reasons.push(t("reasonScore") + " " + num(supplier.score));
+      return { supplier: supplier, score: Math.min(99, score), reasons: reasons };
+    }).sort(function (a, b) { return b.score - a.score; }).slice(0, 3);
+  }
+
+  VIEWS.matching = function () {
+    var blocks = state.data.rfqs.map(function (rfq) {
+      var matches = rankMatches(rfq).filter(function (match) { return match.score > 20; });
+      var rows = matches.map(function (match) {
+        return "<tr><td><b>" + esc(match.supplier.name) + "</b><br><small>" +
+          esc(match.supplier.capacity) + "</small></td><td>" + num(match.score) + "%</td>" +
+          "<td>" + match.reasons.map(function (reason) {
+            return "<span class='tag'>" + esc(reason) + "</span>";
+          }).join(" ") + "</td></tr>";
+      }).join("") || "<tr><td colspan='3'><div class='empty'>" + esc(t("noMatches")) + "</div></td></tr>";
+      return "<section class='panel'><div class='head'><h2>" + esc(rfq.product) + " · " +
+        esc(rfq.qty) + " → " + esc(pick(rfq.dest)) + "</h2>" +
+        "<span class='tag blue'>" + esc(rfq.id) + "</span></div>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("supplier")) +
+        "</th><th>" + esc(t("confidence")) + "</th><th>" + esc(t("matchingWhy")) +
+        "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+    }).join("");
+    return pageHead("matching") +
+      "<p class='mut'>" + esc(t("calcNote")) + "</p>" + blocks;
+  };
+
+  VIEWS.exportCost = function () {
+    function field(id, label, value) {
+      return "<label class='field'><span>" + esc(label) + "</span>" +
+        "<input id='" + id + "' type='number' step='0.01' min='0' value='" + value + "' /></label>";
+    }
+    return pageHead("exportCost") +
+      "<section class='panel' id='calc'><div class='head'><h2>" + esc(t("exportCost")) + "</h2></div>" +
+      "<div class='calcgrid'>" +
+      field("cQty", t("qty"), 1000) + field("cPrice", t("purchasePrice"), 4.2) +
+      field("cPack", t("packagingCost"), 0.25) + field("cInland", t("inlandCost"), 900) +
+      field("cInspect", t("inspectionCost"), 500) + field("cDocs", t("documentsCost"), 300) +
+      field("cFreight", t("freightCost"), 3800) + field("cIns", t("insurancePct"), 0.4) +
+      field("cBank", t("bankPct"), 0.6) + field("cComm", t("commissionPct"), 3) +
+      field("cMargin", t("marginPct"), 12) + "</div>" +
+      "<p class='mut' style='margin-top:10px'>" + esc(t("calcNote")) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("results")) + "</h2>" +
+      "<button class='btn mini' type='button' data-print='1'>" + esc(t("download")) + "</button></div>" +
+      "<div class='scroll'><table class='table'><tbody>" +
+      "<tr><td>" + esc(t("totalCost")) + "</td><td><b id='cTotal'>—</b></td></tr>" +
+      "<tr><td>" + esc(t("unitCost")) + "</td><td><b id='cUnit'>—</b></td></tr>" +
+      "<tr><td>" + esc(t("suggested")) + "</td><td><b id='cSell'>—</b></td></tr>" +
+      "<tr><td>" + esc(t("profit")) + "</td><td><b id='cProfit'>—</b></td></tr>" +
+      "</tbody></table></div></section>";
+  };
+
+  VIEWS.risk = function () {
+    var rows = state.data.deals.map(function (deal) {
+      var buyer = null;
+      var supplier = null;
+      state.data.buyers.forEach(function (item) { if (item.company === deal.buyerCompany) buyer = item; });
+      state.data.suppliers.forEach(function (item) { if (item.name === deal.supplierName) supplier = item; });
+      var buyerState = buyer ? (buyer.verified ? t("verified") : t("underReview")) : t("unknown");
+      var supplierState = supplier
+        ? (Number(supplier.level) > 0 ? t("verified") : t("claimed")) : t("unknown");
+      return "<tr><td><b>" + esc(deal.id) + "</b><br><small>" + esc(deal.product) + "</small></td>" +
+        "<td><span class='tag " + (buyer && buyer.verified ? "good" : "warn") + "'>" +
+        esc(buyerState) + "</span></td>" +
+        "<td><span class='tag " + (supplier && Number(supplier.level) > 0 ? "good" : "warn") + "'>" +
+        esc(supplierState) + "</span></td>" +
+        "<td><span class='tag'>" + esc(t("unknown")) + "</span></td></tr>";
+    }).join("");
+    return pageHead("risk") +
+      "<p class='mut'>" + esc(t("riskNote")) + "</p>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("deals")) + "</th><th>" + esc(t("buyer")) + "</th>" +
+      "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("documents")) +
+      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.followup = function () {
+    var late = state.data.tasks.filter(function (task) {
+      return task.status === "open" && task.dueInDays <= 0;
+    });
+    var waiting = state.data.rfqs.filter(function (rfq) { return rfq.quotes === 0; });
+    var stale = state.data.buyers.filter(function (buyer) {
+      return buyer.stage !== "lead" && Number(buyer.last) > 7 * 1440;
+    });
+
+    function block(title, items, line) {
+      return "<section class='panel'><div class='head'><h2>" + esc(title) + "</h2>" +
+        "<span class='tag warn'>" + num(items.length) + "</span></div><ul class='feed'>" +
+        (items.map(function (item) {
+          return "<li><i class='b4'>" + icon(I_MAIL) + "</i><div><b>" + line(item) +
+            "</b></div></li>";
+        }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>") + "</ul></section>";
+    }
+
+    return pageHead("followup") +
+      block(t("tasks"), late, function (task) {
+        return task.title + " · " + dueText(task.dueInDays);
+      }) +
+      block(t("openRfq"), waiting, function (rfq) {
+        return rfq.id + " · " + rfq.product + " · " + esc(pick(rfq.dest));
+      }) +
+      block(t("lastContact"), stale, function (buyer) {
+        return buyer.company + " · " + ageText(buyer.last);
+      });
+  };
+
+  VIEWS.finance = function () {
+    var rows = state.data.deals.map(function (deal) {
+      var net = (Number(deal.commission) || 0) - (Number(deal.fee) || 0);
+      return "<tr><td><b>" + esc(deal.id) + "</b><br><small>" + esc(deal.product) + "</small></td>" +
+        "<td>" + money(deal.value) + "</td><td>" + money(deal.commission) + "</td>" +
+        "<td>" + money(deal.fee) + "</td><td>" +
+        (deal.stage === "closed" ? "<span class='tag good'>" + esc(t("realized")) + "</span>"
+          : "<span class='tag'>" + esc(t("expected")) + "</span>") + "</td>" +
+        "<td><b>" + money(net) + "</b></td></tr>";
+    }).join("");
+    var expected = 0;
+    var realized = 0;
+    state.data.deals.forEach(function (deal) {
+      var net = (Number(deal.commission) || 0) - (Number(deal.fee) || 0);
+      expected += net;
+      if (deal.stage === "closed") realized += net;
+    });
+    return pageHead("finance", "<button class='btn' data-csv='deals'>" +
+      esc(t("exportCsv")) + "</button>") +
+      "<section class='kpis'>" +
+      kpi("b5", I_CHECK, money(realized), t("realized")) +
+      kpi("b2", I_MAIL, money(expected), t("expected")) +
+      "</section>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("deals")) + "</th><th>" + esc(t("value")) + "</th>" +
+      "<th>" + esc(t("commission")) + "</th><th>" + esc(t("fee")) + "</th>" +
+      "<th>" + esc(t("status")) + "</th><th></th></tr></thead><tbody>" +
+      rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.reports = function () {
+    var d = state.data;
+    var closed = d.deals.filter(function (deal) { return deal.stage === "closed"; }).length;
+    var rate = d.rfqs.length ? Math.round((d.deals.length / d.rfqs.length) * 100) : 0;
+    var pipeline = d.deals.reduce(function (sum, deal) { return sum + (Number(deal.value) || 0); }, 0);
+    var commission = d.deals.reduce(function (sum, deal) { return sum + (Number(deal.commission) || 0); }, 0);
+    return pageHead("reports") +
+      "<section class='kpis'>" +
+      kpi("b1", I_USER, num(d.buyers.length), t("buyers")) +
+      kpi("b2", I_FACTORY, num(d.suppliers.length), t("suppliers")) +
+      kpi("b3", I_BOX, num(d.products.length), t("products")) +
+      kpi("b4", I_MAIL, num(d.rfqs.length), t("rfqs")) +
+      kpi("b5", I_CHECK, num(closed), t("closed")) +
+      "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("results")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><tbody>" +
+      "<tr><td>" + esc(t("value")) + "</td><td><b>" + money(pipeline) + "</b></td></tr>" +
+      "<tr><td>" + esc(t("commission")) + "</td><td><b>" + money(commission) + "</b></td></tr>" +
+      "<tr><td>" + esc(t("conversion")) + "</td><td><b>" + num(rate) + "</b></td></tr>" +
+      "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("exportCsv")) + "</h2></div>" +
+      "<div class='chips'>" +
+      ["buyers", "suppliers", "products", "rfqs", "deals", "tasks"].map(function (kind) {
+        return "<button class='chip' data-csv='" + kind + "'>" + esc(t(kind)) + "</button>";
+      }).join("") + "</div></section>";
+  };
+
+  VIEWS.audit = function () {
+    var rows = state.data.log.map(function (item) {
+      return "<tr><td>" + ageText(Math.round((Date.now() - item.at) / 60000)) + "</td>" +
+        "<td>" + esc(item.en) + "</td><td>" + esc(item.fa) + "</td></tr>";
+    }).join("") || emptyRow(3);
+    return pageHead("audit", "<button class='btn' data-csv='log'>" + esc(t("exportCsv")) + "</button>") +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("due")) + "</th><th>" + esc(t("title")) + "</th><th>فارسی</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.knowledge = function () {
+    state.data.knowledge = state.data.knowledge || [];
+    var notes = state.data.knowledge.filter(function (note) {
+      return matches(note, ["text"]);
+    }).map(function (note) {
+      return "<li><i class='b3'>" + icon(I_CHECK) + "</i><div><b>" + esc(note.text) +
+        "</b><small>" + esc(note.who) + " · " + ageText(Math.round((Date.now() - note.at) / 60000)) +
+        "</small></div></li>";
+    }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>";
+    return pageHead("knowledge") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("knowledge")) + "</h2></div>" +
+      "<form id='noteForm' style='display:flex;gap:8px'>" +
+      "<input id='note' autocomplete='off' placeholder='" + esc(t("knowledgeNote")) +
+      "' style='flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04)' />" +
+      "<button class='btn gold' type='submit'>" + esc(t("knowledgeAdd")) + "</button></form>" +
+      "<ul class='feed' style='margin-top:12px'>" + notes + "</ul></section>";
+  };
+
+  VIEWS.users = function () {
+    var roles = ["owner", "buyer_research", "supplier_research", "logistics", "finance", "compliance", "read_only"];
+    var rows = roles.map(function (role) {
+      return "<tr><td><b>" + esc(role.replace(/_/g, " ")) + "</b></td>" +
+        "<td><span class='tag'>" + esc(t("notConfigured")) + "</span></td></tr>";
+    }).join("");
+    return pageHead("users") +
+      "<p class='mut'>" + esc(t("roleNote")) + "</p>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("roles")) + "</th><th>" + esc(t("status")) + "</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.integrations = function () {
+    var services = ["Website API", "Telegram Bot API", "Email / SMTP", "Google Search",
+      "Google Places", "Business directories", "AI provider", "File storage"];
+    var rows = services.map(function (service) {
+      return "<tr><td><b>" + esc(service) + "</b></td>" +
+        "<td><span class='tag'>" + esc(t("notConfigured")) + "</span></td>" +
+        "<td><span class='tag'>—</span></td></tr>";
+    }).join("");
+    return pageHead("integrations", "<button class='btn' data-health='1'>" + esc(t("health")) + "</button>") +
+      "<p class='mut'>" + esc(t("intList")) + "</p>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("status")) + "</th>" +
+      "<th>" + esc(t("health")) + "</th></tr></thead><tbody>" + rows +
+      "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("serverStatus")) +
+      "</h2><span class='tag' id='healthState'>—</span></div></section>";
+  };
+
+  VIEWS.database = function () {
+    var d = state.data;
+    var counts = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts", "carriers"]
+      .map(function (kind) {
+        return "<tr><td>" + esc(t(kind)) + "</td><td><b>" + num((d[kind] || []).length) +
+          "</b></td></tr>";
+      }).join("");
+    return pageHead("database") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("recordCounts")) + "</h2>" +
+      "<span class='tag'>" + esc(t("storageLocal")) + "</span></div>" +
+      "<div class='scroll'><table class='table'><tbody>" + counts +
+      "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("health")) + "</h2>" +
+      "<span class='tag' id='healthState'>—</span></div>" +
+      "<p class='mut'>" + esc(t("backupNote")) + "</p>" +
+      "<div class='chips'><button class='btn' data-backup='1'>" + esc(t("backup")) + "</button>" +
+      "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div></section>";
+  };
+
+  VIEWS.logs = function () {
+    state.errors = state.errors || [];
+    var errors = state.errors.map(function (item) {
+      return "<tr><td><span class='tag bad'>" + esc(t("errorLog")) + "</span></td>" +
+        "<td>" + esc(item.message) + "</td><td>" + esc(item.at) + "</td></tr>";
+    }).join("") || "<tr><td colspan='3'><div class='empty'>" + esc(t("emptyTitle")) + "</div></td></tr>";
+    return pageHead("logs", "<button class='btn' data-health='1'>" + esc(t("health")) + "</button>") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("health")) + "</h2>" +
+      "<span class='tag' id='healthState'>—</span></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("errorLog")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th></th><th>" + esc(t("title")) +
+      "</th><th></th></tr></thead><tbody>" + errors + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("activity")) + "</h2></div>" +
+      "<ul class='feed'>" + state.data.log.slice(0, 8).map(function (item) {
+        return "<li><i class='b1'>" + icon(I_CHECK) + "</i><div><b>" +
+          esc(state.lang === "fa" ? item.fa : item.en) + "</b></div><time>" +
+          ageText(Math.round((Date.now() - item.at) / 60000)) + "</time></li>";
+      }).join("") + "</ul></section>";
+  };
+
+  VIEWS.aiFinder = function () {
+    var ranked = state.data.buyers.slice().sort(function (a, b) {
+      return (b.verified ? 100 : 0) + (Number(b.value) || 0) / 1000 + (Number(b.score) || 0) -
+        ((a.verified ? 100 : 0) + (Number(a.value) || 0) / 1000 + (Number(a.score) || 0));
+    }).slice(0, 5);
+    var rows = ranked.map(function (buyer) {
+      return "<tr><td><b>" + esc(buyer.company) + "</b><br><small>" + esc(pick(buyer.country)) +
+        "</small></td><td>" + esc(buyer.product) + "</td><td>" + money(buyer.value) +
+        "</td><td>" + num(buyer.score) + "</td><td>" +
+        (buyer.verified ? "<span class='tag good'>" + esc(t("verified")) + "</span>"
+          : "<span class='tag warn'>" + esc(t("unverified")) + "</span>") + "</td></tr>";
+    }).join("");
+    return pageHead("aiFinder") +
+      "<p class='mut'>" + esc(t("aiSource")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("aiFinder")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("buyer")) +
+      "</th><th>" + esc(t("product")) + "</th><th>" + esc(t("value")) + "</th>" +
+      "<th>" + esc(t("score")) + "</th><th>" + esc(t("verified")) +
+      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.logistics = VIEWS.carriers;
+
+  /* ---- files out of the records: a CSV in the language on screen ---- */
+  function csv(rows) {
+    return rows.map(function (row) {
+      return row.map(function (cell) {
+        var text = String(cell === null || cell === undefined ? "" : cell);
+        return '"' + text.replace(/"/g, '""') + '"';
+      }).join(",");
+    }).join("\r\n");
+  }
+
+  function download(name, text) {
+    var blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function exportCsv(kind) {
+    var d = state.data;
+    var rows = [];
+    if (kind === "log") {
+      rows.push(["time", "en", "fa"]);
+      d.log.forEach(function (item) {
+        rows.push([new Date(item.at).toISOString(), item.en, item.fa]);
+      });
+    }
+    if (kind === "buyers") {
+      rows.push(["id", "company", "country", "city", "product", "stage", "value", "score", "verified", "email"]);
+      d.buyers.forEach(function (b) {
+        rows.push([b.id, b.company, pick(b.country), b.city, b.product, b.stage, b.value, b.score, b.verified, b.email]);
+      });
+    }
+    if (kind === "suppliers") {
+      rows.push(["id", "name", "city", "product", "level", "capacity", "moq", "score"]);
+      d.suppliers.forEach(function (s) {
+        rows.push([s.id, s.name, pick(s.city), s.product, s.level, s.capacity, s.moq, s.score]);
+      });
+    }
+    if (kind === "products") {
+      rows.push(["name", "group"]);
+      d.products.forEach(function (p) { rows.push([pick(p), p.group]); });
+    }
+    if (kind === "rfqs") {
+      rows.push(["id", "product", "qty", "destination", "buyer", "dueInDays", "matched", "quotes", "stage"]);
+      d.rfqs.forEach(function (r) {
+        rows.push([r.id, r.product, r.qty, pick(r.dest), r.buyer, r.dueInDays, r.matched, r.quotes, r.stage]);
+      });
+    }
+    if (kind === "deals") {
+      rows.push(["id", "product", "buyer", "supplier", "value", "commission", "fee", "stage"]);
+      d.deals.forEach(function (x) {
+        rows.push([x.id, x.product, x.buyerCompany, x.supplierName, x.value, x.commission, x.fee, x.stage]);
+      });
+    }
+    if (kind === "tasks") {
+      rows.push(["id", "title", "owner", "dueInDays", "status"]);
+      d.tasks.forEach(function (t2) { rows.push([t2.id, t2.title, t2.owner, t2.dueInDays, t2.status]); });
+    }
+    if (!rows.length) return;
+    download("irx-" + kind + ".csv", csv(rows));
+    toast(t("saved"));
+  }
+
+  function checkHealth() {
+    var tags = document.querySelectorAll("#healthState");
+    Array.prototype.forEach.call(tags, function (tag) { tag.textContent = t("checking"); });
+    fetch("/api/health", { headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        Array.prototype.forEach.call(tags, function (tag) {
+          tag.textContent = (data && data.ok ? "OK" : "?") +
+            (data && data.storage ? " · " + data.storage : "");
+          tag.className = "tag " + (data && data.ok ? "good" : "warn");
+        });
+      })
+      .catch(function () {
+        Array.prototype.forEach.call(tags, function (tag) {
+          tag.textContent = t("notReachable");
+          tag.className = "tag bad";
+        });
+      });
+  }
+
+  function calcCost() {
+    function value(id) {
+      var input = document.getElementById(id);
+      return input ? Number(input.value) || 0 : 0;
+    }
+    function show(id, text) {
+      var cell = document.getElementById(id);
+      if (cell) cell.textContent = text;
+    }
+    var qty = value("cQty") || 1;
+    var unit = value("cPrice") + value("cPack") + value("cInland") / qty +
+      value("cInspect") / qty + value("cDocs") / qty + value("cFreight") / qty;
+    var cost = unit + (value("cIns") / 100) * unit + (value("cBank") / 100) * unit;
+    var landed = cost + (value("cComm") / 100) * cost;
+    var price = landed * (1 + value("cMargin") / 100);
+    show("cTotal", money(landed * qty));
+    show("cUnit", money(landed));
+    show("cSell", money(price * qty));
+    show("cProfit", money((price - landed) * qty));
   }
 
   /* ---- the forms that write records, and the record they open ---- */
@@ -1356,7 +2000,28 @@
     document.getElementById("view").innerHTML = (VIEWS[view] || plannedView)(view);
     renderNav();
 
-    if (view === "dashboard") startGlobe();
+    if (view === "dashboard" || view === "map") startGlobe();
+
+    if (view === "exportCost") {
+      Array.prototype.forEach.call(document.querySelectorAll("#calc input"), function (input) {
+        input.addEventListener("input", calcCost);
+      });
+      calcCost();
+    }
+
+    var noteForm = document.getElementById("noteForm");
+    if (noteForm) noteForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = document.getElementById("note");
+      var text = input ? input.value.trim() : "";
+      if (!text) return;
+      state.data.knowledge = state.data.knowledge || [];
+      state.data.knowledge.unshift({ text: text, who: "Behzad Nikmanesh", at: Date.now() });
+      log("Knowledge note saved", "یادداشت دانش ذخیره شد");
+      saveData();
+      toast(t("saved"));
+      render();
+    });
 
     var askForm = document.getElementById("askForm");
     if (askForm) askForm.addEventListener("submit", function (event) {
@@ -1403,6 +2068,14 @@
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
     if (target.hasAttribute("data-add")) { openForm(target.getAttribute("data-add")); return; }
+    if (target.hasAttribute("data-csv")) { exportCsv(target.getAttribute("data-csv")); return; }
+    if (target.hasAttribute("data-backup")) {
+      download("irx-backup.json", JSON.stringify(state.data, null, 2));
+      toast(t("saved"));
+      return;
+    }
+    if (target.hasAttribute("data-health")) { checkHealth(); return; }
+    if (target.hasAttribute("data-print")) { window.print(); return; }
     if (target.hasAttribute("data-close")) {
       state.form = null;
       document.getElementById("modal").classList.remove("open"); return;
@@ -1477,6 +2150,18 @@
     });
     document.getElementById("sheet").addEventListener("submit", onSubmit);
     document.addEventListener("click", onClick);
+    window.addEventListener("error", function (event) {
+      state.errors = state.errors || [];
+      state.errors.unshift({ message: String(event.message || "error"),
+        at: new Date().toISOString() });
+      state.errors = state.errors.slice(0, 20);
+    });
+    window.addEventListener("unhandledrejection", function (event) {
+      state.errors = state.errors || [];
+      state.errors.unshift({ message: String(event.reason || "promise rejected"),
+        at: new Date().toISOString() });
+      state.errors = state.errors.slice(0, 20);
+    });
     window.addEventListener("hashchange", render);
     render();
   }
