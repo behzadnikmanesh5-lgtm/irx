@@ -180,6 +180,10 @@ function setupNav() {
   });
 }
 
+/* The hard rule on the public site too: weapons and other dangerous or
+   suspicious goods are never sent, in wartime or any other time. */
+const RISK = /(weapon|ammunition|explosive|missile|drone|rocket|rifle|pistol|tnt|rdx|cbrn|radioactive|uranium|plutonium|nerve agent|chemical weapon|narcotic|opium|heroin|methamphetamine|trafficking|gun)/i;
+
 async function sendInquiry(payload) {
   const form = CONTACT.form || {};
   const endpoint = has(form.endpoint) ? form.endpoint : "/api/public/rfq";
@@ -276,6 +280,18 @@ function setupForm() {
       quantity: value("quantity"),
       message: value("message")
     };
+
+    if (RISK.test([payload.product, payload.message, payload.company].join(" "))) {
+      if (status) {
+        status.hidden = false;
+        status.textContent = "This request is not sent: weapons and other dangerous goods are never accepted.";
+      }
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Send request";
+      }
+      return;
+    }
 
     try {
       const data = await sendInquiry(payload);

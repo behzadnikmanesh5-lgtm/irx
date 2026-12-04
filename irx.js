@@ -32,6 +32,7 @@ const ui = {
   unitFilter: "all",
   unit: null,
   buyerId: null,
+  risk: "",
   draft: ""
 };
 
@@ -1104,6 +1105,18 @@ function onAction(event) {
   if (action === "inbox-translate") {
     const field = byId("inboxFa");
     if (field) compose.fa = field.value;
+    if (!compose.fa.trim()) return;
+
+    if (isRisky(compose.fa)) {
+      ui.risk = compose.fa;
+      compose = { buyer: compose.buyer, fa: compose.fa, en: "", preview: false };
+      pushLog("پیام مشکوک رد شد: " + compose.fa.slice(0, 80), "Suspicious request blocked: " + compose.fa.slice(0, 80));
+      render();
+      toast(t("riskToast"));
+      return;
+    }
+
+    ui.risk = "";
     compose.en = toEnglish(compose.fa);
     compose.preview = true;
     render();
@@ -1128,6 +1141,14 @@ function onAction(event) {
     if (enField && enField.value.trim()) compose.en = enField.value;
     if (!has(compose.en)) compose.en = toEnglish(compose.fa);
     if (!compose.fa.trim() && !compose.en.trim()) return;
+
+    const combined = compose.fa + " " + compose.en;
+    if (isRisky(combined)) {
+      ui.risk = combined;
+      render();
+      toast(t("riskToast"));
+      return;
+    }
 
     const to = compose.buyer ? (compose.buyer.name || compose.buyer.company || "IRX") : "IRX";
     const english = compose.en;
@@ -1535,6 +1556,22 @@ const TRADE_WORDS = {
   "بسته‌بندی": "packing", "بندر": "port", "تأمین": "supply", "کارخانه": "factory"
 };
 
+/* The hard rule: in wartime nothing about weapons or other dangerous goods is
+   sent, and the file only waits for the manager to decide. */
+const RISK = /(اسلحه|سلاح|جنگ‌افزار|مهمات|فشنگ|پوکه|منفجره|تی‌ان‌تی|آردی‌ایکس|موشک|راکت|پهپاد|بمب|مین|نارنجک|مسلسل|کلاش|کلت|تفنگ|گلوله|خمپاره|رادیواکتیو|اورانیوم|پلوتونیوم|هسته‌ای|شیمیایی|پیش‌ساز|پیش ساز|مخدر|تریاک|هروئین|شیشه|کوکائین|قاچاق|weapon|ammunition|explosive|missile|drone|rocket|rifle|pistol|tnt|rdx|cbrn|radioactive|uranium|plutonium|nerve agent|chemical weapon|narcotic|opium|heroin|methamphetamine|trafficking)/i;
+
+function isRisky(text) {
+  return RISK.test(String(text || ""));
+}
+
+function riskHTML(text) {
+  return '<section class="panel risk" role="alert">' +
+    '<div class="panel-head"><h2>' + t("riskTitle") + '</h2><span class="tag tag-bad">!</span></div>' +
+    '<p>' + t("riskNote") + '</p>' +
+    '<p class="risk-text">' + esc(String(text || "").slice(0, 180)) + "</p>" +
+    "</section>";
+}
+
 const PRODUCT_WORDS = [
   ["پسته", "pistachios"], ["زعفران", "saffron"], ["خرما", "dates"],
   ["فرش", "rugs"], ["گلیم", "kilim"], ["قیر", "bitumen"],
@@ -1652,6 +1689,7 @@ function inboxHTML() {
     : "";
 
   return pageHead(t("tabRfqs"), t("inboxSub"), '<button class="btn btn-gold" data-action="nav" data-view="suppliers">' + t("navSuppliers") + "</button>") +
+    (ui.risk ? riskHTML(ui.risk) : "") +
     '<section class="panel">' +
     '<div class="panel-head"><h2>' + t("inboxCompose") + "</h2></div>" +
     '<form id="inboxForm" class="compose">' +

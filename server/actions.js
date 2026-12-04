@@ -2,6 +2,8 @@
    The command center sends { type, id?, text? } and the server applies it
    to the single IRX document. */
 
+const RISK = require("./risk.js");
+
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
 
@@ -170,6 +172,9 @@ function applyAction(doc, action) {
   if (type === "command") {
     const clean = String(text || "").trim();
     if (!clean) return fail("empty command");
+    if (RISK.isRisky(clean)) {
+      return fail("suspicious request: weapons or other dangerous goods are never sent in wartime; the manager decides");
+    }
     const unitId = action && action.unit ? action.unit : routeCommand(clean);
     const unit = findById(doc.units, unitId) || findById(doc.units, routeCommand(clean)) || doc.units[0];
     const taskId = nextId(doc, "task", "TASK");
@@ -198,6 +203,9 @@ function submitRFQ(doc, payload) {
   const message = cleanText(body.message, 1200);
 
   if (product.length < 2) return fail("product is required");
+  if (RISK.isRisky([product, message, company])) {
+    return fail("suspicious request: weapons or other dangerous goods are never accepted in wartime");
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("a valid email is required");
   if (company.length < 2) return fail("company or name is required");
   if (!country) return fail("country or city is required");

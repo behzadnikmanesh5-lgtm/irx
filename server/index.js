@@ -7,6 +7,7 @@ const path = require("path");
 const store = require("./store.js");
 const telegram = require("./telegram.js");
 const translate = require("./translate.js");
+const risk = require("./risk.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = path.resolve(__dirname, "..");
@@ -257,6 +258,13 @@ async function handler(req, res) {
     }
 
     try {
+      if (risk.isRisky([body && body.product, body && body.message, body && body.name, body && body.company])) {
+        sendJSON(res, 422, {
+          ok: false,
+          error: "suspicious request: weapons or other dangerous goods are never accepted in wartime"
+        });
+        return;
+      }
       const result = await store.intake(body);
       if (!result.ok) {
         sendJSON(res, 400, result);
@@ -326,6 +334,13 @@ async function handler(req, res) {
       return;
     }
     try {
+      if (risk.isRisky([body && body.fa, body && body.en, body && body.buyer])) {
+        sendJSON(res, 422, {
+          ok: false,
+          error: "suspicious request: weapons or other dangerous goods are never sent in wartime; the file waits for the manager"
+        });
+        return;
+      }
       const result = await store.send(body);
       if (!result.ok) {
         sendJSON(res, 400, result);
