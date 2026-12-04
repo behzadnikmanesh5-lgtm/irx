@@ -1626,7 +1626,7 @@ function inboxMessage(message) {
     "</div>" +
     '<div class="msg-meta">' +
     (unread ? '<span class="tick" aria-label="' + t("inboxUnread") + '"></span>' : "") +
-    "<time>" + ago(message.at) + "</time>" +
+    "<time>" + stamp(message.at) + "</time>" +
     "</div>" +
     "</button>";
 }
@@ -1933,6 +1933,18 @@ function pushChat(role, text, card) {
   writeJSON(CHAT_KEY, chat);
 }
 
+function stamp(at) {
+  const date = new Date(Number(at) || Date.now());
+  const locale = ui.lang === "fa" ? "fa-IR" : "en-GB";
+  try {
+    const day = date.toLocaleDateString(locale, { day: "2-digit", month: "short", year: "numeric" });
+    const time = date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+    return day + " · " + time;
+  } catch (err) {
+    return date.toISOString().slice(0, 16).replace("T", " · ");
+  }
+}
+
 function messageHTML(message) {
   const mine = message.role === "user";
   return '<div class="bubble ' + (mine ? "me" : "sec") + '">' +
@@ -1940,7 +1952,7 @@ function messageHTML(message) {
     (message.card
       ? '<div class="bubble-card"><span>' + esc(message.card.label) + "</span><strong>" + esc(message.card.value) + "</strong></div>"
       : "") +
-    "<time>" + ago(message.at) + "</time>" +
+    "<time>" + stamp(message.at) + "</time>" +
     "</div>";
 }
 
