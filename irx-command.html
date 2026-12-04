@@ -1,0 +1,1489 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX Command Center</title>
+<style>
+  :root {
+    --bg:#070f1e; --side:#0a1526; --panel:#0e1a2c; --line:rgba(255,255,255,.07);
+    --text:#e9eff8; --muted:#8497ae; --gold:#d8b055; --gold-2:#f0cf85;
+    --blue:#2fa7e0; --green:#35c98a; --amber:#e0a33c; --red:#e2566a;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  }
+  * { box-sizing:border-box; }
+  html, body { overflow-x:hidden; max-width:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:var(--font);
+    font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased; }
+  p, h1, h2, h3, ul { margin:0; padding:0; }
+  ul { list-style:none; }
+  small { font-size:.7rem; color:var(--muted); }
+  a { color:inherit; text-decoration:none; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  svg { display:block; }
+
+  /* ---- shell ---- */
+  .app { display:flex; min-height:100dvh; }
+  .side { width:236px; flex:none; display:flex; flex-direction:column; gap:14px;
+    padding:14px 12px 20px; background:linear-gradient(180deg,var(--side),#081220);
+    border-inline-end:1px solid var(--line); position:sticky; top:0; height:100dvh;
+    overflow-y:auto; z-index:40; }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .brand svg { width:36px; height:36px; color:var(--gold); }
+  .brand b { display:block; font:600 1.05rem var(--serif); letter-spacing:.24em; }
+  .brand em { display:block; font:400 .56rem var(--font); letter-spacing:.14em;
+    text-transform:uppercase; color:var(--muted); font-style:normal; line-height:1.5; }
+  .nav { display:flex; flex-direction:column; gap:2px; flex:1; }
+  .grp { display:flex; align-items:center; gap:6px; padding:9px 8px 5px;
+    font-size:.6rem; letter-spacing:.13em; text-transform:uppercase;
+    color:#5d7189; background:none; border:0; width:100%; text-align:start; cursor:pointer; }
+  .grp svg { width:12px; height:12px; transition:transform .18s ease; }
+  .grp.closed svg { transform:rotate(-90deg); }
+  html[dir="rtl"] .grp.closed svg { transform:rotate(90deg); }
+  .link { display:flex; align-items:center; gap:9px; padding:8px 10px; border-radius:9px;
+    border:1px solid transparent; color:#a9b9cd; width:100%; background:none;
+    text-align:start; font-size:.82rem; cursor:pointer; }
+  .link svg { width:16px; height:16px; color:var(--muted); flex:none; }
+  .link:hover { background:rgba(255,255,255,.04); }
+  .link.on { background:linear-gradient(90deg,rgba(216,176,85,.24),rgba(216,176,85,.05));
+    border-color:rgba(216,176,85,.26); color:#f2e4c4; }
+  .link.on svg { color:var(--gold); }
+  .link.later { color:#7a8ba0; }
+  .nb { margin-inline-start:auto; min-width:18px; height:18px; border-radius:99px;
+    background:var(--red); color:#fff; font-size:.62rem; line-height:18px; text-align:center; }
+  .sidefoot { display:flex; flex-direction:column; gap:8px; }
+  .lang { display:flex; gap:4px; padding:4px; border:1px solid var(--line);
+    border-radius:10px; background:rgba(255,255,255,.03); }
+  .lang button { flex:1; padding:6px 0; border:0; border-radius:7px; background:none;
+    color:var(--muted); font-size:.74rem; cursor:pointer; }
+  .lang button.on { background:var(--gold); color:#142038; font-weight:700; }
+  .note { font-size:.6rem; color:#5d7189; line-height:1.5; padding:0 4px; }
+
+  .main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .top { display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+    padding:10px 14px; border-bottom:1px solid var(--line);
+    background:rgba(8,17,31,.94); position:sticky; top:0; z-index:30; }
+  .burger { display:flex; align-items:center; justify-content:center; width:34px;
+    height:34px; flex:none; border:1px solid var(--line); border-radius:9px;
+    background:rgba(255,255,255,.04); cursor:pointer; }
+  .burger svg { width:18px; height:18px; }
+  .searchbox { flex:1; min-width:0; position:relative; }
+  .searchbox > svg { position:absolute; inset-inline-start:12px; top:50%;
+    transform:translateY(-50%); width:15px; height:15px; color:var(--muted); }
+  .searchbox input { width:100%; padding:9px 13px 9px 36px; border:1px solid var(--line);
+    border-radius:10px; background:rgba(255,255,255,.04); font-size:.82rem; }
+  html[dir="rtl"] .searchbox input { padding:9px 36px 9px 13px; }
+  .searchbox input::placeholder { color:var(--muted); }
+  .results { display:none; position:absolute; inset-inline:0; top:calc(100% + 6px);
+    max-height:52vh; overflow-y:auto; padding:6px; border:1px solid var(--line);
+    border-radius:12px; background:#0d1a2d; box-shadow:0 20px 50px rgba(0,0,0,.5); z-index:50; }
+  .results.open { display:block; }
+  .results a { display:flex; align-items:center; gap:9px; padding:8px 10px;
+    border-radius:8px; font-size:.8rem; }
+  .results a:hover { background:rgba(255,255,255,.05); }
+  .results span { color:var(--muted); font-size:.66rem; margin-inline-start:auto; }
+  .right { display:flex; align-items:center; gap:8px; }
+  .bell { position:relative; display:flex; align-items:center; justify-content:center;
+    width:34px; height:34px; border:1px solid var(--line); border-radius:9px;
+    background:rgba(255,255,255,.04); cursor:pointer; }
+  .bell svg { width:17px; height:17px; color:#c6d4e4; }
+  .bell i { position:absolute; top:-3px; inset-inline-end:-3px; min-width:15px;
+    height:15px; border-radius:99px; background:var(--red); color:#fff;
+    font-size:.55rem; line-height:15px; text-align:center; font-style:normal; }
+  .me { display:flex; align-items:center; gap:8px; }
+  .me i { width:32px; height:32px; border-radius:50%; display:flex; align-items:center;
+    justify-content:center; font:700 .7rem var(--font); color:#f0e4c8;
+    border:1px solid rgba(216,176,85,.5); background:linear-gradient(180deg,#2c4767,#172a40); }
+  .me b { display:block; font-size:.76rem; font-weight:600; }
+
+  .wrap { padding:14px; display:grid; gap:12px; align-content:start; }
+  .title { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .title h1 { font:600 1.2rem var(--serif); color:#f4f8ff; }
+  .title small { font-size:.66rem; }
+  .sample { margin-inline-start:auto; padding:4px 9px; border-radius:99px;
+    border:1px solid rgba(224,163,60,.35); background:rgba(224,163,60,.12);
+    color:#f0b95c; font-size:.62rem; }
+
+  /* ---- cards ---- */
+  .kpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .panel { padding:14px 15px; border:1px solid var(--line); border-radius:14px;
+    background:var(--panel); min-width:0; }
+  .kpi { display:flex; align-items:center; gap:10px; padding:12px 13px;
+    border:1px solid var(--line); border-radius:14px;
+    background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.008)),var(--panel); }
+  .kpi i { width:36px; height:36px; border-radius:11px; display:flex; align-items:center;
+    justify-content:center; flex:none; }
+  .kpi svg { width:18px; height:18px; }
+  .b1 { color:#6cc6f2; background:rgba(47,167,224,.14); }
+  .b2 { color:#efc977; background:rgba(216,176,85,.14); }
+  .b3 { color:#4fd6c0; background:rgba(60,200,180,.12); }
+  .b4 { color:#f0b95c; background:rgba(224,163,60,.14); }
+  .b5 { color:#5fe0a8; background:rgba(53,201,138,.14); }
+  .b6 { color:#ec8ea0; background:rgba(226,86,106,.14); }
+  .kpi b { font:600 1.18rem var(--serif); color:#f4f8ff; }
+  .kpi p { font-size:.75rem; color:#b8c6d8; }
+  .kpi small { font-size:.63rem; }
+  .head { display:flex; align-items:center; justify-content:space-between; gap:8px;
+    margin-bottom:12px; }
+  .head h2 { display:flex; align-items:center; gap:7px; font-size:.88rem; font-weight:600; }
+  .head h2 svg { width:16px; height:16px; color:var(--gold); }
+  .head h2 small { font-size:.64rem; }
+  .big { font:600 1.7rem var(--serif); color:#f4f8ff; }
+  .mut { font-size:.74rem; color:var(--muted); }
+  .row3 { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+  .span2 { grid-column:auto; }
+
+  /* ---- the globe ---- */
+  .map { position:relative; min-height:210px; border-radius:14px; overflow:hidden;
+    background:radial-gradient(120% 90% at 50% 116%, rgba(47,167,224,.14), transparent 62%), #030b16; }
+  .globe { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    height:calc(100% - 14px); aspect-ratio:1 / 1; border-radius:50%; overflow:hidden; }
+  .globe img { position:absolute; left:0; top:0; width:200%; height:100%;
+    object-fit:cover; object-position:left center; }
+  .globe .gl { position:absolute; inset:0; width:100%; height:100%;
+    display:block; touch-action:none; cursor:grab; }
+  .globe.live { border-radius:0; overflow:visible; }
+  .globe.live img { display:none; }
+  .maprow { display:grid; grid-template-columns:minmax(0,1fr) 210px; gap:10px; }
+  .growth { padding:12px; border:1px solid var(--line); border-radius:12px; }
+  .growth h3 { font-size:.76rem; color:#d5e2f2; margin-bottom:4px; }
+  .growth b { font:600 1.5rem var(--serif); color:#f6db9a; }
+  .growth svg { width:100%; height:56px; margin-top:4px; }
+  .seg { display:flex; gap:4px; margin-top:6px; }
+  .seg span { flex:1; padding:4px 0; text-align:center; border:1px solid var(--line);
+    border-radius:6px; font-size:.62rem; color:var(--muted); }
+  .seg span.on { background:rgba(255,255,255,.08); color:#f4f8ff; }
+  .bar { height:9px; border-radius:99px; overflow:hidden; display:flex; margin-top:10px; }
+  .bar i { height:100%; }
+  .cats { display:flex; align-items:center; gap:12px; }
+  .cats svg { width:88px; height:88px; flex:none; }
+  .cats ul { display:flex; flex-direction:column; gap:6px; font-size:.74rem; color:#c3d1e2; }
+  .cats li { display:flex; align-items:center; gap:7px; }
+  .cats i { width:8px; height:8px; border-radius:2px; }
+  .cats b { margin-inline-start:auto; color:#f4f8ff; font-weight:600; }
+  .ship { height:58px; margin-top:8px; border-radius:10px;
+    background:#0b1a2c url(images/hero-ship.jpg) center 56%/cover no-repeat;
+    box-shadow:inset 0 -18px 26px rgba(4,10,18,.55); }
+
+  /* ---- chat ---- */
+  .chat { display:block; }
+  .chat .who { display:flex; align-items:center; gap:9px; margin-bottom:10px; }
+  .chat .who b { display:block; font-size:.86rem; font-weight:600; }
+  .ai-avatar { flex:none; width:42px; height:42px; border-radius:50%; overflow:hidden;
+    border:1px solid rgba(255,255,255,.18); background:#0a1a2c; }
+  .ai-avatar img { display:block; width:100%; height:100%; object-fit:cover; object-position:50% 34%; }
+  .say { padding:9px 12px; border:1px solid rgba(255,255,255,.1); border-radius:10px;
+    background:rgba(255,255,255,.05); font-size:.8rem; color:#e2ebf7; line-height:1.6; }
+  .say small { display:block; font-size:.62rem; margin-bottom:2px; }
+
+  /* ---- feed, buttons, tables ---- */
+  .feed { display:flex; flex-direction:column; gap:9px; }
+  .feed li { display:flex; align-items:center; gap:9px; }
+  .feed i { width:26px; height:26px; border-radius:8px; display:flex; align-items:center;
+    justify-content:center; flex:none; }
+  .feed svg { width:14px; height:14px; }
+  .feed div { flex:1; min-width:0; }
+  .feed b { display:block; font-size:.77rem; font-weight:400; color:#dbe6f4; }
+  .feed time { font-size:.63rem; color:var(--muted); }
+  .quick { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .btn { display:flex; align-items:center; gap:8px; padding:9px 11px;
+    border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.035);
+    color:#e4eef9; font-size:.72rem; font-weight:600; text-align:start; cursor:pointer; }
+  .btn:hover { background:rgba(255,255,255,.07); }
+  .btn svg { width:16px; height:16px; flex:none; }
+  .btn.gold { background:linear-gradient(180deg,var(--gold-2),var(--gold));
+    border-color:transparent; color:#142038; }
+  .btn.mini { padding:5px 9px; font-size:.66rem; border-radius:8px; }
+
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .chip { padding:6px 10px; border:1px solid var(--line); border-radius:99px;
+    background:rgba(255,255,255,.03); color:var(--muted); font-size:.7rem; cursor:pointer; }
+  .chip.on { background:rgba(255,255,255,.1); color:#f4f8ff; }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  .table { width:100%; border-collapse:collapse; font-size:.8rem; }
+  .table th { text-align:start; padding:8px 10px; font-size:.63rem; letter-spacing:.07em;
+    text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--line);
+    white-space:nowrap; }
+  .table td { padding:10px; border-bottom:1px solid var(--line); color:#dbe6f4;
+    vertical-align:top; }
+  .table tr:last-child td { border-bottom:0; }
+  .table tbody tr:hover td { background:rgba(255,255,255,.02); }
+  .tag { display:inline-block; padding:2px 8px; border-radius:99px; font-size:.62rem;
+    border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .tag.good { color:#6fe3b0; border-color:rgba(53,201,138,.35); background:rgba(53,201,138,.1); }
+  .tag.warn { color:#f0c070; border-color:rgba(224,163,60,.35); background:rgba(224,163,60,.1); }
+  .tag.bad { color:#f08fa0; border-color:rgba(226,86,106,.35); background:rgba(226,86,106,.1); }
+  .tag.blue { color:#7fd0f4; border-color:rgba(47,167,224,.35); background:rgba(47,167,224,.1); }
+  .empty { padding:26px 16px; text-align:center; color:var(--muted); font-size:.8rem; }
+  .empty b { display:block; color:#dbe6f4; font-size:.9rem; margin-bottom:4px; }
+  .planned { padding:18px; }
+  .planned ul { margin-top:10px; display:grid; gap:5px; font-size:.78rem; color:#c3d1e2; }
+  .planned li { display:flex; gap:7px; }
+  .planned li::before { content:"•"; color:var(--gold); }
+
+  /* ---- forms ---- */
+  .modal { display:none; position:fixed; inset:0; z-index:70; padding:16px;
+    background:rgba(2,6,12,.66); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+    align-items:center; justify-content:center; }
+  .modal.open { display:flex; }
+  .sheet { width:min(520px,100%); max-height:88vh; overflow-y:auto; padding:16px;
+    border:1px solid var(--line); border-radius:16px; background:#0d1a2d;
+    box-shadow:0 30px 80px rgba(0,0,0,.6); }
+  .sheet h3 { font:600 1rem var(--serif); margin-bottom:12px; }
+  .field { display:grid; gap:5px; margin-bottom:10px; }
+  .field span { font-size:.68rem; color:var(--muted); }
+  .field input, .field select, .field textarea { padding:9px 11px; border:1px solid var(--line);
+    border-radius:9px; background:rgba(255,255,255,.04); font-size:.82rem; }
+  .field textarea { min-height:64px; resize:vertical; }
+  .err { color:#f08fa0; font-size:.72rem; min-height:18px; }
+  .actions { display:flex; gap:8px; justify-content:flex-end; margin-top:6px; }
+  .toast { position:fixed; inset-inline:16px; bottom:calc(16px + env(safe-area-inset-bottom));
+    z-index:80; display:none; justify-content:center; }
+  .toast.open { display:flex; }
+  .toast span { padding:10px 16px; border-radius:12px; border:1px solid rgba(53,201,138,.35);
+    background:#0f2130; color:#d8f0e4; font-size:.78rem;
+    box-shadow:0 18px 40px rgba(0,0,0,.5); }
+
+  /* ---- phone ---- */
+  .veil { display:none; position:fixed; inset:0; z-index:35; background:rgba(2,6,12,.6); }
+  @media (max-width:1100px) {
+    .side { position:fixed; top:0; bottom:0; inset-inline-start:0; height:auto;
+      transform:translateX(-100%); transition:transform .22s ease; }
+    html[dir="rtl"] .side { transform:translateX(100%); }
+    body.nav-open .side { transform:none; box-shadow:0 0 70px rgba(0,0,0,.6); }
+    body.nav-open .veil { display:block; }
+  }
+  @media (min-width:1200px) {
+    .kpis { grid-template-columns:repeat(5,minmax(0,1fr)); }
+    .row3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .span2 { grid-column:span 2; }
+    .quick { grid-template-columns:repeat(6,1fr); }
+  }
+  @media (max-width:760px) {
+    html { font-size:14px; }
+    body { font-size:13px; }
+    .wrap { padding:10px; gap:9px; }
+    .kpi { padding:9px 8px; gap:6px; border-radius:11px; }
+    .kpi i { width:26px; height:26px; border-radius:8px; }
+    .kpi svg { width:14px; height:14px; }
+    .kpi b { font-size:1.02rem; }
+    .panel { padding:10px 9px; border-radius:12px; }
+    .maprow { grid-template-columns:minmax(0,1fr); }
+    .map { min-height:200px; }
+    .quick { grid-template-columns:repeat(2,1fr); }
+    .cats { gap:9px; }
+    .cats svg { width:64px; height:64px; }
+    .me b { display:none; }
+    .table { font-size:.72rem; }
+    .table th, .table td { padding:7px 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="veil" id="veil"></div>
+<div class="app">
+  <aside class="side" id="side">
+    <div class="brand">
+      <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="none" stroke="currentColor" stroke-width="1" opacity=".5"/><ellipse cx="20" cy="20" rx="8" ry="18" fill="none" stroke="currentColor" stroke-width=".8" opacity=".55"/><ellipse cx="20" cy="20" rx="18" ry="8" fill="none" stroke="currentColor" stroke-width=".8" opacity=".55"/></svg>
+      <span><b>IRX</b><em>Command Center</em></span>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="sidefoot">
+      <div class="lang" id="lang"></div>
+      <p class="note" id="note"></p>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <button class="burger" id="burger" aria-label="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="searchbox">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/></svg>
+        <input id="q" type="search" autocomplete="off" />
+        <div class="results" id="results"></div>
+      </div>
+      <div class="right">
+        <button class="bell" id="bell" aria-label="Notifications">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+          <i id="bellN">0</i>
+        </button>
+        <div class="me"><i>BN</i><b>Behzad Nikmanesh</b></div>
+      </div>
+    </header>
+    <main class="wrap" id="view"></main>
+  </div>
+</div>
+
+<div class="modal" id="modal"><form class="sheet" id="sheet" novalidate></form></div>
+<div class="toast" id="toast"><span id="toastText"></span></div>
+
+<script src="irx-data.js"></script>
+<script src="vendor/three.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var STORE = "irx.command.v1";
+  var LANGKEY = "irx.lang";
+
+  /* ---- every word of the interface, in both languages ---- */
+  var T = {
+    en: {
+      gOverview: "Overview", gNetwork: "Business network", gMarket: "Products & markets",
+      gCommercial: "Commercial operations", gLogistics: "Logistics", gComms: "Communication",
+      gManagement: "Management", gAdmin: "Administration",
+      dashboard: "Command Center", ai: "AI Assistant", notifications: "Notifications", tasks: "Tasks",
+      buyers: "Buyers", suppliers: "Suppliers", carriers: "Logistics Providers",
+      contacts: "Contacts", products: "Products", productIntel: "Product Intelligence",
+      marketIntel: "Market Intelligence", leads: "Lead Discovery", rfqs: "RFQs",
+      quotations: "Quotations", matching: "Buyer–Supplier Matching", deals: "Deals",
+      pricing: "Pricing & Profitability", freight: "Freight Requests",
+      freightQuotes: "Freight Quotes", shipments: "Shipments", inspections: "Inspections",
+      commCenter: "Communication Center", telegram: "Telegram", email: "Email",
+      messages: "Message History", documents: "Documents", contracts: "Contracts",
+      finance: "Financial Records", reports: "Reports", integrations: "Integrations",
+      users: "Users & Permissions", security: "Security", settings: "Settings",
+      search: "Search", searchHint: "Search buyers, suppliers, products, RFQs…",
+      add: "Add", save: "Save", cancel: "Cancel", close: "Close", all: "All",
+      sample: "Sample data", emptyTitle: "Nothing here yet",
+      emptyText: "Records you add will appear here.", saved: "Saved.",
+      requiredMsg: "Name and country are needed.", reset: "Restore sample data",
+      resetAsk: "Replace every record with the original sample data?",
+      resetDone: "Sample data restored.",
+      kpiBuyers: "Active buyers", kpiSuppliers: "Active suppliers", kpiProducts: "Products",
+      kpiRfqs: "Open RFQs", kpiDeals: "Active deals",
+      gto: "Global Trade Overview", growth: "Pipeline", byCategory: "By Product Category",
+      logistics: "Logistics Requests", activity: "Recent activity", quick: "Quick actions",
+      addBuyer: "Add Buyer", addSupplier: "Add Supplier", addProduct: "Add Product",
+      createRfq: "Create RFQ", addTask: "Add Task", addDeal: "Add Deal",
+      noActivity: "No activity yet.",
+      language: "Language", storage: "Data", storageLocal: "This browser (Local)",
+      storageServer: "Server", dataReset: "Records", about: "About",
+      aboutText: "IRX Command Center, Phase 1. Every figure is computed from the stored records; the sample records are labelled as sample.",
+      integrations: "Integrations",
+      intList: "Nothing is connected yet: an integration shows as connected only after it has been tested.",
+      company: "Company", country: "Country", city: "City", industry: "Industry",
+      stage: "Stage", value: "Value", score: "Score", verified: "Verified",
+      unverified: "Unverified", product: "Product", group: "Group", capacity: "Capacity",
+      moq: "MOQ", level: "Level", qty: "Quantity", dest: "Destination", buyer: "Buyer",
+      supplier: "Supplier", due: "Due", matched: "Matched", quotes: "Quotes",
+      commission: "Commission", fee: "Fee", owner: "Owner", status: "Status", title: "Title",
+      name: "Name", details: "Details", lastContact: "Last contact", emailText: "Email",
+      dueDate: "Due date", markDone: "Mark done", done: "Done", open: "Open",
+      overdue: "Overdue", today: "Today", days: "days", ago: "ago", records: "records",
+      aiWelcome: "Ask about your buyers, suppliers, products, RFQs or deals. I answer from the records in this browser.",
+      aiHintAsk: "Ask me anything…", aiThink: "Looking through the records…",
+      aiS1: "Find suppliers for pistachio", aiS2: "Which tasks are overdue?",
+      aiS3: "What is my pipeline worth?", aiSource: "Answered from local records.",
+      plannedTitle: "This module arrives in a later phase",
+      phase: "Phase", plannedText: "The Phase 1 release is the working dashboard, the network, products, RFQs, deals, tasks, notifications and this assistant.",
+      lead: "Lead", verifiedC: "Verified", quoted: "Quoted", negotiation: "Negotiation",
+      deal: "Deal", rfqMatching: "Matching",
+      dealStage: "Deal", contract: "Contract", inspection: "Inspection", shipping: "Shipping",
+      closed: "Closed", new: "New", matchingS: "Matching", critical: "Critical",
+      warning: "Warning", info: "Info", inDays: "in", overdueDays: "overdue"
+    },
+    fa: {
+      gOverview: "نمای کلی", gNetwork: "شبکه کسب‌وکار", gMarket: "محصولات و بازارها",
+      gCommercial: "عملیات تجاری", gLogistics: "لجستیک", gComms: "ارتباطات",
+      gManagement: "مدیریت", gAdmin: "مدیریت سیستم",
+      dashboard: "مرکز فرمان", ai: "دستیار هوش مصنوعی", notifications: "اعلان‌ها", tasks: "وظایف",
+      buyers: "خریداران", suppliers: "تأمین‌کنندگان", carriers: "شرکت‌های لجستیک",
+      contacts: "مخاطبین", products: "محصولات", productIntel: "هوش محصول",
+      marketIntel: "هوش بازار", leads: "کشف سرنخ", rfqs: "درخواست قیمت",
+      quotations: "پیشنهاد قیمت", matching: "تطبیق خریدار و تأمین‌کننده", deals: "معاملات",
+      pricing: "قیمت‌گذاری و سودآوری", freight: "درخواست حمل",
+      freightQuotes: "نرخ‌های حمل", shipments: "محموله‌ها", inspections: "بازرسی‌ها",
+      commCenter: "مرکز ارتباطات", telegram: "تلگرام", email: "ایمیل",
+      messages: "تاریخچه پیام‌ها", documents: "اسناد", contracts: "قراردادها",
+      finance: "سوابق مالی", reports: "گزارش‌ها", integrations: "اتصالات",
+      users: "کاربران و دسترسی‌ها", security: "امنیت", settings: "تنظیمات",
+      search: "جست‌وجو", searchHint: "جست‌وجو در خریداران، تأمین‌کنندگان، محصولات و درخواست‌ها…",
+      add: "افزودن", save: "ذخیره", cancel: "انصراف", close: "بستن", all: "همه",
+      sample: "دادهٔ نمونه", emptyTitle: "هنوز چیزی نیست",
+      emptyText: "رکوردهایی که اضافه کنی اینجا می‌آیند.", saved: "ذخیره شد.",
+      requiredMsg: "نام و کشور لازم است.", reset: "بازگردانی دادهٔ نمونه",
+      resetAsk: "همهٔ رکوردها با دادهٔ نمونهٔ اولیه جایگزین شود؟",
+      resetDone: "دادهٔ نمونه بازگردانی شد.",
+      kpiBuyers: "خریداران فعال", kpiSuppliers: "تأمین‌کنندگان فعال", kpiProducts: "محصولات",
+      kpiRfqs: "درخواست‌های باز", kpiDeals: "معاملات فعال",
+      gto: "نمای کلی تجارت جهانی", growth: "خط لولهٔ کسب‌وکار",
+      byCategory: "بر اساس دسته‌بندی", logistics: "درخواست‌های لجستیک",
+      activity: "فعالیت‌های اخیر", quick: "عملیات سریع",
+      addBuyer: "افزودن خریدار", addSupplier: "افزودن تأمین‌کننده",
+      addProduct: "افزودن محصول", createRfq: "ایجاد درخواست", addTask: "افزودن وظیفه",
+      addDeal: "افزودن معامله", noActivity: "فعالیتی ثبت نشده.",
+      language: "زبان", storage: "داده‌ها", storageLocal: "همین مرورگر (محلی)",
+      storageServer: "سرور", dataReset: "رکوردها", about: "درباره",
+      aboutText: "مرکز فرمان IRX، فاز ۱. همهٔ اعداد از رکوردهای ذخیره‌شده محاسبه می‌شوند و رکوردهای نمونه با برچسب نمونه مشخص‌اند.",
+      integrations: "اتصالات",
+      intList: "هیچ اتصالی برقرار نیست: هر اتصال تنها پس از آزمایش، متصل نشان داده می‌شود.",
+      company: "شرکت", country: "کشور", city: "شهر", industry: "صنعت",
+      stage: "مرحله", value: "ارزش", score: "امتیاز", verified: "تأییدشده",
+      unverified: "تأییدنشده", product: "محصول", group: "گروه", capacity: "ظرفیت",
+      moq: "حداقل سفارش", level: "سطح", qty: "مقدار", dest: "مقصد", buyer: "خریدار",
+      supplier: "تأمین‌کننده", due: "مهلت", matched: "تطبیق", quotes: "پیشنهادها",
+      commission: "کمیسیون", fee: "کارمزد", owner: "مسئول", status: "وضعیت",
+      title: "عنوان", name: "نام", details: "جزئیات", lastContact: "آخرین تماس",
+      emailText: "ایمیل", dueDate: "تاریخ سررسید", markDone: "انجام شد",
+      done: "انجام‌شده", open: "باز", overdue: "عقب‌افتاده", today: "امروز",
+      days: "روز", ago: "پیش", records: "رکورد",
+      aiWelcome: "دربارهٔ خریداران، تأمین‌کنندگان، محصولات، درخواست‌ها یا معاملات بپرس. از رکوردهای همین مرورگر پاسخ می‌دهم.",
+      aiHintAsk: "از من بپرس…", aiThink: "در رکوردها جست‌وجو می‌کنم…",
+      aiS1: "تأمین‌کننده برای پسته پیدا کن", aiS2: "کدام وظایف عقب‌افتاده‌اند؟",
+      aiS3: "ارزش خط لوله چقدر است؟", aiSource: "پاسخ از رکوردهای محلی.",
+      plannedTitle: "این بخش در فاز بعدی می‌آید",
+      phase: "فاز", plannedText: "نسخهٔ فاز ۱ شامل داشبورد، شبکه، محصولات، درخواست‌ها، معاملات، وظایف، اعلان‌ها و همین دستیار است.",
+      lead: "سرنخ", verifiedC: "تأییدشده", quoted: "قیمت‌داده", negotiation: "مذاکره",
+      deal: "معامله", rfqMatching: "در تطبیق",
+      dealStage: "معامله", contract: "قرارداد", inspection: "بازرسی", shipping: "حمل",
+      closed: "بسته‌شده", new: "جدید", matchingS: "تطبیق", critical: "بحرانی",
+      warning: "هشدار", info: "اطلاع", inDays: "تا", overdueDays: "عقب"
+    }
+  };
+
+  function t(key) {
+    return (T[state.lang] && T[state.lang][key]) || T.en[key] || key;
+  }
+  function pick(obj) {
+    if (obj === null || obj === undefined) return "";
+    if (typeof obj === "string") return obj;
+    return obj[state.lang] || obj.en || "";
+  }
+  function esc(text) {
+    return String(text === null || text === undefined ? "" : text)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function money(value) {
+    var n = Math.round(Number(value) || 0);
+    return "$" + n.toLocaleString(state.lang === "fa" ? "fa-IR" : "en-US");
+  }
+  function num(value) {
+    var n = Number(value) || 0;
+    return n.toLocaleString(state.lang === "fa" ? "fa-IR" : "en-US");
+  }
+
+  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {} };
+
+  try { state.lang = localStorage.getItem(LANGKEY) === "fa" ? "fa" : "en"; } catch (err) {}
+
+  function loadData() {
+    var seed = irxSeedState();
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE) || "null"); } catch (err) { saved = null; }
+    if (!saved) return seed;
+    Object.keys(seed).forEach(function (key) {
+      if (saved[key]) seed[key] = saved[key];
+    });
+    return seed;
+  }
+  function saveData() {
+    try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
+  }
+  state.data = loadData();
+
+  function log(en, fa) {
+    state.data.log.unshift({ at: Date.now(), en: en, fa: fa });
+    state.data.log = state.data.log.slice(0, 60);
+  }
+  function nextId(prefix, list) {
+    var max = 0;
+    list.forEach(function (item) {
+      var n = parseInt(String(item.id || "").replace(/\D+/g, ""), 10);
+      if (n > max) max = n;
+    });
+    return prefix + "-" + ("000000" + (max + 1)).slice(-6);
+  }
+
+  /* ---- the navigation: the groups of the specification, and the phase of
+     each module, so a module that is not built yet says so instead of
+     pretending. ---- */
+  var NAV = [
+    ["gOverview", [["dashboard", 1], ["ai", 1], ["notifications", 1], ["tasks", 1]]],
+    ["gNetwork", [["buyers", 1], ["suppliers", 1], ["carriers", 1], ["contacts", 2]]],
+    ["gMarket", [["products", 1], ["productIntel", 2], ["marketIntel", 2], ["leads", 3]]],
+    ["gCommercial", [["rfqs", 1], ["quotations", 3], ["matching", 4], ["deals", 1], ["pricing", 4]]],
+    ["gLogistics", [["freight", 4], ["freightQuotes", 4], ["shipments", 5], ["inspections", 5]]],
+    ["gComms", [["commCenter", 3], ["telegram", 3], ["email", 3], ["messages", 3]]],
+    ["gManagement", [["documents", 5], ["contracts", 5], ["finance", 5], ["reports", 6]]],
+    ["gAdmin", [["integrations", 2], ["users", 2], ["security", 2], ["settings", 1]]]
+  ];
+
+  var ICON = {
+    dashboard: "<path d='M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'/>",
+    ai: "<circle cx='12' cy='12' r='8'/><path d='M12 8v4l2.5 2.5'/>",
+    notifications: "<path d='M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z'/><path d='M10 19a2 2 0 0 0 4 0'/>",
+    tasks: "<path d='M5 12.5l4 4L19 7'/>",
+    buyers: "<circle cx='9' cy='8' r='3.4'/><path d='M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6'/><path d='M17 5.5a3 3 0 0 1 0 6'/>",
+    suppliers: "<path d='M3 20V10l5 3V9l5 4V4h4v16z'/><path d='M3 20h18'/>",
+    carriers: "<rect x='2' y='7' width='11' height='9' rx='1'/><path d='M13 10h4l3 3v3h-7z'/>",
+    products: "<path d='M12 3l8 4.5v9L12 21 4 16.5v-9z'/><path d='M4 7.5l8 4.5 8-4.5M12 12v9'/>",
+    rfqs: "<path d='M7 3h7l4 4v14H7z'/><path d='M14 3v4h4'/><path d='M10 12h6M10 16h6'/>",
+    deals: "<path d='M3 12l4-4 4 3 3-3 4 4'/><path d='M7 15l3 3 3-2 3 2'/>",
+    pricing: "<path d='M12 3v18'/><path d='M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3'/>",
+    reports: "<path d='M4 20V10M10 20V4M16 20v-7M22 20V7'/>",
+    settings: "<circle cx='12' cy='12' r='3'/><path d='M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'/>",
+    more: "<circle cx='12' cy='12' r='7'/><path d='M12 8v8M8 12h8'/>"
+  };
+
+  var open = {};
+  var toastTimer = 0;
+
+  function renderNav() {
+    var html = "";
+    NAV.forEach(function (group) {
+      var closed = open[group[0]] === false;
+      html += "<button class='grp" + (closed ? " closed" : "") + "' data-group='" + group[0] + "'>" +
+        "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M6 9l6 6 6-6'/></svg>" +
+        "<span>" + esc(t(group[0])) + "</span></button>";
+      if (closed) return;
+      group[1].forEach(function (item) {
+        var view = item[0];
+        var phase = item[1];
+        var badge = "";
+        if (view === "notifications") {
+          var unread = state.data.alerts.filter(function (a) { return !a.done; }).length;
+          if (unread) badge = "<span class='nb'>" + num(unread) + "</span>";
+        }
+        if (view === "tasks") {
+          var late = state.data.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; }).length;
+          if (late) badge = "<span class='nb'>" + num(late) + "</span>";
+        }
+        html += "<a class='link" + (state.view === view ? " on" : "") + (phase > 1 ? " later" : "") +
+          "' href='#/" + view + "'>" +
+          "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6'>" +
+          (ICON[view] || ICON.more) + "</svg><span>" + esc(t(view)) + "</span>" + badge + "</a>";
+      });
+    });
+    var nav = document.getElementById("nav");
+    nav.innerHTML = html;
+    nav.querySelectorAll("[data-group]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var key = button.getAttribute("data-group");
+        open[key] = open[key] === false;
+        renderNav();
+      });
+    });
+  }
+
+  function toast(text) {
+    var box = document.getElementById("toast");
+    document.getElementById("toastText").textContent = text;
+    box.classList.add("open");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { box.classList.remove("open"); }, 2400);
+  }
+
+  function crumbs() { return document.getElementById("view"); }
+
+  function pageHead(key, actions) {
+    return "<div class='title'><h1>" + esc(t(key)) + "</h1>" +
+      (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>";
+  }
+
+  function matches(record, fields) {
+    var q = state.q.trim().toLowerCase();
+    if (!q) return true;
+    return fields.some(function (field) {
+      var value = record[field];
+      if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
+      return String(value || "").toLowerCase().indexOf(q) >= 0;
+    });
+  }
+
+  function chipRow(view, values) {
+    var active = state.filters[view] || "all";
+    return "<div class='chips'>" + ["all"].concat(values).map(function (value) {
+      return "<button class='chip" + (active === value ? " on" : "") + "' data-filter='" + view + "|" + value + "'>" +
+        esc(value === "all" ? t("all") : t(value)) + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function stageTag(stage) {
+    var kind = "tag";
+    if (stage === "closed" || stage === "done" || stage === "verified") kind += " good";
+    else if (stage === "negotiation" || stage === "quoted") kind += " warn";
+    else if (stage === "new" || stage === "lead" || stage === "matching") kind += " blue";
+    return "<span class='" + kind + "'>" + esc(stage === "matching" ? t("rfqMatching") : t(stage)) + "</span>";
+  }
+
+  function dueText(days) {
+    var n = Number(days) || 0;
+    if (n < 0) return "<span class='tag bad'>" + num(Math.abs(n)) + " " + esc(t("days")) + " " + esc(t("overdueDays")) + "</span>";
+    if (n === 0) return "<span class='tag warn'>" + esc(t("today")) + "</span>";
+    return "<span class='tag'>" + esc(t("inDays")) + " " + num(n) + " " + esc(t("days")) + "</span>";
+  }
+
+  function ageText(minutes) {
+    var m = Number(minutes) || 0;
+    if (m < 60) return num(m) + "m";
+    if (m < 1440) return num(Math.round(m / 60)) + "h";
+    return num(Math.round(m / 1440)) + "d";
+  }
+
+  function emptyRow(columns) {
+    return "<tr><td colspan='" + columns + "'><div class='empty'><b>" + esc(t("emptyTitle")) + "</b>" +
+      esc(t("emptyText")) + "</div></td></tr>";
+  }
+
+  function addButton(kind, labelKey) {
+    return "<button class='btn gold' data-add='" + kind + "'>" +
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M12 5v14M5 12h14'/></svg>" +
+      esc(t(labelKey)) + "</button>";
+  }
+
+  var GROUP_EN = {
+    "خشکبار": "Nuts & dried fruit", "فرآورده‌های نفتی": "Petroleum products",
+    "پتروشیمی": "Petrochemicals", "شیمیایی": "Chemicals", "معدنی": "Minerals",
+    "فلزات": "Metals", "غذایی": "Processed food", "کشاورزی": "Agriculture",
+    "صنایع‌دستی": "Handicrafts"
+  };
+  function groupName(group) {
+    return state.lang === "fa" ? group : (GROUP_EN[group] || group);
+  }
+  function icon(path) {
+    return "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6'>" + path + "</svg>";
+  }
+  var I_USER = "<circle cx='9' cy='8' r='3.4'/><path d='M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6'/>";
+  var I_FACTORY = "<path d='M3 20V10l5 3V9l5 4V4h4v16z'/><path d='M3 20h18'/>";
+  var I_BOX = "<path d='M12 3l8 4.5v9L12 21 4 16.5v-9z'/><path d='M4 7.5l8 4.5 8-4.5'/>";
+  var I_MAIL = "<path d='M3 6h18v12H3z'/><path d='M3 8l9 6 9-6'/>";
+  var I_CHECK = "<circle cx='12' cy='12' r='9'/><path d='M8 12.5l2.5 2.5L16 9.5'/>";
+
+  function kpi(kind, iconPath, value, label) {
+    return "<article class='kpi'><i class='" + kind + "'><svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6'>" +
+      iconPath + "</svg></i><div><b>" + value + "</b><p>" + esc(label) + "</p></div></article>";
+  }
+
+  var VIEWS = {};
+
+  VIEWS.dashboard = function () {
+    var d = state.data;
+    var buyersActive = d.buyers.filter(function (b) { return b.stage !== "lead"; }).length;
+    var dealsOpen = d.deals.filter(function (x) { return x.stage !== "closed"; }).length;
+    var pipeline = d.deals.reduce(function (sum, x) { return sum + (Number(x.value) || 0); }, 0);
+    var colors = ["#2fa7e0", "#d8b055", "#e2e6ee", "#35c98a", "#e2566a", "#4fd6c0"];
+
+    var stages = {};
+    d.deals.forEach(function (x) { stages[x.stage] = (stages[x.stage] || 0) + (Number(x.value) || 0); });
+    var bars = Object.keys(stages).map(function (stage, i) {
+      var share = pipeline ? (stages[stage] / pipeline) * 100 : 0;
+      return "<i style='width:" + share.toFixed(1) + "%;background:" + colors[i % colors.length] + "'></i>";
+    }).join("");
+
+    var values = d.deals.map(function (x) { return Number(x.value) || 0; })
+      .sort(function (a, b) { return a - b; });
+    var max = values.length ? values[values.length - 1] : 0;
+    var step = values.length > 1 ? 168 / (values.length - 1) : 0;
+    var points = values.map(function (v, i) {
+      return (6 + i * step).toFixed(1) + " " + (56 - (max ? (v / max) * 46 : 0)).toFixed(1);
+    });
+    var line = points.length ? "M" + points.join(" L") : "";
+    var area = points.length ? line + " L174 60 L6 60 Z" : "";
+
+    var groups = {};
+    d.products.forEach(function (p) { groups[p.group] = (groups[p.group] || 0) + 1; });
+    var top = Object.keys(groups).map(function (g) { return { group: g, n: groups[g] }; })
+      .sort(function (a, b) { return b.n - a.n; }).slice(0, 3);
+    var total = d.products.length || 1;
+    var round = 289;
+    var offset = 0;
+    var arcs = top.map(function (item, i) {
+      var len = Math.round((item.n / total) * round);
+      var arc = "<circle cx='60' cy='60' r='46' stroke='" + colors[i] + "' stroke-width='16' fill='none' " +
+        "stroke-dasharray='" + len + " " + (round - len) + "' stroke-dashoffset='" + (-offset) +
+        "' transform='rotate(-90 60 60)' />";
+      offset += len;
+      return arc;
+    }).join("");
+    var legend = top.map(function (item, i) {
+      return "<li><i style='background:" + colors[i] + "'></i>" + esc(groupName(item.group)) +
+        "<b>" + num(Math.round((item.n / total) * 100)) + "%</b></li>";
+    }).join("") || "<li>" + esc(t("emptyTitle")) + "</li>";
+
+    var feed = d.log.slice(0, 4).map(function (item) {
+      return "<li><i class='b5'>" + icon(I_CHECK) + "</i><div><b>" +
+        esc(state.lang === "fa" ? item.fa : item.en) + "</b></div><time>" +
+        ageText(Math.round((Date.now() - item.at) / 60000)) + "</time></li>";
+    }).join("") || "<li><div><b>" + esc(t("noActivity")) + "</b></div></li>";
+
+    var quick = [["buyer", "addBuyer"], ["supplier", "addSupplier"], ["product", "addProduct"],
+      ["rfq", "createRfq"], ["task", "addTask"], ["deal", "addDeal"]].map(function (item) {
+      return "<button class='btn' data-add='" + item[0] + "'>" +
+        "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8'><path d='M12 5v14M5 12h14'/></svg>" +
+        esc(t(item[1])) + "</button>";
+    }).join("");
+
+    var trend = state.data.deals.length > 1
+      ? Math.round(((values[values.length - 1] - values[0]) / Math.max(1, values[0])) * 100)
+      : 0;
+
+    return pageHead("dashboard") +
+      "<section class='kpis'>" +
+      kpi("b1", I_USER, num(buyersActive), t("kpiBuyers")) +
+      kpi("b2", I_FACTORY, num(d.suppliers.length), t("kpiSuppliers")) +
+      kpi("b3", I_BOX, num(d.products.length), t("kpiProducts")) +
+      kpi("b4", I_MAIL, num(d.rfqs.length), t("kpiRfqs")) +
+      kpi("b5", I_CHECK, num(dealsOpen), t("kpiDeals")) +
+      "</section>" +
+      "<section class='row3'>" +
+      "<article class='panel span2'><div class='head'><h2>" + icon("<path d='M3 12l4-4 4 3 3-3 4 4'/><path d='M7 15l3 3 3-2 3 2'/>") +
+      esc(t("gto")) + "</h2></div><div class='maprow'>" +
+      "<div class='map'><div class='globe' id='globe' aria-hidden='true'><img src='images/earth-globe.jpg' alt='' /></div></div>" +
+      "<div class='growth'><h3>" + esc(t("growth")) + "</h3><b>" + money(pipeline) + "</b>" +
+      "<p class='mut'>" + (trend >= 0 ? "+" : "") + num(trend) + "% · " + esc(t("deals")) + "</p>" +
+      "<svg viewBox='0 0 180 60' preserveAspectRatio='none'>" +
+      (area ? "<path d='" + area + "' fill='rgba(232,196,106,.12)' />" : "") +
+      (line ? "<path d='" + line + "' fill='none' stroke='#e8c46a' stroke-width='1.6' />" : "") +
+      "</svg><div class='seg'><span class='on'>1M</span><span>3M</span><span>6M</span><span>1Y</span></div></div>" +
+      "</div></article>" +
+      "<article class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
+      "<div class='chat'><div class='say'>" + esc(t("aiWelcome")) + "</div>" +
+      "<div class='quick' style='margin-top:10px'>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS1")) + "</a>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS2")) + "</a>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS3")) + "</a></div></div></article>" +
+      "</section>" +
+      "<section class='row3'>" +
+      "<article class='panel'><div class='head'><h2>" + esc(t("growth")) + "</h2></div>" +
+      "<p class='big'>" + money(pipeline) + "</p><p class='mut'>" + esc(t("value")) + "</p>" +
+      "<div class='bar'>" + bars + "</div></article>" +
+      "<article class='panel'><div class='head'><h2>" + esc(t("byCategory")) + "</h2></div>" +
+      "<div class='cats'><svg viewBox='0 0 120 120'><circle cx='60' cy='60' r='46' stroke='#1c2a44' stroke-width='16' fill='none' />" +
+      arcs + "</svg><ul>" + legend + "</ul></div></article>" +
+      "<article class='panel'><div class='head'><h2>" + icon(ICON.carriers) + esc(t("logistics")) + "</h2></div>" +
+      "<p class='big'>" + num(d.carriers.length) + "</p><p class='mut'>" + esc(t("carriers")) + "</p>" +
+      "<div class='ship'></div></article>" +
+      "</section>" +
+      "<section class='row3'><article class='panel span2'><div class='head'><h2>" + esc(t("activity")) +
+      "</h2></div><ul class='feed'>" + feed + "</ul></article>" +
+      "<article class='panel'><div class='head'><h2>" + icon(ICON.more) + esc(t("quick")) + "</h2></div>" +
+      "<div class='quick'>" + quick + "</div></article></section>";
+  };
+
+  VIEWS.buyers = function () {
+    var stage = state.filters.buyers || "all";
+    var items = state.data.buyers.filter(function (b) {
+      return (stage === "all" || b.stage === stage) &&
+        matches(b, ["company", "city", "product", "email", "country", "industry"]);
+    });
+    var rows = items.map(function (b) {
+      return "<tr data-open='buyer|" + state.data.buyers.indexOf(b) + "'>" +
+        "<td><b>" + esc(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
+        "<td>" + esc(pick(b.country)) + "<br><small>" + esc(b.city || "") + "</small></td>" +
+        "<td>" + stageTag(b.stage) + "</td><td>" + money(b.value) + "</td>" +
+        "<td>" + num(b.score) + "</td><td>" +
+        (b.verified ? "<span class='tag good'>" + esc(t("verified")) + "</span>"
+          : "<span class='tag'>" + esc(t("unverified")) + "</span>") + "</td></tr>";
+    }).join("") || emptyRow(6);
+
+    return pageHead("buyers", addButton("buyer", "addBuyer")) +
+      chipRow("buyers", ["lead", "verified", "quoted", "negotiation", "deal"]) +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("company")) + "</th><th>" + esc(t("country")) + "</th>" +
+      "<th>" + esc(t("stage")) + "</th><th>" + esc(t("value")) + "</th>" +
+      "<th>" + esc(t("score")) + "</th><th>" + esc(t("verified")) + "</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.suppliers = function () {
+    var level = state.filters.suppliers || "all";
+    var items = state.data.suppliers.filter(function (s) {
+      return (level === "all" || String(s.level) === level) &&
+        matches(s, ["name", "city", "product", "capacity", "moq"]);
+    });
+    var rows = items.map(function (s) {
+      return "<tr data-open='supplier|" + state.data.suppliers.indexOf(s) + "'>" +
+        "<td><b>" + esc(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
+        "<td>" + esc(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
+        "<td>" + esc(s.moq) + "</td><td>" + num(s.score) + "</td>" +
+        "<td>" + esc(levelWord(s.level)) + "</td></tr>";
+    }).join("") || emptyRow(6);
+
+    return pageHead("suppliers", addButton("supplier", "addSupplier")) +
+      chipRow("suppliers", ["3", "2", "1", "0"]) +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
+      "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("moq")) + "</th>" +
+      "<th>" + esc(t("score")) + "</th><th>" + esc(t("level")) + "</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  function levelWord(level) {
+    var n = Number(level);
+    if (state.lang === "fa") return n === 0 ? "اعلام‌نشده" : "سطح " + num(n);
+    return n === 0 ? "Declared" : "Level " + n;
+  }
+
+  VIEWS.products = function () {
+    var group = state.filters.products || "all";
+    var list = state.data.products.filter(function (p) {
+      return (group === "all" || p.group === group) &&
+        matches({ name: (p.fa || "") + " " + (p.en || "") }, ["name"]);
+    });
+    var groups = [];
+    state.data.products.forEach(function (p) {
+      if (groups.indexOf(p.group) < 0) groups.push(p.group);
+    });
+    var rows = list.map(function (p) {
+      var rfqs = state.data.rfqs.filter(function (r) {
+        return String(r.product || "").toLowerCase().indexOf(String(p.en || "").split(" ")[0].toLowerCase()) >= 0;
+      }).length;
+      return "<tr><td><b>" + esc(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
+        "<td>" + num(rfqs) + "</td></tr>";
+    }).join("") || emptyRow(3);
+
+    return pageHead("products", addButton("product", "addProduct")) +
+      "<div class='chips'><button class='chip" + (group === "all" ? " on" : "") +
+      "' data-filter='products|all'>" + esc(t("all")) + "</button>" +
+      groups.map(function (g) {
+        return "<button class='chip" + (group === g ? " on" : "") + "' data-filter='products|" +
+          esc(g) + "'>" + esc(groupName(g)) + "</button>";
+      }).join("") + "</div>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("product")) + "</th><th>" + esc(t("group")) + "</th><th>" + esc(t("rfqs")) +
+      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.rfqs = function () {
+    var stage = state.filters.rfqs || "all";
+    var items = state.data.rfqs.filter(function (r) {
+      return (stage === "all" || r.stage === stage) && matches(r, ["product", "qty", "buyer", "dest"]);
+    });
+    var rows = items.map(function (r) {
+      return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + esc(r.buyer) + "</small></td>" +
+        "<td>" + esc(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
+        "<td>" + esc(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
+        "<td>" + num(r.matched) + "</td><td>" + num(r.quotes) + "</td>" +
+        "<td>" + stageTag(r.stage) + "</td></tr>";
+    }).join("") || emptyRow(8);
+
+    return pageHead("rfqs", addButton("rfq", "createRfq")) +
+      chipRow("rfqs", ["new", "matching", "quoted", "negotiation"]) +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("rfqs")) + "</th><th>" + esc(t("product")) + "</th>" +
+      "<th>" + esc(t("qty")) + "</th><th>" + esc(t("dest")) + "</th>" +
+      "<th>" + esc(t("due")) + "</th><th>" + esc(t("matched")) + "</th>" +
+      "<th>" + esc(t("quotes")) + "</th><th>" + esc(t("stage")) + "</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.deals = function () {
+    var stage = state.filters.deals || "all";
+    var items = state.data.deals.filter(function (x) {
+      return (stage === "all" || x.stage === stage) && matches(x, ["product", "buyerCompany", "supplierName"]);
+    });
+    var rows = items.map(function (x) {
+      return "<tr><td><b>" + esc(x.id) + "</b><br><small>" + esc(x.product) + "</small></td>" +
+        "<td>" + esc(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
+        "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
+        "<td>" + stageTag(x.stage) + "</td></tr>";
+    }).join("") || emptyRow(6);
+    var total = items.reduce(function (sum, x) { return sum + (Number(x.value) || 0); }, 0);
+    var earn = items.reduce(function (sum, x) { return sum + (Number(x.commission) || 0); }, 0);
+
+    return pageHead("deals", addButton("deal", "addDeal")) +
+      "<div class='chips'><span class='tag blue'>" + esc(t("value")) + " " + money(total) + "</span>" +
+      "<span class='tag good'>" + esc(t("commission")) + " " + money(earn) + "</span></div>" +
+      chipRow("deals", ["negotiation", "contract", "inspection", "shipping", "closed"]) +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("deals")) + "</th><th>" + esc(t("buyer")) + "</th><th>" + esc(t("supplier")) +
+      "</th><th>" + esc(t("value")) + "</th><th>" + esc(t("commission")) + "</th><th>" +
+      esc(t("stage")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.carriers = function () {
+    var items = state.data.carriers.filter(function (c) {
+      return matches(c, ["name", "service", "capacity", "city", "moq"]);
+    });
+    var rows = items.map(function (c) {
+      return "<tr><td><b>" + esc(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
+        "<td>" + esc(c.service) + "</td><td>" + esc(c.capacity) + "</td>" +
+        "<td>" + num(c.score) + "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    return pageHead("carriers") +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
+      "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("score")) + "</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.tasks = function () {
+    var rows = state.data.tasks.map(function (task, index) {
+      var done = task.status === "done";
+      return "<tr><td><b style='text-decoration:" + (done ? "line-through;opacity:.55" : "none") + "'>" +
+        esc(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
+        "<td>" + (done ? "<span class='tag good'>" + esc(t("done")) + "</span>" : dueText(task.dueInDays)) + "</td>" +
+        "<td>" + (done ? "" : "<button class='btn mini' data-task='" + index + "'>" + esc(t("markDone")) + "</button>") +
+        "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    return pageHead("tasks", addButton("task", "addTask")) +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("title")) + "</th><th>" + esc(t("owner")) + "</th>" +
+      "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" +
+      rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.notifications = function () {
+    var rows = state.data.alerts.map(function (alert, index) {
+      var kind = alert.level === "critical" ? "bad" : alert.level === "warning" ? "warn" : "blue";
+      return "<tr><td><span class='tag " + kind + "'>" + esc(t(alert.level)) + "</span></td>" +
+        "<td><b style='text-decoration:" + (alert.done ? "line-through;opacity:.55" : "none") + "'>" +
+        esc(state.lang === "fa" ? alert.fa : alert.en) + "</b><br><small>" + esc(alert.ref || "") + "</small></td>" +
+        "<td>" + ageText(alert.age) + "</td><td>" +
+        (alert.done ? "<span class='tag good'>" + esc(t("done")) + "</span>"
+          : "<button class='btn mini' data-alert='" + index + "'>" + esc(t("markDone")) + "</button>") +
+        "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    return pageHead("notifications") +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("stage")) + "</th><th>" + esc(t("title")) + "</th>" +
+      "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  VIEWS.settings = function () {
+    return pageHead("settings") +
+      "<section class='panel'><div class='head'><h2>" + icon(ICON.settings) + esc(t("language")) +
+      "</h2></div><div class='lang' style='max-width:320px'>" +
+      "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
+      "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("storageLocal")) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("integrations")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("intList")) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("dataReset")) + "</h2></div>" +
+      "<button class='btn' data-reset='1'>" + esc(t("reset")) + "</button></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("about")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("aboutText")) + "</p></section>";
+  };
+
+  VIEWS.ai = function () {
+    var thread = (state.ai || []).map(function (item) {
+      return "<div class='say' style='margin-bottom:8px'><small>" + esc(item.who) + "</small>" +
+        esc(item.text) + "</div>";
+    }).join("") || "<div class='say'>" + esc(t("aiWelcome")) + "</div>";
+    var chips = ["aiS1", "aiS2", "aiS3"].map(function (key) {
+      return "<button class='btn' type='button' data-ask='" + key + "'>" + esc(t(key)) + "</button>";
+    }).join("");
+    return pageHead("ai") +
+      "<section class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
+      "<div class='chat'><div class='who'><span class='ai-avatar'><img src='images/robot.jpg' alt='' /></span>" +
+      "<span><b>" + esc(t("ai")) + "</b><small>" + esc(t("aiSource")) + "</small></span></div>" +
+      "<div id='thread'>" + thread + "</div>" +
+      "<form id='askForm' style='display:flex;gap:8px;margin-top:10px'>" +
+      "<input id='ask' autocomplete='off' style='flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:.82rem' placeholder='" +
+      esc(t("aiHintAsk")) + "' />" +
+      "<button class='btn gold' type='submit'>➤</button></form>" +
+      "<div class='quick' style='margin-top:8px'>" + chips + "</div></div></section>";
+  };
+
+  function plannedView(key) {
+    var phase = 2;
+    NAV.forEach(function (group) {
+      group[1].forEach(function (item) { if (item[0] === key) phase = item[1]; });
+    });
+    return "<div class='title'><h1>" + esc(t(key)) + "</h1>" +
+      "<span class='sample'>" + esc(t("phase")) + " " + num(phase) + "</span></div>" +
+      "<section class='panel planned'><div class='head'><h2>" + esc(t("plannedTitle")) +
+      "</h2></div><p class='mut'>" + esc(t("plannedText")) + "</p></section>";
+  }
+
+  /* ---- the forms that write records, and the record they open ---- */
+  var FORMS = {
+    buyer: { title: "addBuyer", fields: [["company", "company", "text"], ["country", "country", "text"], ["city", "city", "text"], ["product", "product", "text"], ["email", "emailText", "email"]] },
+    supplier: { title: "addSupplier", fields: [["name", "name", "text"], ["city", "city", "text"], ["product", "product", "text"], ["capacity", "capacity", "text"], ["moq", "moq", "text"]] },
+    product: { title: "addProduct", fields: [["en", "product", "text"], ["group", "group", "text"]] },
+    rfq: { title: "createRfq", fields: [["product", "product", "text"], ["qty", "qty", "text"], ["buyer", "buyer", "text"], ["dest", "dest", "text"]] },
+    task: { title: "addTask", fields: [["title", "title", "text"], ["dueInDays", "dueDate", "number"]] },
+    deal: { title: "addDeal", fields: [["product", "product", "text"], ["buyerCompany", "buyer", "text"], ["supplierName", "supplier", "text"], ["value", "value", "number"]] }
+  };
+
+  function openForm(kind) {
+    var form = FORMS[kind];
+    if (!form) return;
+    state.form = kind;
+    var html = "<h3>" + esc(t(form.title)) + "</h3>";
+    form.fields.forEach(function (field) {
+      html += "<label class='field'><span>" + esc(t(field[1])) + "</span>" +
+        "<input name='" + field[0] + "' type='" + field[2] + "' required /></label>";
+    });
+    html += "<p class='err' id='err'></p><div class='actions'>" +
+      "<button class='btn' type='button' data-close='1'>" + esc(t("cancel")) + "</button>" +
+      "<button class='btn gold' type='submit'>" + esc(t("save")) + "</button></div>";
+    document.getElementById("sheet").innerHTML = html;
+    document.getElementById("modal").classList.add("open");
+  }
+
+  var KEY_LABEL = { email: "emailText", last: "lastContact" };
+  function keyLabel(key) { return t(KEY_LABEL[key] || key); }
+
+  function openDetail(kind, index) {
+    var list = kind === "buyer" ? state.data.buyers : state.data.suppliers;
+    var record = list[Number(index)];
+    if (!record) return;
+    var rows = "";
+    Object.keys(record).forEach(function (key) {
+      var value = record[key];
+      if (value && typeof value === "object") value = pick(value);
+      if (typeof value === "boolean") value = value ? t("verified") : t("unverified");
+      if (key === "last") value = ageText(value);
+      if (key === "value") value = money(value);
+      if (key === "level") value = levelWord(value);
+      rows += "<div class='field'><span>" + esc(keyLabel(key)) + "</span>" +
+        "<div style='font-size:.82rem'>" + esc(value) + "</div></div>";
+    });
+    state.form = null;
+    document.getElementById("sheet").innerHTML = "<h3>" + esc(t("details")) + "</h3>" + rows +
+      "<div class='actions'><button type='button' class='btn gold' data-close='1'>" +
+      esc(t("close")) + "</button></div>";
+    document.getElementById("modal").classList.add("open");
+  }
+
+  function addRecord(kind, v) {
+    var d = state.data;
+    if (kind === "buyer") {
+      d.buyers.unshift({ id: nextId("BUY", d.buyers), company: v.company,
+        country: { fa: v.country, en: v.country }, city: v.city,
+        industry: { fa: "", en: "" }, product: v.product, stage: "lead", value: 0,
+        score: 0, verified: false, last: 0, email: v.email });
+      log("New buyer " + v.company + " added", "خریدار جدید " + v.company + " اضافه شد");
+    }
+    if (kind === "supplier") {
+      d.suppliers.unshift({ id: nextId("SUP", d.suppliers), name: v.name,
+        city: { fa: v.city, en: v.city }, product: v.product, level: 0,
+        capacity: v.capacity, moq: v.moq, score: 0 });
+      log("New supplier " + v.name + " added", "تأمین‌کننده جدید " + v.name + " اضافه شد");
+    }
+    if (kind === "product") {
+      d.products.unshift({ fa: v.en, en: v.en, group: v.group });
+      log("New product " + v.en + " added", "محصول جدید " + v.en + " اضافه شد");
+    }
+    if (kind === "rfq") {
+      d.rfqs.unshift({ id: nextId("RFQ", d.rfqs), product: v.product, qty: v.qty,
+        dest: { fa: v.dest, en: v.dest }, buyer: v.buyer, dueInDays: 14, matched: 0,
+        quotes: 0, stage: "new" });
+      log("RFQ for " + v.product + " created", "درخواست قیمت برای " + v.product + " ایجاد شد");
+    }
+    if (kind === "task") {
+      d.tasks.unshift({ id: nextId("TASK", d.tasks), title: v.title, owner: "",
+        dueInDays: Number(v.dueInDays) || 0, status: "open" });
+      log("Task " + v.title + " created", "وظیفهٔ " + v.title + " ایجاد شد");
+    }
+    if (kind === "deal") {
+      var value = Number(v.value) || 0;
+      d.deals.unshift({ id: nextId("DEAL", d.deals), product: v.product,
+        buyerCompany: v.buyerCompany, supplierName: v.supplierName, value: value,
+        commission: Math.round(value * 0.03), fee: 0, stage: "negotiation" });
+      log("Deal for " + v.product + " created", "معامله برای " + v.product + " ایجاد شد");
+    }
+    saveData();
+  }
+
+  /* ---- the assistant: every answer is computed from the records ---- */
+  function answer(question) {
+    var q = String(question || "").toLowerCase();
+    var d = state.data;
+    var fa = state.lang === "fa";
+    var said = function (en, farsi) { return fa ? farsi : en; };
+    var counts = function (n) { return num(n); };
+
+    if (/overdue|late|عقب|دیرکرد/.test(q)) {
+      var late = d.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; });
+      if (!late.length) return said("No task is overdue.", "هیچ وظیفه‌ای عقب نیفتاده است.");
+      return said("These tasks need you now: ", "این وظایف اکنون نیاز به اقدام دارند: ") +
+        late.map(function (x) { return x.title; }).join(" · ");
+    }
+
+    if (/pipeline|value|worth|خط لوله|ارزش/.test(q)) {
+      var sum = d.deals.reduce(function (total, x) { return total + (Number(x.value) || 0); }, 0);
+      var open = d.deals.filter(function (x) { return x.stage !== "closed"; });
+      return said("Your deals hold " + money(sum) + " across " + counts(d.deals.length) +
+        " records; " + counts(open.length) + " are still open.",
+        "معاملات شما " + money(sum) + " در " + counts(d.deals.length) + " رکورد است؛ " +
+        counts(open.length) + " هنوز باز است.");
+    }
+
+    if (/supplier|تأمین|تولیدکننده/.test(q)) {
+      var words = q.split(/\s+/).filter(function (word) { return word.length > 3; });
+      var found = d.suppliers.filter(function (s) {
+        var text = (String(s.product) + " " + String(s.name) + " " + pick(s.city)).toLowerCase();
+        return words.some(function (word) { return text.indexOf(word) >= 0; });
+      });
+      var list = (found.length ? found : d.suppliers).slice(0, 3).sort(function (a, b) {
+        return b.score - a.score;
+      });
+      return said("Suppliers to review, by score: ", "تأمین‌کنندگانی برای بررسی، بر اساس امتیاز: ") +
+        list.map(function (s) { return s.name + " (" + s.product + ", " + counts(s.score) + ")"; }).join(" · ");
+    }
+
+    if (/rfq|inquir|درخواست/.test(q)) {
+      var openRfqs = d.rfqs.filter(function (r) { return r.stage !== "quoted"; });
+      return said("You have " + counts(d.rfqs.length) + " RFQs; " + counts(openRfqs.length) +
+        " are not quoted yet, and the nearest deadline is in " + counts(Math.min.apply(null, d.rfqs.map(function (r) { return r.dueInDays; }))) + " days.",
+        "شما " + counts(d.rfqs.length) + " درخواست قیمت دارید؛ " + counts(openRfqs.length) +
+        " هنوز قیمت نگرفته‌اند و نزدیک‌ترین مهلت " + counts(Math.min.apply(null, d.rfqs.map(function (r) { return r.dueInDays; }))) + " روز دیگر است.");
+    }
+
+    if (/buyer|خریدار/.test(q)) {
+      var stages = {};
+      d.buyers.forEach(function (b) { stages[b.stage] = (stages[b.stage] || 0) + 1; });
+      var text = Object.keys(stages).map(function (key) { return t(key) + ": " + counts(stages[key]); }).join(" · ");
+      return said("Buyers by stage — " + text + ".", "خریداران بر اساس مرحله — " + text + ".");
+    }
+
+    return said("I can answer about buyers, suppliers, products, RFQs, deals and tasks. For example: which tasks are overdue?",
+      "می‌توانم دربارهٔ خریداران، تأمین‌کنندگان، محصولات، درخواست‌ها، معاملات و وظایف پاسخ دهم. مثلاً: کدام وظایف عقب‌افتاده‌اند؟");
+  }
+
+  /* ---- the globe: a real sphere, drawn once for the dashboard ---- */
+  var globeNow = { renderer: null, frame: 0 };
+
+  function startGlobe() {
+    var box = document.getElementById("globe");
+    if (!box || !window.THREE) return;
+    if (globeNow.frame) cancelAnimationFrame(globeNow.frame);
+    if (globeNow.renderer) { globeNow.renderer.dispose(); globeNow.renderer = null; }
+    globeNow.frame = 0;
+
+    var renderer;
+    try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }
+    catch (err) { return; }
+    globeNow.renderer = renderer;
+
+    new THREE.TextureLoader().load("images/earth-map.jpg", function (map) {
+      if (globeNow.renderer !== renderer) return;
+      map.encoding = THREE.sRGBEncoding;
+      map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      paint(box, renderer, map);
+    });
+
+    function paint(box, renderer, map) {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setClearColor(0x000000, 0);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+      var canvas = renderer.domElement;
+      canvas.className = "gl";
+      box.appendChild(canvas);
+      box.classList.add("live");
+
+      var scene = new THREE.Scene();
+      var camera = new THREE.PerspectiveCamera(40, 1, 0.1, 120);
+      camera.position.set(0, 0, 3.3);
+      var tilt = new THREE.Group();
+      tilt.rotation.z = -0.41;
+      scene.add(tilt);
+      var sphere = new THREE.Group();
+      sphere.rotation.set(-0.09, -2.4, 0);
+      tilt.add(sphere);
+
+      sphere.add(new THREE.Mesh(new THREE.SphereGeometry(1, 72, 48),
+        new THREE.MeshPhongMaterial({ map: map, shininess: 5, specular: 0x162133 })));
+      sphere.add(new THREE.Mesh(new THREE.SphereGeometry(1.075, 64, 40),
+        new THREE.ShaderMaterial({
+          vertexShader: "varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+          fragmentShader: "varying vec3 vN; void main(){ float i = pow(0.66 - dot(vN, vec3(0.0, 0.0, 1.0)), 3.0); gl_FragColor = vec4(0.34, 0.62, 1.0, 1.0) * i; }",
+          side: THREE.BackSide, blending: THREE.AdditiveBlending,
+          transparent: true, depthWrite: false
+        })));
+
+      scene.add(new THREE.AmbientLight(0x617a9b, 0.9));
+      var sun = new THREE.DirectionalLight(0xfff2da, 1.2);
+      sun.position.set(-2.6, 1.6, 2.4);
+      scene.add(sun);
+      var rim = new THREE.DirectionalLight(0x2f6fb0, 0.7);
+      rim.position.set(2.6, -1.4, -1.8);
+      scene.add(rim);
+
+      var stars = new THREE.BufferGeometry();
+      var spread = new Float32Array(900 * 3);
+      for (var s = 0; s < 900; s++) {
+        var vec = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1,
+          Math.random() * 2 - 1).normalize().multiplyScalar(9 + Math.random() * 16);
+        spread[s * 3] = vec.x; spread[s * 3 + 1] = vec.y; spread[s * 3 + 2] = vec.z;
+      }
+      stars.setAttribute("position", new THREE.BufferAttribute(spread, 3));
+      scene.add(new THREE.Points(stars, new THREE.PointsMaterial({
+        color: 0xa9c3e2, size: 0.06, transparent: true, opacity: 0.85,
+        sizeAttenuation: true, depthWrite: false
+      })));
+
+      function place(lat, lon, radius) {
+        var phi = (90 - lat) * Math.PI / 180;
+        var theta = (lon + 180) * Math.PI / 180;
+        return new THREE.Vector3(-radius * Math.sin(phi) * Math.cos(theta),
+          radius * Math.cos(phi), radius * Math.sin(phi) * Math.sin(theta));
+      }
+
+      var ports = [[27.15, 56.25], [25.27, 55.30], [51.95, 4.10], [53.55, 9.99],
+        [19.08, 72.88], [1.35, 103.82], [31.23, 121.47], [-23.96, -46.33]];
+      var bead = new THREE.SphereGeometry(0.012, 10, 10);
+      var gold = new THREE.MeshBasicMaterial({ color: 0xffe2a8 });
+      ports.forEach(function (port) {
+        var dot = new THREE.Mesh(bead, gold);
+        dot.position.copy(place(port[0], port[1], 1.004));
+        sphere.add(dot);
+      });
+
+      var strong = new THREE.LineBasicMaterial({ color: 0xf2d08a, transparent: true, opacity: 0.8 });
+      var faint = new THREE.LineBasicMaterial({ color: 0xf2d08a, transparent: true, opacity: 0.42 });
+      for (var n = 1; n < ports.length; n++) {
+        var a = place(ports[0][0], ports[0][1], 1.004);
+        var b = place(ports[n][0], ports[n][1], 1.004);
+        var mid = a.clone().add(b);
+        if (mid.length() < 0.01) mid.set(1, 0, 0);
+        mid.normalize().multiplyScalar(1.10 + 0.30 * a.distanceTo(b));
+        var route = new THREE.QuadraticBezierCurve3(a, mid, b);
+        sphere.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(route.getPoints(64)),
+          n % 2 ? faint : strong));
+      }
+
+      function size() {
+        if (!box.clientWidth) return;
+        renderer.setSize(box.clientWidth, box.clientHeight, false);
+        camera.aspect = box.clientWidth / Math.max(1, box.clientHeight);
+        camera.updateProjectionMatrix();
+      }
+      size();
+      if (window.ResizeObserver) new ResizeObserver(size).observe(box);
+      else window.addEventListener("resize", size);
+
+      var held = false, lastX = 0, lastY = 0;
+      canvas.addEventListener("pointerdown", function (event) {
+        held = true; lastX = event.clientX; lastY = event.clientY;
+        canvas.style.cursor = "grabbing";
+      });
+      window.addEventListener("pointermove", function (event) {
+        if (!held) return;
+        sphere.rotation.y += (event.clientX - lastX) * 0.006;
+        sphere.rotation.x = Math.max(-0.55, Math.min(0.55,
+          sphere.rotation.x + (event.clientY - lastY) * 0.005));
+        lastX = event.clientX; lastY = event.clientY;
+      });
+      window.addEventListener("pointerup", function () {
+        held = false; canvas.style.cursor = "grab";
+      });
+
+      var calm = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      (function draw() {
+        if (!held && !calm) sphere.rotation.y += 0.0016;
+        renderer.render(scene, camera);
+        globeNow.frame = requestAnimationFrame(draw);
+      })();
+    }
+  }
+
+  /* ---- global search: every record, whatever its type ---- */
+  function onSearch() {
+    var input = document.getElementById("q");
+    var box = document.getElementById("results");
+    var q = input.value.trim().toLowerCase();
+    if (!q) { box.classList.remove("open"); box.innerHTML = ""; return; }
+
+    var found = [];
+    function scan(list, typeKey, view, title) {
+      list.forEach(function (record) {
+        if (found.length >= 12) return;
+        var text = "";
+        Object.keys(record).forEach(function (key) {
+          var value = record[key];
+          if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
+          if (typeof value === "string") text += " " + value.toLowerCase();
+        });
+        if (text.indexOf(q) >= 0) {
+          found.push({ view: view, type: t(typeKey), title: title(record) });
+        }
+      });
+    }
+    var d = state.data;
+    scan(d.buyers, "buyers", "buyers", function (r) { return r.company; });
+    scan(d.suppliers, "suppliers", "suppliers", function (r) { return r.name; });
+    scan(d.carriers, "carriers", "carriers", function (r) { return r.name; });
+    scan(d.rfqs, "rfqs", "rfqs", function (r) { return r.product + " · " + r.qty; });
+    scan(d.deals, "deals", "deals", function (r) { return r.product + " · " + r.buyerCompany; });
+    scan(d.products, "products", "products", function (r) { return pick(r); });
+    scan(d.tasks, "tasks", "tasks", function (r) { return r.title; });
+
+    box.innerHTML = found.length ? found.map(function (item) {
+      return "<a href='#/" + item.view + "' data-pick='" + esc(q) + "'>" + esc(item.title) +
+        "<span>" + esc(item.type) + "</span></a>";
+    }).join("") : "<div class='empty'><b>" + esc(t("emptyTitle")) + "</b></div>";
+    box.classList.add("open");
+  }
+
+  function setLang(lang) {
+    state.lang = lang === "fa" ? "fa" : "en";
+    try { localStorage.setItem(LANGKEY, state.lang); } catch (err) {}
+    render();
+  }
+
+  function go(view) {
+    if (location.hash === "#/" + view) render();
+    else location.hash = "#/" + view;
+  }
+
+  function ask(text) {
+    state.ai = state.ai || [];
+    state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text });
+    state.ai.push({ who: t("ai"), text: answer(text) });
+    render();
+  }
+
+  function render() {
+    var view = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
+    state.view = view;
+    document.documentElement.lang = state.lang;
+    document.documentElement.dir = state.lang === "fa" ? "rtl" : "ltr";
+
+    document.getElementById("lang").innerHTML =
+      "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
+      "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button>";
+    document.getElementById("q").placeholder = t("searchHint");
+    document.getElementById("note").textContent = t("sample") + " · " + t("phase") + " 1";
+
+    var unread = state.data.alerts.filter(function (alert) { return !alert.done; }).length;
+    var badge = document.getElementById("bellN");
+    badge.textContent = num(unread);
+    badge.style.display = unread ? "block" : "none";
+
+    document.getElementById("view").innerHTML = (VIEWS[view] || plannedView)(view);
+    renderNav();
+
+    if (view === "dashboard") startGlobe();
+
+    var askForm = document.getElementById("askForm");
+    if (askForm) askForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = document.getElementById("ask");
+      var text = input ? input.value.trim() : "";
+      if (text) ask(text);
+    });
+
+    document.body.classList.remove("nav-open");
+    window.scrollTo(0, 0);
+  }
+
+  function onSubmit(event) {
+    event.preventDefault();
+    if (!state.form) return;
+    var sheet = document.getElementById("sheet");
+    var values = {};
+    var missing = false;
+    Array.prototype.forEach.call(sheet.querySelectorAll("input"), function (input) {
+      values[input.name] = input.value.trim();
+      if (!values[input.name]) missing = true;
+    });
+    if (missing) {
+      var err = document.getElementById("err");
+      if (err) err.textContent = t("requiredMsg");
+      return;
+    }
+    var kind = state.form;
+    state.form = null;
+    addRecord(kind, values);
+    document.getElementById("modal").classList.remove("open");
+    toast(t("saved"));
+    go({ buyer: "buyers", supplier: "suppliers", product: "products",
+      rfq: "rfqs", task: "tasks", deal: "deals" }[kind]);
+  }
+
+  function onClick(event) {
+    var node = event.target;
+    var target = node && node.closest ? node.closest(
+      "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
+      "[data-reset],[data-close],[data-ask],[data-pick]") : null;
+    if (!target) return;
+
+    if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
+    if (target.hasAttribute("data-add")) { openForm(target.getAttribute("data-add")); return; }
+    if (target.hasAttribute("data-close")) {
+      state.form = null;
+      document.getElementById("modal").classList.remove("open"); return;
+    }
+    if (target.hasAttribute("data-filter")) {
+      var parts = target.getAttribute("data-filter").split("|");
+      state.filters[parts[0]] = parts[1];
+      render();
+      return;
+    }
+    if (target.hasAttribute("data-open")) {
+      var bit = target.getAttribute("data-open").split("|");
+      openDetail(bit[0], bit[1]);
+      return;
+    }
+    if (target.hasAttribute("data-task")) {
+      var task = state.data.tasks[Number(target.getAttribute("data-task"))];
+      if (task) {
+        task.status = "done";
+        log("Task completed: " + task.title, "وظیفه انجام شد: " + task.title);
+        saveData();
+        toast(t("saved"));
+        render();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-alert")) {
+      var alert = state.data.alerts[Number(target.getAttribute("data-alert"))];
+      if (alert) {
+        alert.done = true;
+        saveData();
+        render();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-reset")) {
+      if (window.confirm(t("resetAsk"))) {
+        state.data = irxSeedState();
+        saveData();
+        toast(t("resetDone"));
+        render();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-ask")) { ask(t(target.getAttribute("data-ask"))); return; }
+    if (target.hasAttribute("data-pick")) {
+      state.q = target.getAttribute("data-pick");
+      document.getElementById("results").classList.remove("open");
+    }
+  }
+
+  function boot() {
+    document.getElementById("burger").addEventListener("click", function () {
+      document.body.classList.toggle("nav-open");
+    });
+    document.getElementById("veil").addEventListener("click", function () {
+      document.body.classList.remove("nav-open");
+    });
+    document.getElementById("bell").addEventListener("click", function () {
+      go("notifications");
+    });
+    document.getElementById("q").addEventListener("input", onSearch);
+    document.getElementById("q").addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      state.q = event.target.value.trim();
+      document.getElementById("results").classList.remove("open");
+      render();
+    });
+    document.getElementById("modal").addEventListener("click", function (event) {
+      if (event.target === this) this.classList.remove("open");
+    });
+    document.getElementById("sheet").addEventListener("submit", onSubmit);
+    document.addEventListener("click", onClick);
+    window.addEventListener("hashchange", render);
+    render();
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
+

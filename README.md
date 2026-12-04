@@ -9,6 +9,8 @@ straight from this repository, and a push updates it:
 
 - Site: `https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/index.html`
 - Dashboard: `https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/irx.html`
+- Command Center (the app of Phase 1):
+  `https://raw.githack.com/behzadnikmanesh5-lgtm/irx/main/irx-command.html`
 
 `main` follows the latest commit; put a commit SHA in place of `main` for a
 cached copy of one version. This is a free proxy over GitHub files, enough to
@@ -23,6 +25,7 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 |---|---|
 | `/` | Public catalogue and the RFQ form |
 | `/irx.html` | The command dashboard |
+| `/irx-command.html` | The Command Center app (Phase 1) |
 | `/api/health` | Liveness and storage mode |
 | `/api/state` | The whole IRX document |
 | `/api/system` | Service status and what each service needs |
@@ -57,6 +60,10 @@ The dashboard shows which of these the server can actually see, under
   shows that form in place of its own. Or paste Formester's POST endpoint in
   `endpoint`. Both empty: the site uses the IRX request desk.
 - Colours and type: `:root` in `irx.css` (dashboard) and `styles.css` (site).
+- The Command Center app: `irx-command.html` — one file with the interface
+  dictionary (`T`), the navigation (`NAV`), the views (`VIEWS`), the forms, the
+  assistant and the globe. Its records are the sample records of `irx-data.js`,
+  kept in the browser until Phase 2 writes them to Postgres.
 - The globe in the dashboard: `images/earth-map.jpg` wraps the sphere and
   `vendor/three.min.js` draws it; the ports and the routes from Bandar Abbas are
   in the script at the foot of `irx-board.html`. Without WebGL, or without that
