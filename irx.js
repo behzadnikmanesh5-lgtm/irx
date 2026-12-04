@@ -159,6 +159,7 @@ async function loadServer() {
     const payload = await res.json();
     if (!payload || !payload.data) throw new Error("empty state");
     state = payload.data;
+    if (Array.isArray(state.messages) && state.messages.length) inbox = state.messages;
     serverVersion = payload.version || 0;
     serverStorage = payload.storage || "server";
     serverMode = true;
@@ -875,7 +876,7 @@ const TABS = [
   ["more", "tabMore", "more"]
 ];
 
-const SHEET_VIEWS = ["overview", "rfqs", "suppliers", "units", "deals", "alerts", "finance", "audit", "org", "system"];
+const SHEET_VIEWS = ["overview", "rfqs", "suppliers", "carriers", "units", "deals", "alerts", "finance", "audit", "org", "system"];
 
 function tabbarHTML() {
   const badges = {
@@ -948,6 +949,7 @@ function renderView() {
     finance: financeHTML,
     audit: auditHTML,
     org: orgHTML,
+    carriers: carriersHTML,
     system: systemHTML,
     command: secretaryHTML
   };
@@ -1105,6 +1107,17 @@ function onAction(event) {
     compose.en = toEnglish(compose.fa);
     compose.preview = true;
     render();
+
+    if (serverMode) {
+      postAction("/api/translate", { text: compose.fa }).then(function (payload) {
+        if (payload && payload.en) {
+          compose.en = payload.en;
+          render();
+        }
+      }).catch(function (err) {
+        console.error("translation:", err.message);
+      });
+    }
     return;
   }
 
@@ -1117,11 +1130,24 @@ function onAction(event) {
     if (!compose.fa.trim() && !compose.en.trim()) return;
 
     const to = compose.buyer ? (compose.buyer.name || compose.buyer.company || "IRX") : "IRX";
-    pushInbox(compose.fa.trim(), compose.en, to, "out");
-    openTelegram(compose.en);
+    const english = compose.en;
+    const persian = compose.fa;
+
+    postAction("/api/message", {
+      fa: persian,
+      en: english,
+      buyer: to
+    }).then(function () {
+      openTelegram(english);
+      toast(t("inboxSend"));
+    }).catch(function () {
+      pushInbox(persian, english, to, "out");
+      openTelegram(english);
+      toast(t("inboxSend"));
+    });
+
     compose = { buyer: null, fa: "", en: "", preview: false };
     render();
-    toast(t("inboxSend"));
     return;
   }
 
@@ -1147,7 +1173,7 @@ function onAction(event) {
   }
 
   if (action === "supplier-compose" || action === "supplier-price") {
-    const supplier = state.suppliers.find(function (item) { return item.id === id; });
+    const supplier = (state.suppliers || []).concat(state.carriers || []).find(function (item) { return item.id === id; });
     if (!supplier) return;
     ui.view = "inbox";
     ui.inbox = "out";
@@ -1675,6 +1701,35 @@ function directoryHTML() {
     '<section class="panel">' +
     '<div class="panel-head"><h2>' + (fa ? "عمده‌فروشان ایران" : "Wholesalers in Iran") + '</h2><span class="muted">' + nf(list.length) + "</span></div>" +
     '<div class="suppliers">' + (list.map(supplierRow).join("") || '<p class="muted">' + t("empty") + "</p>") + "</div>" +
+    "</section>";
+}
+
+function carrierRow(carrier) {
+  const fa = ui.lang === "fa";
+  return '<article class="supplier-row">' +
+    "<div>" +
+    "<strong>" + esc(carrier.name) + "</strong>" +
+    '<span class="mono">' + esc(L(carrier.city)) + " · " + esc(carrier.service) + " · " + esc(carrier.capacity) + "</span>" +
+    "</div>" +
+    '<span class="tag tag-' + (carrier.level >= 3 ? "ok" : carrier.level >= 2 ? "gold" : "info") + '">' + esc(L(LEVEL[carrier.level])) + "</span>" +
+    '<p class="supplier-phone">' + (carrier.phone ? '<a href="tel:' + esc(carrier.phone) + '">' + esc(carrier.phone) + "</a>" : t("supplierPhone")) + "</p>" +
+    '<div class="card-actions">' +
+    '<button class="btn btn-mini" data-action="supplier-compose" data-id="' + carrier.id + '">' + t("supplierTg") + "</button>" +
+    '<button class="btn btn-mini" data-action="supplier-price" data-id="' + carrier.id + '">' + t("supplierPrice") + "</button>" +
+    "</div></article>";
+}
+
+function carriersHTML() {
+  const fa = ui.lang === "fa";
+  const list = (state.carriers || []).filter(matchesQuery);
+
+  return pageHead(t("navCarriers"), t("carriersSub")) +
+    '<div class="search-row">' +
+    '<input id="supplierSearch" type="search" autocomplete="off" class="supplier-search" placeholder="' + esc(t("supplierSearch")) + '" value="' + esc(ui.q) + '" />' +
+    "</div>" +
+    '<section class="panel">' +
+    '<div class="panel-head"><h2>' + (fa ? "حمل، بیمه و ترخیص" : "Freight, insurance & customs") + '</h2><span class="muted">' + nf(list.length) + "</span></div>" +
+    '<div class="suppliers">' + (list.map(carrierRow).join("") || '<p class="muted">' + t("empty") + "</p>") + "</div>" +
     "</section>";
 }
 

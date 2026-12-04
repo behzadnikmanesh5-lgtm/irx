@@ -190,6 +190,8 @@ const DICT = {
     inboxTo: "به:",
     inboxFrom: "از:",
     suppliersSub: "عمده‌فروشان ایران: جست‌وجو کن، شماره را بگیر، با تلگرام پیام بده و همان‌جا استعلام قیمت بگیر.",
+    carriersSub: "شرکت‌های حمل، بیمه و ترخیص: برای هر درخواست مشتری، همان لحظه با متن آماده پیام بده و قیمت حمل بگیر.",
+    navCarriers: "حمل و بیمه",
     supplierSearch: "جست‌وجو در عمده‌فروشان (نام، شهر، محصول)",
     supplierTg: "پیام تلگرام",
     supplierPrice: "استعلام قیمت",
@@ -391,6 +393,8 @@ const DICT = {
     inboxTo: "To:",
     inboxFrom: "From:",
     suppliersSub: "Wholesalers in Iran: search, take the number, message on Telegram and ask for a price here.",
+    carriersSub: "Freight, insurance and customs houses: message them and get the freight price the moment a customer asks.",
+    navCarriers: "Freight & insurance",
     supplierSearch: "Search wholesalers (name, city, product)",
     supplierTg: "Message on Telegram",
     supplierPrice: "Ask a price",
@@ -454,6 +458,7 @@ const NAV = [
   ["finance", "navFinance", "coin"],
   ["audit", "navAudit", "shield"],
   ["org", "navOrg", "org"],
+  ["carriers", "navCarriers", "factory"],
   ["system", "navSystem", "plug"],
   ["command", "navCommand", "terminal"]
 ];

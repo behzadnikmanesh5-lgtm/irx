@@ -4,6 +4,8 @@
 
 const { irxSeedState } = require("../irx-data.js");
 const { applyAction, submitRFQ } = require("./actions.js");
+const telegram = require("./telegram.js");
+const translate = require("./translate.js");
 const db = require("./db.js");
 
 let mode = "memory";
@@ -50,6 +52,8 @@ async function init() {
     doc = irxSeedState();
     version = 1;
   }
+
+  if (!Array.isArray(doc.messages)) doc.messages = [];
 
   return { mode: mode, version: version };
 }
@@ -122,10 +126,70 @@ async function reset() {
   return snapshot();
 }
 
+async function send(payload) {
+  if (!Array.isArray(doc.messages)) doc.messages = [];
+  const body = payload || {};
+  const message = {
+    id: "MSG-" + Date.now(),
+    dir: "out",
+    at: Date.now(),
+    fa: String(body.fa || "").slice(0, 4000),
+    en: String(body.en || "").slice(0, 4000),
+    buyer: String(body.buyer || "").slice(0, 160),
+    read: true
+  };
+
+  doc.messages.unshift(message);
+  doc.messages = doc.messages.slice(0, 80);
+
+  let sent = false;
+  if (body.chat && telegram.configured()) {
+    try {
+      await telegram.send(body.chat, message.en || message.fa);
+      sent = true;
+    } catch (err) {
+      console.error("[irx] telegram send failed:", err.message);
+    }
+  }
+
+  const saved = await commit(false);
+  if (!saved.ok) return saved;
+
+  return { ok: true, id: message.id, sent: sent, at: message.at };
+}
+
+async function incoming(payload) {
+  if (!Array.isArray(doc.messages)) doc.messages = [];
+  const body = payload || {};
+  const text = String(body.text || "").slice(0, 4000);
+  if (!text) return { ok: false, error: "empty message" };
+
+  const en = await translate.toEnglish(text);
+  const message = {
+    id: "MSG-" + Date.now(),
+    dir: "in",
+    at: body.at || Date.now(),
+    fa: text,
+    en: en,
+    buyer: String(body.name || "").slice(0, 160),
+    read: false
+  };
+
+  doc.messages.unshift(message);
+  doc.messages = doc.messages.slice(0, 80);
+
+  const saved = await commit(false);
+  if (!saved.ok) return saved;
+
+  return { ok: true, id: message.id, en: en };
+}
+
 module.exports = {
   init: init,
   act: act,
   intake: intake,
+  send: send,
+  incoming: incoming,
   reset: reset,
   snapshot: snapshot
 };

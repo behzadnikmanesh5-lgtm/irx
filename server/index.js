@@ -5,6 +5,8 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const store = require("./store.js");
+const telegram = require("./telegram.js");
+const translate = require("./translate.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = path.resolve(__dirname, "..");
@@ -268,6 +270,75 @@ async function handler(req, res) {
     return;
   }
 
+  if (pathname === "/api/translate") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const en = await translate.toEnglish(body && body.text);
+      sendJSON(res, 200, { ok: true, en: en });
+    } catch (err) {
+      console.error("[irx] translation failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "translation failed" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/messages") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const snap = store.snapshot();
+    sendJSON(res, 200, {
+      ok: true,
+      storage: snap.storage,
+      telegram: telegram.configured(),
+      messages: (snap.data && snap.data.messages) || []
+    });
+    return;
+  }
+
+  if (pathname === "/api/message") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const result = await store.send(body);
+      if (!result.ok) {
+        sendJSON(res, 400, result);
+        return;
+      }
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] message failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "message failed" });
+    }
+    return;
+  }
+
   if (pathname === "/api/action") {
     if (req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -350,6 +421,23 @@ async function main() {
     .listen(PORT, "0.0.0.0", function () {
       console.log("[irx] listening on 0.0.0.0:" + PORT);
     });
+
+  if (telegram.configured()) {
+    console.log("[irx] telegram bot connected: reading messages every 20 s");
+    setInterval(function () {
+      telegram.poll(function (message) {
+        store.incoming(message).then(function (result) {
+          console.log("[irx] message in from " + message.name + ": " + result.id);
+        }).catch(function (err) {
+          console.error("[irx] incoming failed:", err.message);
+        });
+      }).catch(function (err) {
+        console.error("[irx] telegram poll failed:", err.message);
+      });
+    }, 20000);
+  } else {
+    console.log("[irx] telegram is not configured: the inbox keeps prepared messages only");
+  }
 }
 
 main().catch(function (err) {

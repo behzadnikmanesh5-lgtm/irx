@@ -15,11 +15,12 @@ const SCHEMA = [
   "create table if not exists alerts (id text primary key, level text not null, fa text, en text, ref text, age_minutes integer not null default 0, done boolean not null default false)",
   "create table if not exists products (id text primary key, fa text, en text, grp text, ord integer not null default 0)",
   "create table if not exists channels (id text primary key, fa text, en text, spend integer not null default 0, leads integer not null default 0, deals integer not null default 0)",
+  "create table if not exists messages (id text primary key, dir text not null, at_ms bigint not null, fa text, en text, buyer text, read boolean not null default false)",
   "create table if not exists activity (at_ms bigint not null, fa text, en text, unique (at_ms, fa))",
   "create table if not exists seq (kind text primary key, value integer not null)"
 ];
 
-const TABLES = ["units", "buyers", "suppliers", "rfqs", "deals", "tasks", "alerts", "products", "channels", "seq"];
+const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "seq"];
 
 function pad(index) {
   const n = index + 1;
@@ -155,6 +156,21 @@ async function write(client, doc, full) {
     );
   }
 
+  for (const message of doc.messages || []) {
+    await client.query(
+      "insert into messages (id, dir, at_ms, fa, en, buyer, read) values ($1,$2,$3,$4,$5,$6,$7)",
+      [
+        message.id,
+        message.dir || "out",
+        message.at || Date.now(),
+        message.fa || "",
+        message.en || "",
+        message.buyer || "",
+        Boolean(message.read)
+      ]
+    );
+  }
+
   const productList = doc.products || [];
   for (let p = 0; p < productList.length; p += 1) {
     const product = productList[p];
@@ -222,6 +238,7 @@ async function read(pool) {
     pool.query("select * from buyers order by id"),
     pool.query("select * from suppliers order by id"),
     pool.query("select * from rfqs order by id"),
+    pool.query("select * from messages order by at_ms desc limit 80"),
     pool.query("select * from deals order by id"),
     pool.query("select * from tasks order by id"),
     pool.query("select * from alerts order by id"),
@@ -234,14 +251,15 @@ async function read(pool) {
   const units = results[0];
   const buyers = results[1];
   const suppliers = results[2];
-  const rfqs = results[3];
-  const deals = results[4];
-  const tasks = results[5];
-  const alerts = results[6];
-  const products = results[7];
-  const channels = results[8];
-  const activity = results[9];
-  const seq = results[10];
+  const messages = results[3];
+  const rfqs = results[4];
+  const deals = results[5];
+  const tasks = results[6];
+  const alerts = results[7];
+  const products = results[8];
+  const channels = results[9];
+  const activity = results[10];
+  const seq = results[11];
 
   const doc = {
     version: 2,
@@ -258,6 +276,17 @@ async function read(pool) {
         rate: row.rate,
         monthCost: row.month_cost,
         last: row.last_minutes
+      };
+    }),
+    messages: messages.rows.map(function (row) {
+      return {
+        id: row.id,
+        dir: row.dir,
+        at: Number(row.at_ms),
+        fa: row.fa || "",
+        en: row.en || "",
+        buyer: row.buyer || "",
+        read: row.read
       };
     }),
     buyers: buyers.rows.map(function (row) {

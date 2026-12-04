@@ -170,6 +170,7 @@ function irxSeedState() {
     }),
     buyers: clone(BUYER_SEED),
     suppliers: clone(SUPPLIER_SEED),
+    carriers: clone(CARRIER_SEED),
     rfqs: clone(RFQ_SEED),
     deals: clone(DEAL_SEED),
     alerts: clone(ALERT_SEED).map(function (alert) {
@@ -191,3 +192,14 @@ function irxSeedState() {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { irxSeedState: irxSeedState };
 }
+
+
+/* Logistics, insurance and customs houses, kept beside the suppliers so a
+   customer's request goes to the right office at once. */
+const CARRIER_SEED = [
+  { id: "LOG-000001", name: "Persia Line Shipping", city: { fa: "تهران", en: "Tehran" }, service: "Sea freight, FCL / LCL", level: 3, capacity: "Hamburg, Jebel Ali, Bandar Abbas", moq: "20 ft / 40 ft", score: 86 },
+  { id: "LOG-000002", name: "Alborz Cargo", city: { fa: "تهران", en: "Tehran" }, service: "Air freight, DHL agent", level: 3, capacity: "Next day to Europe", moq: "1 carton", score: 82 },
+  { id: "LOG-000003", name: "Caspian Insurance Brokers", city: { fa: "تهران", en: "Tehran" }, service: "Cargo insurance, all-risk", level: 2, capacity: "0.3 % of CIF value", moq: "1 shipment", score: 78 },
+  { id: "LOG-000004", name: "Kaveh Customs Clearance", city: { fa: "بندرعباس", en: "Bandar Abbas" }, service: "Customs clearance, documents", level: 2, capacity: "3 days per shipment", score: 74 },
+  { id: "LOG-000005", name: "Zagros Freight Forwarding", city: { fa: "تبریز", en: "Tabriz" }, service: "Road freight to Türkiye and Iraq", level: 1, capacity: "22 t per truck", moq: "1 truck", score: 68 }
+];
