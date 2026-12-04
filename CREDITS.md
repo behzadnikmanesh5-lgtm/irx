@@ -22,7 +22,9 @@ write the address in `image` in `content.js`, and the card follows.
 | `images/refinery.jpg` | [Anacortes Refinery](https://commons.wikimedia.org/wiki/File:Anacortes_Refinery_31911.JPG) | Bitumen |
 
 
-| `images/earth-globe.jpg` | [Blue Marble 2001–2002](https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg) | the globe in the trade overview — the left of its two globes, the circle showing that half |
+| `images/earth-globe.jpg` | [Blue Marble 2001–2002](https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg) | the globe in the trade overview — the picture it shows if WebGL is not there, the left of its two globes |
+| `images/earth-map.jpg` | three.js, `examples/textures/planets/earth_atmos_2048.jpg` — the NASA Blue Marble imagery | the same globe drawn as a sphere in WebGL, wrapped in this map |
+| `vendor/three.min.js` | [three.js, r128](https://threejs.org) (MIT), from cdnjs | the sphere in the trade overview |
 | `images/ship-model.jpg` | [Therese Delmas container ship model](https://commons.wikimedia.org/wiki/File:Therese_Delmas_container_ship_model.jpg) | kept in `images/`, not on a page |
 
 

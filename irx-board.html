@@ -143,13 +143,14 @@
     object-fit:cover; object-position:left center; display:block;
   }
   .map svg { z-index:2; }
-  .map .grid { position:absolute; inset:0; opacity:.35;
-    background-image:radial-gradient(circle at 1px 1px,rgba(140,180,225,.2) 1px,transparent 0);
-    background-size:14px 14px; mix-blend-mode:screen; }
-  .map svg { position:absolute; inset:0; width:100%; height:100%; z-index:2; }
-  .map path { fill:none; stroke:rgba(240,205,130,.85); stroke-width:1.3;
-    filter:drop-shadow(0 0 4px rgba(240,200,120,.75)); }
-  .map circle { fill:#ffe2a6; }
+
+  /* Once the sphere is drawn in WebGL it carries its own light and shade, its
+     ports and its routes, and the photograph underneath steps aside — it stays
+     as the picture if WebGL or the map's texture is not there. */
+  .map .globe .gl { position:absolute; inset:0; width:100%; height:100%;
+    display:block; touch-action:none; cursor:grab; }
+  .map .globe.live { border-radius:0; overflow:visible; box-shadow:none; }
+  .map .globe.live img { display:none; }
 
   /* The map and the growth curve side by side; on a phone one under the other,
      so the globe is never squeezed into a sliver. */
@@ -447,17 +448,9 @@
           <div class="head"><h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20V7"/></svg>Global Trade Overview <small>نمای کلی تجارت جهانی</small></h2></div>
           <div class="maprow">
             <div class="map">
-              <div class="grid"></div>
-              <div class="globe" aria-hidden="true">
+              <div class="globe" id="globe" aria-hidden="true">
                 <img src="images/earth-globe.jpg" alt="" />
               </div>
-              <svg viewBox="0 0 600 260" preserveAspectRatio="none">
-                <path d="M96 120C170 40 300 44 350 92" />
-                <path d="M96 130C180 170 300 150 360 104" />
-                <path d="M150 168C240 190 330 160 372 116" />
-                <circle cx="96" cy="120" r="3.5" /><circle cx="350" cy="92" r="3.5" />
-                <circle cx="150" cy="168" r="2.5" /><circle cx="300" cy="70" r="2.5" />
-              </svg>
             </div>
             <div class="growth">
               <h3>Trade Growth <small>رشد تجارت</small></h3>
@@ -592,6 +585,175 @@
   }
 
   applyZoom();
+</script>
+<script src="vendor/three.min.js"></script>
+<script>
+  /* ---- The trade globe: a real sphere, drawn in WebGL, lit from the top-left,
+     leaning on its axis, with the ports as gold beads and the routes from
+     Bandar Abbas as gold arcs leaving its surface. Your finger turns it, and it
+     turns on its own when left alone. If three.js, WebGL or the map's texture
+     is missing, the photograph that is already in place simply stays. ---- */
+  (function () {
+    var box = document.getElementById("globe");
+    if (!box || !window.THREE) return;
+
+    var renderer;
+    try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }
+    catch (err) { return; }
+    if (!renderer) return;
+
+    var built = false;
+    new THREE.TextureLoader().load("images/earth-map.jpg", function (map) {
+      if (built) return;
+      built = true;
+      map.encoding = THREE.sRGBEncoding;
+      map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      build(map);
+    });
+
+    function build(map) {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setClearColor(0x000000, 0);
+      renderer.outputEncoding = THREE.sRGBEncoding;
+
+      var canvas = renderer.domElement;
+      canvas.className = "gl";
+      box.appendChild(canvas);
+      box.classList.add("live");
+
+      var scene = new THREE.Scene();
+      var camera = new THREE.PerspectiveCamera(40, 1, 0.1, 120);
+      camera.position.set(0, 0, 3.3);
+
+      /* the axis leans, and the sphere turns inside that lean */
+      var tilt = new THREE.Group();
+      tilt.rotation.z = -0.41;
+      scene.add(tilt);
+
+      var sphere = new THREE.Group();
+      sphere.rotation.set(-0.09, -2.4, 0);   /* Iran, Arabia and Europe in view */
+      tilt.add(sphere);
+
+      sphere.add(new THREE.Mesh(
+        new THREE.SphereGeometry(1, 72, 48),
+        new THREE.MeshPhongMaterial({ map: map, shininess: 5, specular: 0x162133 })
+      ));
+
+      /* the thin air that hangs around it */
+      sphere.add(new THREE.Mesh(
+        new THREE.SphereGeometry(1.075, 64, 40),
+        new THREE.ShaderMaterial({
+          vertexShader: "varying vec3 vN; void main(){ vN = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+          fragmentShader: "varying vec3 vN; void main(){ float i = pow(0.66 - dot(vN, vec3(0.0, 0.0, 1.0)), 3.0); gl_FragColor = vec4(0.34, 0.62, 1.0, 1.0) * i; }",
+          side: THREE.BackSide, blending: THREE.AdditiveBlending,
+          transparent: true, depthWrite: false
+        })
+      ));
+
+      scene.add(new THREE.AmbientLight(0x617a9b, 0.9));
+      var sun = new THREE.DirectionalLight(0xfff2da, 1.2);
+      sun.position.set(-2.6, 1.6, 2.4);
+      scene.add(sun);
+      var rim = new THREE.DirectionalLight(0x2f6fb0, 0.7);
+      rim.position.set(2.6, -1.4, -1.8);
+      scene.add(rim);
+
+      /* the far stars */
+      var stars = new THREE.BufferGeometry();
+      var spread = new Float32Array(900 * 3);
+      for (var s = 0; s < 900; s++) {
+        var v = new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1,
+          Math.random() * 2 - 1).normalize().multiplyScalar(9 + Math.random() * 16);
+        spread[s * 3] = v.x; spread[s * 3 + 1] = v.y; spread[s * 3 + 2] = v.z;
+      }
+      stars.setAttribute("position", new THREE.BufferAttribute(spread, 3));
+      scene.add(new THREE.Points(stars, new THREE.PointsMaterial({
+        color: 0xa9c3e2, size: 0.06, transparent: true, opacity: 0.85,
+        sizeAttenuation: true, depthWrite: false
+      })));
+
+      /* where a port sits on the sphere */
+      function place(lat, lon, r) {
+        var phi = (90 - lat) * Math.PI / 180;
+        var theta = (lon + 180) * Math.PI / 180;
+        return new THREE.Vector3(
+          -r * Math.sin(phi) * Math.cos(theta),
+          r * Math.cos(phi),
+          r * Math.sin(phi) * Math.sin(theta)
+        );
+      }
+
+      var ports = [
+        [27.15, 56.25],    /* Bandar Abbas, the hub */
+        [25.27, 55.30],    /* Jebel Ali */
+        [51.95, 4.10],     /* Rotterdam */
+        [53.55, 9.99],     /* Hamburg */
+        [19.08, 72.88],    /* Mumbai */
+        [1.35, 103.82],    /* Singapore */
+        [31.23, 121.47],   /* Shanghai */
+        [-23.96, -46.33]   /* Santos */
+      ];
+
+      var bead = new THREE.SphereGeometry(0.012, 10, 10);
+      var gold = new THREE.MeshBasicMaterial({ color: 0xffe2a8 });
+      ports.forEach(function (p) {
+        var dot = new THREE.Mesh(bead, gold);
+        dot.position.copy(place(p[0], p[1], 1.004));
+        sphere.add(dot);
+      });
+
+      var strong = new THREE.LineBasicMaterial({ color: 0xf2d08a, transparent: true, opacity: 0.8 });
+      var faint = new THREE.LineBasicMaterial({ color: 0xf2d08a, transparent: true, opacity: 0.42 });
+      for (var n = 1; n < ports.length; n++) {
+        var a = place(ports[0][0], ports[0][1], 1.004);
+        var b = place(ports[n][0], ports[n][1], 1.004);
+        var mid = a.clone().add(b);
+        if (mid.length() < 0.01) mid.set(1, 0, 0);
+        mid.normalize().multiplyScalar(1 + 0.10 + 0.30 * a.distanceTo(b));
+        var route = new THREE.QuadraticBezierCurve3(a, mid, b);
+        sphere.add(new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(route.getPoints(64)),
+          n % 2 ? faint : strong
+        ));
+      }
+
+      /* the box is square, and the sphere keeps to it, on a turn of a phone */
+      function size() {
+        var w = box.clientWidth || 200, h = box.clientHeight || 200;
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+      }
+      size();
+      if (window.ResizeObserver) new ResizeObserver(size).observe(box);
+      else window.addEventListener("resize", size);
+
+      /* your hand turns it; left alone, it turns itself */
+      var held = false, lastX = 0, lastY = 0;
+      canvas.addEventListener("pointerdown", function (e) {
+        held = true; lastX = e.clientX; lastY = e.clientY;
+        canvas.style.cursor = "grabbing";
+      });
+      window.addEventListener("pointermove", function (e) {
+        if (!held) return;
+        sphere.rotation.y += (e.clientX - lastX) * 0.006;
+        sphere.rotation.x = Math.max(-0.55, Math.min(0.55,
+          sphere.rotation.x + (e.clientY - lastY) * 0.005));
+        lastX = e.clientX; lastY = e.clientY;
+      });
+      window.addEventListener("pointerup", function () {
+        held = false; canvas.style.cursor = "grab";
+      });
+
+      var calm = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      (function draw() {
+        if (!held && !calm) sphere.rotation.y += 0.0016;
+        renderer.render(scene, camera);
+        requestAnimationFrame(draw);
+      })();
+    }
+  })();
 </script>
 </body>
 </html>
