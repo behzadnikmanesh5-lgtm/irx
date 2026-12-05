@@ -2285,7 +2285,7 @@
     var node = event.target;
     var target = node && node.closest ? node.closest(
       "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
-      "[data-reset],[data-close],[data-ask],[data-pick]") : null;
+      "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
