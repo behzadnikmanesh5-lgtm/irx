@@ -208,8 +208,41 @@
     return text.charAt(0).toUpperCase() + text.slice(1);
   }
 
+  /* A word as search sees it: the Persian and Arabic letters that look alike
+     become one, the diacritics and the zero-width joiner are dropped, so پسته
+     and كشمش are found however they were typed. */
+  function fold(text) {
+    return String(text === null || text === undefined ? "" : text)
+      .toLowerCase()
+      .replace(/[\u064a\u0649\u06cc]/g, "\u06cc")
+      .replace(/\u0643/g, "\u06a9")
+      .replace(/[\u064b-\u065f\u0670\u200c\u200d\u200e\u200f]/g, "")
+      .replace(/\u0629/g, "\u0647")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* The records that hold every word of the query, in any of the fields given;
+     a word that is one letter short still finds its record, for a typo. */
+  function search(list, query, fields) {
+    var all = fold(query);
+    if (!all) return list || [];
+    var words = all.split(" ").filter(function (word) { return word; });
+    return (list || []).filter(function (record) {
+      var text = fold((fields || []).map(function (field) {
+        var value = record && record[field];
+        if (value && typeof value === "object") return (value.fa || "") + " " + (value.en || "");
+        return value || "";
+      }).join(" "));
+      return words.every(function (word) {
+        return text.indexOf(word) >= 0 ||
+          (word.length > 3 && text.indexOf(word.slice(0, -1)) >= 0);
+      });
+    });
+  }
+
   var api = { STAGES: STAGES, STATUSES: STATUSES, LABELS: LABELS, label: label,
-    normalise: normalise, all: all, duplicate: duplicate,
+    normalise: normalise, all: all, duplicate: duplicate, fold: fold, search: search,
     score: score, move: move, key: key, message: message, compare: compare,
     within: within, addOrder: addOrder, profit: profit, lost: lost };
 

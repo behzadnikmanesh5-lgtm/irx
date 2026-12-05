@@ -70,6 +70,15 @@ ok("a stage is named in Persian too", p1.label("supplier_sourcing", true).indexO
 ok("a stage is named in English", p1.label("payment", false) === "Paid & settled");
 ok("an unknown key is still readable", p1.label("on_hold", false) === "On hold");
 
+ok("search finds Persian however the ye is typed",
+  p1.search([{ name: { fa: "پسته", en: "pistachio" } }], "پسته", ["name"]).length === 1);
+ok("search finds a word with an Arabic kaf",
+  p1.search([{ name: { fa: "کشمش", en: "" } }], "كشمش", ["name"]).length === 1);
+ok("search finds a word typed a letter short",
+  p1.search([{ company: "Nordhandel" }], "nordhan", ["company"]).length === 1);
+ok("search leaves out a record without the word",
+  p1.search([{ company: "Gulf" }], "nordhandel", ["company"]).length === 0);
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
