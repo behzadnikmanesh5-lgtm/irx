@@ -41,6 +41,29 @@ const moved = p1.move(p1.normalise({ stage: "lead" }, "buyer"), "negotiation", "
 ok("a stage change is dated", moved.history.length === 1 && moved.history[0].to === "negotiation");
 ok("a stage change qualifies the buyer", moved.qualified === true);
 
+const draft = p1.message({ country: { en: "Germany" }, contact: "Müller", product: "pistachio" }, "");
+ok("a message names the country", draft.indexOf("Germany") >= 0);
+ok("a message asks for the quantity", draft.indexOf("quantity") >= 0);
+
+const ranked = p1.compare([
+  { price: 1, level: 1, verified: false, leadDays: 40 },
+  { price: 3, level: 3, verified: true, leadDays: 5 }
+]);
+ok("the best offer is not simply the cheapest", ranked[0].quote.price === 3);
+ok("every offer names its reasons", ranked[0].why.length >= 3);
+
+ok("a price above the floor needs nobody", p1.within(10, 15, 12).ok === true);
+ok("a price below the floor waits for the owner", p1.within(10, 15, 9).approval === true);
+
+const bought = p1.addOrder(p1.normalise({}, "buyer"), { product: "saffron", qty: "2 kg", value: 2000 });
+ok("a purchase is kept", bought.orders.length === 1);
+
+const earned = p1.profit({ value: 10000, cost: 7000, freight: 500, fee: 100 });
+ok("profit is after the costs", earned.profit === 2400);
+
+const gone = p1.lost(p1.normalise({ stage: "negotiation" }, "buyer"), "price");
+ok("a lost deal keeps its reason", gone.lostReason === "price" && gone.stage === "lost");
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

@@ -94,8 +94,83 @@
     return record;
   }
 
+  /* The English message for a buyer, in their own country and about the product
+     they asked for, built from what the record already holds. */
+  function message(record, product) {
+    var where = record && record.country ? (record.country.en || record.country) : "";
+    var name = (record && (record.contact || record.company)) || "Sir or Madam";
+    var what = product || ((record && record.product) || "the goods");
+    return "Dear " + name + ",\n\nThank you for your interest in " + what +
+      " from Iran." + (where ? " We ship to " + where + " regularly." : "") +
+      "\n\nCould you tell me the quantity and the destination you need? " +
+      "I will then send a written offer with packing, lead time and terms." +
+      "\n\nKind regards,\nIRX — International Trade";
+  }
+
+  /* Which supplier offer is the best, and why: not simply the cheapest. */
+  function compare(quotes) {
+    return (quotes || []).map(function (quote) {
+      var score = 100;
+      var why = [];
+      var price = Number(quote.price) || 0;
+      score -= Math.min(30, Math.round(price * 2));
+      why.push("price " + price);
+      var level = Number(quote.level) || 0;
+      score += level * 6;
+      why.push("level " + level);
+      if (quote.verified) { score += 10; why.push("verified"); }
+      var lead = Number(quote.leadDays) || 0;
+      score -= Math.min(15, lead);
+      why.push("lead " + lead + " d");
+      if (quote.certified) { score += 8; why.push("certified"); }
+      return { quote: quote, score: Math.max(0, Math.min(100, score)), why: why };
+    }).sort(function (a, b) { return b.score - a.score; });
+  }
+
+  /* May this price be given without asking? A floor, and the hand's limit. */
+  function within(floor, limit, offer) {
+    var price = Number(offer) || 0;
+    if (price >= Number(floor || 0)) return { ok: true, why: "above the floor" };
+    if (price >= Number(limit || 0)) return { ok: false, approval: true, why: "below the floor; the owner decides" };
+    return { ok: false, approval: true, why: "below the hand's limit" };
+  }
+
+  /* A purchase, kept with the buyer: what, how much and when. */
+  function addOrder(record, order) {
+    if (!record) return record;
+    record.orders = record.orders || [];
+    record.orders.unshift({
+      at: Date.now(),
+      product: String((order && order.product) || ""),
+      qty: String((order && order.qty) || ""),
+      value: Number((order && order.value) || 0)
+    });
+    return record;
+  }
+
+  /* What is really earned on a deal, after its costs. */
+  function profit(deal) {
+    var revenue = Number(deal && deal.value) || 0;
+    var costs = ["cost", "freight", "fee"].reduce(function (sum, key) {
+      return sum + (Number(deal && deal[key]) || 0);
+    }, 0);
+    return { revenue: revenue, costs: costs, profit: revenue - costs };
+  }
+
+  /* A deal that was lost keeps the reason it was lost for. */
+  function lost(deal, reason) {
+    if (!deal) return deal;
+    var from = deal.stage;
+    deal.lostReason = String(reason || "");
+    deal.history = deal.history || [];
+    deal.history.unshift({ at: Date.now(), from: from, to: "lost", note: deal.lostReason });
+    deal.stage = "lost";
+    return deal;
+  }
+
   var api = { STAGES: STAGES, normalise: normalise, all: all, duplicate: duplicate,
-    score: score, move: move, key: key };
+    score: score, move: move, key: key, message: message, compare: compare,
+    within: within, addOrder: addOrder, profit: profit, lost: lost };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.IRX_P1 = api;
