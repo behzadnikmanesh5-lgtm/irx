@@ -5,8 +5,40 @@
 (function (root) {
   "use strict";
 
-  var STAGES = ["lead", "verified", "quoted", "negotiation", "deal"];
-  var CLOSE = ["negotiation", "deal", "quoted"];
+  /* The twenty stages a deal goes through, in the order it goes through them. */
+  var STAGES = ["new_lead", "initial_contact", "initial_negotiation", "buyer_qualification",
+    "rfq_confirmation", "supplier_sourcing", "supplier_quotation", "offer_evaluation",
+    "offer_submitted", "final_negotiation", "terms_approved", "contract", "goods_preparation",
+    "inspection", "logistics", "payment", "shipment", "delivery_confirmed", "commission",
+    "completed"];
+
+  /* A stage is named in both languages, so neither screen carries an English key. */
+  var LABELS = {
+    new_lead: ["New lead", "سرنخ جدید"], initial_contact: ["Initial contact", "تماس اولیه"],
+    initial_negotiation: ["Initial negotiation", "مذاکره اولیه"],
+    buyer_qualification: ["Buyer qualified", "احراز خریدار"],
+    rfq_confirmation: ["RFQ confirmed", "تکمیل درخواست"],
+    supplier_sourcing: ["Supplier sourcing", "جست‌وجوی تأمین‌کننده"],
+    supplier_quotation: ["Supplier quotation", "پیشنهاد تأمین‌کننده"],
+    offer_evaluation: ["Offers compared", "مقایسه پیشنهادها"],
+    offer_submitted: ["Offer submitted", "ارائه پیشنهاد"],
+    final_negotiation: ["Final negotiation", "مذاکره نهایی"],
+    terms_approved: ["Terms approved", "تأیید شرایط"],
+    contract: ["Contract & documents", "قرارداد و اسناد"],
+    goods_preparation: ["Goods prepared", "آماده‌سازی کالا"],
+    inspection: ["Inspected", "بازرسی"], logistics: ["Logistics arranged", "هماهنگی حمل"],
+    payment: ["Paid & settled", "پرداخت و تسویه"], shipment: ["Shipped", "ارسال"],
+    delivery_confirmed: ["Delivery confirmed", "تأیید تحویل"],
+    commission: ["Commission received", "دریافت کمیسیون"],
+    completed: ["Deal completed", "تکمیل معامله"]
+  };
+
+  /* The side states a deal can wait in; they are not steps of the road. */
+  var STATUSES = ["waiting_for_response", "pending_approval", "follow_up_required",
+    "on_hold", "issue_dispute", "cancelled", "lost", "completed"];
+
+  /* A deal counts as qualified from the buyer's qualification on. */
+  var CLOSE = STAGES.slice(3);
 
   /* Every record gets these once; an old backup that lacks them still loads. */
   function normalise(record, kind) {
@@ -168,7 +200,16 @@
     return deal;
   }
 
-  var api = { STAGES: STAGES, normalise: normalise, all: all, duplicate: duplicate,
+  /* The name of a stage or a status, in the language on screen. */
+  function label(key, fa) {
+    var pair = LABELS[key];
+    if (pair) return fa ? pair[1] : pair[0];
+    var text = String(key || "").replace(/_/g, " ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  var api = { STAGES: STAGES, STATUSES: STATUSES, LABELS: LABELS, label: label,
+    normalise: normalise, all: all, duplicate: duplicate,
     score: score, move: move, key: key, message: message, compare: compare,
     within: within, addOrder: addOrder, profit: profit, lost: lost };
 

@@ -20,8 +20,8 @@ ok("a record gets a history", Array.isArray(buyer.history));
 ok("a record gets a purchase history", Array.isArray(buyer.orders));
 ok("a lead is not qualified", buyer.qualified === false);
 
-const deal = p1.normalise({ company: "Saffron House BV", stage: "deal" }, "buyer");
-ok("a deal is qualified", deal.qualified === true);
+const deal = p1.normalise({ company: "Saffron House BV", stage: "completed" }, "buyer");
+ok("a completed deal is qualified", deal.qualified === true);
 
 ok("an email finds a duplicate",
   Boolean(p1.duplicate([{ email: "a@b.example" }], { email: " A@B.example " })));
@@ -32,13 +32,13 @@ ok("another company is not a duplicate",
 
 const weak = p1.score(p1.normalise({ stage: "lead", last: 9000 }, "buyer"));
 const strong = p1.score(p1.normalise(
-  { stage: "deal", verified: true, value: 120000, confidence: 80, last: 60 }, "buyer"));
+  { stage: "completed", verified: true, value: 120000, confidence: 80, last: 60 }, "buyer"));
 ok("a deal outranks a lead", strong.score > weak.score);
 ok("a score stays inside 0 and 100", strong.score <= 100 && weak.score >= 0);
 ok("a score names its reasons", strong.why.length >= 3);
 
-const moved = p1.move(p1.normalise({ stage: "lead" }, "buyer"), "negotiation", "quote sent");
-ok("a stage change is dated", moved.history.length === 1 && moved.history[0].to === "negotiation");
+const moved = p1.move(p1.normalise({ stage: "lead" }, "buyer"), "final_negotiation", "quote sent");
+ok("a stage change is dated", moved.history.length === 1 && moved.history[0].to === "final_negotiation");
 ok("a stage change qualifies the buyer", moved.qualified === true);
 
 const draft = p1.message({ country: { en: "Germany" }, contact: "Müller", product: "pistachio" }, "");
@@ -61,8 +61,14 @@ ok("a purchase is kept", bought.orders.length === 1);
 const earned = p1.profit({ value: 10000, cost: 7000, freight: 500, fee: 100 });
 ok("profit is after the costs", earned.profit === 2400);
 
-const gone = p1.lost(p1.normalise({ stage: "negotiation" }, "buyer"), "price");
+const gone = p1.lost(p1.normalise({ stage: "final_negotiation" }, "buyer"), "price");
 ok("a lost deal keeps its reason", gone.lostReason === "price" && gone.stage === "lost");
+
+ok("a deal has twenty stages", p1.STAGES.length === 20);
+ok("a deal has eight side states", p1.STATUSES.length === 8);
+ok("a stage is named in Persian too", p1.label("supplier_sourcing", true).indexOf("تأمین") >= 0);
+ok("a stage is named in English", p1.label("payment", false) === "Paid & settled");
+ok("an unknown key is still readable", p1.label("on_hold", false) === "On hold");
 
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));

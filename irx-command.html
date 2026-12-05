@@ -841,10 +841,12 @@
 
   function stageTag(stage) {
     var kind = "tag";
-    if (stage === "closed" || stage === "done" || stage === "verified") kind += " good";
-    else if (stage === "negotiation" || stage === "quoted") kind += " warn";
-    else if (stage === "new" || stage === "lead" || stage === "matching") kind += " blue";
-    return "<span class='" + kind + "'>" + esc(stage === "matching" ? t("rfqMatching") : t(stage)) + "</span>";
+    if (stage === "completed" || stage === "delivery_confirmed" || stage === "commission") kind += " good";
+    else if (stage === "cancelled" || stage === "lost" || stage === "issue_dispute") kind += " bad";
+    else if (stage === "pending_approval" || stage === "waiting_for_response") kind += " warn";
+    else kind += " blue";
+    var name = window.IRX_P1 ? IRX_P1.label(stage, state.lang === "fa") : t(stage);
+    return "<span class='" + kind + "'>" + esc(name) + "</span>";
   }
 
   function dueText(days) {
