@@ -901,6 +901,31 @@
       esc(t("emptyText")) + "</div></td></tr>";
   }
 
+  /* A search of one module's own list, beside the global one: it reads only
+     that page's records, and keeps its own query apart from the global one. */
+  function moduleQuery(view) {
+    return String(state.filters[view + ".q"] || "").trim().toLowerCase();
+  }
+
+  function moduleSearch(view, hint) {
+    return "<div class='searchbox' style='margin-bottom:10px;max-width:420px'>" +
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7'><circle cx='11' cy='11' r='7'/><path d='M16.5 16.5 21 21'/></svg>" +
+      "<input data-modsearch='" + view + "' type='search' autocomplete='off' value='" +
+      esc(moduleQuery(view)) + "' placeholder='" + esc(hint) + "' /></div>";
+  }
+
+  function moduleHit(record, view, fields) {
+    var own = moduleQuery(view);
+    if (!own) return true;
+    if (window.IRX_P1) return IRX_P1.search([record], own, fields).length === 1;
+    var text = fields.map(function (field) {
+      var value = record[field];
+      if (value && typeof value === "object") return (value.fa || "") + " " + (value.en || "");
+      return value || "";
+    }).join(" ").toLowerCase();
+    return text.indexOf(own) >= 0;
+  }
+
   function addButton(kind, labelKey) {
     return "<button class='btn gold' data-add='" + kind + "'>" +
       "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M12 5v14M5 12h14'/></svg>" +
@@ -1075,7 +1100,8 @@
     var stage = state.filters.buyers || "all";
     var items = state.data.buyers.filter(function (b) {
       return (stage === "all" || b.stage === stage) &&
-        matches(b, ["company", "city", "product", "email", "country", "industry"]);
+        matches(b, ["company", "city", "product", "email", "country", "industry"]) &&
+        moduleHit(b, "buyers", ["company", "city", "product", "email", "country", "industry"]);
     });
     var rows = items.map(function (b) {
       return "<tr data-open='buyer|" + state.data.buyers.indexOf(b) + "'>" +
@@ -1088,6 +1114,7 @@
     }).join("") || emptyRow(6);
 
     return pageHead("buyers", addButton("buyer", "addBuyer")) +
+      moduleSearch("buyers", t("searchHint")) +
       chipRow("buyers", ["lead", "verified", "quoted", "negotiation", "deal"]) +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("company")) + "</th><th>" + esc(t("country")) + "</th>" +
@@ -2322,6 +2349,20 @@
         render();
       };
       reader.readAsText(file);
+    });
+
+    /* Each module's own search box: its query is kept apart from the global
+       one, so a search here never narrows another page. */
+    Array.prototype.forEach.call(document.querySelectorAll("[data-modsearch]"), function (input) {
+      input.addEventListener("input", function () {
+        state.filters[input.getAttribute("data-modsearch") + ".q"] = input.value;
+        render();
+        var again = document.querySelector("[data-modsearch='" + input.getAttribute("data-modsearch") + "']");
+        if (again) {
+          again.focus();
+          try { again.setSelectionRange(again.value.length, again.value.length); } catch (err) {}
+        }
+      });
     });
 
     var askForm = document.getElementById("askForm");
