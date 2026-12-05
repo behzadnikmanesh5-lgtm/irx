@@ -33,7 +33,9 @@ function prepare() {
     return;
   }
   if (!PASSWORD) return;
-  salt = crypto.randomBytes(16).toString("hex");
+  /* The salt is fixed, not random: a session signed before a restart must stay
+     valid after it, or every publish would sign the owner out. */
+  salt = "irx-owner-sign-in";
   digest = hashOf(PASSWORD, salt);
 }
 
