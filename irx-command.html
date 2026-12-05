@@ -512,6 +512,14 @@
       signOut: "Sign out", signedIn: "Signed in",
       aiFind: "Find suppliers", aiOverdue: "Overdue tasks", aiPipeline: "Pipeline value",
       growthEngine: "AI Growth Engine",
+      gDealPipeline: "Deal Pipeline", gBuyer: "Buyer Intelligence",
+      gSupplier: "Supplier Intelligence", gRfq: "RFQ & Offers",
+      gLogistics: "Logistics Intelligence", gContracts: "Deals & Contracts",
+      gComms: "Communication Hub", gTasks: "Tasks & Follow-ups",
+      gProduct: "Product & Market Intelligence", gRegions: "Regional Representatives",
+      gFinance: "Finance & Commission", gReports: "Reports & Analytics",
+      gAI: "AI Assistant", gSettings: "Settings & Security",
+      today: "Today's Action Center",
       duplicateFound: "Already in the records:",
       pGrowthEngine: "Scope: it reads the eleven product pages of the site and the records here, names every content and SEO gap it finds, drafts English text for a buyer (a draft, never published), groups the buyer requests by destination, and lists the next actions. Every suggestion needs the owner's approval before anything is published or sent.",
       restore: "Restore from a backup file", restored: "The backup was restored.",
@@ -591,6 +599,14 @@
       signOut: "خروج", signedIn: "وارد شده",
       aiFind: "یافتن تأمین‌کننده", aiOverdue: "وظایف عقب‌افتاده", aiPipeline: "ارزش خط لوله",
       growthEngine: "موتور رشد هوشمند",
+      gDealPipeline: "خط لولهٔ معاملات", gBuyer: "هوش خریداران",
+      gSupplier: "هوش تأمین‌کنندگان", gRfq: "درخواست خرید و پیشنهادها",
+      gLogistics: "هوش لجستیک", gContracts: "معاملات و قراردادها",
+      gComms: "مرکز ارتباطات", gTasks: "وظایف و پیگیری‌ها",
+      gProduct: "هوش محصولات و بازار", gRegions: "نمایندگان منطقه‌ای",
+      gFinance: "مالی و کمیسیون", gReports: "گزارش‌ها و تحلیل‌ها",
+      gAI: "دستیار هوش مصنوعی", gSettings: "تنظیمات و امنیت",
+      today: "مرکز اقدام امروز",
       duplicateFound: "قبلاً ثبت شده:",
       pGrowthEngine: "دامنه: یازده صفحهٔ محصول سایت و رکوردهای همین‌جا را می‌خواند، هر ایراد محتوا و سئو را نام می‌برد، متن انگلیسی پیش‌نویس برای خریدار می‌نویسد (فقط پیش‌نویس)، درخواست خریداران را بر اساس مقصد دسته می‌کند و اقدام بعدی را فهرست می‌کند. هر پیشنهاد پیش از انتشار یا ارسال، تأیید تو را می‌خواهد.",
       restore: "بازیابی از فایل پشتیبان", restored: "پشتیبان بازیابی شد.",
@@ -715,23 +731,26 @@
     return prefix + "-" + ("000000" + (max + 1)).slice(-6);
   }
 
-  /* ---- the nine sections of the structure, and the phase that completes each
-     page: 0 is a page of this release, a number is the phase that will finish
-     it, so nothing is offered as working before it is. ---- */
+  /* ---- the fifteen sections of the command center, and the phase that
+     completes each page: 0 is of this release. No page is listed twice. ---- */
   var NAV = [
-    ["gCommand", [["dashboard", 0], ["map", 0], ["aiStatus", 0]]],
-    ["gNetwork", [["buyers", 0], ["suppliers", 0], ["products", 0], ["matching", 0]]],
-    ["gMarket", [["globalResearch", 4], ["opportunities", 0], ["competitors", 4],
-      ["priceIntel", 4], ["tradeData", 4]]],
-    ["gCommercial", [["rfqs", 0], ["quotations", 3], ["exportCost", 0], ["deals", 0],
-      ["documents", 5], ["contracts", 5]]],
-    ["gLogistics", [["logistics", 0], ["freight", 4], ["inspections", 5], ["risk", 0]]],
-    ["gComms", [["emailMgmt", 5], ["aiNegotiation", 6], ["messaging", 5], ["followup", 0]]],
+    ["gCommand", [["dashboard", 0], ["today", 0], ["map", 0], ["aiStatus", 0]]],
+    ["gDealPipeline", [["deals", 0]]],
+    ["gBuyer", [["buyers", 0]]],
+    ["gSupplier", [["suppliers", 0]]],
+    ["gRfq", [["rfqs", 0], ["matching", 0]]],
+    ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
+    ["gContracts", [["contracts", 5], ["documents", 5]]],
+    ["gComms", [["messaging", 5], ["emailMgmt", 5], ["notifications", 0]]],
+    ["gTasks", [["tasks", 0], ["followup", 0]]],
+    ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
+      ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
+    ["gRegions", [["users", 2]]],
+    ["gFinance", [["finance", 0], ["exportCost", 0]]],
+    ["gReports", [["reports", 0], ["audit", 0]]],
     ["gAI", [["ai", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
       ["aiAutomation", 6], ["knowledge", 0]]],
-    ["gManage", [["reports", 0], ["finance", 0], ["tasks", 0], ["notifications", 0],
-      ["audit", 0]]],
-    ["gSystem", [["users", 2], ["settings", 0], ["integrations", 0], ["database", 2],
+    ["gSettings", [["settings", 0], ["integrations", 0], ["database", 2],
       ["security", 7], ["aiSettings", 6], ["logs", 0]]]
   ];
 
