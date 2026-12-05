@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — Database</title>
+<style>
+  :root { --navy:#0a1526; --panel:#0e1a2c; --gold:#d8b055; --gold2:#f0cf85;
+    --text:#e9eff8; --muted:#8497ae; --line:rgba(255,255,255,.1); }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100dvh; display:flex; align-items:center;
+    justify-content:center; padding:18px; background:#070f1e; color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  .card { width:100%; max-width:520px; padding:18px; border:1px solid var(--line);
+    border-radius:16px; background:var(--panel); }
+  h1 { margin:0 0 4px; font-size:1.1rem; }
+  p { margin:0 0 12px; font-size:.78rem; color:var(--muted); line-height:1.5; }
+  input { width:100%; padding:11px 12px; margin-bottom:10px; border:1px solid var(--line);
+    border-radius:10px; background:rgba(255,255,255,.04); color:var(--text); font-size:.85rem; }
+  button { padding:11px 16px; border:0; border-radius:10px; font-weight:700;
+    background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; font-size:.85rem; }
+  .state { margin-top:10px; font-size:.78rem; color:var(--muted); }
+  a { color:var(--gold2); }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>IRX — the database</h1>
+  <p>Paste the connection string from Neon's <strong>Connect → Connection string → Copy</strong>.
+     It is sent only to this server and is never written in a file or shown again.</p>
+  <input id="url" type="password" autocomplete="off" placeholder="postgresql://…" />
+  <button id="save" type="button">Save</button>
+  <p class="state" id="state">—</p>
+  <p id="signin"><a href="/irx-command.html">Sign in first</a> if this says so.</p>
+</div>
+<script>
+var state = document.getElementById("state");
+var signin = document.getElementById("signin");
+
+function text(value) { state.textContent = value; }
+
+fetch("/api/health", { headers: { "Accept": "application/json" } })
+  .then(function (res) { return res.json(); })
+  .then(function (data) {
+    text(data.storage === "postgres" ? "Connected." : "Not connected yet (" + data.storage + ").");
+  })
+  .catch(function () { text("The server was not reached; is the preview open?"); });
+
+document.getElementById("save").addEventListener("click", function () {
+  var field = document.getElementById("url");
+  var value = field.value.trim();
+  if (!value) return;
+  text("Checking…");
+  fetch("/api/setup/database", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+    body: JSON.stringify({ url: value })
+  }).then(function (res) { return res.json(); }).then(function (data) {
+    if (!data || !data.ok) {
+      var why = (data && data.error) || "the connection failed";
+      if (why === "sign in first") { signin.style.display = "block"; }
+      text(why);
+      return;
+    }
+    field.value = "";
+    text("Connected. " + data.buyers + " buyers, " + data.suppliers + " suppliers.");
+  }).catch(function () { text("The server was not reached."); });
+});
+</script>
+</body>
+</html>
