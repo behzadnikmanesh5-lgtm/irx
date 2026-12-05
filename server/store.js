@@ -29,16 +29,15 @@ function why(err) {
 }
 
 /* A pasted connection string often arrives with quotes, a stray space or the
-   variable's own name in front; those are taken off here, so the connection is
-   not refused for a mistake in the paste. */
-function databaseUrl() {
-  let value = String(override || process.env.DATABASE_URL || "").trim()
+   variable's own name in front, and a copy from Neon's psql tab as
+   `psql 'postgresql://…'`; those are taken off here, and the string is taken
+   from where the scheme begins, so a paste is not refused for its wrapper. */
+function normalise(raw) {
+  let value = String(raw || "").trim()
     .replace(/^["'`\u2018\u2019\u201c\u201d]+|["'`\u2018\u2019\u201c\u201d]+$/g, "")
     .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, "")
     .trim();
   if (!value) return "";
-  /* A copy taken from Neon's psql tab arrives as `psql 'postgresql://…'`; the
-     string is taken from where the scheme begins, and the tail is cleaned. */
   const at = value.search(/postgres(ql)?:\/\//i);
   if (at > 0) value = value.slice(at);
   value = value.replace(/["'`\u2018\u2019\u201c\u201d;\\s]+$/g, "").trim();
@@ -49,6 +48,10 @@ function databaseUrl() {
     return "postgresql://" + value;
   }
   return value;
+}
+
+function databaseUrl() {
+  return normalise(override || process.env.DATABASE_URL || "");
 }
 
 async function init() {
@@ -227,9 +230,9 @@ async function incoming(payload) {
    be pasted into a key. It is tried at once; only a working one is kept, and it
    is never written to a file or logged. */
 async function connectWith(raw) {
-  const cleaned = String(raw || "").trim();
-  if (!/^postgres(ql)?:\/\//i.test(cleaned)) {
-    return { ok: false, error: "the string must start with postgresql://" };
+  const cleaned = normalise(raw);
+  if (!cleaned || !/^postgres(ql)?:\/\//i.test(cleaned)) {
+    return { ok: false, error: "the string must start with postgresql:// (a host alone is made into one)" };
   }
   if (pool) {
     try { await pool.end(); } catch (err) { /* nothing to do */ }
