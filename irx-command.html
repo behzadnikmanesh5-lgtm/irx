@@ -1289,6 +1289,50 @@
       "<div class='quick' style='margin-top:8px'>" + chips + "</div></div></section>";
   };
 
+  /* ---- Today's Action Center: what needs you before anything else, worked
+     out from the records, each with a way into its own page. ---- */
+  VIEWS.today = function () {
+    var d = state.data;
+    var waiting = d.rfqs.filter(function (rfq) { return rfq.quotes === 0; });
+    var late = d.tasks.filter(function (task) {
+      return task.status === "open" && task.dueInDays <= 0;
+    });
+    var soon = d.rfqs.filter(function (rfq) {
+      return rfq.dueInDays >= 0 && rfq.dueInDays <= 3;
+    });
+    var alerts = d.alerts.filter(function (alert) { return !alert.done; });
+    var stale = d.buyers.filter(function (buyer) {
+      return Number(buyer.last) > 7 * 1440;
+    });
+    var negotiating = d.deals.filter(function (deal) { return deal.stage === "final_negotiation"; });
+
+    function block(title, items, line, view) {
+      return "<section class='panel'><div class='head'><h2>" + esc(title) +
+        "</h2><a class='btn mini' href='#/" + view + "'>" + esc(t("openPage")) +
+        "</a></div><ul class='feed'>" + (items.map(function (item) {
+          return "<li><i class='b4'>" + icon(I_MAIL) + "</i><div><b>" + line(item) +
+            "</b></div></li>";
+        }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>") +
+        "</ul></section>";
+    }
+
+    return pageHead("today") +
+      "<p class='mut'>" + esc(t("pGrowthEngine")) + "</p>" +
+      block(t("rfqs"), waiting, function (rfq) {
+        return rfq.product + " · " + rfq.qty + " · " + pick(rfq.dest);
+      }, "rfqs") +
+      block(t("overdue"), late, function (task) { return task.title; }, "tasks") +
+      block(t("due"), soon, function (rfq) {
+        return rfq.id + " · " + num(rfq.dueInDays) + " " + t("days");
+      }, "rfqs") +
+      block(t("notifications"), alerts, function (alert) {
+        return state.lang === "fa" ? alert.fa : alert.en;
+      }, "notifications") +
+      block(t("buyers"), stale, function (buyer) {
+        return buyer.company + " · " + ageText(buyer.last);
+      }, "buyers");
+  };
+
   function plannedView(key) {
     var phase = 3;
     NAV.forEach(function (group) {
