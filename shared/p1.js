@@ -241,8 +241,59 @@
     });
   }
 
+  /* The rows of a CSV text, with a comma inside a quoted field kept whole. */
+  function rows(text) {
+    var lines = String(text === null || text === undefined ? "" : text)
+      .replace(/\r/g, "").split("\n")
+      .filter(function (line) { return line.trim(); });
+    return lines.map(function (line) {
+      var cells = [];
+      var cell = "";
+      var quoted = false;
+      for (var i = 0; i < line.length; i += 1) {
+        var ch = line.charAt(i);
+        if (quoted) {
+          if (ch === '"' && line.charAt(i + 1) === '"') { cell += '"'; i += 1; }
+          else if (ch === '"') quoted = false;
+          else cell += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ",") { cells.push(cell); cell = ""; }
+        else cell += ch;
+      }
+      cells.push(cell);
+      return cells.map(function (value) { return value.trim(); });
+    });
+  }
+
+  /* What an import would write, reviewed before anything is: every field
+     checked, a company already here shown by its line, never added twice. */
+  function review(records, fields, list) {
+    var good = [];
+    var bad = [];
+    (records || []).forEach(function (values, index) {
+      var record = {};
+      (fields || []).forEach(function (field, column) {
+        record[field] = String(values && values[column] !== undefined ? values[column] : "").trim();
+      });
+      var missing = (fields || []).filter(function (field) { return !record[field]; });
+      if (missing.length) {
+        bad.push({ line: index + 1, why: "missing: " + missing.join(", ") });
+        return;
+      }
+      var twin = duplicate(list, record);
+      if (twin) {
+        bad.push({ line: index + 1,
+          why: "already in the records: " + (twin.company || twin.name || "") });
+        return;
+      }
+      good.push(record);
+    });
+    return { good: good, bad: bad, lines: (records || []).length };
+  }
+
   var api = { STAGES: STAGES, STATUSES: STATUSES, LABELS: LABELS, label: label,
     normalise: normalise, all: all, duplicate: duplicate, fold: fold, search: search,
+    rows: rows, review: review,
     score: score, move: move, key: key, message: message, compare: compare,
     within: within, addOrder: addOrder, profit: profit, lost: lost };
 

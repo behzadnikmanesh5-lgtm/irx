@@ -79,6 +79,21 @@ ok("search finds a word typed a letter short",
 ok("search leaves out a record without the word",
   p1.search([{ company: "Gulf" }], "nordhandel", ["company"]).length === 0);
 
+const cells = p1.rows("company,country\nNordhandel,Germany\n\"Gulf Foods, LLC\",UAE");
+ok("a CSV line is read", cells.length === 3 && cells[2][0] === "Gulf Foods, LLC");
+ok("a CSV value is trimmed", cells[1][1] === "Germany");
+
+const looked = p1.review(cells.slice(1), ["company", "country"],
+  [{ company: "Nordhandel GmbH" }]);
+ok("an import is reviewed", looked.good.length === 1 && looked.bad.length === 1);
+ok("a failed line is named", looked.bad[0].line === 1);
+ok("a failed line says why", looked.bad[0].why.indexOf("already in the records") === 0);
+ok("every line is counted", looked.lines === 2);
+
+const short = p1.review([["Nordhandel", ""]], ["company", "country"], []);
+ok("a missing field is a failed line", short.bad.length === 1 &&
+  short.bad[0].why.indexOf("missing") === 0);
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
