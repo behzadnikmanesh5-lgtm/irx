@@ -280,15 +280,24 @@ async function handler(req, res) {
   if (pathname === "/api/net") {
     const dns = require("dns").promises;
     const raw = String(process.env.DATABASE_URL || "").trim();
-    /* Only the shape is judged, never the value: absent, a scheme missing, a
-       host missing, or unreadable. */
+    /* Quotes, a stray space or the variable's own name in front are taken off
+       first, since that is the common paste mistake, and the shape is then
+       judged on what is left. */
+    const value = raw
+      .replace(/^["'`\u2018\u2019\u201c\u201d]+|["'`\u2018\u2019\u201c\u201d]+$/g, "")
+      .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, "")
+      .trim();
+    /* A string copied from a guide still holds USER, PASSWORD, HOST or DBNAME:
+       that is reported as one flag, and no part of the value is shown. */
+    const placeholder = /USER|PASSWORD|DBNAME|HOST|xxxx/i.test(value);
     let shape = "absent";
     let host = "";
     if (raw) {
-      if (!/^postgres(ql)?:\/\//i.test(raw)) shape = "no-scheme";
+      if (!value) shape = "empty";
+      else if (!/^postgres(ql)?:\/\//i.test(value)) shape = "no-scheme";
       else {
         try {
-          host = new URL(raw).hostname || "";
+          host = new URL(value).hostname || "";
           shape = host ? "ok" : "no-host";
         } catch (err) {
           shape = "invalid";
@@ -307,7 +316,7 @@ async function handler(req, res) {
         return { host: name, ok: false, code: err.code || "error" };
       }
     }));
-    let database = { shape: shape, resolves: null, code: "" };
+    let database = { shape: shape, resolves: null, code: "", placeholder: placeholder };
     if (host) {
       database.host = masked;
       try {
@@ -393,6 +402,41 @@ async function handler(req, res) {
     auth.note("signed out", clientAddress(req));
     res.setHeader("set-cookie", auth.clearHeader(req));
     sendJSON(res, 200, { ok: true });
+    return;
+  }
+
+  /* The owner types the connection string once in the app's own screen; it is
+     tried at once, and only a working one is kept. It never appears in a reply,
+     a log or a file. */
+  if (pathname === "/api/setup/database") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!auth.enabled() || !auth.session(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const result = await store.connectWith(body && body.url);
+      if (!result.ok) {
+        sendJSON(res, 400, { ok: false, error: result.error });
+        return;
+      }
+      auth.note("database connected", clientAddress(req));
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] database connect failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the connection failed" });
+    }
     return;
   }
 

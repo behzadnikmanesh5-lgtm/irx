@@ -756,14 +756,6 @@
   var toastTimer = 0;
 
   function renderNav() {
-    /* On the first screen only the section you are in is open, so the menu is a
-       short list; open the others when you need them. */
-    if (!state.navReady) {
-      state.navReady = true;
-      var here = sectionOf(state.view);
-      NAV.forEach(function (group) { open[group[0]] = t(group[0]) === here ? true : false; });
-    }
-
     var html = "";
     NAV.forEach(function (group) {
       var closed = open[group[0]] === false;
@@ -1022,10 +1014,10 @@
       "</div></article>" +
       "<article class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
       "<div class='chat'><div class='say'>" + esc(t("aiWelcome")) + "</div>" +
-      "<div class='quick one' style='margin-top:10px'>" +
-      "<a class='btn' href='#/ai'>" + esc(t("aiFind")) + "</a>" +
-      "<a class='btn' href='#/ai'>" + esc(t("aiOverdue")) + "</a>" +
-      "<a class='btn' href='#/ai'>" + esc(t("aiPipeline")) + "</a></div></div></article>" +
+      "<div class='quick' style='margin-top:10px'>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS1")) + "</a>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS2")) + "</a>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS3")) + "</a></div></div></article>" +
       "</section>" +
       "<section class='row3'>" +
       "<article class='panel'><div class='head'><h2>" + esc(t("pipeline")) + "</h2></div>" +
@@ -1233,6 +1225,12 @@
       "</h2></div><div class='lang' style='max-width:320px'>" +
       "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
       "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2>" +
+      "<span class='tag' id='dbNote'>—</span></div>" +
+      "<label class='field'><span>postgresql://user:password@host/db</span>" +
+      "<input id='dbUrl' type='password' autocomplete='off' /></label>" +
+      "<button class='btn gold' type='button' data-connect='1'>" + esc(t("save")) +
+      "</button><p class='mut'>" + esc(t("storageServer")) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("gateTitle")) + "</h2>" +
       "<span class='tag " + (serverLine().ok ? "good" : "") + "'>" + esc(serverLine().text) +
       "</span></div>" +
@@ -2300,6 +2298,29 @@
     }
     if (target.hasAttribute("data-health")) { checkHealth(); return; }
     if (target.hasAttribute("data-print")) { window.print(); return; }
+    if (target.hasAttribute("data-connect")) {
+      var field = document.getElementById("dbUrl");
+      var note = document.getElementById("dbNote");
+      var value = field ? field.value.trim() : "";
+      if (!value) return;
+      if (note) note.textContent = t("checking");
+      fetch("/api/setup/database", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ url: value })
+      }).then(function (res) { return res.json(); }).then(function (data) {
+        if (!data || !data.ok) {
+          if (note) note.textContent = (data && data.error) || "Failed";
+          return;
+        }
+        if (field) field.value = "";
+        if (note) note.textContent = data.storage + " · " + num(data.buyers) + " / " + num(data.suppliers);
+        toast(t("saved"));
+      }).catch(function () {
+        if (note) note.textContent = t("notReachable");
+      });
+      return;
+    }
     if (target.hasAttribute("data-signout")) {
       fetch("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
         .then(function () { location.reload(); })

@@ -13,6 +13,8 @@ let doc = null;
 let version = 1;
 let pool = null;
 let reason = "";
+/* A connection string entered in the app itself, once, for this process. */
+let override = "";
 
 /* Why the connection failed, in one word, so it can be shown safely without
    exposing a host, a user or a driver's message. */
@@ -26,8 +28,31 @@ function why(err) {
   return "unknown";
 }
 
+/* A pasted connection string often arrives with quotes, a stray space or the
+   variable's own name in front; those are taken off here, so the connection is
+   not refused for a mistake in the paste. */
+function databaseUrl() {
+  let value = String(override || process.env.DATABASE_URL || "").trim()
+    .replace(/^["'`\u2018\u2019\u201c\u201d]+|["'`\u2018\u2019\u201c\u201d]+$/g, "")
+    .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, "")
+    .trim();
+  if (!value) return "";
+  /* A copy taken from Neon's psql tab arrives as `psql 'postgresql://…'`; the
+     string is taken from where the scheme begins, and the tail is cleaned. */
+  const at = value.search(/postgres(ql)?:\/\//i);
+  if (at > 0) value = value.slice(at);
+  value = value.replace(/["'`\u2018\u2019\u201c\u201d;\\s]+$/g, "").trim();
+  if (/^postgres(ql)?:\/\//i.test(value)) return value;
+  /* The scheme is often left off when a host is pasted; it is put back rather
+     than refusing the connection for it. */
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?(\/|\?|$)/i.test(value)) {
+    return "postgresql://" + value;
+  }
+  return value;
+}
+
 async function init() {
-  const url = process.env.DATABASE_URL;
+  const url = databaseUrl();
 
   if (url) {
     try {
@@ -198,6 +223,34 @@ async function incoming(payload) {
   return { ok: true, id: message.id, en: en };
 }
 
+/* A connection string the owner types in the app's own screen, so it never has to
+   be pasted into a key. It is tried at once; only a working one is kept, and it
+   is never written to a file or logged. */
+async function connectWith(raw) {
+  const cleaned = String(raw || "").trim();
+  if (!/^postgres(ql)?:\/\//i.test(cleaned)) {
+    return { ok: false, error: "the string must start with postgresql://" };
+  }
+  if (pool) {
+    try { await pool.end(); } catch (err) { /* nothing to do */ }
+    pool = null;
+  }
+  override = cleaned;
+  const info = await init();
+  if (info.mode !== "postgres") {
+    override = "";
+    return { ok: false, error: info.reason || "the connection failed" };
+  }
+  const snap = snapshot();
+  return {
+    ok: true,
+    storage: info.mode,
+    version: info.version,
+    buyers: (snap.data.buyers || []).length,
+    suppliers: (snap.data.suppliers || []).length
+  };
+}
+
 module.exports = {
   init: init,
   act: act,
@@ -205,5 +258,6 @@ module.exports = {
   send: send,
   incoming: incoming,
   reset: reset,
-  snapshot: snapshot
+  snapshot: snapshot,
+  connectWith: connectWith
 };
