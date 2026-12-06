@@ -60,6 +60,10 @@ Set these in the app's API keys, never in a file:
   password to end every session at once.
 - `ANTHROPIC_API_KEY` — Claude for the dashboard's assistant; it is asked before
   ChatGPT, so this key alone is enough (console.anthropic.com/settings/keys).
+- `TRIPO_API_KEY` (or `MESHY_API_KEY`) — the 3D design app: a key from Tripo
+  (platform.tripo3d.ai) or Meshy (meshy.ai), so a product, the globe or a scene
+  of the dashboard can be made in three dimensions from text and photos. The
+  Communication hub shows whether the server can see it.
 - The communication hub's channels, each a key card of its own:
   `TELEGRAM_BOT_TOKEN` (@BotFather, the bot an admin of both channels),
   `WHATSAPP_TOKEN` + `WHATSAPP_PHONE_ID` (a verified WhatsApp Business number),

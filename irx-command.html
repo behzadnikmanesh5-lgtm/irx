@@ -598,6 +598,11 @@
       undo: "Undo", undoOne: "Undo", undone: "Put back",
       aiClear: "Clear the conversation", aiClearAsk: "Clear the whole conversation with the assistant?",
       aiTurn: "Delete this question and its answer",
+      contacts: "Contacts", reply: "Reply", forward: "Forward",
+      contactAdd: "Save a contact", contactName: "Name, for example Mohammad",
+      contactTitle: "A short title, for example Bitumen buyer from China",
+      contactHint: "Every name the desk knows, with a short title; a message can be answered or passed on by the name on it. Write «مخاطب: نام — عنوان» to the assistant and it is saved.",
+      channel: "Channel",
       trashHint: "Every record you delete waits here; put it back, or delete it for good.",
       restoreOne: "Put it back", purge: "Delete for good", trashEmpty: "Empty the trash",
       roleNote: "The roles are prepared; none is enforced until sign-in arrives in Phase 2.",
@@ -693,6 +698,11 @@
       undo: "واگرد", undoOne: "واگرد", undone: "برگرداندن",
       aiClear: "پاک‌کردن گفتگو", aiClearAsk: "تمام گفتگو با دستیار پاک شود؟",
       aiTurn: "حذف این پرسش و پاسخش",
+      contacts: "مخاطبین", reply: "پاسخ", forward: "هدایت",
+      contactAdd: "ثبت مخاطب", contactName: "نام، مثلاً محمد",
+      contactTitle: "عنوان کوتاه، مثلاً خریدار قیر از چین",
+      contactHint: "همهٔ نام‌هایی که میز می‌شناسد، با یک عنوان کوتاه؛ هر پیام را می‌شود با همان نام پاسخ داد یا هدایت کرد. «مخاطب: نام — عنوان» را به دستیار بنویس تا ذخیره شود.",
+      channel: "کانال",
       trashHint: "هر رکوردی که حذف کنی اینجا می‌ماند؛ برگردانش یا برای همیشه پاکش کن.",
       restoreOne: "برگرداندن", purge: "حذف نهایی", trashEmpty: "خالی کردن سطل",
       roleNote: "نقش‌ها آماده‌اند؛ تا ورود کاربر در فاز ۲ هیچ‌کدام اعمال نمی‌شود.",
@@ -783,6 +793,18 @@
     deals: "deals", tasks: "tasks", alerts: "alerts", carriers: "carriers",
     knowledge: "knowledge", messages: "messages"
   };
+
+  function saveContact(name, title, channel) {
+    state.data.contacts = state.data.contacts || [];
+    var twin = state.data.contacts.filter(function (item) {
+      return String(item.name || "").toLowerCase() === String(name || "").toLowerCase();
+    })[0];
+    if (twin) twin.title = title || twin.title;
+    else state.data.contacts.unshift({ name: name, title: title, channel: channel || "", at: Date.now() });
+    log("Contact saved: " + name + (title ? " — " + title : ""), "مخاطب ذخیره شد: " + name);
+    saveData();
+    toast(t("saved"));
+  }
 
   function removeAt(kind, list, index) {
     var record = list[index];
@@ -1046,7 +1068,7 @@
     ["gRfq", [["rfqs", 0], ["matching", 0]]],
     ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
     ["gContracts", [["contracts", 5], ["documents", 5]]],
-    ["gComms", [["messaging", 0], ["emailMgmt", 5], ["notifications", 0]]],
+    ["gComms", [["messaging", 0], ["contacts", 0], ["emailMgmt", 5], ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
       ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
@@ -2124,6 +2146,7 @@
     instagram: { fa: "اینستاگرام", en: "Instagram" },
     email: { fa: "ایمیل", en: "Email" },
     ai: { fa: "هوش مصنوعی", en: "AI provider" },
+    model3d: { fa: "طراحی سه‌بعدی", en: "3D design" },
     database: { fa: "پایگاه داده", en: "Database" }
   };
 
@@ -2195,6 +2218,10 @@
         esc(pick({ fa: out ? "ارسالی" : "دریافت", en: out ? "Sent" : "Received" })) + "</span></td>" +
         "<td><b>" + esc(message.fa || "") + "</b><br><small dir='ltr'>" + esc(message.en || "") + "</small></td>" +
         "<td>" + esc(who) + "</td><td>" + ageText(Math.round((Date.now() - at) / 60000)) +
+        " <button class='btn mini' type='button' data-mreply='" + list.indexOf(message) + "'>" +
+        esc(t("reply")) + "</button>" +
+        " <button class='btn mini' type='button' data-mfwd='" + list.indexOf(message) + "'>" +
+        esc(t("forward")) + "</button>" +
         " <button class='btn mini' type='button' data-copy='messages|" + list.indexOf(message) + "'>" +
         esc(pick({ fa: "کپی", en: "Copy" })) + "</button>" +
         " <button class='btn mini' type='button' data-msgdel='" + esc(message.id || "") + "'>✕</button>" +
@@ -2263,6 +2290,40 @@
       "<div class='scroll'><table class='table'><tbody>" + rows + "</tbody></table></div></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("reminder")) + "</h2></div>" +
       "<div class='scroll'><table class='table'><tbody>" + reminders + "</tbody></table></div></section>";
+  };
+
+  /* ---- contacts: every name the desk knows, with a short title of its own, so a
+     message can be answered or passed on by the name on it ---- */
+  VIEWS.contacts = function () {
+    state.data.contacts = state.data.contacts || [];
+    var q = moduleQuery("contacts");
+    var found = state.data.contacts.filter(function (item) {
+      if (!q) return true;
+      var text = (item.name || "") + " " + (item.title || "") + " " + (item.channel || "");
+      return text.toLowerCase().indexOf(q) >= 0;
+    });
+    var rows = found.map(function (item) {
+      var index = state.data.contacts.indexOf(item);
+      return "<tr><td><b>" + hi(item.name) + "</b><br><small>" + hi(item.title || "") +
+        "</small></td><td>" + esc(item.channel || "") + "</td><td style='white-space:nowrap'>" +
+        "<button class='btn mini' type='button' data-reply='" + index + "'>" +
+        esc(t("reply")) + "</button> <button class='btn mini' type='button' data-del='contacts|" +
+        index + "'>✕</button></td></tr>";
+    }).join("") || emptyRow(3);
+    return pageHead("contacts") +
+      "<p class='mut'>" + esc(t("contactHint")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("contacts")) + "</h2></div>" +
+      moduleSearch("contacts", t("searchHint")) +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("company")) +
+      "</th><th>" + esc(t("channel")) + "</th><th></th></tr></thead><tbody>" + rows +
+      "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("contactAdd")) + "</h2></div>" +
+      "<form id='contactForm' style='display:grid;gap:8px'>" +
+      "<input id='contactName' autocomplete='off' placeholder='" + esc(t("contactName")) +
+      "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
+      "<input id='contactTitle' autocomplete='off' placeholder='" + esc(t("contactTitle")) +
+      "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
+      "<button class='btn gold' type='submit'>" + esc(t("saved")) + "</button></form></section>";
   };
 
   VIEWS.users = function () {
@@ -3080,6 +3141,25 @@
      place. A gateway page, a slow model or a model that cannot be reached
      changes nothing on screen. */
   function ask(text) {
+    /* «مخاطب: نام — عنوان» is saved before anything else, so the desk keeps
+       every name the owner writes to the assistant. */
+    var said = String(text || "").trim();
+    var asContact = said.match(/^(?:مخاطب|contact)\s*[:：]\s*(.+)$/i);
+    if (asContact) {
+      var parts = asContact[1].split(/\s+[—–-]\s+|\s*\|\s*/);
+      var name = String(parts[0] || "").trim();
+      var title = String(parts[1] || "").trim();
+      if (name) {
+        saveContact(name, title, "");
+        state.ai = state.ai || [];
+        state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text, role: "user" });
+        state.ai.push({ who: t("ai"), role: "assistant",
+          text: pick({ fa: "مخاطب ذخیره شد: ", en: "Contact saved: " }) + name +
+            (title ? " — " + title : "") });
+        render();
+        return;
+      }
+    }
     state.ai = state.ai || [];
     state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text, role: "user" });
     var thought = { who: t("ai"), role: "assistant", text: answer(text), local: true };
@@ -3148,6 +3228,17 @@
       });
       calcCost();
     }
+
+    var contactForm = document.getElementById("contactForm");
+    if (contactForm) contactForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var nameInput = document.getElementById("contactName");
+      var titleInput = document.getElementById("contactTitle");
+      var who = nameInput ? nameInput.value.trim() : "";
+      if (!who) return;
+      saveContact(who, titleInput ? titleInput.value.trim() : "", "");
+      render();
+    });
 
     var noteForm = document.getElementById("noteForm");
     if (noteForm) noteForm.addEventListener("submit", function (event) {
@@ -3261,7 +3352,8 @@
       "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
-      "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]") : null;
+      "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
+      "[data-mreply],[data-mfwd],[data-reply]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3404,6 +3496,32 @@
           });
         return;
       }
+      return;
+    }
+    if (target.hasAttribute("data-mreply") || target.hasAttribute("data-mfwd")) {
+      var isReply = target.hasAttribute("data-mreply");
+      var at3 = Number(target.getAttribute(isReply ? "data-mreply" : "data-mfwd"));
+      var rows3 = MSG.list.length ? MSG.list : (state.data.messages || []);
+      var shown = rows3[at3];
+      if (!shown) return;
+      var who2 = shown.dir === "out" ? (shown.to || "") : (shown.buyer || shown.from || "");
+      var box = document.getElementById("msgFa");
+      if (box) {
+        box.value = isReply
+          ? pick({ fa: "پاسخ به ", en: "Reply to " }) + who2 + ":\n"
+          : pick({ fa: "هدایت: ", en: "Forwarded: " }) + (shown.fa || "") + "\n";
+        box.focus();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-reply")) {
+      var who3 = (state.data.contacts || [])[Number(target.getAttribute("data-reply"))];
+      if (!who3) return;
+      go("messaging");
+      setTimeout(function () {
+        var box2 = document.getElementById("msgFa");
+        if (box2) { box2.value = pick({ fa: "به ", en: "To " }) + who3.name + ":\n"; box2.focus(); }
+      }, 120);
       return;
     }
     if (target.hasAttribute("data-save")) { saveDetail(); return; }

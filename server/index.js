@@ -192,6 +192,15 @@ function integrations(snap) {
       link: "https://developers.facebook.com/docs/whatsapp"
     },
     {
+      key: "model3d",
+      name: "3D design",
+      status: has("TRIPO_API_KEY") || has("MESHY_API_KEY"),
+      vars: ["TRIPO_API_KEY", "MESHY_API_KEY"],
+      needsFa: "یک کلید از سرویس طراحی و ساخت سه‌بعدی (Tripo یا Meshy) تا محصول، کره و صحنهٔ داشبورد سه‌بعدی ساخته شود.",
+      needsEn: "A key from a 3D design and generation service (Tripo or Meshy), so a product, a globe or a dashboard scene can be made in three dimensions.",
+      link: "https://platform.tripo3d.ai"
+    },
+    {
       key: "instagram",
       name: "Instagram",
       status: has("INSTAGRAM_TOKEN"),
