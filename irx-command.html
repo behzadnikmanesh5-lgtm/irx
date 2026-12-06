@@ -750,6 +750,21 @@
   var SERVER = { on: false, busy: false, error: "", sent: {}, version: 0 };
   var pushTimer = 0;
 
+  /* Every answer from the server is read as JSON; a page that comes back
+     instead (a sign-in page, an error page) is reported with its status and
+     its first words, not left as a parse error nobody can act on. */
+  function readJSON(res) {
+    return res.text().then(function (raw) {
+      var data = null;
+      try { data = JSON.parse(raw); } catch (err) { data = null; }
+      if (!data) {
+        throw new Error("HTTP " + res.status + " · " +
+          String(raw || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
+      }
+      return data;
+    });
+  }
+
   function serverNote(text) {
     SERVER.error = text || "";
     var note = document.getElementById("dbNote");
@@ -2775,7 +2790,7 @@
       method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify({ text: text, history: history })
-    }).then(function (res) { return res.json(); }).then(function (data) {
+    }).then(readJSON).then(function (data) {
       if (!data || !data.ok) throw new Error((data && data.error) || "no answer");
       state.ai.push({ who: t("ai"), role: "assistant",
         text: state.lang === "fa" ? (data.fa || data.en) : (data.en || data.fa) });
