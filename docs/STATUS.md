@@ -52,7 +52,8 @@ Nothing here is called Operational because a page exists: a page is a page.
 | Market research, competitors, prices, trade data | Market Intelligence | Planned |
 | Quotations, documents, contracts | Commercial Operations | Planned |
 | Freight RFQ, inspections | Logistics & Control | Planned |
-| Email, negotiation drafts, messaging | Communication Center | Planned |
+| Email, negotiation drafts | Communication Center | Planned |
+| Messages (inbox): received and sent from the server, Persian text with the English written by `/api/translate`, send through `/api/message` | Communication Center | Pending Integration (needs `TELEGRAM_BOT_TOKEN` and a database for anything to arrive) |
 | Research agent, automation | AI Intelligence | Planned |
 | Security, MFA, AI settings | System Administration | Planned |
 
