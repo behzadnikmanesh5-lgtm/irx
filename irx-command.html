@@ -792,7 +792,7 @@
   /* A change is sent half a second after the last one, so a burst of clicks
      travels as the one list it ended in, and no two writes race. */
   function queuePush() {
-    if (!SERVER.on) return;
+    if (!SERVER || !SERVER.on) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(function () {
       if (SERVER.busy) { queuePush(); return; }

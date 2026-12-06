@@ -48,7 +48,7 @@ Nothing here is called Operational because a page exists: a page is a page.
 | Language, storage, integrations status, sample reset | System Administration | Operational |
 | Server health check | System Administration, Logs | Pending Integration |
 | Database records and backup download | System Administration | Operational (Neon connected: `/api/system` says `storage: postgres`, no reason) |
-| The Command Center's own lists kept in Postgres: read from `/api/state`, each change sent to `/api/action` as `"records"` | System Administration | In Development (needs `DATABASE_URL` and the owner's sign-in; the browser copy stays as the fallback) |
+| The Command Center's own lists kept in Postgres: read from `/api/state`, each change sent to `/api/action` as `"records"` | System Administration | Operational (checked in the preview: `storage: postgres`, and the version went 1 → 2 with the first save) |
 | Error log of the browser | System Administration | Operational |
 | Market research, competitors, prices, trade data | Market Intelligence | Planned |
 | Quotations, documents, contracts | Commercial Operations | Planned |
