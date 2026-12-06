@@ -58,6 +58,15 @@ Set these in the app's API keys, never in a file:
 - `OWNER_NAME` — the name the session carries (default Behzad Nikmanesh).
 - `SESSION_SECRET` — optional extra secret for the cookie's signature; change the
   password to end every session at once.
+- `ANTHROPIC_API_KEY` — Claude for the dashboard's assistant; it is asked before
+  ChatGPT, so this key alone is enough (console.anthropic.com/settings/keys).
+- The communication hub's channels, each a key card of its own:
+  `TELEGRAM_BOT_TOKEN` (@BotFather, the bot an admin of both channels),
+  `WHATSAPP_TOKEN` + `WHATSAPP_PHONE_ID` (a verified WhatsApp Business number),
+  `INSTAGRAM_TOKEN` (a business account with messaging access) and `SMTP_URL`
+  (an email sending account). The dashboard's **Communication hub** shows which of
+  them the server can see, and what each one still needs; a channel switches on
+  with its key and nothing else changes.
 
 Sign-in attempts: five per address per ten minutes, then 429; the last 30 are
 kept and shown by `/api/auth/me`.
