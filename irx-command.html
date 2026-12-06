@@ -823,14 +823,18 @@
 
   /* The server's records are read once at boot. A list this browser holds more
      of is kept and sent up, so records written before the database was there
-     are never lost; a fuller list on the server is taken. */
+     are never lost; a fuller list on the server is taken. The server's version
+     is watched afterwards, so a save made on another device shows up here. */
   function openRecords() {
+    if (SERVER.loading) return;
+    SERVER.loading = true;
     fetch("/api/state", { headers: { "Accept": "application/json" } })
       .then(function (res) {
         if (res.status === 401) return { ok: false, error: "sign-in" };
         return res.json();
       })
       .then(function (data) {
+        SERVER.loading = false;
         var doc = data && data.data;
         if (!doc || !Array.isArray(doc.buyers)) {
           serverNote(data && data.error === "sign-in"
@@ -854,8 +858,20 @@
         serverNote("");
         if (state.view === "settings") render();
         queuePush();
+        if (!SERVER.watch) {
+          SERVER.watch = setInterval(function () {
+            fetch("/api/health", { headers: { "Accept": "application/json" } })
+              .then(function (res) { return res.json(); })
+              .then(function (data) {
+                if (!data || data.storage !== "postgres") return;
+                if (data.version && data.version !== SERVER.version) openRecords();
+              })
+              .catch(function () {});
+          }, 30000);
+        }
       })
       .catch(function () {
+        SERVER.loading = false;
         serverNote(t("notReachable"));
         if (state.view === "settings") render();
       });
@@ -2740,10 +2756,28 @@
     else location.hash = "#/" + view;
   }
 
+  /* The question goes to the server first, which answers from the records and,
+     when AI_API_KEY is set, with the model; if the server cannot answer the
+     local rules do, so the assistant never stays silent. */
   function ask(text) {
     state.ai = state.ai || [];
-    state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text });
-    state.ai.push({ who: t("ai"), text: answer(text) });
+    state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text, role: "user" });
+    var history = state.ai.slice(-8).map(function (turn) {
+      return { role: turn.role || "user", text: turn.text };
+    });
+    fetch("/api/assistant", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ text: text, history: history })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (!data || !data.ok) throw new Error((data && data.error) || "no answer");
+      state.ai.push({ who: t("ai"), role: "assistant",
+        text: state.lang === "fa" ? (data.fa || data.en) : (data.en || data.fa) });
+      render();
+    }).catch(function () {
+      state.ai.push({ who: t("ai"), role: "assistant", text: answer(text) });
+      render();
+    });
     render();
   }
 
