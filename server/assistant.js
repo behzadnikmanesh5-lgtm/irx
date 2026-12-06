@@ -27,34 +27,57 @@ async function chat(text, history) {
     };
   }
 
-  const key = process.env.AI_API_KEY;
+  /* Either key works: Claude answers when ANTHROPIC_API_KEY is set, ChatGPT
+     when AI_API_KEY is; Claude is asked first, so one key alone is enough. */
+  const claude = process.env.ANTHROPIC_API_KEY || "";
+  const key = claude || process.env.AI_API_KEY || "";
   if (!key) {
     return {
-      en: "No ChatGPT key is set, so I answer from the prepared templates. Enter AI_API_KEY in the app's API keys to get real answers.",
-      fa: "کلید ChatGPT ثبت نشده، پس با قالب‌های آماده جواب می‌دهم. برای پاسخ واقعی، AI_API_KEY را در تنظیمات API Keys اپ بگذار."
+      en: "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.",
+      fa: "کلید مدل ثبت نشده، پس با قالب‌های آماده جواب می‌دهم. برای پاسخ واقعی، ANTHROPIC_API_KEY یا AI_API_KEY را در تنظیمات API Keys اپ بگذار."
     };
   }
 
-  const messages = [{ role: "system", content: SYSTEM }];
+  const messages = [];
   (Array.isArray(history) ? history : []).slice(-10).forEach(function (item) {
     if (!item || !item.text) return;
     messages.push({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text).slice(0, 2000) });
   });
   messages.push({ role: "user", content: clean });
 
-  /* A model that does not answer is left after eight seconds, before the page's
-     own proxy gives up on the request and shows the owner a gateway page. */
   const control = new AbortController();
   const watch = setTimeout(function () { control.abort(); }, 8000);
 
   let response = null;
   try {
-    response = await fetch(API, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + key },
-      body: JSON.stringify({ model: MODEL, messages: messages, temperature: 0.4, max_tokens: 500 }),
-      signal: control.signal
-    });
+    response = claude
+      ? await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01"
+        },
+        body: JSON.stringify({
+          model: process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest",
+          system: SYSTEM,
+          messages: messages,
+          max_tokens: 500,
+          temperature: 0.4
+        }),
+        signal: control.signal
+      })
+      : await fetch(API, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + key },
+        body: JSON.stringify({
+          model: MODEL,
+          messages: [{ role: "system", content: SYSTEM }].concat(messages),
+          temperature: 0.4,
+          max_tokens: 500
+        }),
+        signal: control.signal
+      });
   } catch (err) {
     throw new Error(String((err && err.message) || "").indexOf("abort") >= 0
       ? "the model did not answer within 8 seconds"
@@ -65,14 +88,22 @@ async function chat(text, history) {
 
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error("ChatGPT refused the request (HTTP " + response.status + "): " + detail.slice(0, 160));
+    throw new Error("the model refused the request (HTTP " + response.status + "): " + detail.slice(0, 160));
   }
 
   const data = await response.json();
+  if (claude) {
+    const blocks = Array.isArray(data.content) ? data.content : [];
+    const said = blocks.filter(function (block) {
+      return block && block.type === "text" && block.text;
+    }).map(function (block) { return String(block.text).trim(); }).join("\n").trim();
+    if (!said) throw new Error("Claude returned an empty answer");
+    return { en: said, fa: said };
+  }
   const message = data.choices && data.choices[0] && data.choices[0].message;
-  const answer = message && message.content ? String(message.content).trim() : "";
-  if (!answer) throw new Error("ChatGPT returned an empty answer");
-  return { en: answer, fa: answer };
+  const said = message && message.content ? String(message.content).trim() : "";
+  if (!said) throw new Error("ChatGPT returned an empty answer");
+  return { en: said, fa: said };
 }
 
 module.exports = { chat: chat };

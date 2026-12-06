@@ -197,6 +197,10 @@
   .btn.gold { background:linear-gradient(180deg,var(--gold-2),var(--gold));
     border-color:transparent; color:#142038; }
   .btn.mini { padding:5px 9px; font-size:.66rem; border-radius:8px; }
+  /* The delete button is a word, not a cross: it reads at once and is easy to
+     hit with a thumb on a phone. */
+  button[data-del], button[data-msgdel] { font-size:0; padding:7px 10px; min-height:30px; }
+  button[data-del]::before { content:"حذف"; font-size:.66rem; font-weight:600; }
 
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
   .chip { padding:6px 10px; border:1px solid var(--line); border-radius:99px;
@@ -583,6 +587,11 @@
       backupNote: "A copy of every record in this browser; the server keeps its own backup separately.",
       recordCounts: "Records in this browser", roles: "Roles",
       trash: "Trash", del: "Delete", deleted: "Deleted",
+      notes: "Notes & reminders", notesHint: "Every note and every reminder, with read and unread; open one to mark it read, or delete it.",
+      markRead: "Mark read", markUnread: "Mark unread", reminder: "Reminder",
+      undo: "Undo", undoOne: "Undo", undone: "Put back",
+      aiClear: "Clear the conversation", aiClearAsk: "Clear the whole conversation with the assistant?",
+      aiTurn: "Delete this question and its answer",
       trashHint: "Every record you delete waits here; put it back, or delete it for good.",
       restoreOne: "Put it back", purge: "Delete for good", trashEmpty: "Empty the trash",
       roleNote: "The roles are prepared; none is enforced until sign-in arrives in Phase 2.",
@@ -673,6 +682,11 @@
       backupNote: "یک نسخه از همهٔ رکوردهای همین مرورگر؛ سرور پشتیبان خودش را جدا نگه می‌دارد.",
       recordCounts: "رکوردهای همین مرورگر", roles: "نقش‌ها",
       trash: "سطل آشغال", del: "حذف", deleted: "حذف‌شده",
+      notes: "یادداشت‌ها و یادآوری‌ها", notesHint: "همهٔ یادداشت‌ها و یادآوری‌ها، با خوانده و خوانده‌نشده؛ هر کدام را باز کن تا خوانده شود، یا حذفش کن.",
+      markRead: "خوانده شد", markUnread: "خوانده‌نشده", reminder: "یادآوری",
+      undo: "واگرد", undoOne: "واگرد", undone: "برگرداندن",
+      aiClear: "پاک‌کردن گفتگو", aiClearAsk: "تمام گفتگو با دستیار پاک شود؟",
+      aiTurn: "حذف این پرسش و پاسخش",
       trashHint: "هر رکوردی که حذف کنی اینجا می‌ماند؛ برگردانش یا برای همیشه پاکش کن.",
       restoreOne: "برگرداندن", purge: "حذف نهایی", trashEmpty: "خالی کردن سطل",
       roleNote: "نقش‌ها آماده‌اند؛ تا ورود کاربر در فاز ۲ هیچ‌کدام اعمال نمی‌شود.",
@@ -1027,7 +1041,7 @@
     ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
     ["gContracts", [["contracts", 5], ["documents", 5]]],
     ["gComms", [["messaging", 0], ["emailMgmt", 5], ["notifications", 0]]],
-    ["gTasks", [["tasks", 0], ["followup", 0]]],
+    ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
       ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
     ["gRegions", [["users", 2]]],
@@ -1078,6 +1092,13 @@
         if (view === "tasks") {
           var late = state.data.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; }).length;
           if (late) badge = "<span class='nb'>" + num(late) + "</span>";
+        }
+        if (view === "notes") {
+          var unreadNotes = (state.data.knowledge || []).filter(function (n) { return !n.read; }).length;
+          var dueTasks = state.data.tasks.filter(function (x) {
+            return x.status === "open" && x.dueInDays <= 0;
+          }).length;
+          if (unreadNotes + dueTasks) badge = "<span class='nb'>" + num(unreadNotes + dueTasks) + "</span>";
         }
         html += "<a class='link" + (state.view === view ? " on" : "") + (phase ? " later" : "") +
           "' href='#/" + view + "'>" +
@@ -1462,10 +1483,15 @@
       "<p class='big'>" + num(d.carriers.length) + "</p><p class='mut'>" + esc(t("logistics")) + "</p>" +
       "<div class='ship'></div></article>" +
       "</section>" +
-      "<section class='row3'><article class='panel span2'><div class='head'><h2>" + esc(t("activity")) +
-      "</h2></div><ul class='feed'>" + feed + "</ul></article>" +
-      "<article class='panel'><div class='head'><h2>" + icon(ICON.more) + esc(t("quick")) + "</h2></div>" +
-      "<div class='quick'>" + quick + "</div></article></section>";
+      "" +
+      "<section class='panel'><div class='head'><h2>" +
+      icon(I_MAIL) + esc(pick({ fa: "پل ارتباطات", en: "Communication hub" })) + "</h2>" +
+      "<a class='btn mini' href='#/settings'>" +
+      esc(pick({ fa: "تغییر تنظیمات", en: "Change the settings" })) + "</a></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(pick({ fa: "کانال", en: "Channel" })) + "</th><th>" +
+      esc(pick({ fa: "وضعیت", en: "Status" })) + "</th><th></th></tr></thead><tbody>" +
+      commRows(true) + "</tbody></table></div></section>";
   };
 
   VIEWS.buyers = function () {
@@ -1702,6 +1728,15 @@
       "</h2></div><div class='lang' style='max-width:320px'>" +
       "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
       "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button></div></section>" +
+      "<section class='panel'><div class='head'><h2>" +
+      icon(I_MAIL) + esc(pick({ fa: "پل ارتباطات", en: "Communication hub" })) + "</h2>" +
+      "<button class='btn mini' type='button' data-comm='1'>" +
+      esc(pick({ fa: "بررسی وضعیت", en: "Check the status" })) + "</button></div>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "هر کانال با یک کلید روشن می‌شود: کارتِ کلید بالای کادر پیام. رمز هیچ‌کدام در این صفحه نوشته نمی‌شود.",
+        en: "Each channel is switched on with a key: the key card above the message field. No key is ever written on this page."
+      })) + "</p>" +
+      "<div class='scroll'><table class='table'><tbody>" + commRows(false) + "</tbody></table></div></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2>" +
       "<span class='tag' id='dbNote'>—</span></div>" +
       "<label class='field'><span>postgresql://user:password@host/db</span>" +
@@ -1726,19 +1761,24 @@
   };
 
   VIEWS.ai = function () {
-    var thread = (state.ai || []).map(function (item) {
+    var thread = (state.ai || []).map(function (item, at) {
       if (item.note) {
         return "<div class='say' style='margin-bottom:8px;font-size:.7rem;color:var(--muted)'>" +
           esc(item.text) + "</div>";
       }
       return "<div class='say' style='margin-bottom:8px'><small>" + esc(item.who) + "</small>" +
-        esc(item.text) + "</div>";
+        (item.role === "user"
+          ? " <button class='btn mini' type='button' data-aidel='" + at + "'>✕</button>"
+          : "") + esc(item.text) + "</div>";
     }).join("") || "<div class='say'>" + esc(t("aiWelcome")) + "</div>";
     var chips = ["aiS1", "aiS2", "aiS3"].map(function (key) {
       return "<button class='btn' type='button' data-ask='" + key + "'>" + esc(t(key)) + "</button>";
     }).join("");
     return pageHead("ai") +
-      "<section class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
+      "<section class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2>" +
+      (state.ai && state.ai.length
+        ? "<button class='btn mini' type='button' data-aiclear='1'>" + esc(t("aiClear")) + "</button>"
+        : "") + "</div>" +
       "<div class='chat'><div class='who'><span class='ai-avatar'><img src='images/robot.jpg' alt='' /></span>" +
       "<span><b>" + esc(t("ai")) + "</b><small>" +
       esc(pick({ fa: "از رکوردها؛ با کلید هوش مصنوعی از مدل.",
@@ -2065,6 +2105,53 @@
      a message. ---- */
   var MSG = { loading: false, loaded: false, storage: "", telegram: false, list: [], error: "" };
 
+  /* ---- the channels of the hub: what is connected, what is not, and where
+     each is set up. Every token is entered in the app's key card; the page only
+     reads whether the server can see it, never the key itself. ---- */
+  var COMM = { loading: false, loaded: false, error: "", list: [] };
+  var CHANNEL = {
+    telegram: { fa: "تلگرام", en: "Telegram" },
+    whatsapp: { fa: "واتس‌اپ", en: "WhatsApp" },
+    instagram: { fa: "اینستاگرام", en: "Instagram" },
+    email: { fa: "ایمیل", en: "Email" },
+    ai: { fa: "هوش مصنوعی", en: "AI provider" },
+    database: { fa: "پایگاه داده", en: "Database" }
+  };
+
+  function loadComm() {
+    if (COMM.loading || COMM.loaded) return;
+    COMM.loading = true;
+    fetch("/api/system", { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        COMM.loading = false;
+        COMM.loaded = true;
+        COMM.error = "";
+        COMM.list = ((data && data.integrations) || []).filter(function (item) {
+          return CHANNEL[item.key];
+        });
+        if (state.view === "dashboard" || state.view === "settings" || state.view === "messaging") render();
+      })
+      .catch(function () {
+        COMM.loading = false;
+        COMM.loaded = true;
+        COMM.error = t("notReachable");
+      });
+  }
+
+  function commRows(compact) {
+    return COMM.list.map(function (item) {
+      var word = CHANNEL[item.key];
+      return "<tr><td><b>" + esc(pick(word)) + "</b>" +
+        (compact ? "" : "<br><small>" + esc((state.lang === "fa" ? item.needsFa : item.needsEn) || "") + "</small>") +
+        "</td><td><span class='tag " + (item.status ? "good" : "warn") + "'>" +
+        esc(item.status ? pick({ fa: "وصل", en: "Connected" }) : pick({ fa: "وصل نیست", en: "Not connected" })) +
+        "</span></td><td style='white-space:nowrap'><a class='btn mini' href='#/settings'>" +
+        esc(pick({ fa: "تنظیم", en: "Set up" })) + "</a></td></tr>";
+    }).join("") || "<tr><td colspan='3'><div class='empty'><b>" +
+      esc(COMM.error || t("emptyTitle")) + "</b></div></td></tr>";
+  }
+
+
   function loadMessages(force) {
     if (MSG.loading || (MSG.loaded && !force)) return;
     MSG.loading = true;
@@ -2138,6 +2225,33 @@
       esc(t("stage")) + "</th><th>" + esc(pick({ fa: "متن", en: "Text" })) + "</th>" +
       "<th>" + esc(pick({ fa: "به", en: "To" })) + "</th><th>" +
       esc(t("due")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  /* ---- notes and reminders, with read and unread, so nothing is forgotten ---- */
+  VIEWS.notes = function () {
+    state.data.knowledge = state.data.knowledge || [];
+    var rows = state.data.knowledge.map(function (note, i) {
+      var read = Boolean(note.read);
+      return "<tr><td style='white-space:nowrap'><button class='btn mini' type='button' data-note='" +
+        i + "'>" + esc(read ? t("markUnread") : t("markRead")) + "</button></td>" +
+        "<td><b style='opacity:" + (read ? ".6" : "1") + "'>" + esc(note.text) + "</b>" +
+        "<br><small>" + esc(note.who) + " · " + ageText(Math.round((Date.now() - note.at) / 60000)) +
+        "</small></td><td><button class='btn mini' type='button' data-del='knowledge|" + i +
+        "'>✕</button></td></tr>";
+    }).join("") || emptyRow(3);
+    var reminders = state.data.tasks.map(function (task, i) {
+      var done = task.status === "done";
+      return "<tr><td><span class='tag " + (done ? "good" : "blue") + "'>" +
+        esc(done ? t("done") : t("reminder")) + "</span></td><td><b>" + esc(task.title) +
+        "</b><br><small>" + dueText(task.dueInDays) + "</small></td>" +
+        "<td><button class='btn mini' type='button' data-del='tasks|" + i + "'>✕</button></td></tr>";
+    }).join("") || emptyRow(3);
+    return pageHead("notes") +
+      "<p class='mut'>" + esc(t("notesHint")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("notes")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><tbody>" + rows + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("reminder")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><tbody>" + reminders + "</tbody></table></div></section>";
   };
 
   VIEWS.users = function () {
@@ -2982,6 +3096,7 @@
 
     if (view === "dashboard" || view === "map") startGlobe();
     else stopGlobe();
+    if (view === "dashboard" || view === "settings" || view === "messaging") loadComm();
 
     if (view === "exportCost") {
       Array.prototype.forEach.call(document.querySelectorAll("#calc input"), function (input) {
@@ -3100,7 +3215,8 @@
       "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
       "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
-      "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel]") : null;
+      "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
+      "[data-note],[data-aidel],[data-aiclear]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3245,6 +3361,33 @@
       }
       return;
     }
+    if (target.hasAttribute("data-note")) {
+      var noteAt = Number(target.getAttribute("data-note"));
+      var note = (state.data.knowledge || [])[noteAt];
+      if (note) {
+        note.read = !note.read;
+        saveData();
+        render();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-aidel")) {
+      var pairAt = Number(target.getAttribute("data-aidel"));
+      var turns = state.ai || [];
+      turns.splice(pairAt, 1);
+      while (turns[pairAt] && turns[pairAt].role !== "user") turns.splice(pairAt, 1);
+      render();
+      return;
+    }
+    if (target.hasAttribute("data-aiclear")) {
+      if (!state.ai || !state.ai.length) return;
+      if (window.confirm && !window.confirm(t("aiClearAsk"))) return;
+      state.ai = [];
+      render();
+      toast(t("saved"));
+      return;
+    }
+    if (target.hasAttribute("data-comm")) { COMM.loaded = false; loadComm(); return; }
     if (target.hasAttribute("data-msgdel")) {
       var msgId = target.getAttribute("data-msgdel");
       if (!msgId) return;
