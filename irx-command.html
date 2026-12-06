@@ -844,6 +844,11 @@
     return found ? t(found) : "";
   }
 
+  var SEARCHABLE = {
+    buyers: 1, suppliers: 1, products: 1, rfqs: 1, deals: 1,
+    carriers: 1, tasks: 1, notifications: 1, knowledge: 1
+  };
+
   function pageHead(key, actions) {
     var section = sectionOf(key);
     var page = t(key);
@@ -851,12 +856,18 @@
       (section && section !== page ? "<span>" + esc(section) + "</span><i>/</i>" : "") +
       "<b>" + esc(page) + "</b></div>" +
       "<div class='title'><h1>" + esc(page) + "</h1>" +
-      (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>";
+      (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>" +
+      (SEARCHABLE[key] ? moduleSearch(key, t("searchHint")) : "");
   }
 
   function matches(record, fields) {
     var q = state.q.trim().toLowerCase();
-    if (!q) return true;
+    if (!q) {
+      var own = moduleQuery(state.view);
+      if (!own) return true;
+      if (window.IRX_P1) return IRX_P1.search([record], own, fields).length === 1;
+      q = own;
+    }
     return fields.some(function (field) {
       var value = record[field];
       if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
@@ -1114,7 +1125,6 @@
     }).join("") || emptyRow(6);
 
     return pageHead("buyers", addButton("buyer", "addBuyer")) +
-      moduleSearch("buyers", t("searchHint")) +
       chipRow("buyers", ["lead", "verified", "quoted", "negotiation", "deal"]) +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("company")) + "</th><th>" + esc(t("country")) + "</th>" +
@@ -1139,7 +1149,6 @@
     }).join("") || emptyRow(6);
 
     return pageHead("suppliers", addButton("supplier", "addSupplier")) +
-      moduleSearch("suppliers", t("searchHint")) +
       chipRow("suppliers", ["3", "2", "1", "0"]) +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
@@ -1249,7 +1258,10 @@
   };
 
   VIEWS.tasks = function () {
-    var rows = state.data.tasks.map(function (task, index) {
+    var rows = state.data.tasks.filter(function (task) {
+      return matches(task, ["title", "owner", "status"]);
+    }).map(function (task) {
+      var index = state.data.tasks.indexOf(task);
       var done = task.status === "done";
       return "<tr><td><b style='text-decoration:" + (done ? "line-through;opacity:.55" : "none") + "'>" +
         esc(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
@@ -1266,7 +1278,10 @@
   };
 
   VIEWS.notifications = function () {
-    var rows = state.data.alerts.map(function (alert, index) {
+    var rows = state.data.alerts.filter(function (alert) {
+      return matches(alert, ["en", "fa", "ref", "level"]);
+    }).map(function (alert) {
+      var index = state.data.alerts.indexOf(alert);
       var kind = alert.level === "critical" ? "bad" : alert.level === "warning" ? "warn" : "blue";
       return "<tr><td><span class='tag " + kind + "'>" + esc(t(alert.level)) + "</span></td>" +
         "<td><b style='text-decoration:" + (alert.done ? "line-through;opacity:.55" : "none") + "'>" +
