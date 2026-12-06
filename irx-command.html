@@ -782,7 +782,7 @@
   /* ---- the database: when the server can be reached the records live in
      Postgres, and each list the page changes is sent as that one list. Until
      then the browser keeps them, and the page says which of the two it is. ---- */
-  var LISTS = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts", "trash"];
+  var LISTS = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts", "trash", "contacts"];
   var SERVER = { on: false, busy: false, error: "", sent: {}, version: 0 };
   var pushTimer = 0;
 
@@ -794,13 +794,34 @@
     knowledge: "knowledge", messages: "messages"
   };
 
+  /* Copying works on the phone without a clipboard permission: the text is put
+     in a box of its own, selected and copied the browser's own way. */
+  function copyText(value) {
+    var text = String(value || "");
+    if (!text) return;
+    var box = document.getElementById("copyBox");
+    if (!box) {
+      box = document.createElement("textarea");
+      box.id = "copyBox";
+      box.style.position = "fixed";
+      box.style.top = "-1000px";
+      box.style.opacity = "0";
+      document.body.appendChild(box);
+    }
+    box.value = text;
+    box.select();
+    try { document.execCommand("copy"); } catch (err) {}
+    toast(pick({ fa: "کپی شد", en: "Copied" }));
+  }
+
   function saveContact(name, title, channel) {
     state.data.contacts = state.data.contacts || [];
     var twin = state.data.contacts.filter(function (item) {
       return String(item.name || "").toLowerCase() === String(name || "").toLowerCase();
     })[0];
     if (twin) twin.title = title || twin.title;
-    else state.data.contacts.unshift({ name: name, title: title, channel: channel || "", at: Date.now() });
+    else state.data.contacts.unshift({ id: "C-" + Date.now(), name: name, title: title,
+      channel: channel || "", at: Date.now() });
     log("Contact saved: " + name + (title ? " — " + title : ""), "مخاطب ذخیره شد: " + name);
     saveData();
     toast(t("saved"));
@@ -2224,7 +2245,7 @@
         esc(t("forward")) + "</button>" +
         " <button class='btn mini' type='button' data-copy='messages|" + list.indexOf(message) + "'>" +
         esc(pick({ fa: "کپی", en: "Copy" })) + "</button>" +
-        " <button class='btn mini' type='button' data-msgdel='" + esc(message.id || "") + "'>✕</button>" +
+        " <button class='btn mini' type='button' data-msgdel='" + list.indexOf(message) + "'>✕</button>" +
         "</td></tr>";
     }).join("") || emptyRow(4);
 
@@ -3528,9 +3549,7 @@
     if (target.hasAttribute("data-copyai")) {
       var aiAt = Number(target.getAttribute("data-copyai"));
       var said = (state.ai || [])[aiAt];
-      if (said && navigator.clipboard) {
-        navigator.clipboard.writeText(String(said.text || "")).then(function () { toast(t("saved")); });
-      }
+      if (said) copyText(said.text || "");
       return;
     }
     if (target.hasAttribute("data-copy")) {
@@ -3541,9 +3560,7 @@
       var found = from[Number(cut2[1])];
       var text2 = found ? String(found.fa || found.company || found.name || found.title || "") : "";
       if (found && found.en) text2 += (text2 ? "\n" : "") + String(found.en);
-      if (text2 && navigator.clipboard) {
-        navigator.clipboard.writeText(text2).then(function () { toast(t("saved")); });
-      }
+      copyText(text2);
       return;
     }
     if (target.hasAttribute("data-note")) {
@@ -3574,23 +3591,17 @@
     }
     if (target.hasAttribute("data-comm")) { COMM.loaded = false; loadComm(); return; }
     if (target.hasAttribute("data-msgdel")) {
-      var msgId = target.getAttribute("data-msgdel");
-      if (!msgId) return;
-      if (SERVER.on) {
+      var msgAt = Number(target.getAttribute("data-msgdel"));
+      var live = MSG.list.length ? MSG.list : (state.data.messages || []);
+      var msg = live[msgAt];
+      if (!msg) return;
+      if (SERVER.on && msg.id) {
         fetch("/api/action", { method: "POST",
           headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-          body: JSON.stringify({ type: "message-delete", id: msgId }) })
-          .then(readJSON).then(function () {
-            toast(pick({ fa: "به سطل آشغال رفت", en: "Moved to the trash" }));
-            loadMessages(true);
-            setTimeout(openRecords, 900);
-          }).catch(function () { toast(t("notReachable")); });
-      } else {
-        var msgs = MSG.list.length ? MSG.list : (state.data.messages || []);
-        var where = -1;
-        for (var m = 0; m < msgs.length; m += 1) if (msgs[m].id === msgId) where = m;
-        if (where >= 0) removeAt("messages", msgs, where);
+          body: JSON.stringify({ type: "message-delete", id: msg.id }) })
+          .catch(function () { toast(t("notReachable")); });
       }
+      removeAt("messages", live, msgAt);
       return;
     }
     if (target.hasAttribute("data-del")) {
