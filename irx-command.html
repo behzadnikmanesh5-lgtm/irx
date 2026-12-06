@@ -750,16 +750,18 @@
   var SERVER = { on: false, busy: false, error: "", sent: {}, version: 0 };
   var pushTimer = 0;
 
-  /* Every answer from the server is read as JSON; a page that comes back
-     instead (a sign-in page, an error page) is reported with its status and
-     its first words, not left as a parse error nobody can act on. */
+  /* Every answer from the server is read as JSON. A page that comes back
+     instead (a gateway error, a sign-in page) is reported by its status only,
+     never with the other service's words on screen. */
   function readJSON(res) {
     return res.text().then(function (raw) {
       var data = null;
       try { data = JSON.parse(raw); } catch (err) { data = null; }
       if (!data) {
-        throw new Error("HTTP " + res.status + " · " +
-          String(raw || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120));
+        var body = String(raw || "");
+        var page = /<\s*[a-z!]/i.test(body);
+        throw new Error("HTTP " + res.status +
+          (page ? "" : " · " + body.replace(/\s+/g, " ").trim().slice(0, 120)));
       }
       return data;
     });
@@ -2783,16 +2785,22 @@
   function ask(text) {
     state.ai = state.ai || [];
     state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text, role: "user" });
-    var history = state.ai.slice(-8).map(function (turn) {
+    render();
+    if (SERVER.aiDown) {
+      state.ai.push({ who: t("ai"), role: "assistant", text: answer(text) });
+      render();
+      return;
+    }
+    var history = state.ai.slice(0, -1).slice(-8).map(function (turn) {
       return { role: turn.role || "user", text: turn.text };
     });
-    render();
     tryAssistant(text, history, true);
   }
 
   /* The server answers first; one retry a second later, because a cold model or
-     a waking server often answers the second time; then the local rules, with
-     the reason written under them. */
+     a waking server often answers the second time; then the local rules. A
+     gateway error is remembered, so the next question does not raise the same
+     line again and the rules answer at once. */
   function tryAssistant(text, history, again) {
     fetch("/api/assistant", {
       method: "POST",
@@ -2800,19 +2808,28 @@
       body: JSON.stringify({ text: text, history: history })
     }).then(readJSON).then(function (data) {
       if (!data || !data.ok) throw new Error((data && data.error) || "no answer");
+      SERVER.aiFailed = 0;
       state.ai.push({ who: t("ai"), role: "assistant",
         text: state.lang === "fa" ? (data.fa || data.en) : (data.en || data.fa) });
       render();
     }).catch(function (err) {
-      if (again) {
+      var why = String((err && err.message) || "");
+      if (/HTTP 5\d\d\b/.test(why)) {
+        SERVER.aiFailed = (SERVER.aiFailed || 0) + 1;
+        if (SERVER.aiFailed >= 2) SERVER.aiDown = true;
+      }
+      if (again && !SERVER.aiDown) {
         setTimeout(function () { tryAssistant(text, history, false); }, 1200);
         return;
       }
       state.ai.push({ who: t("ai"), role: "assistant", text: answer(text) });
       state.ai.push({ note: true,
-        text: pick({ fa: "این پاسخ از قواعد محلی است، نه از مدل؛ سرور جواب نداد: ",
-          en: "This answer comes from the local rules, not the model; the server did not answer: " }) +
-          String((err && err.message) || "") });
+        text: SERVER.aiDown
+          ? pick({
+            fa: "مدل از این پیش‌نمایش در دسترس نیست، پس پاسخ از رکوردهاست؛ هر وقت در دسترس شد، از خودش می‌آید.",
+            en: "The model is not reachable from this preview, so the answer comes from the records; it comes from the model once it is." })
+          : pick({ fa: "این پاسخ از قواعد محلی است، نه از مدل؛ سرور جواب نداد: ",
+            en: "This answer comes from the local rules, not the model; the server did not answer: " }) + why });
       render();
     });
   }

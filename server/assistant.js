@@ -42,10 +42,10 @@ async function chat(text, history) {
   });
   messages.push({ role: "user", content: clean });
 
-  /* A model that does not answer is left after twelve seconds, rather than
-     holding the request open until the page's own proxy gives up with a 502. */
+  /* A model that does not answer is left after eight seconds, before the page's
+     own proxy gives up on the request and shows the owner a gateway page. */
   const control = new AbortController();
-  const watch = setTimeout(function () { control.abort(); }, 12000);
+  const watch = setTimeout(function () { control.abort(); }, 8000);
 
   let response = null;
   try {
@@ -57,7 +57,7 @@ async function chat(text, history) {
     });
   } catch (err) {
     throw new Error(String((err && err.message) || "").indexOf("abort") >= 0
-      ? "the model did not answer within 12 seconds"
+      ? "the model did not answer within 8 seconds"
       : "the model could not be reached from the server");
   } finally {
     clearTimeout(watch);
