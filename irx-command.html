@@ -201,6 +201,12 @@
      hit with a thumb on a phone. */
   button[data-del], button[data-msgdel] { font-size:0; padding:7px 10px; min-height:30px; }
   button[data-del]::before { content:"حذف"; font-size:.66rem; font-weight:600; }
+  /* Text is text: every word can be selected, copied, cut and pasted, on a
+     phone as on a desk, and the fields of a record are edited in place. */
+  html, body, .say, .feed li, .table td, .field, .chat, .empty {
+    -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+  .field input.edit { width:100%; padding:7px 9px; border:1px solid var(--line);
+    border-radius:8px; background:rgba(255,255,255,.05); font-size:.8rem; }
 
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
   .chip { padding:6px 10px; border:1px solid var(--line); border-radius:99px;
@@ -1769,7 +1775,10 @@
       return "<div class='say' style='margin-bottom:8px'><small>" + esc(item.who) + "</small>" +
         (item.role === "user"
           ? " <button class='btn mini' type='button' data-aidel='" + at + "'>✕</button>"
-          : "") + esc(item.text) + "</div>";
+          : (item.role === "assistant"
+            ? " <button class='btn mini' type='button' data-copyai='" + at + "'>" +
+              esc(pick({ fa: "کپی", en: "Copy" })) + "</button>"
+            : "")) + esc(item.text) + "</div>";
     }).join("") || "<div class='say'>" + esc(t("aiWelcome")) + "</div>";
     var chips = ["aiS1", "aiS2", "aiS3"].map(function (key) {
       return "<button class='btn' type='button' data-ask='" + key + "'>" + esc(t(key)) + "</button>";
@@ -2186,6 +2195,8 @@
         esc(pick({ fa: out ? "ارسالی" : "دریافت", en: out ? "Sent" : "Received" })) + "</span></td>" +
         "<td><b>" + esc(message.fa || "") + "</b><br><small dir='ltr'>" + esc(message.en || "") + "</small></td>" +
         "<td>" + esc(who) + "</td><td>" + ageText(Math.round((Date.now() - at) / 60000)) +
+        " <button class='btn mini' type='button' data-copy='messages|" + list.indexOf(message) + "'>" +
+        esc(pick({ fa: "کپی", en: "Copy" })) + "</button>" +
         " <button class='btn mini' type='button' data-msgdel='" + esc(message.id || "") + "'>✕</button>" +
         "</td></tr>";
     }).join("") || emptyRow(4);
@@ -2674,26 +2685,59 @@
     document.getElementById("modal").classList.add("open");
   }
 
+  /* Every text in the record is an editable field of its own, so anything here
+     can be selected, copied, cut and pasted, and saved back as it was written. */
   function openDetail(kind, index) {
     var list = kind === "buyer" ? state.data.buyers : state.data.suppliers;
     var record = list[Number(index)];
     if (!record) return;
     var rows = "";
     Object.keys(record).forEach(function (key) {
+      if (key === "id" || key === "history" || key === "orders") return;
       var value = record[key];
       if (value && typeof value === "object") value = pick(value);
-      if (typeof value === "boolean") value = value ? t("verified") : t("unverified");
-      if (key === "last") value = ageText(value);
-      if (key === "value") value = money(value);
-      if (key === "level") value = levelWord(value);
+      if (typeof value === "boolean") {
+        rows += "<div class='field'><span>" + esc(keyLabel(key)) + "</span><div style='font-size:.82rem'>" +
+          esc(value ? t("verified") : t("unverified")) + "</div></div>";
+        return;
+      }
+      var shown = key === "last" ? String(value || 0) : value === undefined || value === null ? "" : String(value);
       rows += "<div class='field'><span>" + esc(keyLabel(key)) + "</span>" +
-        "<div style='font-size:.82rem'>" + esc(value) + "</div></div>";
+        "<input class='edit' data-field='" + esc(key) + "' dir='auto' value='" +
+        esc(String(shown).replace(/&/g, "&amp;").replace(/'/g, "&#39;")) + "' /></div>";
     });
-    state.form = null;
+    state.form = { kind: kind, index: Number(index) };
     document.getElementById("sheet").innerHTML = "<h3>" + esc(t("details")) + "</h3>" + rows +
-      "<div class='actions'><button type='button' class='btn gold' data-close='1'>" +
+      "<div class='actions'><button type='button' class='btn gold' data-save='1'>" +
+      esc(pick({ fa: "ذخیره", en: "Save" })) + "</button>" +
+      "<button type='button' class='btn' data-del='" + (kind === "buyer" ? "buyers" : "suppliers") +
+      "|" + esc(index) + "'>" + esc(t("del")) + "</button>" +
+      "<button type='button' class='btn' data-close='1'>" +
       esc(t("close")) + "</button></div>";
     document.getElementById("modal").classList.add("open");
+  }
+
+  /* What was typed in the sheet is written back, and the number fields stay
+     numbers, so a score or a value is never turned into text by a save. */
+  var NUMBER_FIELD = { value: 1, score: 1, level: 1, capacity: 1, last: 1, dueInDays: 1, quotes: 1, matched: 1 };
+
+  function saveDetail() {
+    var form = state.form;
+    if (!form) return;
+    var list = form.kind === "buyer" ? state.data.buyers : state.data.suppliers;
+    var record = list[Number(form.index)];
+    if (!record) return;
+    var sheet = document.getElementById("sheet");
+    Array.prototype.forEach.call(sheet.querySelectorAll("[data-field]"), function (input) {
+      var key = input.getAttribute("data-field");
+      record[key] = NUMBER_FIELD[key] ? Number(input.value) || 0 : input.value;
+    });
+    log("Record " + (record.company || record.name || record.id) + " edited",
+      "رکورد " + (record.company || record.name || record.id) + " ویرایش شد");
+    saveData();
+    toast(t("saved"));
+    document.getElementById("modal").classList.remove("open");
+    render();
   }
 
   function addRecord(kind, v) {
@@ -3188,6 +3232,7 @@
   function onSubmit(event) {
     event.preventDefault();
     if (!state.form) return;
+    if (state.form.index !== undefined) { saveDetail(); return; }
     var sheet = document.getElementById("sheet");
     var values = {};
     var missing = false;
@@ -3216,7 +3261,7 @@
       "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
-      "[data-note],[data-aidel],[data-aiclear]") : null;
+      "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3358,6 +3403,28 @@
             render();
           });
         return;
+      }
+      return;
+    }
+    if (target.hasAttribute("data-save")) { saveDetail(); return; }
+    if (target.hasAttribute("data-copyai")) {
+      var aiAt = Number(target.getAttribute("data-copyai"));
+      var said = (state.ai || [])[aiAt];
+      if (said && navigator.clipboard) {
+        navigator.clipboard.writeText(String(said.text || "")).then(function () { toast(t("saved")); });
+      }
+      return;
+    }
+    if (target.hasAttribute("data-copy")) {
+      var cut2 = target.getAttribute("data-copy").split("|");
+      var from = cut2[0] === "messages"
+        ? (MSG.list.length ? MSG.list : (state.data.messages || []))
+        : (state.data[cut2[0]] || []);
+      var found = from[Number(cut2[1])];
+      var text2 = found ? String(found.fa || found.company || found.name || found.title || "") : "";
+      if (found && found.en) text2 += (text2 ? "\n" : "") + String(found.en);
+      if (text2 && navigator.clipboard) {
+        navigator.clipboard.writeText(text2).then(function () { toast(t("saved")); });
       }
       return;
     }
