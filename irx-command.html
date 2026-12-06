@@ -2786,6 +2786,14 @@
     var history = state.ai.slice(-8).map(function (turn) {
       return { role: turn.role || "user", text: turn.text };
     });
+    render();
+    tryAssistant(text, history, true);
+  }
+
+  /* The server answers first; one retry a second later, because a cold model or
+     a waking server often answers the second time; then the local rules, with
+     the reason written under them. */
+  function tryAssistant(text, history, again) {
     fetch("/api/assistant", {
       method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
@@ -2796,6 +2804,10 @@
         text: state.lang === "fa" ? (data.fa || data.en) : (data.en || data.fa) });
       render();
     }).catch(function (err) {
+      if (again) {
+        setTimeout(function () { tryAssistant(text, history, false); }, 1200);
+        return;
+      }
       state.ai.push({ who: t("ai"), role: "assistant", text: answer(text) });
       state.ai.push({ note: true,
         text: pick({ fa: "این پاسخ از قواعد محلی است، نه از مدل؛ سرور جواب نداد: ",
@@ -2803,7 +2815,6 @@
           String((err && err.message) || "") });
       render();
     });
-    render();
   }
 
   function render() {

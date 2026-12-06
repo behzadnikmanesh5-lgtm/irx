@@ -42,15 +42,30 @@ async function chat(text, history) {
   });
   messages.push({ role: "user", content: clean });
 
-  const response = await fetch(API, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer " + key },
-    body: JSON.stringify({ model: MODEL, messages: messages, temperature: 0.4, max_tokens: 500 })
-  });
+  /* A model that does not answer is left after twelve seconds, rather than
+     holding the request open until the page's own proxy gives up with a 502. */
+  const control = new AbortController();
+  const watch = setTimeout(function () { control.abort(); }, 12000);
+
+  let response = null;
+  try {
+    response = await fetch(API, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + key },
+      body: JSON.stringify({ model: MODEL, messages: messages, temperature: 0.4, max_tokens: 500 }),
+      signal: control.signal
+    });
+  } catch (err) {
+    throw new Error(String((err && err.message) || "").indexOf("abort") >= 0
+      ? "the model did not answer within 12 seconds"
+      : "the model could not be reached from the server");
+  } finally {
+    clearTimeout(watch);
+  }
 
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error("ChatGPT refused the request: " + detail.slice(0, 160));
+    throw new Error("ChatGPT refused the request (HTTP " + response.status + "): " + detail.slice(0, 160));
   }
 
   const data = await response.json();

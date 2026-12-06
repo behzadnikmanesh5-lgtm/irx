@@ -552,7 +552,7 @@ async function handler(req, res) {
       sendJSON(res, 200, { ok: true, en: answer.en, fa: answer.fa });
     } catch (err) {
       console.error("[irx] assistant failed:", err.message);
-      sendJSON(res, 502, { ok: false, error: "the assistant could not answer" });
+      sendJSON(res, 502, { ok: false, error: String((err && err.message) || "the assistant could not answer").slice(0, 200) });
     }
     return;
   }
@@ -737,4 +737,14 @@ async function main() {
 main().catch(function (err) {
   console.error("[irx] startup failed:", err.message);
   process.exit(1);
+});
+
+/* One failed promise or one thrown error outside a request must not take the
+   whole server down: it is logged, and the next request is answered as before —
+   otherwise a slow model or a missed call shows the owner a 502 page. */
+process.on("unhandledRejection", function (err) {
+  console.error("[irx] unhandled rejection:", (err && err.message) || err);
+});
+process.on("uncaughtException", function (err) {
+  console.error("[irx] uncaught error:", (err && err.message) || err);
 });
