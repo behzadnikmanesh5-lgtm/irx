@@ -186,6 +186,27 @@ function applyAction(doc, action) {
     return { ok: true, id: taskId };
   }
 
+  /* One list of the Command Center's own records, sent by the page as it
+     changes: checked for its shape, kept to the sample's size, and written with
+     every table by the store inside one transaction. The units, the messages and
+     the activity log are never touched by it. */
+  if (type === "records") {
+    const LISTS = { buyers: 500, suppliers: 500, products: 500, rfqs: 500,
+      deals: 500, tasks: 500, alerts: 500 };
+    const key = action && action.list;
+    const rows = action && action.rows;
+    if (!Object.prototype.hasOwnProperty.call(LISTS, key)) return fail("unknown list");
+    if (!Array.isArray(rows)) return fail("records are not a list");
+    if (rows.length > LISTS[key]) return fail("too many records for " + key);
+    if (JSON.stringify(rows).length > 18000) return fail("records are too large for " + key);
+    doc[key] = rows;
+    const name = { buyers: ["خریداران", "buyers"], suppliers: ["تأمین‌کنندگان", "suppliers"],
+      products: ["محصولات", "products"], rfqs: ["درخواست‌ها", "RFQs"], deals: ["معاملات", "deals"],
+      tasks: ["وظایف", "tasks"], alerts: ["اعلان‌ها", "notifications"] }[key];
+    logBoth(doc, "فهرست " + name[0] + " در مرکز فرمان ذخیره شد", "Command Center " + name[1] + " saved");
+    return ok();
+  }
+
   return fail("unknown action: " + type);
 }
 

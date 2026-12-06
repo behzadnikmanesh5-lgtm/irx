@@ -39,7 +39,13 @@ Set these in the app's API keys, never in a file:
 
 - `DATABASE_URL` — Postgres connection string. Without it the API keeps
   everything in memory and loses it on restart; the dashboard shows
-  `Storage: memory`.
+  `Storage: memory`. With it, the tables are made at the first connection and
+  the sample records written once, so nothing has to be migrated by hand.
+- The Command Center's own records follow the same setting: it reads them from
+  `/api/state` at start-up and sends each list it changes back to `/api/action`
+  (`type: "records"`), so with `DATABASE_URL` and a signed-in owner its lists
+  live in Postgres too; until then it keeps them in the browser and says so
+  under Settings, Database & backup.
 - `IRX_API_KEY` — optional. When set, `/api/action` and `/api/reset` need the
   header `x-irx-key`, which the dashboard does not send, so set it only once a
   sign-in exists.

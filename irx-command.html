@@ -739,8 +739,106 @@
   }
   function saveData() {
     try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
+    queuePush();
   }
   state.data = loadData();
+
+  /* ---- the database: when the server can be reached the records live in
+     Postgres, and each list the page changes is sent as that one list. Until
+     then the browser keeps them, and the page says which of the two it is. ---- */
+  var LISTS = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts"];
+  var SERVER = { on: false, busy: false, error: "", sent: {}, version: 0 };
+  var pushTimer = 0;
+
+  function serverNote(text) {
+    SERVER.error = text || "";
+    var note = document.getElementById("dbNote");
+    if (note) {
+      note.textContent = SERVER.on
+        ? pick({ fa: "پایگاه داده: وصل", en: "Database: connected" })
+        : (SERVER.error || pick({ fa: "بدون پایگاه داده: فقط همین مرورگر", en: "No database: this browser only" }));
+      note.className = "tag " + (SERVER.on ? "good" : SERVER.error ? "warn" : "");
+    }
+  }
+
+  function same(key) {
+    return SERVER.sent[key] === JSON.stringify(state.data[key] || []);
+  }
+
+  function pushList(key) {
+    var rows = state.data[key] || [];
+    var text = JSON.stringify(rows);
+    SERVER.busy = true;
+    fetch("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ type: "records", list: key, rows: rows })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (!data || !data.ok) throw new Error((data && data.error) || "save failed");
+      SERVER.sent[key] = text;
+      SERVER.on = true;
+      SERVER.version = data.version || SERVER.version;
+      serverNote("");
+    }).catch(function (err) {
+      serverNote(String((err && err.message) || "save failed"));
+      if (state.view === "settings") render();
+    }).then(function () {
+      SERVER.busy = false;
+      var next = LISTS.filter(function (key2) { return !same(key2); });
+      if (next.length && SERVER.on) pushList(next[0]);
+    });
+  }
+
+  /* A change is sent half a second after the last one, so a burst of clicks
+     travels as the one list it ended in, and no two writes race. */
+  function queuePush() {
+    if (!SERVER.on) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(function () {
+      if (SERVER.busy) { queuePush(); return; }
+      var next = LISTS.filter(function (key) { return !same(key); });
+      if (next.length) pushList(next[0]);
+    }, 500);
+  }
+
+  /* The server's records are read once at boot. A list this browser holds more
+     of is kept and sent up, so records written before the database was there
+     are never lost; a fuller list on the server is taken. */
+  function openRecords() {
+    fetch("/api/state", { headers: { "Accept": "application/json" } })
+      .then(function (res) {
+        if (res.status === 401) return { ok: false, error: "sign-in" };
+        return res.json();
+      })
+      .then(function (data) {
+        var doc = data && data.data;
+        if (!doc || !Array.isArray(doc.buyers)) {
+          serverNote(data && data.error === "sign-in"
+            ? pick({ fa: "برای ذخیره در پایگاه داده، از تنظیمات وارد شوید",
+              en: "Sign in from Settings to save in the database" })
+            : t("notReachable"));
+          if (state.view === "settings") render();
+          return;
+        }
+        LISTS.forEach(function (key) {
+          var mine = state.data[key] || [];
+          var theirs = Array.isArray(doc[key]) ? doc[key] : [];
+          if (mine.length > theirs.length) return;
+          state.data[key] = theirs;
+          SERVER.sent[key] = JSON.stringify(theirs);
+        });
+        SERVER.on = true;
+        SERVER.version = data.version || 0;
+        try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
+        serverNote("");
+        if (state.view === "settings") render();
+        queuePush();
+      })
+      .catch(function () {
+        serverNote(t("notReachable"));
+        if (state.view === "settings") render();
+      });
+  }
 
   /* Old records and old backups get the new fields here, once. */
   /* A copy of the records as they were before the P1 fields are added, kept
@@ -2636,6 +2734,7 @@
     badge.style.display = unread ? "block" : "none";
 
     document.getElementById("view").innerHTML = (VIEWS[view] || plannedView)(view);
+    if (document.getElementById("dbNote")) serverNote(SERVER.error);
     renderNav();
 
     if (view === "dashboard" || view === "map") startGlobe();
@@ -3033,6 +3132,7 @@
     });
     gate();
     render();
+    openRecords();
   }
 
   boot();
