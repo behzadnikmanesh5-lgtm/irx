@@ -139,13 +139,11 @@
   .map { position:relative; min-height:210px; border-radius:14px; overflow:hidden;
     background:radial-gradient(120% 90% at 50% 116%, rgba(47,167,224,.14), transparent 62%), #030b16; }
   .globe { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
-    height:calc(100% - 14px); aspect-ratio:1 / 1; border-radius:50%; overflow:hidden; }
-  .globe img { position:absolute; left:0; top:0; width:200%; height:100%;
-    object-fit:cover; object-position:left center; }
+    height:calc(100% - 14px); aspect-ratio:1 / 1; border-radius:50%; overflow:hidden;
+    background:url("images/earth-globe.jpg") left center / 200% 100% no-repeat, #06111f; }
   .globe .gl { position:absolute; inset:0; width:100%; height:100%;
     display:block; touch-action:none; cursor:grab; }
   .globe.live { border-radius:0; overflow:visible; }
-  .globe.live img { display:none; }
   .maprow { display:grid; grid-template-columns:minmax(0,1fr) 210px; gap:10px; }
   .growth { padding:12px; border:1px solid var(--line); border-radius:12px; }
   .growth h3 { font-size:.76rem; color:#d5e2f2; margin-bottom:4px; }
@@ -229,6 +227,12 @@
     white-space:nowrap; }
   .table td { padding:10px; border-bottom:1px solid var(--line); color:#dbe6f4;
     vertical-align:top; }
+  .table th, .table td { overflow-wrap:anywhere; }
+  @media (max-width:760px) {
+    .table { font-size:.74rem; }
+    .table th { white-space:normal; font-size:.58rem; letter-spacing:.04em; }
+    .table th, .table td { padding:7px 5px; }
+  }
   .table tr:last-child td { border-bottom:0; }
   .table tbody tr:hover td { background:rgba(255,255,255,.02); }
   .tag { display:inline-block; padding:2px 8px; border-radius:99px; font-size:.62rem;
@@ -247,9 +251,10 @@
   /* ---- forms ---- */
   .modal { display:none; position:fixed; inset:0; z-index:70; padding:16px;
     background:rgba(2,6,12,.66); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
-    align-items:center; justify-content:center; }
+    align-items:flex-start; justify-content:center; overflow-y:auto;
+    -webkit-overflow-scrolling:touch; }
   .modal.open { display:flex; }
-  .sheet { width:min(520px,100%); max-height:88vh; overflow-y:auto; padding:16px;
+  .sheet { width:min(520px,100%); margin:auto; overflow-y:auto; padding:16px;
     border:1px solid var(--line); border-radius:16px; background:#0d1a2d;
     box-shadow:0 30px 80px rgba(0,0,0,.6); }
   .sheet h3 { font:600 1rem var(--serif); margin-bottom:12px; }
@@ -773,7 +778,7 @@
     ["gRfq", [["rfqs", 0], ["matching", 0]]],
     ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
     ["gContracts", [["contracts", 5], ["documents", 5]]],
-    ["gComms", [["messaging", 5], ["emailMgmt", 5], ["notifications", 0]]],
+    ["gComms", [["messaging", 0], ["emailMgmt", 5], ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
       ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
@@ -1182,7 +1187,7 @@
       "<section class='row3'>" +
       "<article class='panel span2'><div class='head'><h2>" + icon("<path d='M3 12l4-4 4 3 3-3 4 4'/><path d='M7 15l3 3 3-2 3 2'/>") +
       esc(t("gto")) + "</h2></div><div class='maprow'>" +
-      "<div class='map'><div class='globe' id='globe' aria-hidden='true'><img src='images/earth-globe.jpg' alt='' /></div></div>" +
+      "<div class='map'><div class='globe' id='globe' aria-hidden='true'></div></div>" +
       "<div class='growth'><h3>" + esc(t("growth")) + "</h3><b>" + money(pipeline) + "</b>" +
       "<p class='mut'>" + num(openCount) + " " + esc(t("openDeals")) + " · " +
       num(closedCount) + " " + esc(t("closedDeals")) + "</p>" +
@@ -1547,7 +1552,7 @@
     }).join("");
     return pageHead("map") +
       "<section class='panel'><div class='map tall'>" +
-      "<div class='globe' id='globe' aria-hidden='true'><img src='images/earth-globe.jpg' alt='' /></div>" +
+      "<div class='globe' id='globe' aria-hidden='true'></div>" +
       "</div><p class='mut' style='margin-top:8px'>" + esc(t("aiRule4")) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("map")) + "</h2></div>" +
       "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("country")) +
@@ -1784,6 +1789,85 @@
       "<button class='btn gold' type='submit'>" + esc(t("knowledgeAdd")) + "</button></form>" +
       "<ul class='feed' style='margin-top:12px'>" + notes + "</ul>" +
       moreBar("knowledge", found.length) + "</section>";
+  };
+
+  /* ---- the inbox: what arrived from the connected services, and what is
+     written here to go out. It shows only what the server really holds; with
+     no server, no database and no Telegram it says so instead of inventing
+     a message. ---- */
+  var MSG = { loading: false, loaded: false, storage: "", telegram: false, list: [], error: "" };
+
+  function loadMessages(force) {
+    if (MSG.loading || (MSG.loaded && !force)) return;
+    MSG.loading = true;
+    fetch("/api/messages", { headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        MSG.loading = false;
+        MSG.loaded = true;
+        MSG.error = "";
+        MSG.storage = (data && data.storage) || "memory";
+        MSG.telegram = Boolean(data && data.telegram);
+        MSG.list = Array.isArray(data && data.messages) ? data.messages : [];
+        if (state.view === "messaging") render();
+      })
+      .catch(function () {
+        MSG.loading = false;
+        MSG.loaded = true;
+        MSG.storage = "";
+        MSG.error = t("notReachable");
+        if (state.view === "messaging") render();
+      });
+  }
+
+  VIEWS.messaging = function () {
+    if (!MSG.loaded && !MSG.loading) loadMessages();
+    var list = (MSG.list.length ? MSG.list : (state.data.messages || []));
+    var rows = list.map(function (message) {
+      var out = message.dir === "out";
+      var who = out ? (message.to || "") : (message.buyer || message.from || "");
+      var at = Number(message.at) || Date.now();
+      return "<tr><td><span class='tag " + (out ? "blue" : "good") + "'>" +
+        esc(pick({ fa: out ? "ارسالی" : "دریافت", en: out ? "Sent" : "Received" })) + "</span></td>" +
+        "<td><b>" + esc(message.fa || "") + "</b><br><small dir='ltr'>" + esc(message.en || "") + "</small></td>" +
+        "<td>" + esc(who) + "</td><td>" + ageText(Math.round((Date.now() - at) / 60000)) + "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    var status = MSG.error
+      ? "<span class='tag bad'>" + esc(MSG.error) + "</span>"
+      : "<span class='tag " + (MSG.telegram ? "good" : "warn") + "'>" +
+        esc(MSG.telegram
+          ? pick({ fa: "تلگرام وصل است", en: "Telegram connected" })
+          : pick({ fa: "تلگرام وصل نیست (TELEGRAM_BOT_TOKEN)", en: "Telegram not connected (TELEGRAM_BOT_TOKEN)" })) +
+        "</span><span class='tag " + (MSG.storage === "postgres" ? "good" : "warn") + "'>" +
+        esc(MSG.storage === "postgres"
+          ? pick({ fa: "ذخیره: پایگاه داده", en: "Storage: database" })
+          : pick({ fa: "ذخیره: حافظهٔ سرور", en: "Storage: server memory" })) + "</span>";
+
+    return pageHead("messaging") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("messaging")) + "</h2>" + status +
+      "</div>" +
+      "<label class='field'><span>" + esc(pick({ fa: "متن فارسی", en: "Persian text" })) + "</span>" +
+      "<textarea id='msgFa' rows='3' autocomplete='off'></textarea></label>" +
+      "<div class='chips'><button class='btn' type='button' data-msg='translate'>" +
+      esc(pick({ fa: "ساختن انگلیسی", en: "Write the English" })) + "</button>" +
+      "<button class='btn gold' type='button' data-msg='send'>" +
+      esc(pick({ fa: "ارسال", en: "Send" })) + "</button></div>" +
+      "<label class='field' style='margin-top:10px'><span>" +
+      esc(pick({ fa: "متن انگلیسی", en: "English text" })) + "</span>" +
+      "<textarea id='msgEn' rows='3' dir='ltr' autocomplete='off'></textarea></label>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "پیام تازه فقط وقتی می‌رسد که سرور در حال اجرا و تلگرام وصل باشد؛ بدون پایگاه داده هیچ پیامی ساخته نمی‌شود.",
+        en: "A message arrives only while the server runs and Telegram is connected; without a database none is invented."
+      })) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "پیام‌ها", en: "Messages" })) + "</h2>" +
+      "<button class='btn mini' type='button' data-msg='reload'>" +
+      esc(pick({ fa: "تازه‌سازی", en: "Refresh" })) + "</button></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("stage")) + "</th><th>" + esc(pick({ fa: "متن", en: "Text" })) + "</th>" +
+      "<th>" + esc(pick({ fa: "به", en: "To" })) + "</th><th>" +
+      esc(t("due")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
   };
 
   VIEWS.users = function () {
@@ -2298,14 +2382,30 @@
   }
 
   /* ---- the globe: a real sphere, drawn once for the dashboard ---- */
-  var globeNow = { renderer: null, frame: 0 };
+  var globeNow = { renderer: null, frame: 0, live: false };
+
+  /* The sphere is stopped before anything else: leaving the page must not leave
+     a loop drawing a scene that is no longer on screen, nor a WebGL context
+     held open. */
+  function stopGlobe() {
+    globeNow.live = false;
+    if (globeNow.frame) cancelAnimationFrame(globeNow.frame);
+    globeNow.frame = 0;
+    if (globeNow.renderer) {
+      try { globeNow.renderer.dispose(); } catch (err) {}
+      try {
+        var gl = globeNow.renderer.getContext && globeNow.renderer.getContext();
+        var loss = gl && gl.getExtension("WEBGL_lose_context");
+        if (loss) loss.loseContext();
+      } catch (err) {}
+      globeNow.renderer = null;
+    }
+  }
 
   function startGlobe() {
+    stopGlobe();
     var box = document.getElementById("globe");
     if (!box || !window.THREE) return;
-    if (globeNow.frame) cancelAnimationFrame(globeNow.frame);
-    if (globeNow.renderer) { globeNow.renderer.dispose(); globeNow.renderer = null; }
-    globeNow.frame = 0;
 
     var renderer;
     try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }
@@ -2427,7 +2527,10 @@
 
       var calm = window.matchMedia &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      globeNow.live = true;
       (function draw() {
+        if (!globeNow.live) return;
+        if (!box.isConnected) { stopGlobe(); return; }
         if (!held && !calm) sphere.rotation.y += 0.0016;
         renderer.render(scene, camera);
         globeNow.frame = requestAnimationFrame(draw);
@@ -2536,6 +2639,7 @@
     renderNav();
 
     if (view === "dashboard" || view === "map") startGlobe();
+    else stopGlobe();
 
     if (view === "exportCost") {
       Array.prototype.forEach.call(document.querySelectorAll("#calc input"), function (input) {
@@ -2653,7 +2757,7 @@
     var target = node && node.closest ? node.closest(
       "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
       "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
-      "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost]") : null;
+      "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -2743,6 +2847,58 @@
         render();
         openDeal(String(away));
         toast(t("saved"));
+      }
+      return;
+    }
+    if (target.hasAttribute("data-msg")) {
+      var what = target.getAttribute("data-msg");
+      var faBox = document.getElementById("msgFa");
+      var enBox = document.getElementById("msgEn");
+      if (what === "reload") { loadMessages(true); return; }
+      if (what === "copy" && enBox) {
+        if (navigator.clipboard) navigator.clipboard.writeText(enBox.value || "").then(function () { toast(t("saved")); });
+        return;
+      }
+      if (what === "translate") {
+        var source = faBox ? faBox.value.trim() : "";
+        if (!source) return;
+        toast(t("checking"));
+        fetch("/api/translate", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ text: source }) })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if (enBox && data && data.ok && data.en) { enBox.value = data.en; return; }
+            toast(t("notConfigured"));
+          })
+          .catch(function () { toast(t("notReachable")); });
+        return;
+      }
+      if (what === "send") {
+        var persian = faBox ? faBox.value.trim() : "";
+        var english = enBox ? enBox.value.trim() : "";
+        if (!persian) return;
+        fetch("/api/message", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ fa: persian, en: english, buyer: "" }) })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            state.data.messages = state.data.messages || [];
+            state.data.messages.unshift({ fa: persian, en: english, dir: "out", at: Date.now(), to: "" });
+            saveData();
+            if (faBox) faBox.value = "";
+            loadMessages(true);
+            toast(t("saved"));
+          })
+          .catch(function () {
+            state.data.messages = state.data.messages || [];
+            state.data.messages.unshift({ fa: persian, en: english, dir: "out", at: Date.now(), to: "" });
+            saveData();
+            toast(t("notReachable"));
+            render();
+          });
+        return;
       }
       return;
     }
