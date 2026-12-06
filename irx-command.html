@@ -346,6 +346,45 @@
     .cats { gap:9px; }
     .cats svg { width:64px; height:64px; }
     .me b { display:none; }
+
+  /* ---- one dashboard, two arrangements: a drawer and a stack on a phone, a
+     rail and the wide grid at a desk. The switch chooses; automatic follows
+     the width of the screen. ---- */
+  .devswitch { display:flex; gap:2px; padding:3px; border:1px solid var(--line);
+    border-radius:9px; background:rgba(255,255,255,.03); }
+  .devswitch button { border:0; border-radius:7px; background:none; color:var(--muted);
+    font-size:.62rem; padding:5px 8px; cursor:pointer; }
+  .devswitch button.on { background:var(--gold); color:#142038; font-weight:700; }
+  html[data-device="mobile"] .side { position:fixed; top:0; bottom:0;
+    inset-inline-start:0; height:auto; width:252px; transform:translateX(-100%);
+    z-index:40; box-shadow:none; }
+  html[dir="rtl"][data-device="mobile"] .side { transform:translateX(100%); }
+  html[data-device="mobile"] body.nav-open .side { transform:none;
+    box-shadow:0 0 70px rgba(0,0,0,.6); }
+  html[data-device="mobile"] .veil { display:none; }
+  html[data-device="mobile"] body.nav-open .veil { display:block; }
+  html[data-device="mobile"] .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  html[data-device="mobile"] .maprow { grid-template-columns:minmax(0,1fr); }
+  html[data-device="mobile"] .row3 { grid-template-columns:minmax(0,1fr); }
+  html[data-device="mobile"] .quick { grid-template-columns:repeat(2,1fr); }
+  html[data-device="mobile"] .me b { display:none; }
+  html[data-device="laptop"] .side { position:sticky; top:0; height:100dvh;
+    width:236px; transform:none; box-shadow:none; }
+  html[data-device="laptop"] .veil { display:none; }
+  html[data-device="laptop"] .burger { display:none; }
+  html[data-device="laptop"] .kpis { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  html[data-device="laptop"] .maprow { grid-template-columns:minmax(0,1fr) 220px; }
+  html[data-device="laptop"] .row3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  html[data-device="laptop"] .calcgrid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  /* The laptop arrangement is for a wide screen; when it is chosen on a narrow
+     one, the rail gives way and the cards keep a readable width instead of
+     being squeezed into a sliver. */
+  @media (max-width:980px) {
+    html[data-device="laptop"] .side { width:168px; padding:10px 8px 18px; gap:10px; }
+    html[data-device="laptop"] .side .link span { font-size:.72rem; }
+    html[data-device="laptop"] .kpis { overflow-x:auto; }
+    html[data-device="laptop"] .wrap { padding:10px 10px 24px; }
+  }
     .table { font-size:.72rem; }
     .table th, .table td { padding:7px 8px; }
   }
@@ -377,6 +416,7 @@
         <div class="results" id="results"></div>
       </div>
       <div class="right">
+        <div class="devswitch" id="devswitch"></div>
         <button class="bell" id="bell" aria-label="Notifications">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
           <i id="bellN">0</i>
@@ -759,7 +799,37 @@
     return n.toLocaleString(state.lang === "fa" ? "fa-IR" : "en-US");
   }
 
-  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {} };
+  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {}, device: "auto" };
+  var DEVICEKEY = "irx.device";
+  try {
+    var savedDevice = localStorage.getItem(DEVICEKEY);
+    if (savedDevice === "mobile" || savedDevice === "laptop" || savedDevice === "auto") state.device = savedDevice;
+  } catch (err) {}
+
+  /* One dashboard, two arrangements: a drawer and a stack of cards on a phone,
+     a rail and the wide grid at a desk. The switch in the top bar chooses;
+     automatic follows the width, and the choice is kept for the next visit. */
+  function applyDevice() {
+    var width = window.innerWidth || 0;
+    var actual = state.device === "mobile" || state.device === "laptop"
+      ? state.device
+      : (width <= 980 ? "mobile" : "laptop");
+    document.documentElement.setAttribute("data-device", actual);
+    var box = document.getElementById("devswitch");
+    if (!box) return;
+    box.innerHTML = ["auto", "mobile", "laptop"].map(function (kind) {
+      var on = state.device === kind;
+      var label = kind === "auto"
+        ? pick({ fa: "خودکار", en: "Auto" })
+        : kind === "mobile" ? "📱" : "💻";
+      var title = kind === "mobile"
+        ? pick({ fa: "نمای موبایل", en: "Phone layout" })
+        : kind === "laptop" ? pick({ fa: "نمای لپ‌تاپ", en: "Laptop layout" })
+          : pick({ fa: "هماهنگ با اندازهٔ صفحه", en: "Fits the screen" });
+      return "<button type='button' data-device-set='" + kind + "' title='" + esc(title) +
+        "'" + (on ? " class='on'" : "") + ">" + esc(label) + "</button>";
+    }).join("");
+  }
 
   try { state.lang = localStorage.getItem(LANGKEY) === "fa" ? "fa" : "en"; } catch (err) {}
 
@@ -3238,6 +3308,7 @@
     document.getElementById("view").innerHTML = (VIEWS[view] || plannedView)(view);
     if (document.getElementById("dbNote")) serverNote(SERVER.error);
     renderNav();
+    applyDevice();
 
     if (view === "dashboard" || view === "map") startGlobe();
     else stopGlobe();
@@ -3374,7 +3445,7 @@
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
-      "[data-mreply],[data-mfwd],[data-reply]") : null;
+      "[data-mreply],[data-mfwd],[data-reply],[data-device-set]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3589,6 +3660,14 @@
       toast(t("saved"));
       return;
     }
+    if (target.hasAttribute("data-device-set")) {
+      var pickDevice = target.getAttribute("data-device-set");
+      state.device = pickDevice === "mobile" || pickDevice === "laptop" ? pickDevice : "auto";
+      try { localStorage.setItem(DEVICEKEY, state.device); } catch (err) {}
+      applyDevice();
+      render();
+      return;
+    }
     if (target.hasAttribute("data-comm")) { COMM.loaded = false; loadComm(); return; }
     if (target.hasAttribute("data-msgdel")) {
       var msgAt = Number(target.getAttribute("data-msgdel"));
@@ -3744,6 +3823,10 @@
     });
     gate();
     render();
+    applyDevice();
+    window.addEventListener("resize", function () {
+      if (state.device === "auto") applyDevice();
+    });
     openRecords();
   }
 
