@@ -1127,7 +1127,8 @@
     var level = state.filters.suppliers || "all";
     var items = state.data.suppliers.filter(function (s) {
       return (level === "all" || String(s.level) === level) &&
-        matches(s, ["name", "city", "product", "capacity", "moq"]);
+        matches(s, ["name", "city", "product", "capacity", "moq"]) &&
+        moduleHit(s, "suppliers", ["name", "city", "product", "capacity", "moq"]);
     });
     var rows = items.map(function (s) {
       return "<tr data-open='supplier|" + state.data.suppliers.indexOf(s) + "'>" +
@@ -1138,6 +1139,7 @@
     }).join("") || emptyRow(6);
 
     return pageHead("suppliers", addButton("supplier", "addSupplier")) +
+      moduleSearch("suppliers", t("searchHint")) +
       chipRow("suppliers", ["3", "2", "1", "0"]) +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
