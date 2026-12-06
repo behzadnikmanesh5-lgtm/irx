@@ -101,6 +101,36 @@ function clientAddress(req) {
   return String(req.socket.remoteAddress || "unknown");
 }
 
+/* What to do about a failed connection, in one short line, so a reason code
+   becomes an action: the string is copied again, its password reset, or the
+   project woken. */
+function fixHint(reason, en) {
+  const lines = {
+    credentials: [
+      "رشته پذیرفته نشد: در نیون → Connect رشته را با دکمهٔ Copy دوباره بگیر، یا رمز نقش neondb_owner را بازنشانی کن.",
+      "The string was refused: in Neon → Connect copy it again with the Copy button, or reset the neondb_owner role's password."
+    ],
+    dns: [
+      "میزبان پیدا نشد: رشته را کامل و بدون دست‌کاری دوباره بردار.",
+      "The host was not found: copy the whole string again, unedited."
+    ],
+    tls: [
+      "گواهی امن پذیرفته نشد: رشته را همراه sslmode=require بردار.",
+      "The secure connection was refused: copy the string with sslmode=require."
+    ],
+    timeout: [
+      "سرور پاسخ نداد: پروژهٔ رایگان می‌خوابد؛ چند ثانیه بعد دوباره Run بزن.",
+      "The server did not answer: a free project sleeps; tap Run again in a few seconds."
+    ],
+    refused: [
+      "اتصال رد شد: در کنسول نیون پروژه را بیدار کن و دوباره Run بزن.",
+      "The connection was refused: wake the project in the Neon console, then Run again."
+    ]
+  };
+  const pair = lines[reason];
+  return pair ? (en ? pair[1] : pair[0]) : "";
+}
+
 function integrations(snap) {
   const has = function (name) {
     return Boolean(process.env[name]);
@@ -129,13 +159,13 @@ function integrations(snap) {
         ? "متصل است و رکوردها در Postgres نوشته می‌شوند."
         : (has("DATABASE_URL")
           ? "DATABASE_URL تنظیم شده ولی اتصال برقرار نشد" + (reason ? " (" + reason + ")" : "") +
-            "؛ رکوردها فقط در حافظه‌اند و با ری‌استارت پاک می‌شوند."
+            "؛ رکوردها فقط در حافظه‌اند و با ری‌استارت پاک می‌شوند. " + fixHint(reason)
           : "یک دیتابیس رایگان Postgres در neon.tech بساز و رشته اتصال را در DATABASE_URL بگذار."),
       needsEn: stored
         ? "Connected; records are written to Postgres."
         : (has("DATABASE_URL")
           ? "DATABASE_URL is set but the connection failed" + (reason ? " (" + reason + ")" : "") +
-            "; records stay in memory and are lost on restart."
+            "; records stay in memory and are lost on restart. " + fixHint(reason, true)
           : "Create a free Postgres database at neon.tech and put its connection string in DATABASE_URL."),
       link: "https://neon.tech"
     },

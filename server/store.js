@@ -41,6 +41,10 @@ function normalise(raw) {
   const at = value.search(/postgres(ql)?:\/\//i);
   if (at > 0) value = value.slice(at);
   value = value.replace(/["'`\u2018\u2019\u201c\u201d;\\s]+$/g, "").trim();
+  /* `channel_binding=require` is for clients that implement it; the driver here
+     does not, and Neon puts it in the copy, so it is taken off rather than
+     letting the sign-in fail on it. */
+  value = value.replace(/([?&])channel_binding=[^&]*/i, "$1").replace(/[?&]$/, "");
   if (/^postgres(ql)?:\/\//i.test(value)) return value;
   /* The scheme is often left off when a host is pasted; it is put back rather
      than refusing the connection for it. */

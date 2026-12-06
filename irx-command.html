@@ -801,6 +801,26 @@
     }, 500);
   }
 
+  /* Why the database is not connected, in the words the server already keeps
+     for it, so the page shows what to do rather than only that it failed. */
+  function whyDatabase() {
+    fetch("/api/system", { headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        var list = (data && data.integrations) || [];
+        var entry = null;
+        list.forEach(function (item) { if (item.key === "database") entry = item; });
+        if (data && data.storage === "postgres") {
+          SERVER.on = true;
+          SERVER.error = "";
+        } else if (entry) {
+          SERVER.error = (state.lang === "fa" ? entry.needsFa : entry.needsEn) || entry.reason || t("notReachable");
+        }
+        if (state.view === "settings" || state.view === "database") render();
+      })
+      .catch(function () {});
+  }
+
   /* The server's records are read once at boot. A list this browser holds more
      of is kept and sent up, so records written before the database was there
      are never lost; a fuller list on the server is taken. */
@@ -817,6 +837,7 @@
             ? pick({ fa: "برای ذخیره در پایگاه داده، از تنظیمات وارد شوید",
               en: "Sign in from Settings to save in the database" })
             : t("notReachable"));
+          whyDatabase();
           if (state.view === "settings") render();
           return;
         }
@@ -2007,6 +2028,16 @@
           "</b></td></tr>";
       }).join("");
     return pageHead("database") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2>" +
+      "<span class='tag " + (SERVER.on ? "good" : "warn") + "'>" +
+      esc(SERVER.on
+        ? pick({ fa: "پایگاه داده: وصل", en: "Database: connected" })
+        : pick({ fa: "پایگاه داده: وصل نیست", en: "Database: not connected" })) + "</span></div>" +
+      "<p class='mut'>" + esc(SERVER.on ? t("backupNote")
+        : (SERVER.error || pick({
+          fa: "رکوردها فقط در این مرورگر نگه داشته می‌شوند و با پاک‌کردن داده‌های مرورگر از دست می‌روند.",
+          en: "Records stay in this browser only and are lost with the browser's data."
+        }))) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("recordCounts")) + "</h2>" +
       "<span class='tag'>" + esc(t("storageLocal")) + "</span></div>" +
       "<div class='scroll'><table class='table'><tbody>" + counts +
