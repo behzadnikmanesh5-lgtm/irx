@@ -81,8 +81,8 @@ The dashboard shows which of these the server can actually see, under
 - The Command Center app: `irx-command.html` — one file with the interface
   dictionary (`T`, `MORE`), the nine sections and their pages (`NAV`), the views
   (`VIEWS`), the forms, the assistant and the globe. Its records are the sample
-  records of `irx-data.js`, kept in the browser until Phase 2 writes them to
-  Postgres. Which module works and which does not: `docs/STATUS.md`.
+  records of `irx-data.js`; with `DATABASE_URL` and a signed-in owner they are
+  read from and written to Postgres, and without it they stay in the browser. Which module works and which does not: `docs/STATUS.md`.
 - The globe in the dashboard: `images/earth-map.jpg` wraps the sphere and
   `vendor/three.min.js` draws it; the ports and the routes from Bandar Abbas are
   in the script at the foot of `irx-board.html`. Without WebGL, or without that
