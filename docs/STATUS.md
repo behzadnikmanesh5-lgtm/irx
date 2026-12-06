@@ -26,6 +26,8 @@ Nothing here is called Operational because a page exists: a page is a page.
 | Export cost calculator, Incoterms note | Commercial Operations | In Development |
 | RFQs: list, filter, add | Commercial Operations | Operational |
 | Deals: list, totals, add | Commercial Operations | Operational |
+| A deal's twenty-stage road, its history, next stage, mark as lost | Commercial Operations | In Development |
+| CSV export of records, backup download, health check, print (buttons wired) | Management & Reports, System Administration | Operational |
 | Logistics providers (read-only list) | Logistics & Control | Operational |
 | Risk checks from records (verified, claimed, unknown) | Logistics & Control | In Development |
 | Follow-up list: overdue, no quote, stale contact | Communication Center | In Development |

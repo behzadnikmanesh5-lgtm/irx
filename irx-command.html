@@ -211,6 +211,17 @@
   .morebar { display:flex; align-items:center; gap:10px; padding:8px 2px 0; }
   .morebar .mut { font-size:.68rem; }
   mark.hit { background:rgba(216,176,85,.32); color:#fff6de; border-radius:3px; padding:0 2px; }
+  .road { list-style:none; margin:10px 0 0; padding:0; max-height:230px; overflow:auto; }
+  .road .step { display:flex; align-items:center; gap:8px; padding:5px 2px;
+    font-size:.74rem; color:var(--muted); }
+  .road .step i { width:20px; height:20px; flex:none; display:flex; align-items:center;
+    justify-content:center; border:1px solid var(--line); border-radius:50%;
+    font-size:.6rem; font-style:normal; }
+  .road .step.done { color:#9fb3c9; }
+  .road .step.done i { border-color:rgba(216,176,85,.4); color:var(--gold); }
+  .road .step.here { color:#f4f8ff; }
+  .road .step.here i { background:var(--gold); border-color:transparent;
+    color:#142038; font-weight:700; }
   .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
   .table { width:100%; border-collapse:collapse; font-size:.8rem; }
   .table th { text-align:start; padding:8px 10px; font-size:.63rem; letter-spacing:.07em;
@@ -1333,7 +1344,8 @@
       buyerCompany: function (x) { return x.buyerCompany || ""; }
     });
     var rows = items.slice(0, pageSize("deals")).map(function (x) {
-      return "<tr><td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
+      return "<tr data-open='deal|" + state.data.deals.indexOf(x) + "'>" +
+        "<td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
         "<td>" + hi(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
         "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
         "<td>" + stageTag(x.stage) + "</td></tr>";
@@ -2106,6 +2118,58 @@
   var KEY_LABEL = { email: "emailText", last: "lastContact" };
   function keyLabel(key) { return t(KEY_LABEL[key] || key); }
 
+  /* The road a deal walks: the twenty stages in order, the one it stands on,
+     and the steps behind it, so a deal's progress is read, not assumed. */
+  var LEGACY_STAGE = {
+    lead: "new_lead", verified: "buyer_qualification", quoted: "offer_submitted",
+    negotiation: "initial_negotiation", deal: "final_negotiation", matching: "supplier_sourcing",
+    contract: "contract", inspection: "inspection", shipping: "shipment", closed: "completed"
+  };
+
+  function dealStage(deal) {
+    if (!window.IRX_P1) return { at: -1, next: "" };
+    var at = IRX_P1.STAGES.indexOf(deal && deal.stage);
+    if (at < 0) at = IRX_P1.STAGES.indexOf(LEGACY_STAGE[deal && deal.stage] || "");
+    return { at: at, next: at >= 0 && at + 1 < IRX_P1.STAGES.length ? IRX_P1.STAGES[at + 1] : "" };
+  }
+
+  function openDeal(index) {
+    var deal = state.data.deals[Number(index)];
+    if (!deal) return;
+    var fa = state.lang === "fa";
+    var now = dealStage(deal);
+    var road = window.IRX_P1 ? IRX_P1.STAGES.map(function (stage, i) {
+      var done = now.at >= 0 && i < now.at;
+      var here = i === now.at;
+      return "<li class='step" + (here ? " here" : done ? " done" : "") + "'>" +
+        "<i>" + num(i + 1) + "</i><span>" + esc(IRX_P1.label(stage, fa)) + "</span></li>";
+    }).join("") : "";
+    var walk = (deal.history || []).slice(0, 6).map(function (item) {
+      var name = window.IRX_P1 ? IRX_P1.label(item.to, fa) : String(item.to || "");
+      return "<li class='step'><i>·</i><span>" + esc(name) +
+        (item.note ? " · " + esc(item.note) : "") + "</span></li>";
+    }).join("");
+
+    state.form = null;
+    document.getElementById("sheet").innerHTML =
+      "<h3>" + esc(t("deals")) + " · " + esc(deal.id) + "</h3>" +
+      "<div class='field'><span>" + esc(t("product")) + "</span><div>" + esc(deal.product || "") + "</div></div>" +
+      "<div class='field'><span>" + esc(t("buyer")) + "</span><div>" + esc(deal.buyerCompany || "") + "</div></div>" +
+      "<div class='field'><span>" + esc(t("supplier")) + "</span><div>" + esc(deal.supplierName || "") + "</div></div>" +
+      "<div class='field'><span>" + esc(t("value")) + "</span><div>" + money(deal.value) + "</div></div>" +
+      "<div class='field'><span>" + esc(t("stage")) + "</span><div>" + stageTag(deal.stage) + "</div></div>" +
+      (road ? "<ul class='road'>" + road + "</ul>" : "") +
+      (walk ? "<ul class='road'>" + walk + "</ul>" : "") +
+      "<div class='actions'>" +
+      (now.next ? "<button type='button' class='btn gold' data-next='" + esc(index) + "'>" +
+        esc(pick({ fa: "مرحلهٔ بعد", en: "Next stage" })) + ": " +
+        esc(IRX_P1.label(now.next, fa)) + "</button>" : "") +
+      "<button type='button' class='btn' data-lost='" + esc(index) + "'>" +
+      esc(pick({ fa: "از دست رفت", en: "Mark as lost" })) + "</button>" +
+      "<button type='button' class='btn gold' data-close='1'>" + esc(t("close")) + "</button></div>";
+    document.getElementById("modal").classList.add("open");
+  }
+
   function openDetail(kind, index) {
     var list = kind === "buyer" ? state.data.buyers : state.data.suppliers;
     var record = list[Number(index)];
@@ -2588,7 +2652,8 @@
     var node = event.target;
     var target = node && node.closest ? node.closest(
       "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
-      "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]") : null;
+      "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
+      "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -2642,7 +2707,43 @@
     }
     if (target.hasAttribute("data-open")) {
       var bit = target.getAttribute("data-open").split("|");
-      openDetail(bit[0], bit[1]);
+      if (bit[0] === "deal") openDeal(bit[1]);
+      else openDetail(bit[0], bit[1]);
+      return;
+    }
+    if (target.hasAttribute("data-next")) {
+      var at = Number(target.getAttribute("data-next"));
+      var walker = state.data.deals[at];
+      var step = walker ? dealStage(walker).next : "";
+      if (step) {
+        var stepName = window.IRX_P1 ? IRX_P1.label(step, state.lang === "fa") : step;
+        if (window.IRX_P1) IRX_P1.move(walker, step, "");
+        else {
+          walker.history = walker.history || [];
+          walker.history.unshift({ at: Date.now(), from: walker.stage, to: step, note: "" });
+          walker.stage = step;
+        }
+        log("Deal " + walker.id + " moved to " + step, "معامله " + walker.id + " به " + stepName + " رفت");
+        saveData();
+        render();
+        openDeal(String(at));
+        toast(stepName);
+      }
+      return;
+    }
+    if (target.hasAttribute("data-lost")) {
+      var away = Number(target.getAttribute("data-lost"));
+      var gone = state.data.deals[away];
+      if (gone) {
+        var reason = window.prompt ? window.prompt(pick({ fa: "دلیل از دست رفتن؟", en: "Why was it lost?" }), "") : "";
+        if (window.IRX_P1) IRX_P1.lost(gone, reason || "");
+        else gone.stage = "lost";
+        log("Deal " + gone.id + " lost", "معامله " + gone.id + " از دست رفت");
+        saveData();
+        render();
+        openDeal(String(away));
+        toast(t("saved"));
+      }
       return;
     }
     if (target.hasAttribute("data-task")) {
