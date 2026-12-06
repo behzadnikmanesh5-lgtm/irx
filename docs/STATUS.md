@@ -12,6 +12,10 @@ Nothing here is called Operational because a page exists: a page is a page.
 | Breadcrumb and page paths | every page | Operational |
 | Persian / English switch, full RTL | every page | Operational |
 | Global search over buyers, suppliers, carriers, products, RFQs, deals, tasks | header | Operational |
+| Matched words marked in the search list, with the full count and "View all results" | header | Operational |
+| Per-module search box (buyers, suppliers, products, RFQs, deals, carriers, tasks, notifications, knowledge), its own query | each list page | Operational |
+| Sort of each list, kept apart page by page | each list page | Operational |
+| Long lists shown 25 at a time, "View all" to show the rest | each list page | Operational |
 | Command Center figures, computed from records | Command Center | Operational |
 | 3D globe, ports and routes | Command Center, Global Trade Map | Operational |
 | Buyers: list, filter, detail, add | Business Network | Operational |

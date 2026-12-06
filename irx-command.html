@@ -204,6 +204,13 @@
   .chip { padding:6px 10px; border:1px solid var(--line); border-radius:99px;
     background:rgba(255,255,255,.03); color:var(--muted); font-size:.7rem; cursor:pointer; }
   .chip.on { background:rgba(255,255,255,.1); color:#f4f8ff; }
+  .sortsel { margin-inline-start:auto; padding:5px 8px; border:1px solid var(--line);
+    border-radius:8px; background:rgba(255,255,255,.04); color:#d7e4f3;
+    font-size:.68rem; cursor:pointer; }
+  html[dir="rtl"] .sortsel { direction:rtl; }
+  .morebar { display:flex; align-items:center; gap:10px; padding:8px 2px 0; }
+  .morebar .mut { font-size:.68rem; }
+  mark.hit { background:rgba(216,176,85,.32); color:#fff6de; border-radius:3px; padding:0 2px; }
   .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
   .table { width:100%; border-collapse:collapse; font-size:.8rem; }
   .table th { text-align:start; padding:8px 10px; font-size:.63rem; letter-spacing:.07em;
@@ -861,13 +868,11 @@
   }
 
   function matches(record, fields) {
-    var q = state.q.trim().toLowerCase();
-    if (!q) {
-      var own = moduleQuery(state.view);
-      if (!own) return true;
-      if (window.IRX_P1) return IRX_P1.search([record], own, fields).length === 1;
-      q = own;
-    }
+    var q = state.q.trim();
+    if (!q) q = moduleQuery(state.view);
+    if (!q) return true;
+    if (window.IRX_P1) return IRX_P1.search([record], q, fields).length === 1;
+    q = q.toLowerCase();
     return fields.some(function (field) {
       var value = record[field];
       if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
@@ -880,7 +885,7 @@
     return "<div class='chips'>" + ["all"].concat(values).map(function (value) {
       return "<button class='chip" + (active === value ? " on" : "") + "' data-filter='" + view + "|" + value + "'>" +
         esc(value === "all" ? t("all") : t(value)) + "</button>";
-    }).join("") + "</div>";
+    }).join("") + sortBar(view) + "</div>";
   }
 
   function stageTag(stage) {
@@ -935,6 +940,98 @@
       return value || "";
     }).join(" ").toLowerCase();
     return text.indexOf(own) >= 0;
+  }
+
+  /* Sorting, paging and the marked text of each list: every page keeps its own
+     sort, its own page size and its own query, so one page never changes another. */
+  var SORTING = {
+    buyers: [["value", "desc"], ["score", "desc"], ["stage", "asc"], ["company", "asc"]],
+    suppliers: [["score", "desc"], ["capacity", "desc"], ["level", "desc"], ["name", "asc"]],
+    products: [["name", "asc"], ["group", "asc"], ["rfqs", "desc"]],
+    rfqs: [["dueInDays", "asc"], ["qty", "desc"], ["quotes", "desc"], ["product", "asc"]],
+    deals: [["value", "desc"], ["commission", "desc"], ["stage", "asc"]],
+    carriers: [["score", "desc"], ["name", "asc"]],
+    tasks: [["dueInDays", "asc"], ["title", "asc"]],
+    notifications: [["age", "asc"], ["level", "asc"]],
+    knowledge: [["at", "desc"], ["text", "asc"]]
+  };
+  var SORT_WORD = {
+    value: { fa: "ارزش", en: "Value" }, score: { fa: "امتیاز", en: "Score" },
+    stage: { fa: "مرحله", en: "Stage" }, company: { fa: "شرکت", en: "Company" },
+    name: { fa: "نام", en: "Name" }, capacity: { fa: "ظرفیت", en: "Capacity" },
+    level: { fa: "سطح", en: "Level" }, group: { fa: "دسته", en: "Group" },
+    product: { fa: "محصول", en: "Product" }, qty: { fa: "مقدار", en: "Quantity" },
+    quotes: { fa: "پیشنهادها", en: "Quotes" }, dueInDays: { fa: "مهلت", en: "Due" },
+    age: { fa: "تازگی", en: "Age" }, at: { fa: "زمان", en: "Time" },
+    title: { fa: "عنوان", en: "Title" }, text: { fa: "متن", en: "Text" }
+  };
+  var PAGE = 25;
+
+  function sortState(view) {
+    var fields = SORTING[view] || [];
+    var value = state.filters[view + ".sort"] || (fields[0] ? fields[0][0] + ":" + fields[0][1] : "");
+    var pair = String(value).split(":");
+    return { fields: fields, value: value, key: pair[0], dir: pair[1] === "desc" ? "desc" : "asc" };
+  }
+
+  function sortBar(view) {
+    var now = sortState(view);
+    if (!now.fields.length) return "";
+    return "<select class='sortsel' data-sort='" + esc(view) + "' title='" +
+      esc(pick({ fa: "مرتب‌سازی", en: "Sort" })) + "'>" +
+      now.fields.map(function (pair) {
+        var value = pair[0] + ":" + pair[1];
+        var word = SORT_WORD[pair[0]] || { fa: pair[0], en: pair[0] };
+        return "<option value='" + esc(value) + "'" + (now.value === value ? " selected" : "") + ">" +
+          esc(pick(word)) + (pair[1] === "desc" ? " ↓" : " ↑") + "</option>";
+      }).join("") + "</select>";
+  }
+
+  function sortRows(view, items, getters) {
+    var now = sortState(view);
+    var out = items.slice();
+    if (!now.fields.length) return out;
+    function get(item) {
+      var fn = getters && getters[now.key];
+      return fn ? fn(item) : item[now.key];
+    }
+    out.sort(function (a, b) {
+      var x = get(a), y = get(b);
+      var sx = String(x === null || x === undefined ? "" : x);
+      var sy = String(y === null || y === undefined ? "" : y);
+      var nx = Number(sx), ny = Number(sy);
+      var less = (sx.trim() !== "" && sy.trim() !== "" && !isNaN(nx) && !isNaN(ny))
+        ? nx - ny : sx.localeCompare(sy);
+      return now.dir === "desc" ? -less : less;
+    });
+    return out;
+  }
+
+  function pageSize(view) {
+    return Number(state.filters[view + ".more"]) || PAGE;
+  }
+
+  function moreBar(view, total) {
+    var shown = Math.min(pageSize(view), total);
+    if (total <= shown) return "";
+    return "<div class='morebar'><span class='mut'>" + num(shown) + " / " + num(total) + "</span>" +
+      "<button class='btn mini' data-more='" + esc(view) + "'>" +
+      esc(pick({ fa: "نمایش همه", en: "View all" })) + "</button></div>";
+  }
+
+  /* The words that matched, marked, so a search shows why a row is here. */
+  function hi(text) {
+    var raw = String(text === null || text === undefined ? "" : text);
+    var q = String(state.q || "").trim() || (state.view ? moduleQuery(state.view) : "");
+    q = String(q || "").trim().toLowerCase();
+    if (!q) return esc(raw);
+    var low = raw.toLowerCase(), at = low.indexOf(q), from = 0, html = "";
+    while (at >= 0) {
+      html += esc(raw.slice(from, at)) + "<mark class='hit'>" + esc(raw.slice(at, at + q.length)) + "</mark>";
+      from = at + q.length;
+      at = low.indexOf(q, from);
+    }
+    return html + esc(raw.slice(from));
   }
 
   function addButton(kind, labelKey) {
@@ -1109,14 +1206,15 @@
 
   VIEWS.buyers = function () {
     var stage = state.filters.buyers || "all";
-    var items = state.data.buyers.filter(function (b) {
+    var items = sortRows("buyers", state.data.buyers.filter(function (b) {
       return (stage === "all" || b.stage === stage) &&
         matches(b, ["company", "city", "product", "email", "country", "industry"]) &&
         moduleHit(b, "buyers", ["company", "city", "product", "email", "country", "industry"]);
-    });
-    var rows = items.map(function (b) {
+    }), { score: buyerScore, company: function (b) { return b.company || ""; } });
+    var shown = items.slice(0, pageSize("buyers"));
+    var rows = shown.map(function (b) {
       return "<tr data-open='buyer|" + state.data.buyers.indexOf(b) + "'>" +
-        "<td><b>" + esc(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
+        "<td><b>" + hi(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
         "<td>" + esc(pick(b.country)) + "<br><small>" + esc(b.city || "") + "</small></td>" +
         "<td>" + stageTag(b.stage) + "</td><td>" + money(b.value) + "</td>" +
         "<td>" + num(buyerScore(b)) + "</td><td>" +
@@ -1130,20 +1228,21 @@
       "<th>" + esc(t("company")) + "</th><th>" + esc(t("country")) + "</th>" +
       "<th>" + esc(t("stage")) + "</th><th>" + esc(t("value")) + "</th>" +
       "<th>" + esc(t("score")) + "</th><th>" + esc(t("verified")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("buyers", items.length) + "</section>";
   };
 
   VIEWS.suppliers = function () {
     var level = state.filters.suppliers || "all";
-    var items = state.data.suppliers.filter(function (s) {
+    var items = sortRows("suppliers", state.data.suppliers.filter(function (s) {
       return (level === "all" || String(s.level) === level) &&
         matches(s, ["name", "city", "product", "capacity", "moq"]) &&
         moduleHit(s, "suppliers", ["name", "city", "product", "capacity", "moq"]);
-    });
-    var rows = items.map(function (s) {
+    }), { name: function (s) { return s.name || ""; } });
+    var rows = items.slice(0, pageSize("suppliers")).map(function (s) {
       return "<tr data-open='supplier|" + state.data.suppliers.indexOf(s) + "'>" +
-        "<td><b>" + esc(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
-        "<td>" + esc(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
+        "<td><b>" + hi(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
+        "<td>" + hi(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
         "<td>" + esc(s.moq) + "</td><td>" + num(s.score) + "</td>" +
         "<td>" + esc(levelWord(s.level)) + "</td></tr>";
     }).join("") || emptyRow(6);
@@ -1154,7 +1253,8 @@
       "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
       "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("moq")) + "</th>" +
       "<th>" + esc(t("score")) + "</th><th>" + esc(t("level")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("suppliers", items.length) + "</section>";
   };
 
   function levelWord(level) {
@@ -1165,20 +1265,26 @@
 
   VIEWS.products = function () {
     var group = state.filters.products || "all";
-    var list = state.data.products.filter(function (p) {
+    function rfqCount(p) {
+      return state.data.rfqs.filter(function (r) {
+        return String(r.product || "").toLowerCase().indexOf(String(p.en || "").split(" ")[0].toLowerCase()) >= 0;
+      }).length;
+    }
+    var list = sortRows("products", state.data.products.filter(function (p) {
       return (group === "all" || p.group === group) &&
         matches({ name: (p.fa || "") + " " + (p.en || "") }, ["name"]);
+    }), {
+      name: function (p) { return pick(p); },
+      group: function (p) { return groupName(p.group); },
+      rfqs: rfqCount
     });
     var groups = [];
     state.data.products.forEach(function (p) {
       if (groups.indexOf(p.group) < 0) groups.push(p.group);
     });
-    var rows = list.map(function (p) {
-      var rfqs = state.data.rfqs.filter(function (r) {
-        return String(r.product || "").toLowerCase().indexOf(String(p.en || "").split(" ")[0].toLowerCase()) >= 0;
-      }).length;
-      return "<tr><td><b>" + esc(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
-        "<td>" + num(rfqs) + "</td></tr>";
+    var rows = list.slice(0, pageSize("products")).map(function (p) {
+      return "<tr><td><b>" + hi(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
+        "<td>" + num(rfqCount(p)) + "</td></tr>";
     }).join("") || emptyRow(3);
 
     return pageHead("products", addButton("product", "addProduct")) +
@@ -1187,20 +1293,21 @@
       groups.map(function (g) {
         return "<button class='chip" + (group === g ? " on" : "") + "' data-filter='products|" +
           esc(g) + "'>" + esc(groupName(g)) + "</button>";
-      }).join("") + "</div>" +
+      }).join("") + sortBar("products") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("product")) + "</th><th>" + esc(t("group")) + "</th><th>" + esc(t("rfqs")) +
-      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("products", list.length) + "</section>";
   };
 
   VIEWS.rfqs = function () {
     var stage = state.filters.rfqs || "all";
-    var items = state.data.rfqs.filter(function (r) {
+    var items = sortRows("rfqs", state.data.rfqs.filter(function (r) {
       return (stage === "all" || r.stage === stage) && matches(r, ["product", "qty", "buyer", "dest"]);
-    });
-    var rows = items.map(function (r) {
-      return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + esc(r.buyer) + "</small></td>" +
-        "<td>" + esc(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
+    }), { product: function (r) { return r.product || ""; } });
+    var rows = items.slice(0, pageSize("rfqs")).map(function (r) {
+      return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + hi(r.buyer) + "</small></td>" +
+        "<td>" + hi(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
         "<td>" + esc(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
         "<td>" + num(r.matched) + "</td><td>" + num(r.quotes) + "</td>" +
         "<td>" + stageTag(r.stage) + "</td></tr>";
@@ -1213,17 +1320,21 @@
       "<th>" + esc(t("qty")) + "</th><th>" + esc(t("dest")) + "</th>" +
       "<th>" + esc(t("due")) + "</th><th>" + esc(t("matched")) + "</th>" +
       "<th>" + esc(t("quotes")) + "</th><th>" + esc(t("stage")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("rfqs", items.length) + "</section>";
   };
 
   VIEWS.deals = function () {
     var stage = state.filters.deals || "all";
-    var items = state.data.deals.filter(function (x) {
+    var items = sortRows("deals", state.data.deals.filter(function (x) {
       return (stage === "all" || x.stage === stage) && matches(x, ["product", "buyerCompany", "supplierName"]);
+    }), {
+      product: function (x) { return x.product || ""; },
+      buyerCompany: function (x) { return x.buyerCompany || ""; }
     });
-    var rows = items.map(function (x) {
-      return "<tr><td><b>" + esc(x.id) + "</b><br><small>" + esc(x.product) + "</small></td>" +
-        "<td>" + esc(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
+    var rows = items.slice(0, pageSize("deals")).map(function (x) {
+      return "<tr><td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
+        "<td>" + hi(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
         "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
         "<td>" + stageTag(x.stage) + "</td></tr>";
     }).join("") || emptyRow(6);
@@ -1237,55 +1348,62 @@
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("deals")) + "</th><th>" + esc(t("buyer")) + "</th><th>" + esc(t("supplier")) +
       "</th><th>" + esc(t("value")) + "</th><th>" + esc(t("commission")) + "</th><th>" +
-      esc(t("stage")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      esc(t("stage")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("deals", items.length) + "</section>";
   };
 
   VIEWS.carriers = function () {
-    var items = state.data.carriers.filter(function (c) {
+    var items = sortRows("carriers", state.data.carriers.filter(function (c) {
       return matches(c, ["name", "service", "capacity", "city", "moq"]);
-    });
-    var rows = items.map(function (c) {
-      return "<tr><td><b>" + esc(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
+    }), { name: function (c) { return c.name || ""; } });
+    var rows = items.slice(0, pageSize("carriers")).map(function (c) {
+      return "<tr><td><b>" + hi(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
         "<td>" + esc(c.service) + "</td><td>" + esc(c.capacity) + "</td>" +
         "<td>" + num(c.score) + "</td></tr>";
     }).join("") || emptyRow(4);
 
     return pageHead("carriers") +
+      "<div class='chips'>" + sortBar("carriers") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
       "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("score")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("carriers", items.length) + "</section>";
   };
 
   VIEWS.tasks = function () {
-    var rows = state.data.tasks.filter(function (task) {
+    var items = sortRows("tasks", state.data.tasks.filter(function (task) {
       return matches(task, ["title", "owner", "status"]);
-    }).map(function (task) {
+    }), { title: function (task) { return task.title || ""; } });
+    var rows = items.slice(0, pageSize("tasks")).map(function (task) {
       var index = state.data.tasks.indexOf(task);
       var done = task.status === "done";
       return "<tr><td><b style='text-decoration:" + (done ? "line-through;opacity:.55" : "none") + "'>" +
-        esc(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
+        hi(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
         "<td>" + (done ? "<span class='tag good'>" + esc(t("done")) + "</span>" : dueText(task.dueInDays)) + "</td>" +
         "<td>" + (done ? "" : "<button class='btn mini' data-task='" + index + "'>" + esc(t("markDone")) + "</button>") +
         "</td></tr>";
     }).join("") || emptyRow(4);
 
     return pageHead("tasks", addButton("task", "addTask")) +
+      "<div class='chips'>" + sortBar("tasks") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("title")) + "</th><th>" + esc(t("owner")) + "</th>" +
       "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" +
-      rows + "</tbody></table></div></section>";
+      rows + "</tbody></table></div>" +
+      moreBar("tasks", items.length) + "</section>";
   };
 
   VIEWS.notifications = function () {
-    var rows = state.data.alerts.filter(function (alert) {
+    var items = sortRows("notifications", state.data.alerts.filter(function (alert) {
       return matches(alert, ["en", "fa", "ref", "level"]);
-    }).map(function (alert) {
+    }), { level: function (alert) { return alert.level || ""; } });
+    var rows = items.slice(0, pageSize("notifications")).map(function (alert) {
       var index = state.data.alerts.indexOf(alert);
       var kind = alert.level === "critical" ? "bad" : alert.level === "warning" ? "warn" : "blue";
       return "<tr><td><span class='tag " + kind + "'>" + esc(t(alert.level)) + "</span></td>" +
         "<td><b style='text-decoration:" + (alert.done ? "line-through;opacity:.55" : "none") + "'>" +
-        esc(state.lang === "fa" ? alert.fa : alert.en) + "</b><br><small>" + esc(alert.ref || "") + "</small></td>" +
+        hi(state.lang === "fa" ? alert.fa : alert.en) + "</b><br><small>" + esc(alert.ref || "") + "</small></td>" +
         "<td>" + ageText(alert.age) + "</td><td>" +
         (alert.done ? "<span class='tag good'>" + esc(t("done")) + "</span>"
           : "<button class='btn mini' data-alert='" + index + "'>" + esc(t("markDone")) + "</button>") +
@@ -1293,9 +1411,11 @@
     }).join("") || emptyRow(4);
 
     return pageHead("notifications") +
+      "<div class='chips'>" + sortBar("notifications") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("stage")) + "</th><th>" + esc(t("title")) + "</th>" +
-      "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("notifications", items.length) + "</section>";
   };
 
   VIEWS.settings = function () {
@@ -1635,20 +1755,23 @@
 
   VIEWS.knowledge = function () {
     state.data.knowledge = state.data.knowledge || [];
-    var notes = state.data.knowledge.filter(function (note) {
+    var found = sortRows("knowledge", state.data.knowledge.filter(function (note) {
       return matches(note, ["text"]);
-    }).map(function (note) {
-      return "<li><i class='b3'>" + icon(I_CHECK) + "</i><div><b>" + esc(note.text) +
+    }), { text: function (note) { return note.text || ""; } });
+    var notes = found.slice(0, pageSize("knowledge")).map(function (note) {
+      return "<li><i class='b3'>" + icon(I_CHECK) + "</i><div><b>" + hi(note.text) +
         "</b><small>" + esc(note.who) + " · " + ageText(Math.round((Date.now() - note.at) / 60000)) +
         "</small></div></li>";
     }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>";
     return pageHead("knowledge") +
       "<section class='panel'><div class='head'><h2>" + esc(t("knowledge")) + "</h2></div>" +
+      "<div class='chips'>" + sortBar("knowledge") + "</div>" +
       "<form id='noteForm' style='display:flex;gap:8px'>" +
-      "<input id='note' autocomplete='off' placeholder='" + esc(t("knowledgeNote")) +
+      "<input id='noteText' autocomplete='off' placeholder='" + esc(t("knowledgeNote")) +
       "' style='flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04)' />" +
       "<button class='btn gold' type='submit'>" + esc(t("knowledgeAdd")) + "</button></form>" +
-      "<ul class='feed' style='margin-top:12px'>" + notes + "</ul></section>";
+      "<ul class='feed' style='margin-top:12px'>" + notes + "</ul>" +
+      moreBar("knowledge", found.length) + "</section>";
   };
 
   VIEWS.users = function () {
@@ -2252,22 +2375,37 @@
   function onSearch() {
     var input = document.getElementById("q");
     var box = document.getElementById("results");
-    var q = input.value.trim().toLowerCase();
+    var raw = input.value.trim();
+    var q = window.IRX_P1 ? IRX_P1.fold(raw) : raw.toLowerCase();
     if (!q) { box.classList.remove("open"); box.innerHTML = ""; return; }
+    var pickValue = raw;
 
     var found = [];
+    var hits = 0;
+    function mark(text) {
+      var raw = String(text === null || text === undefined ? "" : text);
+      var needle = pickValue.toLowerCase();
+      if (!needle) return esc(raw);
+      var low = raw.toLowerCase(), at = low.indexOf(needle), from = 0, html = "";
+      while (at >= 0) {
+        html += esc(raw.slice(from, at)) + "<mark class='hit'>" + esc(raw.slice(at, at + needle.length)) + "</mark>";
+        from = at + needle.length;
+        at = low.indexOf(needle, from);
+      }
+      return html + esc(raw.slice(from));
+    }
     function scan(list, typeKey, view, title) {
       list.forEach(function (record) {
-        if (found.length >= 12) return;
         var text = "";
         Object.keys(record).forEach(function (key) {
           var value = record[key];
           if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
-          if (typeof value === "string") text += " " + value.toLowerCase();
+          if (typeof value === "string") text += " " + value;
         });
-        if (text.indexOf(q) >= 0) {
-          found.push({ view: view, type: t(typeKey), title: title(record) });
-        }
+        text = window.IRX_P1 ? IRX_P1.fold(text) : text.toLowerCase();
+        if (text.indexOf(q) < 0) return;
+        hits++;
+        if (found.length < 12) found.push({ view: view, type: t(typeKey), title: title(record) });
       });
     }
     var d = state.data;
@@ -2279,10 +2417,19 @@
     scan(d.products, "products", "products", function (r) { return pick(r); });
     scan(d.tasks, "tasks", "tasks", function (r) { return r.title; });
 
-    box.innerHTML = found.length ? found.map(function (item) {
-      return "<a href='#/" + item.view + "' data-pick='" + esc(q) + "'>" + esc(item.title) +
+    if (!found.length) {
+      box.innerHTML = "<div class='empty'><b>" + esc(t("emptyTitle")) + "</b></div>";
+      box.classList.add("open");
+      return;
+    }
+    box.innerHTML = found.map(function (item) {
+      return "<a href='#/" + item.view + "' data-pick='" + esc(pickValue) + "'>" + mark(item.title) +
         "<span>" + esc(item.type) + "</span></a>";
-    }).join("") : "<div class='empty'><b>" + esc(t("emptyTitle")) + "</b></div>";
+    }).join("") + (hits > found.length
+      ? "<a href='#/" + found[0].view + "' data-pick='" + esc(pickValue) + "'>" +
+        esc(pick({ fa: "نمایش همهٔ نتیجه‌ها", en: "View all results" })) +
+        "<span>" + num(hits) + "</span></a>"
+      : "");
     box.classList.add("open");
   }
 
@@ -2336,7 +2483,7 @@
     var noteForm = document.getElementById("noteForm");
     if (noteForm) noteForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      var input = document.getElementById("note");
+      var input = noteForm.querySelector("input");
       var text = input ? input.value.trim() : "";
       if (!text) return;
       state.data.knowledge = state.data.knowledge || [];
@@ -2379,6 +2526,25 @@
           again.focus();
           try { again.setSelectionRange(again.value.length, again.value.length); } catch (err) {}
         }
+      });
+    });
+
+    /* Each page's own sort and its own page size: kept apart from every other
+       page, so sorting one list never reorders another. */
+    Array.prototype.forEach.call(document.querySelectorAll("[data-sort]"), function (select) {
+      select.addEventListener("change", function () {
+        var view = select.getAttribute("data-sort");
+        state.filters[view + ".sort"] = select.value;
+        state.filters[view + ".more"] = 0;
+        render();
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-more]"), function (button) {
+      button.addEventListener("click", function () {
+        var view = button.getAttribute("data-more");
+        state.filters[view + ".more"] = pageSize(view) + PAGE;
+        render();
       });
     });
 
