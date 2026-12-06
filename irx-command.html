@@ -1601,6 +1601,10 @@
 
   VIEWS.ai = function () {
     var thread = (state.ai || []).map(function (item) {
+      if (item.note) {
+        return "<div class='say' style='margin-bottom:8px;font-size:.7rem;color:var(--muted)'>" +
+          esc(item.text) + "</div>";
+      }
       return "<div class='say' style='margin-bottom:8px'><small>" + esc(item.who) + "</small>" +
         esc(item.text) + "</div>";
     }).join("") || "<div class='say'>" + esc(t("aiWelcome")) + "</div>";
@@ -1610,7 +1614,9 @@
     return pageHead("ai") +
       "<section class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
       "<div class='chat'><div class='who'><span class='ai-avatar'><img src='images/robot.jpg' alt='' /></span>" +
-      "<span><b>" + esc(t("ai")) + "</b><small>" + esc(t("aiSource")) + "</small></span></div>" +
+      "<span><b>" + esc(t("ai")) + "</b><small>" +
+      esc(pick({ fa: "از رکوردها؛ با کلید هوش مصنوعی از مدل.",
+        en: "From the records; with an AI key, from the model." })) + "</small></span></div>" +
       "<div id='thread'>" + thread + "</div>" +
       "<form id='askForm' style='display:flex;gap:8px;margin-top:10px'>" +
       "<input id='ask' autocomplete='off' style='flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:.82rem' placeholder='" +
@@ -2774,8 +2780,12 @@
       state.ai.push({ who: t("ai"), role: "assistant",
         text: state.lang === "fa" ? (data.fa || data.en) : (data.en || data.fa) });
       render();
-    }).catch(function () {
+    }).catch(function (err) {
       state.ai.push({ who: t("ai"), role: "assistant", text: answer(text) });
+      state.ai.push({ note: true,
+        text: pick({ fa: "این پاسخ از قواعد محلی است، نه از مدل؛ سرور جواب نداد: ",
+          en: "This answer comes from the local rules, not the model; the server did not answer: " }) +
+          String((err && err.message) || "") });
       render();
     });
     render();
