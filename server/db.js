@@ -17,10 +17,11 @@ const SCHEMA = [
   "create table if not exists channels (id text primary key, fa text, en text, spend integer not null default 0, leads integer not null default 0, deals integer not null default 0)",
   "create table if not exists messages (id text primary key, dir text not null, at_ms bigint not null, fa text, en text, buyer text, read boolean not null default false)",
   "create table if not exists activity (at_ms bigint not null, fa text, en text, unique (at_ms, fa))",
+  "create table if not exists trash (id text primary key, kind text not null, at_ms bigint not null, body text not null)",
   "create table if not exists seq (kind text primary key, value integer not null)"
 ];
 
-const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "seq"];
+const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "seq"];
 
 function pad(index) {
   const n = index + 1;
@@ -200,6 +201,17 @@ async function write(client, doc, full) {
     await client.query("insert into seq (kind, value) values ($1,$2)", [kind, doc.seq[kind]]);
   }
 
+  /* The basket: each deleted record is kept whole, so it can always be put back
+     exactly as it was. */
+  for (const item of (doc.trash || []).slice(0, 120)) {
+    await client.query("insert into trash (id, kind, at_ms, body) values ($1,$2,$3,$4)", [
+      item.id,
+      item.kind || "buyer",
+      item.at || Date.now(),
+      JSON.stringify(item.record || {})
+    ]);
+  }
+
   const latest = full
     ? 0
     : Number((await client.query("select coalesce(max(at_ms),0) as m from activity")).rows[0].m);
@@ -245,6 +257,7 @@ async function read(pool) {
     pool.query("select * from products order by ord"),
     pool.query("select * from channels order by id"),
     pool.query("select * from activity order by at_ms desc limit 200"),
+    pool.query("select * from trash order by at_ms desc limit 120"),
     pool.query("select * from seq")
   ]);
 
@@ -259,7 +272,8 @@ async function read(pool) {
   const products = results[8];
   const channels = results[9];
   const activity = results[10];
-  const seq = results[11];
+  const trash = results[11];
+  const seq = results[12];
 
   const doc = {
     version: 2,
@@ -371,6 +385,11 @@ async function read(pool) {
     }),
     log: activity.rows.map(function (row) {
       return { at: Number(row.at_ms), fa: row.fa || "", en: row.en || "" };
+    }),
+    trash: trash.rows.map(function (row) {
+      let record = {};
+      try { record = JSON.parse(row.body || "{}"); } catch (err) { record = {}; }
+      return { id: row.id, kind: row.kind, at: Number(row.at_ms), record: record };
     })
   };
 

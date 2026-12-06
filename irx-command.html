@@ -582,6 +582,9 @@
       backup: "Download backup (JSON)",
       backupNote: "A copy of every record in this browser; the server keeps its own backup separately.",
       recordCounts: "Records in this browser", roles: "Roles",
+      trash: "Trash", del: "Delete", deleted: "Deleted",
+      trashHint: "Every record you delete waits here; put it back, or delete it for good.",
+      restoreOne: "Put it back", purge: "Delete for good", trashEmpty: "Empty the trash",
       roleNote: "The roles are prepared; none is enforced until sign-in arrives in Phase 2.",
       knowledgeAdd: "Save a note", knowledgeNote: "A note for the team, with who wrote it and when.",
       realized: "Realized", expected: "Expected", conversion: "Deals per 100 RFQs",
@@ -669,6 +672,9 @@
       backup: "دانلود پشتیبان (JSON)",
       backupNote: "یک نسخه از همهٔ رکوردهای همین مرورگر؛ سرور پشتیبان خودش را جدا نگه می‌دارد.",
       recordCounts: "رکوردهای همین مرورگر", roles: "نقش‌ها",
+      trash: "سطل آشغال", del: "حذف", deleted: "حذف‌شده",
+      trashHint: "هر رکوردی که حذف کنی اینجا می‌ماند؛ برگردانش یا برای همیشه پاکش کن.",
+      restoreOne: "برگرداندن", purge: "حذف نهایی", trashEmpty: "خالی کردن سطل",
       roleNote: "نقش‌ها آماده‌اند؛ تا ورود کاربر در فاز ۲ هیچ‌کدام اعمال نمی‌شود.",
       knowledgeAdd: "ثبت یادداشت", knowledgeNote: "یادداشتی برای تیم، با نام نویسنده و تاریخ.",
       realized: "وصول‌شده", expected: "انتظاری", conversion: "معامله در هر ۱۰۰ درخواست",
@@ -746,9 +752,99 @@
   /* ---- the database: when the server can be reached the records live in
      Postgres, and each list the page changes is sent as that one list. Until
      then the browser keeps them, and the page says which of the two it is. ---- */
-  var LISTS = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts"];
+  var LISTS = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts", "trash"];
   var SERVER = { on: false, busy: false, error: "", sent: {}, version: 0 };
   var pushTimer = 0;
+
+  /* ---- the trash: every deleted record is kept whole, so it can be put back
+     exactly as it was, or deleted for good when the owner is sure. ---- */
+  var TRASH_LIST = {
+    buyers: "buyers", suppliers: "suppliers", products: "products", rfqs: "rfqs",
+    deals: "deals", tasks: "tasks", alerts: "alerts", carriers: "carriers",
+    knowledge: "knowledge", messages: "messages"
+  };
+
+  function removeAt(kind, list, index) {
+    var record = list[index];
+    if (!record) return;
+    list.splice(index, 1);
+    state.data.trash = state.data.trash || [];
+    state.data.trash.unshift({
+      id: "TR-" + Date.now() + "-" + state.data.trash.length,
+      kind: kind, at: Date.now(), record: record
+    });
+    state.data.trash = state.data.trash.slice(0, 60);
+    /* The basket is small enough to travel with the records in one request; the
+       oldest fall out first, and the rest are still on the server's side. */
+    while (state.data.trash.length > 1 && JSON.stringify(state.data.trash).length > 16000) {
+      state.data.trash.pop();
+    }
+    log("Deleted: " + (record.company || record.name || record.title || record.product || kind),
+      "حذف شد: " + (record.company || record.name || record.title || record.product || kind));
+    saveData();
+    toast(pick({ fa: "به سطل آشغال رفت", en: "Moved to the trash" }));
+    var modal = document.getElementById("modal");
+    if (modal) modal.classList.remove("open");
+    render();
+  }
+
+  function trashItem(id) {
+    var list = state.data.trash || [];
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i].id === id) return { item: list[i], at: i };
+    }
+    return null;
+  }
+
+  function restoreOne(id) {
+    var found = trashItem(id);
+    if (!found) return;
+    var item = found.item;
+    if (item.kind === "message" && SERVER.on) {
+      fetch("/api/action", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ type: "message-back", id: item.id }) })
+        .then(readJSON).then(function () {
+          (state.data.trash || []).splice(found.at, 1);
+          saveData();
+          loadMessages(true);
+          toast(pick({ fa: "برگردانده شد", en: "Put back" }));
+          render();
+        }).catch(function () { toast(t("notReachable")); });
+      return;
+    }
+    (state.data.trash || []).splice(found.at, 1);
+    var key = TRASH_LIST[item.kind] || item.kind;
+    state.data[key] = state.data[key] || [];
+    state.data[key].unshift(item.record || {});
+    log("Restored: " + (item.record && (item.record.company || item.record.name || item.record.title || item.record.product) || item.kind),
+      "برگردانده شد: " + (item.record && (item.record.company || item.record.name || item.record.title || item.record.product) || item.kind));
+    saveData();
+    toast(t("restoreOne") ? t("restoreOne") : pick({ fa: "برگردانده شد", en: "Put back" }));
+    render();
+  }
+
+  function purgeOne(id) {
+    var found = trashItem(id);
+    if (!found) return;
+    (state.data.trash || []).splice(found.at, 1);
+    log("Deleted for good from the trash", "برای همیشه از سطل آشغال پاک شد");
+    saveData();
+    toast(pick({ fa: "برای همیشه پاک شد", en: "Deleted for good" }));
+    render();
+  }
+
+  function emptyTrash() {
+    if (!(state.data.trash || []).length) return;
+    if (window.confirm && !window.confirm(pick({
+      fa: "همهٔ سطل آشغال برای همیشه پاک شود؟ این کار برگشت‌پذیر نیست.",
+      en: "Empty the whole trash for good? This cannot be undone." }))) return;
+    state.data.trash = [];
+    log("Trash emptied", "سطل آشغال خالی شد");
+    saveData();
+    toast(pick({ fa: "سطل آشغال خالی شد", en: "Trash emptied" }));
+    render();
+  }
 
   /* Every answer from the server is read as JSON. A page that comes back
      instead (a gateway error, a sign-in page) is reported by its status only,
@@ -940,7 +1036,7 @@
     ["gAI", [["ai", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
       ["aiAutomation", 6], ["knowledge", 0]]],
     ["gSettings", [["settings", 0], ["integrations", 0], ["database", 2],
-      ["security", 7], ["aiSettings", 6], ["logs", 0]]]
+      ["security", 7], ["aiSettings", 6], ["trash", 0], ["logs", 0]]]
   ];
 
   var ICON = {
@@ -1387,7 +1483,9 @@
         "<td>" + stageTag(b.stage) + "</td><td>" + money(b.value) + "</td>" +
         "<td>" + num(buyerScore(b)) + "</td><td>" +
         (b.verified ? "<span class='tag good'>" + esc(t("verified")) + "</span>"
-          : "<span class='tag'>" + esc(t("unverified")) + "</span>") + "</td></tr>";
+          : "<span class='tag'>" + esc(t("unverified")) + "</span>") +
+        " <button class='btn mini' type='button' data-del='buyers|" +
+        state.data.buyers.indexOf(b) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
 
     return pageHead("buyers", addButton("buyer", "addBuyer")) +
@@ -1412,7 +1510,9 @@
         "<td><b>" + hi(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
         "<td>" + hi(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
         "<td>" + esc(s.moq) + "</td><td>" + num(s.score) + "</td>" +
-        "<td>" + esc(levelWord(s.level)) + "</td></tr>";
+        "<td>" + esc(levelWord(s.level)) +
+        " <button class='btn mini' type='button' data-del='suppliers|" +
+        state.data.suppliers.indexOf(s) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
 
     return pageHead("suppliers", addButton("supplier", "addSupplier")) +
@@ -1452,7 +1552,8 @@
     });
     var rows = list.slice(0, pageSize("products")).map(function (p) {
       return "<tr><td><b>" + hi(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
-        "<td>" + num(rfqCount(p)) + "</td></tr>";
+        "<td>" + num(rfqCount(p)) + " <button class='btn mini' type='button' data-del='products|" +
+        state.data.products.indexOf(p) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(3);
 
     return pageHead("products", addButton("product", "addProduct")) +
@@ -1478,7 +1579,9 @@
         "<td>" + hi(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
         "<td>" + esc(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
         "<td>" + num(r.matched) + "</td><td>" + num(r.quotes) + "</td>" +
-        "<td>" + stageTag(r.stage) + "</td></tr>";
+        "<td>" + stageTag(r.stage) +
+        " <button class='btn mini' type='button' data-del='rfqs|" +
+        state.data.rfqs.indexOf(r) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(8);
 
     return pageHead("rfqs", addButton("rfq", "createRfq")) +
@@ -1505,7 +1608,9 @@
         "<td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
         "<td>" + hi(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
         "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
-        "<td>" + stageTag(x.stage) + "</td></tr>";
+        "<td>" + stageTag(x.stage) +
+        " <button class='btn mini' type='button' data-del='deals|" +
+        state.data.deals.indexOf(x) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
     var total = items.reduce(function (sum, x) { return sum + (Number(x.value) || 0); }, 0);
     var earn = items.reduce(function (sum, x) { return sum + (Number(x.commission) || 0); }, 0);
@@ -1528,7 +1633,9 @@
     var rows = items.slice(0, pageSize("carriers")).map(function (c) {
       return "<tr><td><b>" + hi(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
         "<td>" + esc(c.service) + "</td><td>" + esc(c.capacity) + "</td>" +
-        "<td>" + num(c.score) + "</td></tr>";
+        "<td>" + num(c.score) +
+        " <button class='btn mini' type='button' data-del='carriers|" +
+        state.data.carriers.indexOf(c) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(4);
 
     return pageHead("carriers") +
@@ -1551,6 +1658,7 @@
         hi(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
         "<td>" + (done ? "<span class='tag good'>" + esc(t("done")) + "</span>" : dueText(task.dueInDays)) + "</td>" +
         "<td>" + (done ? "" : "<button class='btn mini' data-task='" + index + "'>" + esc(t("markDone")) + "</button>") +
+        " <button class='btn mini' type='button' data-del='tasks|" + index + "'>✕</button>" +
         "</td></tr>";
     }).join("") || emptyRow(4);
 
@@ -1576,6 +1684,7 @@
         "<td>" + ageText(alert.age) + "</td><td>" +
         (alert.done ? "<span class='tag good'>" + esc(t("done")) + "</span>"
           : "<button class='btn mini' data-alert='" + index + "'>" + esc(t("markDone")) + "</button>") +
+        " <button class='btn mini' type='button' data-del='alerts|" + index + "'>✕</button>" +
         "</td></tr>";
     }).join("") || emptyRow(4);
 
@@ -1936,7 +2045,8 @@
     var notes = found.slice(0, pageSize("knowledge")).map(function (note) {
       return "<li><i class='b3'>" + icon(I_CHECK) + "</i><div><b>" + hi(note.text) +
         "</b><small>" + esc(note.who) + " · " + ageText(Math.round((Date.now() - note.at) / 60000)) +
-        "</small></div></li>";
+        " <button class='btn mini' type='button' data-del='knowledge|" +
+        state.data.knowledge.indexOf(note) + "'>✕</button></small></div></li>";
     }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>";
     return pageHead("knowledge") +
       "<section class='panel'><div class='head'><h2>" + esc(t("knowledge")) + "</h2></div>" +
@@ -1988,7 +2098,9 @@
       return "<tr><td><span class='tag " + (out ? "blue" : "good") + "'>" +
         esc(pick({ fa: out ? "ارسالی" : "دریافت", en: out ? "Sent" : "Received" })) + "</span></td>" +
         "<td><b>" + esc(message.fa || "") + "</b><br><small dir='ltr'>" + esc(message.en || "") + "</small></td>" +
-        "<td>" + esc(who) + "</td><td>" + ageText(Math.round((Date.now() - at) / 60000)) + "</td></tr>";
+        "<td>" + esc(who) + "</td><td>" + ageText(Math.round((Date.now() - at) / 60000)) +
+        " <button class='btn mini' type='button' data-msgdel='" + esc(message.id || "") + "'>✕</button>" +
+        "</td></tr>";
     }).join("") || emptyRow(4);
 
     var status = MSG.error
@@ -2088,6 +2200,32 @@
       "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div>" +
       "<label class='field' style='margin-top:10px'><span>" + esc(t("restore")) + "</span>" +
       "<input id='restoreFile' type='file' accept='application/json' /></label></section>";
+  };
+
+  /* ---- the trash: what was deleted, with a way back and a way out ---- */
+  VIEWS.trash = function () {
+    var list = state.data.trash || [];
+    var rows = list.map(function (item) {
+      var record = item.record || {};
+      var title = record.company || record.name || record.title || record.product ||
+        pick(record) || item.kind;
+      var age = Math.round((Date.now() - (Number(item.at) || Date.now())) / 60000);
+      return "<tr><td><span class='tag blue'>" + esc(t(item.kind)) + "</span></td>" +
+        "<td><b>" + esc(title) + "</b><br><small>" + esc(t("deleted")) + " · " +
+        ageText(age) + "</small></td>" +
+        "<td style='white-space:nowrap'><button class='btn mini' type='button' data-restore='" +
+        esc(item.id) + "'>" + esc(t("restoreOne")) + "</button> " +
+        "<button class='btn mini' type='button' data-purge='" + esc(item.id) + "'>" +
+        esc(t("purge")) + "</button></td></tr>";
+    }).join("") || "<tr><td colspan='3'><div class='empty'><b>" +
+      esc(t("emptyTitle")) + "</b></div></td></tr>";
+    return pageHead("trash", list.length
+      ? "<button class='btn' type='button' data-empty='1'>" + esc(t("trashEmpty")) + "</button>"
+      : "") +
+      "<p class='mut'>" + esc(t("trashHint")) + "</p>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("stage")) + "</th><th>" + esc(t("title")) + "</th><th></th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
   };
 
   VIEWS.logs = function () {
@@ -2961,7 +3099,8 @@
     var target = node && node.closest ? node.closest(
       "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
       "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
-      "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]") : null;
+      "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
+      "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3106,6 +3245,35 @@
       }
       return;
     }
+    if (target.hasAttribute("data-msgdel")) {
+      var msgId = target.getAttribute("data-msgdel");
+      if (!msgId) return;
+      if (SERVER.on) {
+        fetch("/api/action", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ type: "message-delete", id: msgId }) })
+          .then(readJSON).then(function () {
+            toast(pick({ fa: "به سطل آشغال رفت", en: "Moved to the trash" }));
+            loadMessages(true);
+            setTimeout(openRecords, 900);
+          }).catch(function () { toast(t("notReachable")); });
+      } else {
+        var msgs = MSG.list.length ? MSG.list : (state.data.messages || []);
+        var where = -1;
+        for (var m = 0; m < msgs.length; m += 1) if (msgs[m].id === msgId) where = m;
+        if (where >= 0) removeAt("messages", msgs, where);
+      }
+      return;
+    }
+    if (target.hasAttribute("data-del")) {
+      var cut = target.getAttribute("data-del").split("|");
+      var cutList = state.data[cut[0]] || [];
+      removeAt(cut[0], cutList, Number(cut[1]));
+      return;
+    }
+    if (target.hasAttribute("data-restore")) { restoreOne(target.getAttribute("data-restore")); return; }
+    if (target.hasAttribute("data-purge")) { purgeOne(target.getAttribute("data-purge")); return; }
+    if (target.hasAttribute("data-empty")) { emptyTrash(); return; }
     if (target.hasAttribute("data-task")) {
       var task = state.data.tasks[Number(target.getAttribute("data-task"))];
       if (task) {

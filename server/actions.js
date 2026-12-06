@@ -186,13 +186,39 @@ function applyAction(doc, action) {
     return { ok: true, id: taskId };
   }
 
+  /* A message is moved to the trash whole, so it can be put back exactly as it
+     was; the trash is the same list the page shows under Settings. */
+  if (type === "message-delete") {
+    const list = Array.isArray(doc.messages) ? doc.messages : [];
+    const at = list.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown message");
+    const gone = list.splice(at, 1)[0];
+    doc.trash = doc.trash || [];
+    doc.trash.unshift({ id: "TR-" + Date.now(), kind: "message", at: Date.now(), record: gone });
+    doc.trash = doc.trash.slice(0, 60);
+    logBoth(doc, "پیام به سطل آشغال رفت", "Message moved to the trash");
+    return ok();
+  }
+
+  if (type === "message-back") {
+    doc.trash = doc.trash || [];
+    const at = doc.trash.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown trash item");
+    const back = doc.trash.splice(at, 1)[0];
+    doc.messages = doc.messages || [];
+    doc.messages.unshift(back.record || {});
+    doc.messages = doc.messages.slice(0, 80);
+    logBoth(doc, "پیام از سطل آشغال برگشت", "Message restored from the trash");
+    return ok();
+  }
+
   /* One list of the Command Center's own records, sent by the page as it
      changes: checked for its shape, kept to the sample's size, and written with
      every table by the store inside one transaction. The units, the messages and
      the activity log are never touched by it. */
   if (type === "records") {
     const LISTS = { buyers: 500, suppliers: 500, products: 500, rfqs: 500,
-      deals: 500, tasks: 500, alerts: 500 };
+      deals: 500, tasks: 500, alerts: 500, trash: 60 };
     const key = action && action.list;
     const rows = action && action.rows;
     if (!Object.prototype.hasOwnProperty.call(LISTS, key)) return fail("unknown list");
@@ -202,7 +228,8 @@ function applyAction(doc, action) {
     doc[key] = rows;
     const name = { buyers: ["خریداران", "buyers"], suppliers: ["تأمین‌کنندگان", "suppliers"],
       products: ["محصولات", "products"], rfqs: ["درخواست‌ها", "RFQs"], deals: ["معاملات", "deals"],
-      tasks: ["وظایف", "tasks"], alerts: ["اعلان‌ها", "notifications"] }[key];
+      tasks: ["وظایف", "tasks"], alerts: ["اعلان‌ها", "notifications"],
+      trash: ["سطل آشغال", "trash"] }[key];
     logBoth(doc, "فهرست " + name[0] + " در مرکز فرمان ذخیره شد", "Command Center " + name[1] + " saved");
     return ok();
   }
