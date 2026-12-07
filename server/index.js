@@ -62,13 +62,14 @@ function sendJSON(res, status, body) {
   res.end(text);
 }
 
-function readBody(req) {
+function readBody(req, max) {
+  const limit = Number(max) || 20000;
   return new Promise(function (resolve, reject) {
     let size = 0;
     const chunks = [];
     req.on("data", function (chunk) {
       size += chunk.length;
-      if (size > 20000) {
+      if (size > limit) {
         reject(new Error("body too large"));
         req.destroy();
         return;
@@ -695,6 +696,78 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] reset failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "reset failed" });
+    }
+    return;
+  }
+
+  /* ---- the real backup: the live database is only read here; a restore runs
+     only on the separate development connection, and never when the two point at
+     the same host. Both routes need the owner's session; the file is sent with
+     no caching and never written into the project's own pages. ---- */
+  if (pathname === "/api/backup" || pathname === "/api/backup/status") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    const backup = require("./backup.js");
+    try {
+      if (pathname === "/api/backup/status") {
+        sendJSON(res, 200, Object.assign({ ok: true }, await backup.status()));
+        return;
+      }
+      const doc = await backup.dump(backup.live());
+      const text = JSON.stringify(doc);
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "content-disposition": "attachment; filename=irx-backup-" + doc.at.slice(0, 10) + ".json",
+        "x-irx-checksum": doc.checksum,
+        "content-length": Buffer.byteLength(text)
+      });
+      res.end(text);
+    } catch (err) {
+      console.error("[irx] backup failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "backup failed" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/restore") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const backup = require("./backup.js");
+    const apart = backup.separate();
+    if (!apart.ok) {
+      sendJSON(res, 501, { ok: false, error: apart.why });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    let body = null;
+    try {
+      body = JSON.parse(await readBody(req, 40 * 1024 * 1024));
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "the file could not be read (or it is over 40 MB)" });
+      return;
+    }
+    try {
+      const result = await backup.restore(backup.dev(), body && body.backup, (body && body.by) || "");
+      if (!result.ok) {
+        sendJSON(res, 400, result);
+        return;
+      }
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] restore failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "restore failed and was rolled back" });
     }
     return;
   }

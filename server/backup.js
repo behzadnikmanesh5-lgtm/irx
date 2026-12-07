@@ -1,0 +1,199 @@
+/* IRX — the real backup and restore.
+   The backup is read from the live database with its own read-only connection
+   and is never written into the project or its public pages: it goes to the owner
+   over the signed-in request only. A restore runs on a separate connection to the
+   development database (DATABASE_URL_DEV), on the raw rows exactly as the backup
+   held them, inside one transaction, after the file is checked and after the
+   development state is itself copied to the backups table. The live database is
+   only ever read here: no write, no delete, and a restore is refused when the
+   two connection strings point at the same host. */
+
+const crypto = require("crypto");
+const { Pool } = require("pg");
+
+const SCHEMA_VERSION = 1;
+const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks",
+  "alerts", "products", "channels", "trash", "contacts", "seq", "meta", "activity", "backups"];
+
+let mainPool = null;
+let devPool = null;
+
+function clean(raw) {
+  let value = String(raw || "").trim()
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, "")
+    .replace(/([?&])channel_binding=[^&]*/i, "$1")
+    .replace(/[?&]$/, "")
+    .trim();
+  const at = value.search(/postgres(ql)?:\/\//i);
+  if (at > 0) value = value.slice(at);
+  return value;
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname; } catch (err) { return ""; }
+}
+
+function checksum(text) {
+  return crypto.createHash("sha256").update(text).digest("hex");
+}
+
+function make(url) {
+  return new Pool({
+    connectionString: url,
+    max: 2,
+    ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }
+  });
+}
+
+function liveUrl() {
+  return clean(process.env.DATABASE_URL || "");
+}
+
+function devUrl() {
+  return clean(process.env.DATABASE_URL_DEV || "");
+}
+
+/* The development connection must be its own: a restore is refused outright
+   when it is missing, or when it points at the same host as the live one. */
+function separate() {
+  const live = liveUrl();
+  const dev = devUrl();
+  if (!dev) return { ok: false, why: "DATABASE_URL_DEV is not set; no restore runs without a separate development connection" };
+  if (!live) return { ok: false, why: "DATABASE_URL is not set; there is no live connection to keep apart" };
+  if (hostOf(live) === hostOf(dev)) return { ok: false, why: "the live and dev connection strings point at the same host; a restore is refused" };
+  return { ok: true, why: "" };
+}
+
+function live() {
+  const url = liveUrl();
+  if (!url) return null;
+  if (!mainPool) mainPool = make(url);
+  return mainPool;
+}
+
+function dev() {
+  const url = devUrl();
+  if (!url) return null;
+  if (!devPool) devPool = make(url);
+  return devPool;
+}
+
+async function counts(pool) {
+  const out = {};
+  for (const table of TABLES) {
+    try {
+      const result = await pool.query("select count(*)::int as n from " + table);
+      out[table] = Number(result.rows[0].n);
+    } catch (err) {
+      out[table] = null;
+    }
+  }
+  return out;
+}
+
+/* Every table is read as the rows it holds, column for column, so a restore can
+   write them back exactly as they were — no field is renamed or lost. */
+async function dump(pool) {
+  if (!pool) throw new Error("no database connection");
+  const tables = {};
+  for (const table of TABLES) {
+    const result = await pool.query("select * from " + table);
+    tables[table] = result.rows;
+  }
+  const body = JSON.stringify(tables);
+  return {
+    product: "IRX backup",
+    schemaVersion: SCHEMA_VERSION,
+    at: new Date().toISOString(),
+    tables: tables,
+    counts: await counts(pool),
+    checksum: checksum(body)
+  };
+}
+
+/* The file is checked before anything is written: its shape, its version, the
+   name of every table, the kind of every row and the checksum. */
+function validate(doc) {
+  if (!doc || typeof doc !== "object") return { ok: false, why: "the file is not a backup document" };
+  if (doc.product !== "IRX backup") return { ok: false, why: "the file is not an IRX backup" };
+  if (Number(doc.schemaVersion) !== SCHEMA_VERSION) {
+    return { ok: false, why: "the backup was made by schema version " + doc.schemaVersion + ", this server writes version " + SCHEMA_VERSION };
+  }
+  if (!doc.tables || typeof doc.tables !== "object") return { ok: false, why: "the backup has no tables" };
+  for (const table of TABLES) {
+    if (!Array.isArray(doc.tables[table])) return { ok: false, why: "table " + table + " is missing from the backup" };
+  }
+  for (const table of TABLES) {
+    for (const row of doc.tables[table]) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        return { ok: false, why: "a row of " + table + " is not a record" };
+      }
+    }
+  }
+  const again = checksum(JSON.stringify(doc.tables));
+  if (doc.checksum !== again) return { ok: false, why: "the checksum does not match; the file is damaged or was changed" };
+  if (JSON.stringify(doc.tables).length > 40 * 1024 * 1024) return { ok: false, why: "the backup is too large to restore here" };
+  return { ok: true, why: "" };
+}
+
+/* A restore replaces every table inside one transaction. Before that, the
+   development state as it stands is itself copied into the backups table, so a
+   wrong file can always be undone. A failure at any point rolls everything
+   back and nothing is left half written. */
+async function restore(pool, doc, by) {
+  const check = validate(doc);
+  if (!check.ok) return { ok: false, error: check.why };
+
+  const before = await dump(pool);
+  const snapshotId = "B-" + Date.now();
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("create table if not exists backups (id text primary key, at_ms bigint not null, doc jsonb not null)");
+    await client.query("insert into backups (id, at_ms, doc) values ($1,$2,$3)", [
+      snapshotId, Date.now(), JSON.stringify(before)
+    ]);
+    for (const table of TABLES) {
+      if (table === "backups") continue;
+      await client.query("delete from " + table);
+      await client.query(
+        "insert into " + table + " select * from jsonb_populate_recordset(null::" + table + ", $1::jsonb)",
+        [JSON.stringify(doc.tables[table])]
+      );
+    }
+    await client.query("commit");
+  } catch (err) {
+    await client.query("rollback");
+    return { ok: false, error: "restore failed and was rolled back: " + String((err && err.message) || "") };
+  } finally {
+    client.release();
+  }
+
+  return {
+    ok: true,
+    target: "dev",
+    by: by || "",
+    snapshot: snapshotId,
+    at: new Date().toISOString(),
+    checked: check.ok,
+    before: before.counts,
+    after: await counts(pool)
+  };
+}
+
+async function status() {
+  const pair = separate();
+  const out = {
+    live: { configured: Boolean(liveUrl()), host: hostOf(liveUrl()).slice(0, 6) + "…" + hostOf(liveUrl()).slice(-6) },
+    dev: { configured: Boolean(devUrl()), host: hostOf(devUrl()).slice(0, 6) + "…" + hostOf(devUrl()).slice(-6) },
+    separate: pair.ok,
+    why: pair.why,
+    schemaVersion: SCHEMA_VERSION
+  };
+  if (live()) out.mainCounts = await counts(live());
+  if (pair.ok) out.devCounts = await counts(dev());
+  return out;
+}
+
+module.exports = { dump, restore, validate, status, separate, counts, live, dev, hostOf, TABLES };
