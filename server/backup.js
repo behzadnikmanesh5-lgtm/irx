@@ -19,10 +19,14 @@ const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "ta
 let mainPool = null;
 let devPool = null;
 
+/* A pasted connection string often arrives with quotes, a stray space, the
+   variable's own name in front, or a line break in the middle from the console;
+   all of that is taken off here, so a wrapped paste still works. */
 function clean(raw) {
-  let value = String(raw || "").trim()
-    .replace(/^["'`]+|["'`]+$/g, "")
+  let value = String(raw || "")
+    .replace(/^["'`\u2018\u2019\u201c\u201d]+|["'`\u2018\u2019\u201c\u201d]+$/g, "")
     .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, "")
+    .replace(/\s+/g, "")
     .replace(/([?&])channel_binding=[^&]*/i, "$1")
     .replace(/[?&]$/, "")
     .trim();
@@ -31,8 +35,21 @@ function clean(raw) {
   return value;
 }
 
+/* What the string looks like, without a single secret character of it: enough to
+   tell a truncated paste from a whole one. */
+function shape(url) {
+  const host = hostOf(url);
+  return {
+    length: String(url || "").length,
+    scheme: /^postgres(ql)?:\/\//i.test(url || ""),
+    hasAt: String(url || "").indexOf("@") > 0,
+    hasSlash: /\/[^/?]/.test(String(url || "")),
+    host: host ? host.slice(0, 6) + "…" + host.slice(-6) : ""
+  };
+}
+
 function hostOf(url) {
-  try { return new URL(url).hostname; } catch (err) { return ""; }
+  try { return new URL(url).hostname || ""; } catch (err) { return ""; }
 }
 
 function checksum(text) {
@@ -55,14 +72,21 @@ function devUrl() {
   return clean(process.env.DATABASE_URL_DEV || "");
 }
 
-/* The development connection must be its own: a restore is refused outright
-   when it is missing, or when it points at the same host as the live one. */
+/* The development connection must be its own and must be a real connection
+   string: a restore is refused when it is missing, when it cannot be parsed,
+   or when it points at the same host as the live one. */
 function separate() {
   const live = liveUrl();
   const dev = devUrl();
   if (!dev) return { ok: false, why: "DATABASE_URL_DEV is not set; no restore runs without a separate development connection" };
   if (!live) return { ok: false, why: "DATABASE_URL is not set; there is no live connection to keep apart" };
-  if (hostOf(live) === hostOf(dev)) return { ok: false, why: "the live and dev connection strings point at the same host; a restore is refused" };
+  const liveHost = hostOf(live);
+  const devHost = hostOf(dev);
+  if (!liveHost) return { ok: false, why: "DATABASE_URL cannot be read as a connection string" };
+  if (!devHost) {
+    return { ok: false, why: "DATABASE_URL_DEV is not a whole connection string; paste all of postgresql://…?sslmode=require" };
+  }
+  if (liveHost === devHost) return { ok: false, why: "the live and dev connection strings point at the same host; a restore is refused" };
   return { ok: true, why: "" };
 }
 
@@ -191,13 +215,28 @@ async function restore(pool, doc, by) {
 
 async function status() {
   const pair = separate();
+  const liveInfo = identify(liveUrl());
+  const devInfo = identify(devUrl());
   const out = {
-    live: { configured: Boolean(liveUrl()), host: hostOf(liveUrl()).slice(0, 6) + "…" + hostOf(liveUrl()).slice(-6) },
-    dev: { configured: Boolean(devUrl()), host: hostOf(devUrl()).slice(0, 6) + "…" + hostOf(devUrl()).slice(-6) },
+    live: { configured: liveInfo.configured, host: liveInfo.host, database: liveInfo.database,
+      shape: shape(liveUrl()) },
+    dev: { configured: devInfo.configured, host: devInfo.host, database: devInfo.database,
+      shape: shape(devUrl()) },
     separate: pair.ok,
     why: pair.why,
     schemaVersion: SCHEMA_VERSION
   };
+  /* Whether each host answers in DNS, so a bad pasted string is told apart from
+     a sleeping project: the name is looked up, nothing is connected to. */
+  const dns = require("dns").promises;
+  out.dev.resolves = false;
+  out.live.resolves = false;
+  try {
+    if (liveUrl()) { await dns.lookup(new URL(liveUrl()).hostname); out.live.resolves = true; }
+  } catch (err) { out.live.resolveError = String((err && err.code) || ""); }
+  try {
+    if (devUrl()) { await dns.lookup(new URL(devUrl()).hostname); out.dev.resolves = true; }
+  } catch (err) { out.dev.resolveError = String((err && err.code) || ""); }
   if (live()) out.mainCounts = await counts(live());
   if (pair.ok) out.devCounts = await counts(dev());
   return out;
@@ -245,10 +284,21 @@ async function selftest(by) {
   }
 
   /* Nothing is written anywhere until the two environments are proven apart,
-     and then only on the development connection. */
+     and then only on the development connection. A development connection that
+     cannot be reached stops the test here, before a single write. */
   const mainBefore = await counts(live());
   const devPool = dev();
-  await db.ensure(devPool);
+  try {
+    await db.ensure(devPool);
+  } catch (err) {
+    return {
+      ok: false, stage: "dev-connect", at: new Date().toISOString(),
+      error: "the development connection could not be reached: " + String((err && err.message) || "").slice(0, 160),
+      liveInfo: liveInfo, devInfo: devInfo, wrote: false,
+      tests: { environmentsDiffer: { ok: true, live: liveInfo.fingerprint, dev: devInfo.fingerprint },
+        liveUntouched: { ok: true, before: mainBefore, after: await counts(live()) } }
+    };
+  }
 
   /* 1. A backup of the development database as it stands. */
   const devBackup = await dump(devPool);

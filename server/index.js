@@ -729,7 +729,8 @@ async function handler(req, res) {
         if (!owner) {
           sendJSON(res, 200, { ok: true, limited: true, separate: out.separate,
             why: out.why, schemaVersion: out.schemaVersion,
-            liveConfigured: out.live.configured, devConfigured: out.dev.configured });
+            liveConfigured: out.live.configured, devConfigured: out.dev.configured,
+            live: out.live, dev: out.dev });
           return;
         }
         sendJSON(res, 200, Object.assign({ ok: true }, out));
