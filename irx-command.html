@@ -3483,7 +3483,10 @@
       /* The real backup: every table, read from the live database by the
          server, downloaded over the owner's own session. The browser copy is
          kept as it is, for the page alone. */
-      fetch("/api/backup", { headers: { "Accept": "application/json" } })
+      /* The owner's session comes from this page, so the request carries the
+         page's own change header; without it the server refuses it as another
+         site's, which is not the same as being signed out. */
+      fetch("/api/backup", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
         .then(function (res) {
           if (res.status === 401) throw new Error(pick({ fa: "برای پشتیبان، وارد شوید", en: "sign in to download the backup" }));
           return res.text();
