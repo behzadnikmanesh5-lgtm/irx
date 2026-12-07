@@ -2403,11 +2403,15 @@
     }).join("") || emptyRow(3);
     return pageHead("contacts") +
       "<p class='mut'>" + esc(t("contactHint")) + "</p>" +
-      "<p class='mut'><span class='tag " + (SERVER.on ? "good" : "warn") + "'>" +
-      esc(SERVER.on
-        ? pick({ fa: "مخاطبین در پایگاه داده ذخیره می‌شوند", en: "Contacts are saved in the database" })
-        : pick({ fa: "مخاطبین فقط در این مرورگرند؛ برای ذخیره در پایگاه داده وارد شوید",
-          en: "Contacts are in this browser only; sign in to save them in the database" })) +
+      "<p class='mut'><span class='tag " +
+      (SERVER.on && same("contacts") ? "good" : "warn") + "'>" +
+      esc(SERVER.on && same("contacts")
+        ? pick({ fa: "مخاطبین در پایگاه داده نوشته شده‌اند", en: "Contacts are written in the database" })
+        : SERVER.on
+          ? pick({ fa: "آخرین تغییر هنوز در پایگاه داده نوشته نشده؛ ذخیره دوباره",
+            en: "The last change is not written in the database yet; save again" })
+          : pick({ fa: "مخاطبین فقط در این مرورگرند؛ برای ذخیره در پایگاه داده وارد شوید",
+            en: "Contacts are in this browser only; sign in to save them in the database" })) +
       "</span></p>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("contacts")) + "</h2></div>" +
       moduleSearch("contacts", t("searchHint")) +
