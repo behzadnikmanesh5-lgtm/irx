@@ -3364,15 +3364,33 @@
       reader.onload = function () {
         var data = null;
         try { data = JSON.parse(String(reader.result || "")); } catch (err) { data = null; }
-        if (!data || !data.buyers || !data.suppliers || !data.rfqs) {
+        if (!data || !data.buyers) {
           toast(t("restoreBad"));
           return;
         }
         if (!window.confirm(t("restore"))) return;
-        state.data = data;
-        saveData();
-        toast(t("restored"));
-        render();
+        /* A restore runs on the separate development connection only; the
+           server refuses it with its own words when that is not there. */
+        fetch("/api/restore", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ backup: data, by: "" })
+        }).then(readJSON).then(function (result) {
+          if (!result || !result.ok) {
+            toast(String((result && (result.error || result.why)) || t("restoreBad")));
+            return;
+          }
+          toast(pick({ fa: "بازیابی روی پایگاه دادهٔ توسعه انجام شد", en: "Restored on the development database" }));
+          state.data = data;
+          saveData();
+          setTimeout(openRecords, 900);
+          render();
+        }).catch(function (err) {
+          var why = String((err && err.message) || "");
+          toast(why.indexOf("501") >= 0
+            ? pick({ fa: "بازیابی فقط با اتصال جداگانهٔ توسعه ممکن است", en: "a restore needs the separate development connection" })
+            : why || t("notReachable"));
+        });
       };
       reader.readAsText(file);
     });
@@ -3462,8 +3480,19 @@
     if (target.hasAttribute("data-add")) { openForm(target.getAttribute("data-add")); return; }
     if (target.hasAttribute("data-csv")) { exportCsv(target.getAttribute("data-csv")); return; }
     if (target.hasAttribute("data-backup")) {
-      download("irx-backup.json", JSON.stringify(state.data, null, 2));
-      toast(t("saved"));
+      /* The real backup: every table, read from the live database by the
+         server, downloaded over the owner's own session. The browser copy is
+         kept as it is, for the page alone. */
+      fetch("/api/backup", { headers: { "Accept": "application/json" } })
+        .then(function (res) {
+          if (res.status === 401) throw new Error(pick({ fa: "برای پشتیبان، وارد شوید", en: "sign in to download the backup" }));
+          return res.text();
+        })
+        .then(function (text) {
+          download("irx-backup-" + new Date().toISOString().slice(0, 10) + ".json", text);
+          toast(t("saved"));
+        })
+        .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
       return;
     }
     if (target.hasAttribute("data-health")) { checkHealth(); return; }
