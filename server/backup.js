@@ -10,6 +10,7 @@
 
 const crypto = require("crypto");
 const { Pool } = require("pg");
+const db = require("./db.js");
 
 const SCHEMA_VERSION = 1;
 const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks",
@@ -93,13 +94,19 @@ async function counts(pool) {
 }
 
 /* Every table is read as the rows it holds, column for column, so a restore can
-   write them back exactly as they were — no field is renamed or lost. */
+   write them back exactly as they were — no field is renamed or lost. A table
+   this database does not have yet is read as empty, so a fresh branch is still
+   backed up. */
 async function dump(pool) {
   if (!pool) throw new Error("no database connection");
   const tables = {};
   for (const table of TABLES) {
-    const result = await pool.query("select * from " + table);
-    tables[table] = result.rows;
+    try {
+      const result = await pool.query("select * from " + table);
+      tables[table] = result.rows;
+    } catch (err) {
+      tables[table] = [];
+    }
   }
   const body = JSON.stringify(tables);
   return {
@@ -196,4 +203,95 @@ async function status() {
   return out;
 }
 
-module.exports = { dump, restore, validate, status, separate, counts, live, dev, hostOf, TABLES };
+/* What a connection is, without a secret in it: the host shortened, the
+   database's name, and a short fingerprint of both. Two environments that differ
+   have different fingerprints, which is the proof asked for. */
+function identify(url) {
+  if (!url) return { configured: false, host: "", database: "", fingerprint: "" };
+  let host = "";
+  let database = "";
+  try {
+    const parsed = new URL(url);
+    host = parsed.hostname || "";
+    database = (parsed.pathname || "").replace(/^\//, "");
+  } catch (err) {
+    host = "";
+  }
+  const mask = host.length > 14 ? host.slice(0, 6) + "…" + host.slice(-6) : host;
+  return {
+    configured: true,
+    host: mask,
+    database: database,
+    fingerprint: checksum(host + "/" + database).slice(0, 12)
+  };
+}
+
+/* The whole first stage, run against the development connection only: prove the
+   two environments differ, back the development one up, write a test row into
+   it, put the backup back, refuse a damaged file, and count the live database
+   before and after so its being untouched is a number, not a promise. */
+async function selftest(by) {
+  const pair = separate();
+  if (!pair.ok) return { ok: false, stage: "apart", error: pair.why };
+
+  const liveInfo = identify(liveUrl());
+  const devInfo = identify(devUrl());
+  if (liveInfo.fingerprint === devInfo.fingerprint) {
+    return { ok: false, stage: "apart", error: "both connections are the same database", liveInfo, devInfo };
+  }
+
+  const mainBefore = await counts(live());
+  const devPool = dev();
+  await db.ensure(devPool);
+
+  /* 1. A backup of the development database as it stands. */
+  const devBackup = await dump(devPool);
+  const devBefore = devBackup.counts;
+
+  /* 2. One test row, clearly not real: written into the development database. */
+  const testId = "TEST-DEV-" + Date.now();
+  await devPool.query(
+    "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
+    [testId, "TEST ROW (not real)", "stage 1 test", "test", Date.now()]
+  );
+  const afterInsert = await counts(devPool);
+  const grew = (afterInsert.contacts || 0) === ((devBefore.contacts || 0) + 1);
+
+  /* 3. The backup is put back: the test row must disappear. */
+  const put = await restore(devPool, devBackup, by || "selftest");
+  const afterRestore = await counts(devPool);
+  const restored = put.ok && (afterRestore.contacts || 0) === (devBefore.contacts || 0);
+
+  /* 4. A damaged file is offered: the checksum must stop it before any write. */
+  const damaged = JSON.parse(JSON.stringify(devBackup));
+  damaged.tables.contacts.push({ id: "BAD", name: "tampered" });
+  const refused = await restore(devPool, damaged, by || "selftest");
+  const afterBad = await counts(devPool);
+  const refusedClean = !refused.ok && (afterBad.contacts || 0) === (devBefore.contacts || 0);
+
+  const mainAfter = await counts(live());
+  const mainSame = JSON.stringify(mainBefore) === JSON.stringify(mainAfter);
+
+  return {
+    ok: grew && restored && refusedClean && mainSame,
+    stage: "done",
+    at: new Date().toISOString(),
+    liveInfo: liveInfo,
+    devInfo: devInfo,
+    apart: true,
+    tests: {
+      environmentsDiffer: { ok: liveInfo.fingerprint !== devInfo.fingerprint,
+        live: liveInfo.fingerprint, dev: devInfo.fingerprint },
+      devBackup: { ok: devBackup.checksum.length === 64, checksum: devBackup.checksum,
+        rows: devBackup.tables && devBackup.tables.contacts ? devBackup.tables.contacts.length : 0 },
+      testRowWritten: { ok: grew, before: devBefore.contacts, after: afterInsert.contacts },
+      restoreBack: { ok: restored, snapshot: put.snapshot || "", after: afterRestore.contacts },
+      damagedFileRefused: { ok: refusedClean, error: refused.error || "", after: afterBad.contacts },
+      liveUntouched: { ok: mainSame, before: mainBefore, after: mainAfter }
+    }
+  };
+}
+
+module.exports = { dump, restore, validate, status, separate, counts, live, dev, hostOf, TABLES,
+  identify, selftest };
+

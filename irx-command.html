@@ -2484,10 +2484,48 @@
       "<span class='tag' id='healthState'>—</span></div>" +
       "<p class='mut'>" + esc(t("backupNote")) + "</p>" +
       "<div class='chips'><button class='btn' data-backup='1'>" + esc(t("backup")) + "</button>" +
+      "<button class='btn gold' type='button' data-selftest='1'>" +
+      esc(pick({ fa: "آزمون بازیابی روی Dev", en: "Restore test on Dev" })) + "</button>" +
       "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div>" +
       "<label class='field' style='margin-top:10px'><span>" + esc(t("restore")) + "</span>" +
-      "<input id='restoreFile' type='file' accept='application/json' /></label></section>";
+      "<input id='restoreFile' type='file' accept='application/json' /></label></section>" +
+      selftestPanel();
   };
+
+  /* What the last stage-one test found, written out so it can be read and sent. */
+  function selftestPanel() {
+    var r = SERVER.selftest;
+    if (!r) return "";
+    var t2 = r.tests || {};
+    function line(name, ok, extra) {
+      return "<tr><td>" + esc(name) + "</td><td><span class='tag " + (ok ? "good" : "bad") + "'>" +
+        (ok ? "PASS" : "FAIL") + "</span></td><td><small>" + esc(extra || "") + "</small></td></tr>";
+    }
+    return "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "نتیجهٔ آزمون بازیابی", en: "Restore test result" })) + "</h2>" +
+      "<span class='tag " + (r.ok ? "good" : "bad") + "'>" + (r.ok ? "PASS" : "FAIL") + "</span></div>" +
+      "<div class='scroll'><table class='table'><tbody>" +
+      line(pick({ fa: "Dev و اصلی جدا هستند", en: "Dev and live are apart" }),
+        t2.environmentsDiffer && t2.environmentsDiffer.ok,
+        "live " + (r.liveInfo ? r.liveInfo.fingerprint + " / " + r.liveInfo.database : "") +
+        " · dev " + (r.devInfo ? r.devInfo.fingerprint + " / " + r.devInfo.database : "")) +
+      line(pick({ fa: "پشتیبان Dev", en: "Dev backup" }), t2.devBackup && t2.devBackup.ok,
+        t2.devBackup ? String(t2.devBackup.checksum).slice(0, 16) + "…" : "") +
+      line(pick({ fa: "نوشتن رکورد آزمایشی", en: "Test row written" }),
+        t2.testRowWritten && t2.testRowWritten.ok,
+        t2.testRowWritten ? t2.testRowWritten.before + " → " + t2.testRowWritten.after : "") +
+      line(pick({ fa: "بازگرداندن پشتیبان", en: "Backup put back" }),
+        t2.restoreBack && t2.restoreBack.ok,
+        t2.restoreBack ? "→ " + t2.restoreBack.after : "") +
+      line(pick({ fa: "رد فایل خراب", en: "Damaged file refused" }),
+        t2.damagedFileRefused && t2.damagedFileRefused.ok,
+        t2.damagedFileRefused ? String(t2.damagedFileRefused.error).slice(0, 80) : "") +
+      line(pick({ fa: "دیتابیس اصلی دست‌نخورده", en: "Live database untouched" }),
+        t2.liveUntouched && t2.liveUntouched.ok,
+        t2.liveUntouched ? "buyers " + t2.liveUntouched.before.buyers + " → " +
+          t2.liveUntouched.after.buyers : "") +
+      "</tbody></table></div></section>";
+  }
 
   /* ---- the trash: what was deleted, with a way back and a way out ---- */
   VIEWS.trash = function () {
@@ -3473,12 +3511,39 @@
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
-      "[data-mreply],[data-mfwd],[data-reply],[data-device-set]") : null;
+      "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
     if (target.hasAttribute("data-add")) { openForm(target.getAttribute("data-add")); return; }
     if (target.hasAttribute("data-csv")) { exportCsv(target.getAttribute("data-csv")); return; }
+    if (target.hasAttribute("data-selftest")) {
+      /* Stage one's test, run by the server on the development connection only:
+         the two environments are compared, the development one is backed up, a
+         test row is written and put back, a damaged file is refused, and the
+         live database is counted before and after. */
+      toast(pick({ fa: "در حال آزمون…", en: "Testing…" }));
+      fetch("/api/backup/selftest", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" }, body: "{}" })
+        .then(readJSON).then(function (result) {
+          SERVER.selftest = result;
+          if (!result || !result.ok) {
+            toast(pick({ fa: "آزمون موفق نبود: ", en: "The test did not pass: " }) +
+              String((result && (result.error || result.stage)) || ""));
+            return;
+          }
+          var t2 = result.tests || {};
+          toast(pick({ fa: "همهٔ آزمون‌ها PASS: ", en: "All tests PASS: " }) +
+            "env " + (t2.environmentsDiffer && t2.environmentsDiffer.ok ? "✓" : "✗") +
+            " backup " + (t2.devBackup && t2.devBackup.ok ? "✓" : "✗") +
+            " write " + (t2.testRowWritten && t2.testRowWritten.ok ? "✓" : "✗") +
+            " restore " + (t2.restoreBack && t2.restoreBack.ok ? "✓" : "✗") +
+            " bad " + (t2.damagedFileRefused && t2.damagedFileRefused.ok ? "✓" : "✗") +
+            " live " + (t2.liveUntouched && t2.liveUntouched.ok ? "✓" : "✗"));
+          render();
+        }).catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
     if (target.hasAttribute("data-backup")) {
       /* The real backup: every table, read from the live database by the
          server, downloaded over the owner's own session. The browser copy is

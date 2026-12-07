@@ -202,6 +202,16 @@ function integrations(snap) {
       link: "https://platform.tripo3d.ai"
     },
     {
+      key: "database_dev",
+      name: "Development database (restore only)",
+      status: Boolean(String(process.env.DATABASE_URL_DEV || "").trim()),
+      configured: Boolean(process.env.DATABASE_URL_DEV),
+      vars: ["DATABASE_URL_DEV"],
+      needsFa: "یک شاخهٔ جدا در نیون و رشتهٔ آن در DATABASE_URL_DEV؛ تا نباشد هیچ بازیابی اجرا نمی‌شود و دیتابیس اصلی فقط خوانده می‌شود.",
+      needsEn: "A separate Neon branch and its string in DATABASE_URL_DEV; without it no restore runs and the live database is only read.",
+      link: "https://console.neon.tech"
+    },
+    {
       key: "instagram",
       name: "Instagram",
       status: has("INSTAGRAM_TOKEN"),
@@ -709,16 +719,30 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    if (!authorized(req)) {
+    const owner = authorized(req);
+    const backup = require("./backup.js");
+    /* The status carries no record and no connection string: without the owner
+       it says only whether the two connections are separate, never a host. */
+    if (pathname === "/api/backup/status") {
+      try {
+        const out = await backup.status();
+        if (!owner) {
+          sendJSON(res, 200, { ok: true, limited: true, separate: out.separate,
+            why: out.why, schemaVersion: out.schemaVersion,
+            liveConfigured: out.live.configured, devConfigured: out.dev.configured });
+          return;
+        }
+        sendJSON(res, 200, Object.assign({ ok: true }, out));
+      } catch (err) {
+        sendJSON(res, 500, { ok: false, error: "status failed" });
+      }
+      return;
+    }
+    if (!owner) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
-    const backup = require("./backup.js");
     try {
-      if (pathname === "/api/backup/status") {
-        sendJSON(res, 200, Object.assign({ ok: true }, await backup.status()));
-        return;
-      }
       const doc = await backup.dump(backup.live());
       const text = JSON.stringify(doc);
       res.writeHead(200, {
@@ -732,6 +756,29 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] backup failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "backup failed" });
+    }
+    return;
+  }
+
+  /* Stage one's own test, run on the development connection only, and only by
+     the owner: it proves the two environments differ, backs the development one
+     up, writes a test row into it, puts the backup back, refuses a damaged file,
+     and counts the live database before and after. */
+  if (pathname === "/api/backup/selftest") {
+    if (req.method !== "POST" && req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    const backup = require("./backup.js");
+    try {
+      sendJSON(res, 200, await backup.selftest(auth.session(req) ? "owner" : "key"));
+    } catch (err) {
+      console.error("[irx] backup selftest failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: String((err && err.message) || "selftest failed").slice(0, 200) });
     }
     return;
   }
