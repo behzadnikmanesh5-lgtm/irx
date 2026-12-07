@@ -226,6 +226,10 @@ function identify(url) {
   };
 }
 
+/* The last stage-one test, kept in this process only — never written into the
+   live database — so its result can be read back without a secret in it. */
+let lastTest = null;
+
 /* The whole first stage, run against the development connection only: prove the
    two environments differ, back the development one up, write a test row into
    it, put the backup back, refuse a damaged file, and count the live database
@@ -240,6 +244,8 @@ async function selftest(by) {
     return { ok: false, stage: "apart", error: "both connections are the same database", liveInfo, devInfo };
   }
 
+  /* Nothing is written anywhere until the two environments are proven apart,
+     and then only on the development connection. */
   const mainBefore = await counts(live());
   const devPool = dev();
   await db.ensure(devPool);
@@ -272,7 +278,7 @@ async function selftest(by) {
   const mainAfter = await counts(live());
   const mainSame = JSON.stringify(mainBefore) === JSON.stringify(mainAfter);
 
-  return {
+  const result = {
     ok: grew && restored && refusedClean && mainSame,
     stage: "done",
     at: new Date().toISOString(),
@@ -290,8 +296,14 @@ async function selftest(by) {
       liveUntouched: { ok: mainSame, before: mainBefore, after: mainAfter }
     }
   };
+  lastTest = result;
+  return result;
+}
+
+function last() {
+  return lastTest || { ok: false, stage: "none", error: "no test has run yet" };
 }
 
 module.exports = { dump, restore, validate, status, separate, counts, live, dev, hostOf, TABLES,
-  identify, selftest };
+  identify, selftest, last };
 

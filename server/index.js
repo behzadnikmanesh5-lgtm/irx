@@ -764,6 +764,18 @@ async function handler(req, res) {
      the owner: it proves the two environments differ, backs the development one
      up, writes a test row into it, puts the backup back, refuses a damaged file,
      and counts the live database before and after. */
+  /* The result of the last stage-one test, readable without a session: it holds
+     no key, no connection string and no record — only counters, two short
+     fingerprints and the reason a test refused. */
+  if (pathname === "/api/backup/selftest/last") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    sendJSON(res, 200, require("./backup.js").last());
+    return;
+  }
+
   if (pathname === "/api/backup/selftest") {
     if (req.method !== "POST" && req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
