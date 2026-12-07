@@ -68,8 +68,42 @@ function liveUrl() {
   return clean(process.env.DATABASE_URL || "");
 }
 
+/* The development connection can also be typed in the app's own screen, once for
+   this process, exactly like the live one — it is never written into a file, a
+   reply or a log. */
+let devOverride = "";
+
 function devUrl() {
-  return clean(process.env.DATABASE_URL_DEV || "");
+  return clean(devOverride || process.env.DATABASE_URL_DEV || "");
+}
+
+/* A string typed in the app is tried before it is kept: it must be a whole
+   connection string, must not be the live database, and must answer. Only then
+   does it become the development connection. */
+async function setDev(raw) {
+  const value = clean(raw);
+  if (!value) return { ok: false, error: "the string is empty" };
+  if (!/^postgres(ql)?:\/\//i.test(value)) {
+    return { ok: false, error: "the string must start with postgresql://" };
+  }
+  if (!hostOf(value)) return { ok: false, error: "the string has no host; paste all of it" };
+  const liveHost = hostOf(liveUrl());
+  if (liveHost && hostOf(value) === liveHost) {
+    return { ok: false, error: "this is the live database; paste the dev branch's string" };
+  }
+  const trial = make(value);
+  try {
+    await trial.query("select 1");
+    await db.ensure(trial);
+  } catch (err) {
+    try { await trial.end(); } catch (closeErr) {}
+    return { ok: false, error: "the connection failed: " + String((err && err.message) || "").slice(0, 120) };
+  }
+  if (devPool) { try { await devPool.end(); } catch (err) {} }
+  devPool = trial;
+  devOverride = value;
+  const info = identify(value);
+  return { ok: true, dev: { host: info.host, database: info.database, fingerprint: info.fingerprint } };
 }
 
 /* The development connection must be its own and must be a real connection
@@ -355,5 +389,5 @@ function last() {
 }
 
 module.exports = { dump, restore, validate, status, separate, counts, live, dev, hostOf, TABLES,
-  identify, selftest, last };
+  identify, selftest, last, setDev };
 

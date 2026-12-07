@@ -480,6 +480,18 @@ async function handler(req, res) {
       return;
     }
     try {
+      /* The dev branch's string is typed on the same screen and kept for this
+         process only; it is tried before it is kept. */
+      if (body && body.dev) {
+        const devResult = await require("./backup.js").setDev(body.url);
+        if (!devResult.ok) {
+          sendJSON(res, 400, { ok: false, error: devResult.error });
+          return;
+        }
+        auth.note("development database connected", clientAddress(req));
+        sendJSON(res, 200, Object.assign({ ok: true, dev: true }, devResult));
+        return;
+      }
       const result = await store.connectWith(body && body.url);
       if (!result.ok) {
         sendJSON(res, 400, { ok: false, error: result.error });

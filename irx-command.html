@@ -2487,6 +2487,13 @@
       "<button class='btn gold' type='button' data-selftest='1'>" +
       esc(pick({ fa: "آزمون بازیابی روی Dev", en: "Restore test on Dev" })) + "</button>" +
       "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div>" +
+      "<label class='field' style='margin-top:10px'><span>" +
+      esc(pick({ fa: "رشتهٔ اتصال شاخهٔ Dev (برای بازیابی)", en: "Dev branch connection string (for a restore)" })) +
+      "</span><input id='devUrl' type='password' autocomplete='off' dir='ltr' " +
+      "placeholder='postgresql://…?sslmode=require' /></label>" +
+      "<div class='chips'><button class='btn' type='button' data-devconnect='1'>" +
+      esc(pick({ fa: "ذخیرهٔ اتصال Dev", en: "Save the dev connection" })) + "</button>" +
+      "<span class='tag' id='devNote'>—</span></div>" +
       "<label class='field' style='margin-top:10px'><span>" + esc(t("restore")) + "</span>" +
       "<input id='restoreFile' type='file' accept='application/json' /></label></section>" +
       selftestPanel();
@@ -3511,12 +3518,40 @@
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
-      "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]") : null;
+      "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest],[data-devconnect]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
     if (target.hasAttribute("data-add")) { openForm(target.getAttribute("data-add")); return; }
     if (target.hasAttribute("data-csv")) { exportCsv(target.getAttribute("data-csv")); return; }
+    if (target.hasAttribute("data-devconnect")) {
+      var devField = document.getElementById("devUrl");
+      var devNote = document.getElementById("devNote");
+      var devValue = devField ? devField.value.trim() : "";
+      if (!devValue) return;
+      if (devNote) { devNote.textContent = t("checking"); devNote.className = "tag"; }
+      fetch("/api/setup/database", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ url: devValue, dev: true }) })
+        .then(readJSON).then(function (result) {
+          if (!result || !result.ok) {
+            if (devNote) {
+              devNote.textContent = String((result && result.error) || "failed");
+              devNote.className = "tag bad";
+            }
+            return;
+          }
+          if (devField) devField.value = "";
+          if (devNote) {
+            devNote.textContent = "dev · " + (result.dev ? result.dev.database + " · " + result.dev.host : "ok");
+            devNote.className = "tag good";
+          }
+          toast(pick({ fa: "اتصال Dev ذخیره شد", en: "The dev connection is saved" }));
+        }).catch(function (err) {
+          if (devNote) { devNote.textContent = String((err && err.message) || t("notReachable")); devNote.className = "tag bad"; }
+        });
+      return;
+    }
     if (target.hasAttribute("data-selftest")) {
       /* Stage one's test, run by the server on the development connection only:
          the two environments are compared, the development one is backed up, a
