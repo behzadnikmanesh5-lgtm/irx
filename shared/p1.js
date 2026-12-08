@@ -126,6 +126,157 @@
     return record;
   }
 
+  /* ---- the twenty stages of a deal, with a sealed history ----
+
+     A deal moves forward one stage at a time; a side status is held apart from
+     the stage; a lost deal keeps its reason; a terminal deal is not reopened
+     without a reason; and every history entry is sealed with the one before it,
+     so an edited history is found rather than trusted.
+
+     The case (`IRX-REQ`, seventeen steps) is a different record: it is not a
+     deal and these names are not its names. */
+
+  /* Which stage comes after this one; empty at the end of the road. */
+  function next(stage) {
+    var at = STAGES.indexOf(stage);
+    if (at < 0 || at === STAGES.length - 1) return "";
+    return STAGES[at + 1];
+  }
+
+  /* The side states a deal can wait in, and the state that is closed. */
+  var HELD = ["waiting_for_response", "pending_approval", "follow_up_required",
+    "on_hold", "issue_dispute"];
+  var CLOSED = ["lost", "cancelled", "completed"];
+
+  function digest(text) {
+    var hash = 5381;
+    var value = String(text === null || text === undefined ? "" : text);
+    for (var i = 0; i < value.length; i += 1) {
+      hash = ((hash << 5) + hash + value.charCodeAt(i)) | 0;
+    }
+    return (hash >>> 0).toString(16);
+  }
+
+  /* Every entry carries the seal of the one before it: a line added, removed or
+     edited breaks the chain at its own entry, and `verify` says which one. */
+  function seal(deal) {
+    if (!deal) return deal;
+    if (!Array.isArray(deal.history)) deal.history = [];
+    var prev = "";
+    for (var i = deal.history.length - 1; i >= 0; i -= 1) {
+      var one = deal.history[i] || {};
+      one.prev = prev;
+      one.seal = digest([prev, one.at, one.from, one.to, one.note].join("|"));
+      prev = one.seal;
+    }
+    deal.seal = prev;
+    return deal;
+  }
+
+  function verify(deal) {
+    if (!deal || !Array.isArray(deal.history)) return { ok: false, why: "no history" };
+    var prev = "";
+    for (var i = deal.history.length - 1; i >= 0; i -= 1) {
+      var one = deal.history[i] || {};
+      var want = digest([prev, one.at, one.from, one.to, one.note].join("|"));
+      if (one.prev !== prev || one.seal !== want) {
+        return { ok: false, at: i, why: "the history was changed at entry " + i };
+      }
+      prev = one.seal;
+    }
+    if (deal.seal !== prev) return { ok: false, why: "the history does not end where it was sealed" };
+    return { ok: true, why: "" };
+  }
+
+  function note(deal, from, to, why) {
+    deal.history = deal.history || [];
+    deal.history.unshift({ at: Date.now(), from: from, to: to, note: String(why || "") });
+  }
+
+  /* One stage forward, and only one: on the last stage, or on a deal that is
+     held or closed, the answer is a refusal with its reason. */
+  function advance(deal, why) {
+    if (!deal) return { ok: false, error: "no deal" };
+    if (CLOSED.indexOf(deal.status) >= 0) {
+      return { ok: false, error: "this deal is " + deal.status + " and does not move" };
+    }
+    if (deal.status && HELD.indexOf(deal.status) >= 0) {
+      return { ok: false, error: "this deal waits in " + deal.status + "; resume it first" };
+    }
+    if (STAGES.indexOf(deal.stage) < 0) return { ok: false, error: "unknown stage" };
+    var to = next(deal.stage);
+    if (!to) return { ok: false, error: "the deal is on its last stage" };
+    var from = deal.stage;
+    deal.stage = to;
+    deal.status = "";
+    deal.qualified = CLOSE.indexOf(to) >= 0;
+    note(deal, from, to, why);
+    seal(deal);
+    return { ok: true, stage: to, history: deal.history.length };
+  }
+
+  /* A side status needs its reason, and a deal already closed is not held. */
+  function hold(deal, status, why) {
+    if (!deal) return { ok: false, error: "no deal" };
+    if (HELD.indexOf(status) < 0) return { ok: false, error: "unknown status" };
+    if (CLOSED.indexOf(deal.status) >= 0) {
+      return { ok: false, error: "this deal is " + deal.status };
+    }
+    if (!String(why || "").trim()) return { ok: false, error: "a status needs its reason" };
+    var from = deal.status || deal.stage;
+    deal.status = status;
+    note(deal, from, status, why);
+    seal(deal);
+    return { ok: true, status: status };
+  }
+
+  /* Back to the road, with the reason it was held. */
+  function resume(deal, why) {
+    if (!deal) return { ok: false, error: "no deal" };
+    if (!deal.status) return { ok: false, error: "the deal is already on its road" };
+    if (CLOSED.indexOf(deal.status) >= 0) {
+      return { ok: false, error: "a " + deal.status + " deal is reopened, not resumed" };
+    }
+    if (!String(why || "").trim()) return { ok: false, error: "a resume needs its reason" };
+    var from = deal.status;
+    deal.status = "";
+    note(deal, from, deal.stage, why);
+    seal(deal);
+    return { ok: true, stage: deal.stage };
+  }
+
+  /* A lost deal keeps the reason it was lost for, and a deal is lost once. */
+  function lose(deal, why) {
+    if (!deal) return { ok: false, error: "no deal" };
+    if (deal.status === "lost") return { ok: false, error: "this deal is already lost" };
+    if (deal.status === "completed") return { ok: false, error: "a completed deal is not lost" };
+    var reason = String(why || "").trim();
+    if (!reason) return { ok: false, error: "a lost deal needs its reason" };
+    var from = deal.status || deal.stage;
+    deal.lostReason = reason;
+    deal.status = "lost";
+    note(deal, from, "lost", reason);
+    seal(deal);
+    return { ok: true, reason: reason };
+  }
+
+  /* A lost or cancelled deal is reopened with its reason; a completed deal is
+     the end of the road and is not reopened here. */
+  function reopen(deal, why) {
+    if (!deal) return { ok: false, error: "no deal" };
+    if (deal.status !== "lost" && deal.status !== "cancelled") {
+      return { ok: false, error: "only a lost or cancelled deal is reopened" };
+    }
+    var reason = String(why || "").trim();
+    if (!reason) return { ok: false, error: "a reopen needs its reason" };
+    var from = deal.status;
+    deal.status = "";
+    deal.history = deal.history || [];
+    note(deal, from, deal.stage, reason);
+    seal(deal);
+    return { ok: true, stage: deal.stage };
+  }
+
   /* The English message for a buyer, in their own country and about the product
      they asked for, built from what the record already holds. */
   function message(record, product) {
@@ -295,7 +446,9 @@
     normalise: normalise, all: all, duplicate: duplicate, fold: fold, search: search,
     rows: rows, review: review,
     score: score, move: move, key: key, message: message, compare: compare,
-    within: within, addOrder: addOrder, profit: profit, lost: lost };
+    within: within, addOrder: addOrder, profit: profit, lost: lost,
+    next: next, HELD: HELD, CLOSED: CLOSED, advance: advance, hold: hold,
+    resume: resume, lose: lose, reopen: reopen, seal: seal, verify: verify };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.IRX_P1 = api;

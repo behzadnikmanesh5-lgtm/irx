@@ -990,6 +990,83 @@ ok("a supplier already off is not taken off twice",
 ok("a supplier not on the case is refused",
   request.removeSupplier(linked, "SUP-9", "why", T2).ok === false);
 
+/* ---- M-52: the twenty stages of a deal, with a sealed history ----
+   Every rule runs without a database and without waiting. */
+const road = p1.normalise({ id: "D-1", company: "Nordhandel", stage: "new_lead", status: "" }, "buyer");
+ok("the deal has twenty stages and each one has a next",
+  p1.STAGES.length === 20 && p1.next("new_lead") === "initial_contact" &&
+  p1.next("completed") === "", p1.next("completed"));
+
+/* One step at a time, and the whole road is walked. */
+let walked = 0;
+for (let i = 0; i < 25; i += 1) {
+  const step = p1.advance(road, "test " + i);
+  if (step.ok) walked += 1;
+}
+ok("the deal walks one stage at a time to the end", walked === 19 && road.stage === "completed",
+  walked + " / " + road.stage);
+ok("its last stage does not move again", p1.advance(road, "again").ok === false);
+ok("its history has an entry for each step", road.history.length === 19,
+  road.history.length);
+ok("the history is sealed and intact", p1.verify(road).ok === true, p1.verify(road).why);
+
+/* An edited history is found, not trusted. */
+const copied = JSON.parse(JSON.stringify(road));
+copied.history[3].from = "shipment";
+const tampered = p1.verify(copied);
+ok("an edited history is refused", tampered.ok === false &&
+  String(tampered.why).indexOf("changed") >= 0, tampered.why);
+const appended = JSON.parse(JSON.stringify(road));
+appended.history.unshift({ at: 1, from: "x", to: "y", note: "a line nobody wrote" });
+ok("a history line added by hand is refused", p1.verify(appended).ok === false);
+
+/* A job that was lost, and the way back. */
+const lostDeal = p1.normalise({ id: "D-2", company: "Gulf Foods", stage: "contract", status: "" }, "buyer");
+ok("a lost deal needs its reason", p1.lose(lostDeal, "").ok === false && !lostDeal.status);
+ok("a lost deal keeps its reason", p1.lose(lostDeal, "price and payment terms").ok === true &&
+  lostDeal.status === "lost" && String(lostDeal.lostReason).indexOf("payment") >= 0);
+ok("a lost deal does not move forward", p1.advance(lostDeal, "again").ok === false);
+ok("a lost deal is not lost twice", p1.lose(lostDeal, "again").ok === false);
+ok("a lost deal is reopened with its reason",
+  p1.reopen(lostDeal, "the buyer returned").ok === true && lostDeal.status === "" &&
+  lostDeal.stage === "contract");
+ok("a deal that is not lost is not reopened", p1.reopen(lostDeal, "why").ok === false);
+ok("the reopen is in its history", lostDeal.history[0].from === "lost" ||
+  lostDeal.history.some(function (one) { return one.from === "lost"; }));
+
+/* A side status is not a stage: it stops the road, and the resume says why. */
+const waiting = p1.normalise({ id: "D-3", company: "Saffron House", stage: "supplier_sourcing", status: "" }, "buyer");
+ok("a status that is not a side state is refused", p1.hold(waiting, "sleeping", "x").ok === false);
+ok("a side status needs its reason", p1.hold(waiting, "on_hold", "").ok === false);
+ok("a side status is held", p1.hold(waiting, "pending_approval", "the owner must approve the price").ok === true &&
+  waiting.status === "pending_approval" && waiting.stage === "supplier_sourcing");
+ok("a held deal does not move", p1.advance(waiting, "x").ok === false);
+ok("a resume needs its reason", p1.resume(waiting, "").ok === false);
+ok("a resumed deal is on its road again",
+  p1.resume(waiting, "the price was approved").ok === true && waiting.status === "" &&
+  waiting.stage === "supplier_sourcing");
+ok("a deal on its road is not resumed", p1.resume(waiting, "why").ok === false);
+ok("a completed deal is not reopened here",
+  p1.reopen(road, "why").ok === false &&
+  p1.reopen(road, "why").error.indexOf("lost or cancelled") >= 0);
+
+/* The deal road and the case road are two different records: they keep their
+   own names where they overlap (contract, inspection), and neither one is the
+   other. Mixing them is mixing two files, not two lists of names. */
+const requestSteps = require("../server/request.js").STEPS;
+const caseFile2 = require("../server/request.js").create({ buyerId: "B", product: "x",
+  qty: 1, unit: "kg", currency: "USD" }, 1, 1).record;
+ok("the deal road has twenty steps and the case road seventeen",
+  p1.STAGES.length === 20 && requestSteps.length === 17);
+ok("a case has its number and a deal has its stage",
+  Boolean(caseFile2.code) && p1.STAGES.indexOf(caseFile2.status) === -1 &&
+  !caseFile2.stage && p1.STEPS === undefined);
+ok("each rule keeps to its own record",
+  p1.verify(road).ok === true && Array.isArray(caseFile2.suppliers) &&
+  !Array.isArray(road.suppliers));
+ok("the deal has no case number and the case has no deal stage",
+  !("code" in road) && !("stage" in caseFile2));
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is
