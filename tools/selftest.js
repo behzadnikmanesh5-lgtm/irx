@@ -115,27 +115,75 @@ ok("a list is risky if one entry is", risk.isRisky(["pistachio", "rifle"]) === t
 ok("a list of clean entries is not", risk.isRisky(["pistachio", "saffron"]) === false);
 
 /* A backup file is checked before anything is written, and the check must not be
-   talked round: a row added by hand, a table removed, or a step in the schema
-   version is refused. No database is touched here: the document is made up, and
-   `dump` (which needs a database) is not called. */
+   talked round: a row added by hand, a table removed, a step in the schema
+   version, or a file re-checksummed after a change is refused. The signature is
+   made with a key of its own (BACKUP_SIGNING_KEY) that never goes inside the
+   file; here the key is set in this process only, and every document below is
+   made up. No database is touched: `dump`, which needs one, is not called. */
 const backup = require("../server/backup.js");
 
-function emptyBackup() {  const doc = { product: "IRX backup", schemaVersion: backup.SCHEMA_VERSION,
-    at: new Date().toISOString(), tables: {}, counts: {}, checksum: "" };
+const KEY = "build-check-only-signing-key-not-a-real-one";
+process.env.BACKUP_SIGNING_KEY = KEY;
+
+function emptyBackup() {
+  const doc = { product: "IRX backup", schemaVersion: backup.SCHEMA_VERSION,
+    at: new Date().toISOString(), tables: {}, counts: {}, checksum: "", signature: "" };
   backup.TABLES.forEach(function (table) { doc.tables[table] = []; });
   doc.checksum = backup.checksum(JSON.stringify(doc.tables));
+  doc.signature = backup.signatureOf(doc.checksum);
   return doc;
 }
 
-ok("a whole backup is accepted", backup.validate(emptyBackup()).ok === true);
-ok("a backup survives being written and read", backup.validate(
+/* 1. The file as it was made. */
+ok("a signed backup is accepted", backup.validate(emptyBackup()).ok === true);
+ok("a signed backup survives being written and read", backup.validate(
   JSON.parse(JSON.stringify(emptyBackup()))).ok === true);
 
+/* 2. A row added by hand, with the checksum made again: the signature is what
+   catches it, because the key that made it is not in the file. */
 const changed = emptyBackup();
 changed.tables.contacts.push({ id: "C-1", name: "hand written" });
+changed.checksum = backup.checksum(JSON.stringify(changed.tables));
 const changedCheck = backup.validate(changed);
-ok("a row added by hand is refused", changedCheck.ok === false);
-ok("the refusal names the checksum", String(changedCheck.why).indexOf("checksum") >= 0);
+ok("a row added and re-checksummed is refused", changedCheck.ok === false);
+ok("the refusal names the signature",
+  String(changedCheck.why).indexOf("signature") >= 0, changedCheck.why);
+
+/* 3. A file signed with another key. */
+const otherSignature = (function () {
+  process.env.BACKUP_SIGNING_KEY = "another-key-entirely-and-long-enough-to-pass";
+  const made = backup.signatureOf(emptyBackup().checksum);
+  process.env.BACKUP_SIGNING_KEY = KEY;
+  return made;
+})();
+const foreign = emptyBackup();
+foreign.signature = otherSignature;
+ok("a file signed with another key is refused", backup.validate(foreign).ok === false);
+
+/* 4. A file made before signing existed: readable, never restorable. */
+const old = emptyBackup();
+delete old.signature;
+const oldCheck = backup.validate(old);
+ok("a backup without a signature is refused", oldCheck.ok === false);
+ok("the refusal says it is read-only",
+  String(oldCheck.why).indexOf("read-only") >= 0, oldCheck.why);
+
+/* 5. No key at all: no signature can be checked, so nothing is accepted, and
+   no backup is made either. Closed, never open. */
+delete process.env.BACKUP_SIGNING_KEY;
+const noKey = emptyBackup();
+noKey.signature = "a".repeat(64);
+const noKeyCheck = backup.validate(noKey);
+ok("without the key no file is accepted", noKeyCheck.ok === false);
+ok("the refusal names the key",
+  String(noKeyCheck.why).indexOf("BACKUP_SIGNING_KEY") >= 0, noKeyCheck.why);
+ok("without the key no backup is made", backup.signing() === false);
+
+/* 6. A key that is too short is not a key. */
+process.env.BACKUP_SIGNING_KEY = "short";
+ok("a short key does not count as a key", backup.signing() === false);
+process.env.BACKUP_SIGNING_KEY = "x".repeat(backup.MIN_KEY);
+ok("a key of the full length counts", backup.signing() === true);
 
 const missing = emptyBackup();
 delete missing.tables.buyers;
@@ -153,6 +201,7 @@ ok("an empty file is refused", backup.validate(null).ok === false);
 
 /* The restore is refused before a single write while the development
    connection is not set: no database is touched, and the reason says why. */
+delete process.env.BACKUP_SIGNING_KEY;
 const apart = backup.separate();
 ok("the restore is refused while the environments are not apart", apart.ok === false);
 ok("the refusal says which setting is missing",

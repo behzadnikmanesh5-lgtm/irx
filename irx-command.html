@@ -2593,6 +2593,9 @@
       "<span class='tag' id='healthState'>—</span></div>" +
       "<p class='mut'>" + esc(t("backupNote")) + "</p>" +
       "<div class='chips'><button class='btn' data-backup='1'>" + esc(t("backup")) + "</button>" +
+      "<button class='btn' type='button' data-signcheck='1'>" +
+      esc(pick({ fa: "وضعیت امضای پشتیبان", en: "Backup signing" })) + "</button>" +
+      "<span class='tag' id='signNote'>—</span>" +
       "<button class='btn gold' type='button' data-selftest='1'>" +
       esc(pick({ fa: "آزمون بازیابی روی Dev", en: "Restore test on Dev" })) + "</button>" +
       "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div>" +
@@ -3629,7 +3632,7 @@
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-intake]") : null;
+      "[data-migration],[data-intake],[data-signcheck]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3725,6 +3728,13 @@
       fetch("/api/backup", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
         .then(function (res) {
           if (res.status === 401) throw new Error(pick({ fa: "برای پشتیبان، وارد شوید", en: "sign in to download the backup" }));
+          /* A refusal is an answer, not a file: the reason is read and shown,
+             so a 409 (no signing key) never lands on the phone as a backup of
+             a few words. */
+          if (!res.ok) return res.json().then(function (data) {
+            throw new Error((data && data.error) ||
+              pick({ fa: "پشتیبان ساخته نشد", en: "the backup was not made" }));
+          });
           return res.text();
         })
         .then(function (text) {
@@ -3732,6 +3742,26 @@
           toast(t("saved"));
         })
         .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
+    if (target.hasAttribute("data-signcheck")) {
+      /* Whether a backup can be signed at all. The key itself is never shown:
+         only whether the server has one, and the sentence that says what is
+         missing, because a backup that cannot be signed is not handed out. */
+      var signNote = document.getElementById("signNote");
+      if (signNote) { signNote.textContent = t("checking"); signNote.className = "tag"; }
+      fetch("/api/backup/status", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
+        .then(readJSON).then(function (data) {
+          if (!signNote) return;
+          var state = (data && data.signing) || {};
+          signNote.textContent = state.ok
+            ? pick({ fa: "امضا: روشن", en: "signing · on" })
+            : pick({ fa: "امضا: خاموش", en: "signing · off" });
+          signNote.className = "tag " + (state.ok ? "good" : "bad");
+          signNote.title = String(state.why || "");
+        }).catch(function () {
+          if (signNote) { signNote.textContent = t("notReachable"); signNote.className = "tag bad"; }
+        });
       return;
     }
     if (target.hasAttribute("data-health")) { checkHealth(); return; }

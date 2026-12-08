@@ -44,6 +44,7 @@ async function main() {
       OWNER_PASSWORD_HASH: "",
       DATABASE_URL: "",
       DATABASE_URL_DEV: "",
+      BACKUP_SIGNING_KEY: "",
       TELEGRAM_BOT_TOKEN: "",
       IRX_API_KEY: ""
     }),
@@ -340,6 +341,21 @@ async function main() {
     const backupFile = await ask("/api/backup");
     ok("the backup is refused without a session", backupFile.status === 401,
       "status " + backupFile.status);
+
+    /* ---- a backup is only handed out when it can be signed ---- */
+    const ownBackup = await ask("/api/backup", { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("a backup without a signing key is refused", ownBackup.status === 409,
+      "status " + ownBackup.status);
+    ok("the refusal names the key", ownBackup.text.indexOf("BACKUP_SIGNING_KEY") >= 0,
+      ownBackup.text.slice(0, 100));
+
+    const backupStatus = await ask("/api/backup/status",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the status says whether a backup can be signed",
+      backupStatus.text.indexOf('"signing":{"ok":false') >= 0,
+      backupStatus.text.slice(0, 200));
+    ok("the status never echoes the key",
+      backupStatus.text.indexOf("build-check") === -1, backupStatus.text.slice(0, 200));
     const testRun = await ask("/api/backup/selftest", { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" }, body: "{}" });
     ok("the restore test is refused without a session", testRun.status === 401,

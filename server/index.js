@@ -958,6 +958,17 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    /* Closed by default: a backup is signed with a key that lives in the key
+       cards and not in the file, and without that key no file is handed out,
+       because a file nobody can prove is a file nobody should restore. */
+    if (!backup.signing()) {
+      sendJSON(res, 409, {
+        ok: false,
+        error: "BACKUP_SIGNING_KEY is not set (or is shorter than " + backup.MIN_KEY +
+          " characters): a backup without a signature cannot be proven, so none is made"
+      });
+      return;
+    }
     try {
       const doc = await backup.dump(backup.live());
       const text = JSON.stringify(doc);
@@ -966,6 +977,7 @@ async function handler(req, res) {
         "cache-control": "no-store",
         "content-disposition": "attachment; filename=irx-backup-" + doc.at.slice(0, 10) + ".json",
         "x-irx-checksum": doc.checksum,
+        "x-irx-signed": "hmac-sha256",
         "content-length": Buffer.byteLength(text)
       });
       res.end(text);

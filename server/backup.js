@@ -58,6 +58,36 @@ function checksum(text) {
   return crypto.createHash("sha256").update(text).digest("hex");
 }
 
+/* The signature is a key of its own, kept outside the backup and read from the
+   app's key card: a file that carried its own key would prove nothing, because
+   whoever changed the file could sign it again. The value of the key is never
+   written into a reply, a log or a file. A short key is refused rather than
+   used: a signature with four characters is not a signature. */
+const MIN_KEY = 32;
+
+function signKey() {
+  return String(process.env.BACKUP_SIGNING_KEY || "").trim();
+}
+
+function signing() {
+  return signKey().length >= MIN_KEY;
+}
+
+function signatureOf(text) {
+  const key = signKey();
+  if (!key) return "";
+  return crypto.createHmac("sha256", key).update(String(text)).digest("hex");
+}
+
+/* A signature is compared without a shortcut that would let a wrong one pass: the
+   length is checked, then every byte is compared in constant time. */
+function sameSignature(left, right) {
+  const a = Buffer.from(String(left || ""));
+  const b = Buffer.from(String(right || ""));
+  if (a.length !== b.length || !a.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 function make(url) {
   return new Pool({
     connectionString: url,
@@ -235,6 +265,13 @@ async function counts(pool) {
    that quietly leaves a table out is worse than no backup: it looks whole. */
 async function dump(pool) {
   if (!pool) throw new Error("no database connection");
+  /* Closed by default: a backup that cannot be signed is not handed out, because
+     a file nobody can prove is a file nobody should restore. The owner reads the
+     reason on the database page and sets the key card. */
+  if (!signing()) {
+    throw new Error("BACKUP_SIGNING_KEY is not set (or is shorter than " + MIN_KEY +
+      " characters): a backup without a signature cannot be proven, so none is made");
+  }
   const tables = {};
   for (const table of TABLES) {
     try {
@@ -252,18 +289,28 @@ async function dump(pool) {
     }
   }
   const body = JSON.stringify(tables);
+  const digest = checksum(body);
   return {
     product: "IRX backup",
     schemaVersion: SCHEMA_VERSION,
     at: new Date().toISOString(),
     tables: tables,
     counts: await counts(pool),
-    checksum: checksum(body)
+    checksum: digest,
+    /* The signature covers the checksum, which covers every table: a file whose
+       rows were changed and re-checksummed no longer matches its signature, and
+       the key that made it is not in the file. */
+    signature: signatureOf(digest),
+    signedAt: new Date().toISOString()
   };
 }
 
 /* The file is checked before anything is written: its shape, its version, the
-   name of every table, the kind of every row and the checksum. */
+   name of every table, the signature, and then the checksum. The signature is
+   checked first, because a file whose rows were changed can be re-checksummed by
+   whoever changed it; the signature is made with a key that is not in the file.
+   Every refusal here is closed: nothing is written and nothing is read as if it
+   were whole. */
 function validate(doc) {
   if (!doc || typeof doc !== "object") return { ok: false, why: "the file is not a backup document" };
   if (doc.product !== "IRX backup") return { ok: false, why: "the file is not an IRX backup" };
@@ -273,6 +320,18 @@ function validate(doc) {
   if (!doc.tables || typeof doc.tables !== "object") return { ok: false, why: "the backup has no tables" };
   for (const table of TABLES) {
     if (!Array.isArray(doc.tables[table])) return { ok: false, why: "table " + table + " is missing from the backup" };
+  }
+  /* A file made before the key was set has no signature. It stays readable as a
+     document, and it is never restored: an unsigned file cannot be told from a
+     changed one. */
+  if (!doc.signature || typeof doc.signature !== "string") {
+    return { ok: false, why: "this backup has no signature (it was made before BACKUP_SIGNING_KEY was set); it is read-only, and a restore needs a signed backup" };
+  }
+  if (!signing()) {
+    return { ok: false, why: "BACKUP_SIGNING_KEY is not set (or is shorter than " + MIN_KEY + " characters), so no signature can be checked; the restore is refused" };
+  }
+  if (!sameSignature(doc.signature, signatureOf(checksum(JSON.stringify(doc.tables))))) {
+    return { ok: false, why: "the signature does not match this file; it was changed, or it was signed with another key" };
   }
   for (const table of TABLES) {
     for (const row of doc.tables[table]) {
@@ -343,7 +402,16 @@ async function status() {
       shape: shape(devUrl()) },
     separate: pair.ok,
     why: pair.why,
-    schemaVersion: SCHEMA_VERSION
+    schemaVersion: SCHEMA_VERSION,
+    /* Whether a backup can be signed at all, and why not. The key itself is
+       never echoed: only the fact, and the length it must reach. */
+    signing: {
+      ok: signing(),
+      keyName: "BACKUP_SIGNING_KEY",
+      minLength: MIN_KEY,
+      why: signing() ? "" : "BACKUP_SIGNING_KEY is not set (or is shorter than " + MIN_KEY +
+        " characters): no backup is made and no restore is accepted"
+    }
   };
   /* Whether each host answers in DNS, so a bad pasted string is told apart from
      a sleeping project: the name is looked up, nothing is connected to. */
@@ -495,5 +563,5 @@ function last() {
 }
 
 module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
-  identify, selftest, last, setDev, looks, checksum, SCHEMA_VERSION };
+  identify, selftest, last, setDev, looks, checksum, signatureOf, signing, MIN_KEY, SCHEMA_VERSION };
 

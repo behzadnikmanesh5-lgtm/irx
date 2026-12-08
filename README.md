@@ -49,6 +49,13 @@ Set these in the app's API keys, never in a file:
   (`type: "records"`), so with `DATABASE_URL` and a signed-in owner its lists
   live in Postgres too; until then it keeps them in the browser and says so
   under Settings, Database & backup.
+- `BACKUP_SIGNING_KEY` — 32 characters or more, random, and kept here only. Every
+  backup is signed with it (HMAC-SHA256 over the file's checksum), and a restore
+  is accepted only from a file whose signature matches. It is never written into a
+  file, a reply or a log, and it is never inside the backup: a file that carried
+  its own key would prove nothing, because whoever changed the file could sign it
+  again. Without it no backup is made and no restore is accepted — closed, by
+  design.
 - `IRX_API_KEY` — optional. When set, `/api/action` and `/api/reset` need the
   header `x-irx-key`, which the dashboard does not send, so set it only once a
   sign-in exists.
