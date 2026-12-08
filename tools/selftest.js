@@ -94,6 +94,26 @@ const short = p1.review([["Nordhandel", ""]], ["company", "country"], []);
 ok("a missing field is a failed line", short.bad.length === 1 &&
   short.bad[0].why.indexOf("missing") === 0);
 
+/* The hard rule is checked on the words it must catch and on the words it must
+   not, because a false refusal on a real export (enamel, glass, pistachios) costs
+   an order, and a missed one costs the licence. */
+const risk = require("../server/risk.js");
+const mustCatch = ["we need 500 rifles", "R I F L E", "rif-le", "نارنجک و مهمات",
+  "سلاح‌ها را می‌خواهیم", "explosive material", "nerve agent", "پیش‌ساز شیمیایی",
+  "۵۰۰ کیلو تریاک"];
+mustCatch.forEach(function (text) {
+  ok("the hard rule catches: " + text, risk.isRisky(text) === true);
+});
+const mustPass = ["پسته ۵۰۰ کیلوگرم", "فرش دستباف", "میناکاری اصفهان و مینیاتور",
+  "ظرف شیشه و بلور", "زعفران سرگل", "saffron and pistachio", "mineral water",
+  "handmade ceramic", "important letter to the buyer"];
+mustPass.forEach(function (text) {
+  ok("the hard rule lets through: " + text, risk.isRisky(text) === false);
+});
+ok("an empty text is not risky", risk.isRisky("") === false);
+ok("a list is risky if one entry is", risk.isRisky(["pistachio", "rifle"]) === true);
+ok("a list of clean entries is not", risk.isRisky(["pistachio", "saffron"]) === false);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, or a step in the schema
    version is refused. No database is touched here: the document is made up, and
