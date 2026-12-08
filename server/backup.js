@@ -45,7 +45,8 @@ function shape(url) {
     scheme: /^postgres(ql)?:\/\//i.test(url || ""),
     hasAt: String(url || "").indexOf("@") > 0,
     hasSlash: /\/[^/?]/.test(String(url || "")),
-    host: host ? host.slice(0, 6) + "…" + host.slice(-6) : ""
+    host: host ? host.slice(0, 6) + "…" + host.slice(-6) : "",
+    looks: looks(url)
   };
 }
 
@@ -107,6 +108,37 @@ async function setDev(raw) {
   return { ok: true, dev: { host: info.host, database: info.database, fingerprint: info.fingerprint } };
 }
 
+/* What a pasted value looks like, in one word and without a character of it, so
+   a half copy is named instead of only refused: the whole string, one whose
+   `postgresql://` was left out, one that starts at the host (the copy lost
+   `user:password@`), a psql line, a single word, or something else. */
+function looks(url) {
+  const text = String(url || "");
+  if (!text) return "empty";
+  if (/^postgres(ql)?:\/\//i.test(text)) {
+    if (text.indexOf("@") < 0) return "no-credentials";
+    return hostOf(text) ? "whole" : "no-host";
+  }
+  if (/^https?:\/\//i.test(text)) return "web-address";
+  if (/^psql\b/i.test(text)) return "psql-line";
+  if (text.indexOf("@") > 0) return "no-scheme";
+  if (/^[A-Za-z0-9_.-]+\//.test(text)) return "host-and-database";
+  if (/^[A-Za-z0-9_.-]+$/.test(text)) return "one-word";
+  return "not-a-string";
+}
+
+const LOOK_WHY = {
+  empty: "DATABASE_URL_DEV is empty",
+  "no-credentials": "DATABASE_URL_DEV has postgresql:// but no user:password@; copy the string again with Neon's Copy button",
+  "no-host": "DATABASE_URL_DEV has no host after the @; paste all of it",
+  "no-scheme": "DATABASE_URL_DEV has user:password@ but not postgresql://; paste all of it",
+  "web-address": "a web page address was pasted, not a connection string; in Neon open Connect and press the Copy button beside the string",
+  "psql-line": "a psql command was pasted; copy the connection string itself, not the psql line",
+  "host-and-database": "DATABASE_URL_DEV starts at the host, so the copy lost postgresql://user:password@; in Neon press the string's Copy button rather than selecting it by hand",
+  "one-word": "DATABASE_URL_DEV is a single word, not a connection string",
+  "not-a-string": "DATABASE_URL_DEV is not a connection string"
+};
+
 /* The development connection must be its own and must be a real connection
    string: a restore is refused when it is missing, when it cannot be parsed,
    or when it points at the same host as the live one. */
@@ -119,7 +151,7 @@ function separate() {
   const devHost = hostOf(dev);
   if (!liveHost) return { ok: false, why: "DATABASE_URL cannot be read as a connection string" };
   if (!devHost) {
-    return { ok: false, why: "DATABASE_URL_DEV is not a whole connection string; paste all of postgresql://…?sslmode=require" };
+    return { ok: false, why: LOOK_WHY[looks(dev)] || "DATABASE_URL_DEV is not a whole connection string; paste all of postgresql://…?sslmode=require" };
   }
   if (liveHost === devHost) return { ok: false, why: "the live and dev connection strings point at the same host; a restore is refused" };
   return { ok: true, why: "" };
@@ -463,5 +495,5 @@ function last() {
 }
 
 module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
-  identify, selftest, last, setDev };
+  identify, selftest, last, setDev, looks };
 

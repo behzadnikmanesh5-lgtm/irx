@@ -94,6 +94,24 @@ const short = p1.review([["Nordhandel", ""]], ["company", "country"], []);
 ok("a missing field is a failed line", short.bad.length === 1 &&
   short.bad[0].why.indexOf("missing") === 0);
 
+/* A pasted connection string is named, not only refused: a half copy is the
+   common mistake, and the owner needs the sentence that says which half is
+   missing. The server hands `looks` the value after `clean`, so these are the
+   raw shapes it must still name; nothing is connected to, and every string
+   below is made up. */
+const backup = require("../server/backup.js");
+ok("a whole string is recognised",
+  backup.looks("postgresql://user:pass@ep-x.neon.tech/neondb?sslmode=require") === "whole");
+ok("a string without its scheme is named",
+  backup.looks("user:pass@ep-x.neon.tech/neondb") === "no-scheme");
+ok("a copy that lost user:password@ is named",
+  backup.looks("ep-x.neon.tech/neondb?sslmode=require") === "host-and-database");
+ok("a psql line is named", backup.looks("psql 'postgresql://x'") === "psql-line");
+ok("a single word is named", backup.looks("npg_secret") === "one-word");
+ok("a web page address is named",
+  backup.looks("https://console.neon.tech/app/projects/x/branches/y") === "web-address");
+ok("an empty value is named", backup.looks("") === "empty");
+
 /* The rules above cover shared/p1.js only. The server files are checked here
    too, so a syntax error fails the build instead of reaching a publish, where
    its only sign would be a page that never answers. Nothing is run: each file
