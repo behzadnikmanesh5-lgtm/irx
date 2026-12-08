@@ -3,6 +3,8 @@
    to the single IRX document. */
 
 const RISK = require("./risk.js");
+const showcase = require("./showcase.js");
+const p1 = require("../shared/p1.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
@@ -153,6 +155,46 @@ function applyAction(doc, action) {
     return ok();
   }
 
+  /* A deal that was lost keeps the reason it was lost for, and the tasks that
+     were tied to it are settled in the same change: each one is named by the
+     page, all of them are checked before anything is written, and then they are
+     cancelled, so no task is left open for a deal that ended and nothing is
+     half written. A deal that is already lost is refused rather than written
+     twice: a repeated request must not add a second history line, and a request
+     with an unknown task must not change the deal at all. */
+  if (type === "deal-lost") {
+    const deal = findById(doc.deals, id);
+    if (!deal) return fail("unknown deal");
+    if (deal.stage === "lost") return fail("this deal is already lost");
+    if (deal.stage === "closed") return fail("a completed deal is not lost afterwards");
+    const reason = cleanText(action && action.reason, 200);
+    if (!reason) return fail("a lost deal needs its reason");
+    const named = Array.isArray(action && action.tasks) ? action.tasks.slice(0, 20) : [];
+    const settle = [];
+    for (const value of named) {
+      const taskId = String(value || "");
+      if (!taskId) continue;
+      if (settle.some(function (task) { return task.id === taskId; })) continue;
+      const task = findById(doc.tasks, taskId);
+      if (!task) return fail("unknown task: " + taskId);
+      settle.push(task);
+    }
+
+    /* Nothing above this line has changed the deal or a task: a refusal leaves
+       the document exactly as it was. */
+    const before = deal.stage;
+    p1.lost(deal, reason);
+    settle.forEach(function (task) {
+      task.status = "cancelled";
+    });
+    logBoth(doc,
+      "معامله " + deal.id + " از دست رفت (" + reason + ")" +
+        (settle.length ? " و " + settle.length + " وظیفهٔ وابسته لغو شد" : ""),
+      "Deal " + deal.id + " lost (" + reason + ")" +
+        (settle.length ? " and " + settle.length + " tied task(s) cancelled" : ""));
+    return { ok: true, id: deal.id, stage: before, tasks: settle.length };
+  }
+
   if (type === "alert-resolve") {
     const alert = findById(doc.alerts, id);
     if (!alert) return fail("unknown alert");
@@ -184,6 +226,117 @@ function applyAction(doc, action) {
     unit.last = 0;
     logBoth(doc, "فرمان مرکزی: «" + clean + "» به " + unit.name.fa + " سپرده شد", "Command center: “" + clean + "” routed to " + unit.name.en);
     return { ok: true, id: taskId };
+  }
+
+  /* A message is moved to the trash whole, so it can be put back exactly as it
+     was; the trash is the same list the page shows under Settings. */
+  if (type === "message-delete") {
+    const list = Array.isArray(doc.messages) ? doc.messages : [];
+    const at = list.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown message");
+    const gone = list.splice(at, 1)[0];
+    doc.trash = doc.trash || [];
+    doc.trash.unshift({ id: "TR-" + Date.now(), kind: "message", at: Date.now(), record: gone });
+    doc.trash = doc.trash.slice(0, 60);
+    logBoth(doc, "پیام به سطل آشغال رفت", "Message moved to the trash");
+    return ok();
+  }
+
+  if (type === "message-back") {
+    doc.trash = doc.trash || [];
+    const at = doc.trash.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown trash item");
+    const back = doc.trash.splice(at, 1)[0];
+    doc.messages = doc.messages || [];
+    doc.messages.unshift(back.record || {});
+    doc.messages = doc.messages.slice(0, 80);
+    logBoth(doc, "پیام از سطل آشغال برگشت", "Message restored from the trash");
+    return ok();
+  }
+
+  /* A contact is moved to the trash whole, so it can be put back exactly as it
+     was, with the same id: a message keeps pointing at that id, and a contact
+     that comes back does not sit in the book twice. */
+  if (type === "contact-delete") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const at = list.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown contact");
+    const gone = list.splice(at, 1)[0];
+    doc.trash = doc.trash || [];
+    doc.trash.unshift({ id: "TR-" + Date.now(), kind: "contact", at: Date.now(), record: gone });
+    doc.trash = doc.trash.slice(0, 60);
+    logBoth(doc, "مخاطب به سطل آشغال رفت", "Contact moved to the trash");
+    return ok();
+  }
+
+  /* Three deletes are three things, never one: a contact's channel link can be
+     taken off without losing the contact, the contact itself goes to the trash,
+     and a supplier's link to a case is taken off on the case. A channel taken
+     off is written in the log, because a lost way to reach someone is a fact
+     the owner must see; a contact with no channel is not a deleted contact. */
+  if (type === "contact-channel") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const contact = list.filter(function (item) { return item.id === id; })[0];
+    if (!contact) return fail("unknown contact");
+    if (!contact.channel) return fail("this contact has no channel to take off");
+    const gone = contact.channel;
+    contact.channel = "";
+    logBoth(doc, "کانال " + gone + " از مخاطب " + contact.name + " برداشته شد",
+      "Channel " + gone + " taken off " + contact.name);
+    return { ok: true, channel: gone };
+  }
+
+  if (type === "contact-back") {
+    doc.trash = doc.trash || [];
+    const at = doc.trash.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown trash item");
+    const back = doc.trash.splice(at, 1)[0];
+    const record = back.record && typeof back.record === "object" ? back.record : {};
+    doc.contacts = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const twin = doc.contacts.filter(function (item) {
+      return item && record.id && item.id === record.id;
+    })[0];
+    if (!twin) doc.contacts.unshift(record);
+    doc.contacts = doc.contacts.slice(0, 500);
+    logBoth(doc, "مخاطب از سطل آشغال برگشت", "Contact restored from the trash");
+    return ok();
+  }
+
+  /* One list of the Command Center's own records, sent by the page as it
+     changes: checked for its shape, kept to the sample's size, and written with
+     every table by the store inside one transaction. The units, the messages and
+     the activity log are never touched by it. */
+  if (type === "records") {
+    const LISTS = { buyers: 500, suppliers: 500, products: 500, rfqs: 500,
+      deals: 500, tasks: 500, alerts: 500, trash: 60, contacts: 500 };
+    const key = action && action.list;
+    const rows = action && action.rows;
+    if (!Object.prototype.hasOwnProperty.call(LISTS, key)) return fail("unknown list");
+    if (!Array.isArray(rows)) return fail("records are not a list");
+    if (rows.length > LISTS[key]) return fail("too many records for " + key);
+    if (JSON.stringify(rows).length > 18000) return fail("records are too large for " + key);
+    doc[key] = rows;
+    const name = { buyers: ["خریداران", "buyers"], suppliers: ["تأمین‌کنندگان", "suppliers"],
+      products: ["محصولات", "products"], rfqs: ["درخواست‌ها", "RFQs"], deals: ["معاملات", "deals"],
+      tasks: ["وظایف", "tasks"], alerts: ["اعلان‌ها", "notifications"],
+      trash: ["سطل آشغال", "trash"], contacts: ["مخاطبین", "contacts"] }[key];
+    logBoth(doc, "فهرست " + name[0] + " در مرکز فرمان ذخیره شد", "Command Center " + name[1] + " saved");
+    return ok();
+  }
+
+  /* A supplier's file changes status; only the owner approves it, and only an
+     approved product reaches the public showcase. The status is one of the six,
+     so a page cannot invent a seventh that nobody reviews. */
+  if (type === "intake-move") {
+    const intake = Array.isArray(doc.intake) ? doc.intake : [];
+    const item = findById(intake, id);
+    if (!item) return fail("unknown supplier file");
+    const result = showcase.move(item, action && action.status);
+    if (!result.ok) return result;
+    logBoth(doc,
+      "وضعیت پروندهٔ تأمین‌کننده " + item.code + " به " + showcase.label(action.status, true) + " تغییر کرد",
+      "Supplier file " + item.code + " set to " + showcase.label(action.status, false));
+    return ok();
   }
 
   return fail("unknown action: " + type);

@@ -32,6 +32,10 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 | `/api/action` | One command-center action |
 | `/api/reset` | Restore the seed data |
 | `/api/public/rfq` | Public RFQ form intake (rate limited) |
+| `/api/public/supplier` | A supplier registers a product (rate limited) |
+| `/api/public/showcase` | The approved products, with no supplier in them |
+| `/api/intake` | The owner's queue of supplier files (session) |
+| `/api/report` | The owner's own numbers, and the same as a CSV (session) |
 
 ## Configuration
 
@@ -39,7 +43,20 @@ Set these in the app's API keys, never in a file:
 
 - `DATABASE_URL` — Postgres connection string. Without it the API keeps
   everything in memory and loses it on restart; the dashboard shows
-  `Storage: memory`.
+  `Storage: memory`. With it, the tables are made at the first connection and
+  the sample records written once, so nothing has to be migrated by hand.
+- The Command Center's own records follow the same setting: it reads them from
+  `/api/state` at start-up and sends each list it changes back to `/api/action`
+  (`type: "records"`), so with `DATABASE_URL` and a signed-in owner its lists
+  live in Postgres too; until then it keeps them in the browser and says so
+  under Settings, Database & backup.
+- `BACKUP_SIGNING_KEY` — 32 characters or more, random, and kept here only. Every
+  backup is signed with it (HMAC-SHA256 over the file's checksum), and a restore
+  is accepted only from a file whose signature matches. It is never written into a
+  file, a reply or a log, and it is never inside the backup: a file that carried
+  its own key would prove nothing, because whoever changed the file could sign it
+  again. Without it no backup is made and no restore is accepted — closed, by
+  design.
 - `IRX_API_KEY` — optional. When set, `/api/action` and `/api/reset` need the
   header `x-irx-key`, which the dashboard does not send, so set it only once a
   sign-in exists.
@@ -52,6 +69,19 @@ Set these in the app's API keys, never in a file:
 - `OWNER_NAME` — the name the session carries (default Behzad Nikmanesh).
 - `SESSION_SECRET` — optional extra secret for the cookie's signature; change the
   password to end every session at once.
+- `ANTHROPIC_API_KEY` — Claude for the dashboard's assistant; it is asked before
+  ChatGPT, so this key alone is enough (console.anthropic.com/settings/keys).
+- `TRIPO_API_KEY` (or `MESHY_API_KEY`) — the 3D design app: a key from Tripo
+  (platform.tripo3d.ai) or Meshy (meshy.ai), so a product, the globe or a scene
+  of the dashboard can be made in three dimensions from text and photos. The
+  Communication hub shows whether the server can see it.
+- The communication hub's channels, each a key card of its own:
+  `TELEGRAM_BOT_TOKEN` (@BotFather, the bot an admin of both channels),
+  `WHATSAPP_TOKEN` + `WHATSAPP_PHONE_ID` (a verified WhatsApp Business number),
+  `INSTAGRAM_TOKEN` (a business account with messaging access) and `SMTP_URL`
+  (an email sending account). The dashboard's **Communication hub** shows which of
+  them the server can see, and what each one still needs; a channel switches on
+  with its key and nothing else changes.
 
 Sign-in attempts: five per address per ten minutes, then 429; the last 30 are
 kept and shown by `/api/auth/me`.
@@ -75,8 +105,8 @@ The dashboard shows which of these the server can actually see, under
 - The Command Center app: `irx-command.html` — one file with the interface
   dictionary (`T`, `MORE`), the nine sections and their pages (`NAV`), the views
   (`VIEWS`), the forms, the assistant and the globe. Its records are the sample
-  records of `irx-data.js`, kept in the browser until Phase 2 writes them to
-  Postgres. Which module works and which does not: `docs/STATUS.md`.
+  records of `irx-data.js`; with `DATABASE_URL` and a signed-in owner they are
+  read from and written to Postgres, and without it they stay in the browser. Which module works and which does not: `docs/STATUS.md`.
 - The globe in the dashboard: `images/earth-map.jpg` wraps the sphere and
   `vendor/three.min.js` draws it; the ports and the routes from Bandar Abbas are
   in the script at the foot of `irx-board.html`. Without WebGL, or without that

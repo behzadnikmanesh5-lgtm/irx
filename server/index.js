@@ -24,11 +24,93 @@ const TYPES = {
   ".txt": "text/plain; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
   ".ico": "image/x-icon",
   ".webmanifest": "application/manifest+json"
 };
 
-const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/"];
+/* The reports, the tools and the project's own notes stay off the public site:
+   the site needs `content.js` and the pages, not its plans and secrets. */
+const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/",
+  "/docs/", "/tools/", "/REPORT.md", "/README.md", "/CREDITS.md", "/netlify.toml"];
+
+/* The owner's own screens. They are refused to a visitor without the session,
+   served by the server and not only by the page's own script: hiding a link is
+   not access control. The sign-in page below stays open, or nobody could sign in. */
+const OWNER_PAGES = ["/irx.html", "/irx-board.html", "/irx-command.html", "/irx-db.html"];
+
+/* A policy written for what these pages really use: their own files, their own
+   inline scripts and styles, their own images. Nothing is loaded from another
+   host, so nothing from another host is allowed. It is sent in report-only mode
+   for now, so a rule that is too tight cannot break a page while it is checked. */
+const CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "img-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self'",
+  "font-src 'self' data:",
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+].join("; ");
+
+/* The headers that are safe to enforce today. Content-Security-Policy is sent
+   report-only beside them; X-Frame-Options is deliberately not sent yet, because
+   the preview may show the app inside another page and a refused frame is a
+   blank screen. */
+function securityHeaders(res) {
+  if (res.headersSent) return;
+  try {
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("referrer-policy", "strict-origin-when-cross-origin");
+    res.setHeader("permissions-policy", "geolocation=(), microphone=(), camera=()");
+    res.setHeader("content-security-policy-report-only", CSP);
+  } catch (err) {}
+}
+
+/* The one page a visitor without the session gets for the owner's screens: it
+   signs in against the same route the app uses and reloads. It carries no
+   record, no figure and no name. */
+function signInPage() {
+  return "<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\" />" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />" +
+    "<title>IRX — sign in</title><style>" +
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;" +
+    "background:#070f1e;color:#e9eff8;font-family:-apple-system,Helvetica,Arial,sans-serif}" +
+    "main{width:min(92vw,340px);padding:26px;border:1px solid rgba(240,207,133,.28);" +
+    "border-radius:14px;background:rgba(255,255,255,.03)}" +
+    "h1{margin:0 0 4px;font-size:19px;color:#f0cf85}" +
+    "p{margin:0 0 16px;font-size:13px;line-height:1.6;color:#9fb0c9}" +
+    "input{width:100%;box-sizing:border-box;padding:12px;border-radius:9px;margin-bottom:10px;" +
+    "border:1px solid rgba(255,255,255,.18);background:#0b1628;color:#e9eff8;font-size:16px}" +
+    "button{width:100%;padding:12px;border:0;border-radius:9px;background:#f0cf85;color:#0b1628;" +
+    "font-size:15px;font-weight:700;cursor:pointer}" +
+    "#note{margin-top:12px;font-size:12px;color:#f0a0a0;min-height:16px}" +
+    "</style></head><body><main><h1>IRX</h1>" +
+    "<p>ورود مدیر / Owner sign-in</p>" +
+    "<form id=\"f\"><input id=\"p\" type=\"password\" autocomplete=\"current-password\" " +
+    "placeholder=\"رمز مدیر / password\" /><button type=\"submit\">ورود / Sign in</button></form>" +
+    "<div id=\"note\"></div></main><script>" +
+    "document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();" +
+    "var n=document.getElementById('note');n.textContent='…';" +
+    "fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({password:document.getElementById('p').value})})" +
+    ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})" +
+    ".then(function(x){if(x.ok){location.reload();}else{n.textContent=(x.d&&x.d.error)||'sign-in failed';}})" +
+    ".catch(function(){n.textContent='not reachable';});});" +
+    "</script></body></html>";
+}
+
+/* Open mode (no password set) stays as it is, so nothing that works today stops
+   working; with a password, a record and a message need the session. */
+function signedIn(req) {
+  return !auth.enabled() || Boolean(auth.session(req));
+}
 
 /* One small limiter for the public form: 10 requests per address per hour. */
 const hits = new Map();
@@ -45,6 +127,23 @@ function limited(address) {
   return list.length > 10;
 }
 
+/* A change is a write, and a session left open on a shared phone is not a
+   licence to rewrite the records in a loop: the owner's own screens send a
+   handful when a page loads, so the ceiling is high, but it is a ceiling. */
+const writes = new Map();
+const MINUTE = 60 * 1000;
+
+function tooManyWrites(address) {
+  const now = Date.now();
+  const list = (writes.get(address) || []).filter(function (at) {
+    return now - at < MINUTE;
+  });
+  list.push(now);
+  writes.set(address, list);
+  if (writes.size > 2000) writes.clear();
+  return list.length > 120;
+}
+
 function sendJSON(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -55,13 +154,14 @@ function sendJSON(res, status, body) {
   res.end(text);
 }
 
-function readBody(req) {
+function readBody(req, max) {
+  const limit = Number(max) || 20000;
   return new Promise(function (resolve, reject) {
     let size = 0;
     const chunks = [];
     req.on("data", function (chunk) {
       size += chunk.length;
-      if (size > 20000) {
+      if (size > limit) {
         reject(new Error("body too large"));
         req.destroy();
         return;
@@ -98,6 +198,36 @@ function clientAddress(req) {
   return String(req.socket.remoteAddress || "unknown");
 }
 
+/* What to do about a failed connection, in one short line, so a reason code
+   becomes an action: the string is copied again, its password reset, or the
+   project woken. */
+function fixHint(reason, en) {
+  const lines = {
+    credentials: [
+      "رشته پذیرفته نشد: در نیون → Connect رشته را با دکمهٔ Copy دوباره بگیر، یا رمز نقش neondb_owner را بازنشانی کن.",
+      "The string was refused: in Neon → Connect copy it again with the Copy button, or reset the neondb_owner role's password."
+    ],
+    dns: [
+      "میزبان پیدا نشد: رشته را کامل و بدون دست‌کاری دوباره بردار.",
+      "The host was not found: copy the whole string again, unedited."
+    ],
+    tls: [
+      "گواهی امن پذیرفته نشد: رشته را همراه sslmode=require بردار.",
+      "The secure connection was refused: copy the string with sslmode=require."
+    ],
+    timeout: [
+      "سرور پاسخ نداد: پروژهٔ رایگان می‌خوابد؛ چند ثانیه بعد دوباره Run بزن.",
+      "The server did not answer: a free project sleeps; tap Run again in a few seconds."
+    ],
+    refused: [
+      "اتصال رد شد: در کنسول نیون پروژه را بیدار کن و دوباره Run بزن.",
+      "The connection was refused: wake the project in the Neon console, then Run again."
+    ]
+  };
+  const pair = lines[reason];
+  return pair ? (en ? pair[1] : pair[0]) : "";
+}
+
 function integrations(snap) {
   const has = function (name) {
     return Boolean(process.env[name]);
@@ -126,13 +256,13 @@ function integrations(snap) {
         ? "متصل است و رکوردها در Postgres نوشته می‌شوند."
         : (has("DATABASE_URL")
           ? "DATABASE_URL تنظیم شده ولی اتصال برقرار نشد" + (reason ? " (" + reason + ")" : "") +
-            "؛ رکوردها فقط در حافظه‌اند و با ری‌استارت پاک می‌شوند."
+            "؛ رکوردها فقط در حافظه‌اند و با ری‌استارت پاک می‌شوند. " + fixHint(reason)
           : "یک دیتابیس رایگان Postgres در neon.tech بساز و رشته اتصال را در DATABASE_URL بگذار."),
       needsEn: stored
         ? "Connected; records are written to Postgres."
         : (has("DATABASE_URL")
           ? "DATABASE_URL is set but the connection failed" + (reason ? " (" + reason + ")" : "") +
-            "; records stay in memory and are lost on restart."
+            "; records stay in memory and are lost on restart. " + fixHint(reason, true)
           : "Create a free Postgres database at neon.tech and put its connection string in DATABASE_URL."),
       link: "https://neon.tech"
     },
@@ -153,6 +283,25 @@ function integrations(snap) {
       needsFa: "حساب WhatsApp Business، شماره تأییدشده و توکن دائمی Meta.",
       needsEn: "A WhatsApp Business account, a verified number and a permanent Meta token.",
       link: "https://developers.facebook.com/docs/whatsapp"
+    },
+    {
+      key: "model3d",
+      name: "3D design",
+      status: has("TRIPO_API_KEY") || has("MESHY_API_KEY"),
+      vars: ["TRIPO_API_KEY", "MESHY_API_KEY"],
+      needsFa: "یک کلید از سرویس طراحی و ساخت سه‌بعدی (Tripo یا Meshy) تا محصول، کره و صحنهٔ داشبورد سه‌بعدی ساخته شود.",
+      needsEn: "A key from a 3D design and generation service (Tripo or Meshy), so a product, a globe or a dashboard scene can be made in three dimensions.",
+      link: "https://platform.tripo3d.ai"
+    },
+    {
+      key: "database_dev",
+      name: "Development database (restore only)",
+      status: Boolean(String(process.env.DATABASE_URL_DEV || "").trim()),
+      configured: Boolean(process.env.DATABASE_URL_DEV),
+      vars: ["DATABASE_URL_DEV"],
+      needsFa: "یک شاخهٔ جدا در نیون و رشتهٔ آن در DATABASE_URL_DEV؛ تا نباشد هیچ بازیابی اجرا نمی‌شود و دیتابیس اصلی فقط خوانده می‌شود.",
+      needsEn: "A separate Neon branch and its string in DATABASE_URL_DEV; without it no restore runs and the live database is only read.",
+      link: "https://console.neon.tech"
     },
     {
       key: "instagram",
@@ -221,20 +370,13 @@ async function serveStatic(req, res, pathname) {
     }
   }
 
-  /* The dashboards show business records, so they open only for the owner;
-     the public site, the product pages and the sign-in page stay open. */
-  if (auth.enabled() && !auth.session(req) &&
-      (clean === "/irx-board.html" || clean === "/irx.html")) {
-    const page = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\" />" +
-      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />" +
-      "<title>IRX — sign in</title></head><body style=\"margin:0;min-height:100vh;" +
-      "display:flex;align-items:center;justify-content:center;background:#070f1e;" +
-      "color:#e9eff8;font-family:-apple-system,Helvetica,Arial,sans-serif\">" +
-      "<p>IRX — the dashboard opens after sign-in at " +
-      "<a style=\"color:#f0cf85\" href=\"/irx-command.html\">the Command Center</a>.</p>" +
-      "</body></html>";
+  /* The owner's screens show business records, so the server refuses them
+     without the session; the public site, the product pages and the sign-in
+     page stay open. Refusing here, not only in the page's own script, is what
+     makes it access control rather than a hidden link. */
+  if (auth.enabled() && !auth.session(req) && OWNER_PAGES.indexOf(clean) !== -1) {
     res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-    res.end(page);
+    res.end(signInPage());
     return;
   }
 
@@ -270,6 +412,69 @@ async function serveStatic(req, res, pathname) {
 async function handler(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const pathname = url.pathname;
+  securityHeaders(res);
+
+  /* ---- a read-only diagnosis of the network: does this container resolve
+     names at all, and does the database's host resolve? No secret is shown:
+     the host is shortened, and only an error code comes back. It is the owner's
+     own diagnostic, because the masked host is still a map of the install. ---- */
+  if (pathname === "/api/net") {
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    const dns = require("dns").promises;
+    const raw = String(process.env.DATABASE_URL || "").trim();
+    /* Quotes, a stray space or the variable's own name in front are taken off
+       first, since that is the common paste mistake, and the shape is then
+       judged on what is left. */
+    const value = raw
+      .replace(/^["'`\u2018\u2019\u201c\u201d]+|["'`\u2018\u2019\u201c\u201d]+$/g, "")
+      .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, "")
+      .trim();
+    /* A string copied from a guide still holds USER, PASSWORD, HOST or DBNAME:
+       that is reported as one flag, and no part of the value is shown. */
+    const placeholder = /USER|PASSWORD|DBNAME|HOST|xxxx/i.test(value);
+    let shape = "absent";
+    let host = "";
+    if (raw) {
+      if (!value) shape = "empty";
+      else if (!/^postgres(ql)?:\/\//i.test(value)) shape = "no-scheme";
+      else {
+        try {
+          host = new URL(value).hostname || "";
+          shape = host ? "ok" : "no-host";
+        } catch (err) {
+          shape = "invalid";
+        }
+      }
+    }
+    const masked = host
+      ? (host.length > 14 ? host.slice(0, 6) + "…" + host.slice(-6) : host)
+      : "";
+    const probes = ["example.com", "api.telegram.org", "neon.tech"];
+    const outbound = await Promise.all(probes.map(async function (name) {
+      try {
+        await dns.lookup(name);
+        return { host: name, ok: true };
+      } catch (err) {
+        return { host: name, ok: false, code: err.code || "error" };
+      }
+    }));
+    let database = { shape: shape, resolves: null, code: "", placeholder: placeholder };
+    if (host) {
+      database.host = masked;
+      try {
+        await dns.lookup(host);
+        database.resolves = true;
+      } catch (err) {
+        database.resolves = false;
+        database.code = err.code || "error";
+      }
+    }
+    sendJSON(res, 200, { ok: true, outbound: outbound, database: database });
+    return;
+  }
 
   if (pathname === "/api/health") {
     const snap = store.snapshot();
@@ -282,7 +487,14 @@ async function handler(req, res) {
     return;
   }
 
+  /* Which services the server can see is the owner's own picture of the install:
+     a visitor does not need it, and an anonymous caller reading it is a map of
+     the stack. The dashboard asks for it with the owner's session. */
   if (pathname === "/api/system") {
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
     const snap = store.snapshot();
     sendJSON(res, 200, {
       ok: true,
@@ -342,6 +554,53 @@ async function handler(req, res) {
     auth.note("signed out", clientAddress(req));
     res.setHeader("set-cookie", auth.clearHeader(req));
     sendJSON(res, 200, { ok: true });
+    return;
+  }
+
+  /* The owner types the connection string once in the app's own screen; it is
+     tried at once, and only a working one is kept. It never appears in a reply,
+     a log or a file. */
+  if (pathname === "/api/setup/database") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!auth.enabled() || !auth.session(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      /* The dev branch's string is typed on the same screen and kept for this
+         process only; it is tried before it is kept. */
+      if (body && body.dev) {
+        const devResult = await require("./backup.js").setDev(body.url);
+        if (!devResult.ok) {
+          sendJSON(res, 400, { ok: false, error: devResult.error });
+          return;
+        }
+        auth.note("development database connected", clientAddress(req));
+        sendJSON(res, 200, Object.assign({ ok: true, dev: true }, devResult));
+        return;
+      }
+      const result = await store.connectWith(body && body.url);
+      if (!result.ok) {
+        sendJSON(res, 400, { ok: false, error: result.error });
+        return;
+      }
+      auth.note("database connected", clientAddress(req));
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] database connect failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the connection failed" });
+    }
     return;
   }
 
@@ -405,6 +664,12 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
+    /* The assistant answers with the owner's model key and reads the owner's
+       records, so it needs the session as well as the rate limit. */
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
     const address = clientAddress(req);
     if (limited(String(address))) {
       sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
@@ -423,7 +688,7 @@ async function handler(req, res) {
       sendJSON(res, 200, { ok: true, en: answer.en, fa: answer.fa });
     } catch (err) {
       console.error("[irx] assistant failed:", err.message);
-      sendJSON(res, 502, { ok: false, error: "the assistant could not answer" });
+      sendJSON(res, 502, { ok: false, error: String((err && err.message) || "the assistant could not answer").slice(0, 200) });
     }
     return;
   }
@@ -431,6 +696,12 @@ async function handler(req, res) {
   if (pathname === "/api/translate") {
     if (req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    /* The English is written by the owner's own model key, so this is the
+       owner's route: an anonymous caller could spend that key. */
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
     let body = null;
@@ -454,6 +725,12 @@ async function handler(req, res) {
   if (pathname === "/api/messages") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    /* The inbox is correspondence with buyers and suppliers: it opens for the
+       owner's session, never for an anonymous visitor. */
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
     const snap = store.snapshot();
@@ -504,6 +781,137 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the owner's own report: numbers counted from the records, and the same
+     numbers as a CSV. It only reads, it needs the session, and it carries no
+     name, no contact and no message: a copy of it leaks nothing. ---- */
+  if (pathname === "/api/report") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    /* One switch only: anything else is refused rather than silently ignored,
+       so a typo never returns a file that is not what was asked for. */
+    const format = url.searchParams.get("format") || "json";
+    if (format !== "json" && format !== "csv") {
+      sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+      return;
+    }
+    const report = require("./report.js");
+    const snap = store.snapshot();
+    const out = report.summary((snap && snap.data) || {}, snap);
+    if (format === "json") {
+      sendJSON(res, 200, Object.assign({ ok: true }, out));
+      return;
+    }
+    const text = report.csv(out);
+    res.writeHead(200, {
+      "content-type": "text/csv; charset=utf-8",
+      "cache-control": "no-store",
+      "content-disposition": "attachment; filename=irx-report-" + out.at.slice(0, 10) + ".csv",
+      "x-irx-rows": String(report.rows(out).length),
+      "content-length": Buffer.byteLength(text)
+    });
+    res.end(text);
+    return;
+  }
+
+  /* ---- the public showcase: only a product the owner approved, and only its
+     public words. A supplier's own file - company, contact, email, phone - is
+     never part of this answer, however the page is asked. ---- */
+  if (pathname === "/api/public/showcase") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const snap = store.snapshot();
+    sendJSON(res, 200, {
+      ok: true,
+      items: require("./showcase.js").project((snap.data && snap.data.intake) || [])
+    });
+    return;
+  }
+
+  /* A supplier registers a product: two answers open a file, and nothing is
+     public until the owner approves it in the queue. */
+  if (pathname === "/api/public/supplier") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (limited(String(clientAddress(req)))) {
+      sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      if (risk.isRisky([body && body.product, body && body.description,
+        body && body.company, body && body.category])) {
+        sendJSON(res, 422, {
+          ok: false,
+          error: "suspicious request: weapons or other dangerous goods are never accepted in wartime"
+        });
+        return;
+      }
+      const result = await store.registerSupplier(body);
+      if (!result.ok) {
+        sendJSON(res, result.duplicate ? 409 : 400, result);
+        return;
+      }
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] supplier registration failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the registration could not be saved" });
+    }
+    return;
+  }
+
+  /* The owner's queue of supplier files: the private fields are here, with the
+     status of each, because this is the screen that decides what is published. */
+  if (pathname === "/api/intake") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    const showcase = require("./showcase.js");
+    const snap = store.snapshot();
+    const items = ((snap.data && snap.data.intake) || []).map(function (item) {
+      return {
+        id: item.id,
+        code: item.code,
+        product: item.product,
+        country: item.country,
+        category: item.category || "",
+        description: item.description || "",
+        status: item.status,
+        statusFa: showcase.label(item.status, true),
+        statusEn: showcase.label(item.status, false),
+        at: item.at || 0,
+        /* What the supplier tried to put in the public text, so the owner sees
+           a file that goes round IRX before approving it. */
+        flags: item.flags || showcase.signs([item.description, item.category, item.product].join(" ")),
+        history: item.history || [],
+        private: item.private || {}
+      };
+    });
+    sendJSON(res, 200, { ok: true, statuses: showcase.STATUSES, items: items });
+    return;
+  }
+
   if (pathname === "/api/action") {
     if (req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -511,6 +919,12 @@ async function handler(req, res) {
     }
     if (!authorized(req)) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
+      return;
+    }
+    /* Counted after the session is proven, so an anonymous caller still gets
+       the plain refusal and cannot use up the owner's allowance. */
+    if (tooManyWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
       return;
     }
 
@@ -534,7 +948,11 @@ async function handler(req, res) {
         sendJSON(res, 400, result);
         return;
       }
-      sendJSON(res, 200, { ok: true, id: result.id || null, version: result.version, data: result.data });
+      /* The answer says where the change really went, so the page can tell a
+         database write from a copy kept in this process. */
+      sendJSON(res, 200, { ok: true, id: result.id || null, version: result.version,
+        data: result.data, repeated: Boolean(result.repeated),
+        storage: (store.snapshot() || {}).storage || "memory" });
     } catch (err) {
       console.error("[irx] action failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "action failed" });
@@ -558,6 +976,175 @@ async function handler(req, res) {
       console.error("[irx] reset failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "reset failed" });
     }
+    return;
+  }
+
+  /* ---- the real backup: the live database is only read here; a restore runs
+     only on the separate development connection, and never when the two point at
+     the same host. Both routes need the owner's session; the file is sent with
+     no caching and never written into the project's own pages. ---- */
+  if (pathname === "/api/backup" || pathname === "/api/backup/status") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const owner = authorized(req);
+    const backup = require("./backup.js");
+    /* The status carries no record and no connection string: without the owner
+       it says only whether the two connections are separate, never a host. */
+    if (pathname === "/api/backup/status") {
+      try {
+        const out = await backup.status();
+        if (!owner) {
+          /* A visitor learns only whether a restore could run, and never which
+             host or database is behind it: the names are the owner's map. */
+          sendJSON(res, 200, { ok: true, limited: true, separate: out.separate,
+            why: out.why, schemaVersion: out.schemaVersion,
+            liveConfigured: out.live.configured, devConfigured: out.dev.configured,
+            signing: { ok: Boolean(out.signing && out.signing.ok) } });
+          return;
+        }
+        sendJSON(res, 200, Object.assign({ ok: true }, out));
+      } catch (err) {
+        sendJSON(res, 500, { ok: false, error: "status failed" });
+      }
+      return;
+    }
+    if (!owner) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    /* Closed by default: a backup is signed with a key that lives in the key
+       cards and not in the file, and without that key no file is handed out,
+       because a file nobody can prove is a file nobody should restore. */
+    if (!backup.signing()) {
+      sendJSON(res, 409, {
+        ok: false,
+        error: "BACKUP_SIGNING_KEY is not set (or is shorter than " + backup.MIN_KEY +
+          " characters): a backup without a signature cannot be proven, so none is made"
+      });
+      return;
+    }
+    try {
+      const doc = await backup.dump(backup.live());
+      const text = JSON.stringify(doc);
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "content-disposition": "attachment; filename=irx-backup-" + doc.at.slice(0, 10) + ".json",
+        "x-irx-checksum": doc.checksum,
+        "x-irx-signed": "hmac-sha256",
+        "content-length": Buffer.byteLength(text)
+      });
+      res.end(text);
+    } catch (err) {
+      console.error("[irx] backup failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "backup failed" });
+    }
+    return;
+  }
+
+  /* Stage one's own test, run on the development connection only, and only by
+     the owner: it proves the two environments differ, backs the development one
+     up, writes a test row into it, puts the backup back, refuses a damaged file,
+     and counts the live database before and after. */
+  /* The result of the last stage-one test, readable without a session: it holds
+     no key, no connection string and no record — only counters, two short
+     fingerprints and the reason a test refused. */
+  if (pathname === "/api/backup/selftest/last") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    sendJSON(res, 200, require("./backup.js").last());
+    return;
+  }
+
+  if (pathname === "/api/backup/selftest") {
+    if (req.method !== "POST" && req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    const backup = require("./backup.js");
+    try {
+      sendJSON(res, 200, await backup.selftest(auth.session(req) ? "owner" : "key"));
+    } catch (err) {
+      console.error("[irx] backup selftest failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: String((err && err.message) || "selftest failed").slice(0, 200) });
+    }
+    return;
+  }
+
+  if (pathname === "/api/restore") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const backup = require("./backup.js");
+    /* Apart is proven by asking each connection which database it is, not by
+       comparing the two strings; a restore that reached the live database
+       would replace its records, so this is refused before anything is read. */
+    const pair = await backup.apart();
+    if (!pair.ok) {
+      sendJSON(res, 501, { ok: false, error: pair.why });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    let body = null;
+    try {
+      body = JSON.parse(await readBody(req, 40 * 1024 * 1024));
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "the file could not be read (or it is over 40 MB)" });
+      return;
+    }
+    try {
+      const result = await backup.restore(backup.dev(), body && body.backup, (body && body.by) || "");
+      if (!result.ok) {
+        sendJSON(res, 400, result);
+        return;
+      }
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] restore failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "restore failed and was rolled back" });
+    }
+    return;
+  }
+
+  /* The project's own documents, as the files they are: docs/ is kept off the
+     public site, so the owner reads them here, with a session, instead of a
+     second copy of the text living inside the page. */
+  const DOCS = {
+    "/api/plan": "PLAN-V2.md",
+    "/api/audit": "AUDIT-V3.md",
+    "/api/security": "AUDIT-SECURITY.md",
+    "/api/cyber": "AUDIT-CYBER.md",
+    "/api/gap": "MASTER-GAP.md",
+    "/api/migration": "MIGRATION-REVIEW.md"
+  };
+  if (Object.prototype.hasOwnProperty.call(DOCS, pathname)) {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    fs.readFile(path.join(ROOT, "docs", DOCS[pathname]), "utf8", function (err, text) {
+      if (err) {
+        sendJSON(res, 404, { ok: false, error: "the file is not here" });
+        return;
+      }
+      sendJSON(res, 200, { ok: true, text: text });
+    });
     return;
   }
 
@@ -608,4 +1195,14 @@ async function main() {
 main().catch(function (err) {
   console.error("[irx] startup failed:", err.message);
   process.exit(1);
+});
+
+/* One failed promise or one thrown error outside a request must not take the
+   whole server down: it is logged, and the next request is answered as before —
+   otherwise a slow model or a missed call shows the owner a 502 page. */
+process.on("unhandledRejection", function (err) {
+  console.error("[irx] unhandled rejection:", (err && err.message) || err);
+});
+process.on("uncaughtException", function (err) {
+  console.error("[irx] uncaught error:", (err && err.message) || err);
 });

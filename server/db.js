@@ -17,10 +17,13 @@ const SCHEMA = [
   "create table if not exists channels (id text primary key, fa text, en text, spend integer not null default 0, leads integer not null default 0, deals integer not null default 0)",
   "create table if not exists messages (id text primary key, dir text not null, at_ms bigint not null, fa text, en text, buyer text, read boolean not null default false)",
   "create table if not exists activity (at_ms bigint not null, fa text, en text, unique (at_ms, fa))",
+  "create table if not exists trash (id text primary key, kind text not null, at_ms bigint not null, body text not null)",
+  "create table if not exists contacts (id text primary key, name text not null, title text, channel text, at_ms bigint not null default 0)",
+  "create table if not exists suppliers_intake (id text primary key, code text, product text not null, country text not null, category text, description text, status text not null default 'submitted', company text, contact text, email text, phone text, at_ms bigint not null default 0, body jsonb)",
   "create table if not exists seq (kind text primary key, value integer not null)"
 ];
 
-const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "seq"];
+const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "contacts", "suppliers_intake", "seq"];
 
 function pad(index) {
   const n = index + 1;
@@ -171,6 +174,46 @@ async function write(client, doc, full) {
     );
   }
 
+  /* The address book: each name with its short title, so a message can be
+     answered by the name on it from any device. */
+  for (const contact of (doc.contacts || []).slice(0, 500)) {
+    await client.query(
+      "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
+      [
+        contact.id || "C-" + String(contact.name || "").slice(0, 20),
+        String(contact.name || "").slice(0, 120),
+        String(contact.title || "").slice(0, 160),
+        String(contact.channel || "").slice(0, 40),
+        Number(contact.at) || 0
+      ]
+    );
+  }
+
+  /* The supplier intake: the two answers a supplier gives, its own private
+     details beside them, and the status that decides whether the product may
+     appear in the showcase. The whole record is kept in body as well, so a field
+     added later is never lost by a column that does not exist yet. */
+  for (const item of (doc.intake || []).slice(0, 500)) {
+    await client.query(
+      "insert into suppliers_intake (id, code, product, country, category, description, status, company, contact, email, phone, at_ms, body) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+      [
+        String(item.id || "SUP-INT-" + Date.now()),
+        String(item.code || ""),
+        String(item.product || ""),
+        String(item.country || ""),
+        String(item.category || ""),
+        String(item.description || ""),
+        String(item.status || "submitted"),
+        String((item.private && item.private.company) || ""),
+        String((item.private && item.private.contact) || ""),
+        String((item.private && item.private.email) || ""),
+        String((item.private && item.private.phone) || ""),
+        Number(item.at) || Date.now(),
+        JSON.stringify(item)
+      ]
+    );
+  }
+
   const productList = doc.products || [];
   for (let p = 0; p < productList.length; p += 1) {
     const product = productList[p];
@@ -198,6 +241,17 @@ async function write(client, doc, full) {
 
   for (const kind of Object.keys(doc.seq || {})) {
     await client.query("insert into seq (kind, value) values ($1,$2)", [kind, doc.seq[kind]]);
+  }
+
+  /* The basket: each deleted record is kept whole, so it can always be put back
+     exactly as it was. */
+  for (const item of (doc.trash || []).slice(0, 120)) {
+    await client.query("insert into trash (id, kind, at_ms, body) values ($1,$2,$3,$4)", [
+      item.id,
+      item.kind || "buyer",
+      item.at || Date.now(),
+      JSON.stringify(item.record || {})
+    ]);
   }
 
   const latest = full
@@ -245,7 +299,10 @@ async function read(pool) {
     pool.query("select * from products order by ord"),
     pool.query("select * from channels order by id"),
     pool.query("select * from activity order by at_ms desc limit 200"),
-    pool.query("select * from seq")
+    pool.query("select * from trash order by at_ms desc limit 120"),
+    pool.query("select * from seq"),
+    pool.query("select * from contacts order by at_ms desc limit 500"),
+    pool.query("select * from suppliers_intake order by at_ms desc limit 500")
   ]);
 
   const units = results[0];
@@ -259,7 +316,10 @@ async function read(pool) {
   const products = results[8];
   const channels = results[9];
   const activity = results[10];
-  const seq = results[11];
+  const trash = results[11];
+  const seq = results[12];
+  const contacts = results[13];
+  const intake = results[14];
 
   const doc = {
     version: 2,
@@ -371,6 +431,27 @@ async function read(pool) {
     }),
     log: activity.rows.map(function (row) {
       return { at: Number(row.at_ms), fa: row.fa || "", en: row.en || "" };
+    }),
+    trash: trash.rows.map(function (row) {
+      let record = {};
+      try { record = JSON.parse(row.body || "{}"); } catch (err) { record = {}; }
+      return { id: row.id, kind: row.kind, at: Number(row.at_ms), record: record };
+    }),
+    contacts: contacts.rows.map(function (row) {
+      return { id: row.id, name: row.name, title: row.title || "",
+        channel: row.channel || "", at: Number(row.at_ms) };
+    }),
+    intake: intake.rows.map(function (row) {
+      let whole = null;
+      try { whole = JSON.parse(row.body || "null"); } catch (err) { whole = null; }
+      if (whole && whole.product) return whole;
+      return {
+        id: row.id, code: row.code || "", product: row.product, country: row.country,
+        category: row.category || "", description: row.description || "",
+        status: row.status, at: Number(row.at_ms),
+        private: { company: row.company || "", contact: row.contact || "",
+          email: row.email || "", phone: row.phone || "" }
+      };
     })
   };
 

@@ -2,6 +2,8 @@
    a language model; without it a trade template writes the letter, so nothing is
    sent before you have seen the English. */
 
+const ai = require("./ai.js");
+
 const WORDS = {
   "سلام": "hello", "قیمت": "price", "استعلام": "price request", "پسته": "pistachios",
   "زعفران": "saffron", "خرما": "dates", "فرش": "rugs", "گلیم": "kilim",
@@ -70,35 +72,18 @@ async function toEnglish(text) {
   const clean = String(text || "").trim();
   if (!clean) return "";
 
-  const key = process.env.AI_API_KEY;
-  if (key) {
-    try {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: "Bearer " + key
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          messages: [
-            {
-              role: "system",
-              content: "You write the English of a Persian trade message for an Iranian sourcing company, IRX. Keep it short, polite and businesslike, ready to send to a supplier or a buyer. No commentary, only the English message."
-            },
-            { role: "user", content: clean }
-          ]
-        })
-      });
-      if (response.ok) {
-        const data = await response.json();
-        const message = data.choices && data.choices[0] && data.choices[0].message;
-        if (message && message.content) return String(message.content).trim();
-      }
-    } catch (err) {
-      console.error("[irx] translation fell back to the template:", err.message);
-    }
-  }
+  /* Through the one gateway, like the assistant: the model, its budget and its
+     health are decided in one place, and the cost of a translation is counted
+     there too. A failure falls back to the trade template, as it always did. */
+  const answer = await ai.ask({
+    task: "translate",
+    system: "You write the English of a Persian trade message for an Iranian sourcing company, IRX. Keep it short, polite and businesslike, ready to send to a supplier or a buyer. No commentary, only the English message.",
+    messages: [{ role: "user", content: clean.slice(0, 4000) }],
+    maxTokens: 600,
+    temperature: 0.3,
+    timeoutMs: 8000
+  });
+  if (answer.ok) return answer.text;
 
   return template(clean);
 }

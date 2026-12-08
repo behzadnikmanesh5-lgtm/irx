@@ -1,0 +1,17 @@
+# Dependencies and build output are installed, never committed.
+node_modules/
+npm-debug.log*
+*.log
+
+# Secrets live in the app's keys, never in a file in the repository.
+.env
+.env.*
+!.env.example
+
+# A backup holds every record of the business, and a restore snapshot too:
+# it stays on the device that made it.
+backups/
+irx-backup-*.json
+*.backup.json
+
+.DS_Store

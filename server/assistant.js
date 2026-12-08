@@ -1,8 +1,16 @@
-/* IRX — the assistant, answered by ChatGPT when AI_API_KEY is set.
-   Without it the assistant keeps the prepared trade templates. */
+/* IRX — the assistant, answered through the one gateway.
 
-const API = "https://api.openai.com/v1/chat/completions";
-const MODEL = process.env.AI_MODEL || "gpt-4o-mini";
+   Every model request goes through `server/ai.js`: the model is chosen there, the
+   budget and the provider health are checked there, and the cost is counted
+   there. This file holds only what is the assistant's own - the instructions, the
+   one rule that never bends, and the shape of the answer the dashboard expects.
+
+   There is no provider URL and no key in this file: neither provider's key can be
+   sent to the wrong provider from here, because neither is read here. Without a
+   key the assistant keeps its prepared answer, as it always did. */
+
+const ai = require("./ai.js");
+const risk = require("./risk.js");
 
 const SYSTEM = [
   "You are the IRX assistant inside the command center of IRX, an independent sourcing and trade representation house in Iran.",
@@ -14,50 +22,62 @@ const SYSTEM = [
   "You cannot send anything yourself: you write what the operator can send."
 ].join(" ");
 
-const LIMITS = /(اسلحه|سلاح|مهمات|فشنگ|منفجره|موشک|پهپاد|بمب|مین|مواد شیمیایی|هسته‌ای|رادیواکتیو|مواد مخدر|weapon|ammunition|explosive|missile|drone|narcotic|radioactive)/i;
+/* The one rule that never bends is the server's own tested rule, not a second
+   copy of it: `server/risk.js` folds the words first, so the assistant refuses
+   what the API refuses, and a list that improves in one place improves here. */
+const LIMITS = risk;
 
+/* Without a key the prepared answer stands; with the switch on, it is said
+   plainly. Neither case is an error, and neither invents a model answer. */
+const NO_KEY = {
+  en: "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.",
+  fa: "کلید مدل ثبت نشده، پس با قالب‌های آماده جواب می‌دهم. برای پاسخ واقعی، ANTHROPIC_API_KEY یا AI_API_KEY را در تنظیمات API Keys اپ بگذار."
+};
+
+const OFF = {
+  en: "The assistant is switched off (IRX_AI_OFF=1). The prepared templates still answer.",
+  fa: "دستیار خاموش است (IRX_AI_OFF=1). قالب‌های آماده همچنان جواب می‌دهند."
+};
+
+/* The answer the dashboard already expects: `{en, fa}`. A failure is thrown, so
+   the route answers 502 with the reason - never a made-up answer. */
 async function chat(text, history) {
   const clean = String(text || "").trim().slice(0, 2000);
   if (!clean) throw new Error("empty question");
 
-  if (LIMITS.test(clean)) {
+  if (LIMITS.isRisky(clean)) {
     return {
       en: "IRX does not work with weapons or other dangerous goods, so I cannot help with this.",
       fa: "IRX با اسلحه یا سایر کالاهای خطرناک کار نمی‌کند؛ در این مورد نمی‌توانم کمک کنم."
     };
   }
 
-  const key = process.env.AI_API_KEY;
-  if (!key) {
-    return {
-      en: "No ChatGPT key is set, so I answer from the prepared templates. Enter AI_API_KEY in the app's API keys to get real answers.",
-      fa: "کلید ChatGPT ثبت نشده، پس با قالب‌های آماده جواب می‌دهم. برای پاسخ واقعی، AI_API_KEY را در تنظیمات API Keys اپ بگذار."
-    };
-  }
-
-  const messages = [{ role: "system", content: SYSTEM }];
+  const messages = [];
   (Array.isArray(history) ? history : []).slice(-10).forEach(function (item) {
     if (!item || !item.text) return;
-    messages.push({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text).slice(0, 2000) });
+    messages.push({ role: item.role === "assistant" ? "assistant" : "user",
+      content: String(item.text).slice(0, 2000) });
   });
   messages.push({ role: "user", content: clean });
 
-  const response = await fetch(API, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: "Bearer " + key },
-    body: JSON.stringify({ model: MODEL, messages: messages, temperature: 0.4, max_tokens: 500 })
+  /* One path for every model: the gateway chooses, checks the budget and the
+     health of the provider, and counts the cost. */
+  const answer = await ai.ask({
+    task: "draft",
+    system: SYSTEM,
+    messages: messages,
+    maxTokens: 500,
+    temperature: 0.4,
+    timeoutMs: 8000
   });
 
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error("ChatGPT refused the request: " + detail.slice(0, 160));
+  if (answer.ok) {
+    return { en: answer.text, fa: answer.text, model: answer.model,
+      usd: answer.usd, tokensIn: answer.tokensIn, tokensOut: answer.tokensOut };
   }
-
-  const data = await response.json();
-  const message = data.choices && data.choices[0] && data.choices[0].message;
-  const answer = message && message.content ? String(message.content).trim() : "";
-  if (!answer) throw new Error("ChatGPT returned an empty answer");
-  return { en: answer, fa: answer };
+  if (answer.code === "no-key") return NO_KEY;
+  if (answer.code === "off") return OFF;
+  throw new Error("the assistant could not answer: " + String(answer.why || answer.code));
 }
 
 module.exports = { chat: chat };

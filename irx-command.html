@@ -139,13 +139,11 @@
   .map { position:relative; min-height:210px; border-radius:14px; overflow:hidden;
     background:radial-gradient(120% 90% at 50% 116%, rgba(47,167,224,.14), transparent 62%), #030b16; }
   .globe { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
-    height:calc(100% - 14px); aspect-ratio:1 / 1; border-radius:50%; overflow:hidden; }
-  .globe img { position:absolute; left:0; top:0; width:200%; height:100%;
-    object-fit:cover; object-position:left center; }
+    height:calc(100% - 14px); aspect-ratio:1 / 1; border-radius:50%; overflow:hidden;
+    background:url("images/earth-globe.jpg") left center / 200% 100% no-repeat, #06111f; }
   .globe .gl { position:absolute; inset:0; width:100%; height:100%;
     display:block; touch-action:none; cursor:grab; }
   .globe.live { border-radius:0; overflow:visible; }
-  .globe.live img { display:none; }
   .maprow { display:grid; grid-template-columns:minmax(0,1fr) 210px; gap:10px; }
   .growth { padding:12px; border:1px solid var(--line); border-radius:12px; }
   .growth h3 { font-size:.76rem; color:#d5e2f2; margin-bottom:4px; }
@@ -199,11 +197,39 @@
   .btn.gold { background:linear-gradient(180deg,var(--gold-2),var(--gold));
     border-color:transparent; color:#142038; }
   .btn.mini { padding:5px 9px; font-size:.66rem; border-radius:8px; }
+  /* The delete button is a word, not a cross: it reads at once and is easy to
+     hit with a thumb on a phone. */
+  button[data-del], button[data-msgdel] { font-size:0; padding:7px 10px; min-height:30px; }
+  button[data-del]::before { content:"حذف"; font-size:.66rem; font-weight:600; }
+  /* Text is text: every word can be selected, copied, cut and pasted, on a
+     phone as on a desk, and the fields of a record are edited in place. */
+  html, body, .say, .feed li, .table td, .field, .chat, .empty {
+    -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
+  .field input.edit { width:100%; padding:7px 9px; border:1px solid var(--line);
+    border-radius:8px; background:rgba(255,255,255,.05); font-size:.8rem; }
 
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
   .chip { padding:6px 10px; border:1px solid var(--line); border-radius:99px;
     background:rgba(255,255,255,.03); color:var(--muted); font-size:.7rem; cursor:pointer; }
   .chip.on { background:rgba(255,255,255,.1); color:#f4f8ff; }
+  .sortsel { margin-inline-start:auto; padding:5px 8px; border:1px solid var(--line);
+    border-radius:8px; background:rgba(255,255,255,.04); color:#d7e4f3;
+    font-size:.68rem; cursor:pointer; }
+  html[dir="rtl"] .sortsel { direction:rtl; }
+  .morebar { display:flex; align-items:center; gap:10px; padding:8px 2px 0; }
+  .morebar .mut { font-size:.68rem; }
+  mark.hit { background:rgba(216,176,85,.32); color:#fff6de; border-radius:3px; padding:0 2px; }
+  .road { list-style:none; margin:10px 0 0; padding:0; max-height:230px; overflow:auto; }
+  .road .step { display:flex; align-items:center; gap:8px; padding:5px 2px;
+    font-size:.74rem; color:var(--muted); }
+  .road .step i { width:20px; height:20px; flex:none; display:flex; align-items:center;
+    justify-content:center; border:1px solid var(--line); border-radius:50%;
+    font-size:.6rem; font-style:normal; }
+  .road .step.done { color:#9fb3c9; }
+  .road .step.done i { border-color:rgba(216,176,85,.4); color:var(--gold); }
+  .road .step.here { color:#f4f8ff; }
+  .road .step.here i { background:var(--gold); border-color:transparent;
+    color:#142038; font-weight:700; }
   .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
   .table { width:100%; border-collapse:collapse; font-size:.8rem; }
   .table th { text-align:start; padding:8px 10px; font-size:.63rem; letter-spacing:.07em;
@@ -211,6 +237,12 @@
     white-space:nowrap; }
   .table td { padding:10px; border-bottom:1px solid var(--line); color:#dbe6f4;
     vertical-align:top; }
+  .table th, .table td { overflow-wrap:anywhere; }
+  @media (max-width:760px) {
+    .table { font-size:.74rem; }
+    .table th { white-space:normal; font-size:.58rem; letter-spacing:.04em; }
+    .table th, .table td { padding:7px 5px; }
+  }
   .table tr:last-child td { border-bottom:0; }
   .table tbody tr:hover td { background:rgba(255,255,255,.02); }
   .tag { display:inline-block; padding:2px 8px; border-radius:99px; font-size:.62rem;
@@ -229,9 +261,10 @@
   /* ---- forms ---- */
   .modal { display:none; position:fixed; inset:0; z-index:70; padding:16px;
     background:rgba(2,6,12,.66); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
-    align-items:center; justify-content:center; }
+    align-items:flex-start; justify-content:center; overflow-y:auto;
+    -webkit-overflow-scrolling:touch; }
   .modal.open { display:flex; }
-  .sheet { width:min(520px,100%); max-height:88vh; overflow-y:auto; padding:16px;
+  .sheet { width:min(520px,100%); margin:auto; overflow-y:auto; padding:16px;
     border:1px solid var(--line); border-radius:16px; background:#0d1a2d;
     box-shadow:0 30px 80px rgba(0,0,0,.6); }
   .sheet h3 { font:600 1rem var(--serif); margin-bottom:12px; }
@@ -269,6 +302,20 @@
   @media (max-width:760px){ .map.tall { min-height:320px; } }
   .planned { padding:18px; }
 
+  /* ---- type that reads on a phone and at a desk: a larger base, clearer
+     headings, and figures that stand out without shouting ---- */
+  body { font-size:15.5px; line-height:1.55; }
+  .head h2 { font-size:.92rem; }
+  .big { font-size:1.85rem; }
+  .kpi b { font-size:1.26rem; }
+  .kpi p { font-size:.78rem; }
+  .feed b { font-size:.81rem; }
+  .say { font-size:.84rem; }
+  .table { font-size:.84rem; }
+  .table th { font-size:.66rem; }
+  .crumb { font-size:.68rem; }
+  .mut { font-size:.78rem; }
+
   /* ---- phone ---- */
   .veil { display:none; position:fixed; inset:0; z-index:35; background:rgba(2,6,12,.6); }
   @media (max-width:1100px) {
@@ -299,6 +346,45 @@
     .cats { gap:9px; }
     .cats svg { width:64px; height:64px; }
     .me b { display:none; }
+
+  /* ---- one dashboard, two arrangements: a drawer and a stack on a phone, a
+     rail and the wide grid at a desk. The switch chooses; automatic follows
+     the width of the screen. ---- */
+  .devswitch { display:flex; gap:2px; padding:3px; border:1px solid var(--line);
+    border-radius:9px; background:rgba(255,255,255,.03); }
+  .devswitch button { border:0; border-radius:7px; background:none; color:var(--muted);
+    font-size:.62rem; padding:5px 8px; cursor:pointer; }
+  .devswitch button.on { background:var(--gold); color:#142038; font-weight:700; }
+  html[data-device="mobile"] .side { position:fixed; top:0; bottom:0;
+    inset-inline-start:0; height:auto; width:252px; transform:translateX(-100%);
+    z-index:40; box-shadow:none; }
+  html[dir="rtl"][data-device="mobile"] .side { transform:translateX(100%); }
+  html[data-device="mobile"] body.nav-open .side { transform:none;
+    box-shadow:0 0 70px rgba(0,0,0,.6); }
+  html[data-device="mobile"] .veil { display:none; }
+  html[data-device="mobile"] body.nav-open .veil { display:block; }
+  html[data-device="mobile"] .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  html[data-device="mobile"] .maprow { grid-template-columns:minmax(0,1fr); }
+  html[data-device="mobile"] .row3 { grid-template-columns:minmax(0,1fr); }
+  html[data-device="mobile"] .quick { grid-template-columns:repeat(2,1fr); }
+  html[data-device="mobile"] .me b { display:none; }
+  html[data-device="laptop"] .side { position:sticky; top:0; height:100dvh;
+    width:236px; transform:none; box-shadow:none; }
+  html[data-device="laptop"] .veil { display:none; }
+  html[data-device="laptop"] .burger { display:none; }
+  html[data-device="laptop"] .kpis { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  html[data-device="laptop"] .maprow { grid-template-columns:minmax(0,1fr) 220px; }
+  html[data-device="laptop"] .row3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  html[data-device="laptop"] .calcgrid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  /* The laptop arrangement is for a wide screen; when it is chosen on a narrow
+     one, the rail gives way and the cards keep a readable width instead of
+     being squeezed into a sliver. */
+  @media (max-width:980px) {
+    html[data-device="laptop"] .side { width:168px; padding:10px 8px 18px; gap:10px; }
+    html[data-device="laptop"] .side .link span { font-size:.72rem; }
+    html[data-device="laptop"] .kpis { overflow-x:auto; }
+    html[data-device="laptop"] .wrap { padding:10px 10px 24px; }
+  }
     .table { font-size:.72rem; }
     .table th, .table td { padding:7px 8px; }
   }
@@ -330,6 +416,7 @@
         <div class="results" id="results"></div>
       </div>
       <div class="right">
+        <div class="devswitch" id="devswitch"></div>
         <button class="bell" id="bell" aria-label="Notifications">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
           <i id="bellN">0</i>
@@ -358,6 +445,7 @@
 <script src="irx-data.js"></script>
 <script src="content.js"></script>
 <script src="vendor/three.min.js"></script>
+<script src="shared/p1.js"></script>
 <script>
 (function () {
   "use strict";
@@ -511,6 +599,15 @@
       signOut: "Sign out", signedIn: "Signed in",
       aiFind: "Find suppliers", aiOverdue: "Overdue tasks", aiPipeline: "Pipeline value",
       growthEngine: "AI Growth Engine",
+      gDealPipeline: "Deal Pipeline", gBuyer: "Buyer Intelligence",
+      gSupplier: "Supplier Intelligence", gRfq: "RFQ & Offers",
+      gLogistics: "Logistics Intelligence", gContracts: "Deals & Contracts",
+      gComms: "Communication Hub", gTasks: "Tasks & Follow-ups",
+      gProduct: "Product & Market Intelligence", gRegions: "Regional Representatives",
+      gFinance: "Finance & Commission", gReports: "Reports & Analytics",
+      gAI: "AI Assistant", gSettings: "Settings & Security",
+      today: "Today's Action Center",
+      duplicateFound: "Already in the records:",
       pGrowthEngine: "Scope: it reads the eleven product pages of the site and the records here, names every content and SEO gap it finds, drafts English text for a buyer (a draft, never published), groups the buyer requests by destination, and lists the next actions. Every suggestion needs the owner's approval before anything is published or sent.",
       restore: "Restore from a backup file", restored: "The backup was restored.",
       restoreBad: "This file is not an IRX backup.",
@@ -535,6 +632,19 @@
       backup: "Download backup (JSON)",
       backupNote: "A copy of every record in this browser; the server keeps its own backup separately.",
       recordCounts: "Records in this browser", roles: "Roles",
+      trash: "Trash", del: "Delete", deleted: "Deleted",
+      notes: "Notes & reminders", notesHint: "Every note and every reminder, with read and unread; open one to mark it read, or delete it.",
+      markRead: "Mark read", markUnread: "Mark unread", reminder: "Reminder",
+      undo: "Undo", undoOne: "Undo", undone: "Put back",
+      aiClear: "Clear the conversation", aiClearAsk: "Clear the whole conversation with the assistant?",
+      aiTurn: "Delete this question and its answer",
+      contacts: "Contacts", reply: "Reply", forward: "Forward",
+      contactAdd: "Save a contact", contactName: "Name, for example Mohammad",
+      contactTitle: "A short title, for example Bitumen buyer from China",
+      contactHint: "Every name the desk knows, with a short title; a message can be answered or passed on by the name on it. Write «مخاطب: نام — عنوان» to the assistant and it is saved.",
+      channel: "Channel",
+      trashHint: "Every record you delete waits here; put it back, or delete it for good.",
+      restoreOne: "Put it back", purge: "Delete for good", trashEmpty: "Empty the trash",
       roleNote: "The roles are prepared; none is enforced until sign-in arrives in Phase 2.",
       knowledgeAdd: "Save a note", knowledgeNote: "A note for the team, with who wrote it and when.",
       realized: "Realized", expected: "Expected", conversion: "Deals per 100 RFQs",
@@ -589,6 +699,15 @@
       signOut: "خروج", signedIn: "وارد شده",
       aiFind: "یافتن تأمین‌کننده", aiOverdue: "وظایف عقب‌افتاده", aiPipeline: "ارزش خط لوله",
       growthEngine: "موتور رشد هوشمند",
+      gDealPipeline: "خط لولهٔ معاملات", gBuyer: "هوش خریداران",
+      gSupplier: "هوش تأمین‌کنندگان", gRfq: "درخواست خرید و پیشنهادها",
+      gLogistics: "هوش لجستیک", gContracts: "معاملات و قراردادها",
+      gComms: "مرکز ارتباطات", gTasks: "وظایف و پیگیری‌ها",
+      gProduct: "هوش محصولات و بازار", gRegions: "نمایندگان منطقه‌ای",
+      gFinance: "مالی و کمیسیون", gReports: "گزارش‌ها و تحلیل‌ها",
+      gAI: "دستیار هوش مصنوعی", gSettings: "تنظیمات و امنیت",
+      today: "مرکز اقدام امروز",
+      duplicateFound: "قبلاً ثبت شده:",
       pGrowthEngine: "دامنه: یازده صفحهٔ محصول سایت و رکوردهای همین‌جا را می‌خواند، هر ایراد محتوا و سئو را نام می‌برد، متن انگلیسی پیش‌نویس برای خریدار می‌نویسد (فقط پیش‌نویس)، درخواست خریداران را بر اساس مقصد دسته می‌کند و اقدام بعدی را فهرست می‌کند. هر پیشنهاد پیش از انتشار یا ارسال، تأیید تو را می‌خواهد.",
       restore: "بازیابی از فایل پشتیبان", restored: "پشتیبان بازیابی شد.",
       restoreBad: "این فایل پشتیبان IRX نیست.",
@@ -613,6 +732,19 @@
       backup: "دانلود پشتیبان (JSON)",
       backupNote: "یک نسخه از همهٔ رکوردهای همین مرورگر؛ سرور پشتیبان خودش را جدا نگه می‌دارد.",
       recordCounts: "رکوردهای همین مرورگر", roles: "نقش‌ها",
+      trash: "سطل آشغال", del: "حذف", deleted: "حذف‌شده",
+      notes: "یادداشت‌ها و یادآوری‌ها", notesHint: "همهٔ یادداشت‌ها و یادآوری‌ها، با خوانده و خوانده‌نشده؛ هر کدام را باز کن تا خوانده شود، یا حذفش کن.",
+      markRead: "خوانده شد", markUnread: "خوانده‌نشده", reminder: "یادآوری",
+      undo: "واگرد", undoOne: "واگرد", undone: "برگرداندن",
+      aiClear: "پاک‌کردن گفتگو", aiClearAsk: "تمام گفتگو با دستیار پاک شود؟",
+      aiTurn: "حذف این پرسش و پاسخش",
+      contacts: "مخاطبین", reply: "پاسخ", forward: "هدایت",
+      contactAdd: "ثبت مخاطب", contactName: "نام، مثلاً محمد",
+      contactTitle: "عنوان کوتاه، مثلاً خریدار قیر از چین",
+      contactHint: "همهٔ نام‌هایی که میز می‌شناسد، با یک عنوان کوتاه؛ هر پیام را می‌شود با همان نام پاسخ داد یا هدایت کرد. «مخاطب: نام — عنوان» را به دستیار بنویس تا ذخیره شود.",
+      channel: "کانال",
+      trashHint: "هر رکوردی که حذف کنی اینجا می‌ماند؛ برگردانش یا برای همیشه پاکش کن.",
+      restoreOne: "برگرداندن", purge: "حذف نهایی", trashEmpty: "خالی کردن سطل",
       roleNote: "نقش‌ها آماده‌اند؛ تا ورود کاربر در فاز ۲ هیچ‌کدام اعمال نمی‌شود.",
       knowledgeAdd: "ثبت یادداشت", knowledgeNote: "یادداشتی برای تیم، با نام نویسنده و تاریخ.",
       realized: "وصول‌شده", expected: "انتظاری", conversion: "معامله در هر ۱۰۰ درخواست",
@@ -667,7 +799,37 @@
     return n.toLocaleString(state.lang === "fa" ? "fa-IR" : "en-US");
   }
 
-  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {} };
+  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {}, device: "auto" };
+  var DEVICEKEY = "irx.device";
+  try {
+    var savedDevice = localStorage.getItem(DEVICEKEY);
+    if (savedDevice === "mobile" || savedDevice === "laptop" || savedDevice === "auto") state.device = savedDevice;
+  } catch (err) {}
+
+  /* One dashboard, two arrangements: a drawer and a stack of cards on a phone,
+     a rail and the wide grid at a desk. The switch in the top bar chooses;
+     automatic follows the width, and the choice is kept for the next visit. */
+  function applyDevice() {
+    var width = window.innerWidth || 0;
+    var actual = state.device === "mobile" || state.device === "laptop"
+      ? state.device
+      : (width <= 980 ? "mobile" : "laptop");
+    document.documentElement.setAttribute("data-device", actual);
+    var box = document.getElementById("devswitch");
+    if (!box) return;
+    box.innerHTML = ["auto", "mobile", "laptop"].map(function (kind) {
+      var on = state.device === kind;
+      var label = kind === "auto"
+        ? pick({ fa: "خودکار", en: "Auto" })
+        : kind === "mobile" ? "📱" : "💻";
+      var title = kind === "mobile"
+        ? pick({ fa: "نمای موبایل", en: "Phone layout" })
+        : kind === "laptop" ? pick({ fa: "نمای لپ‌تاپ", en: "Laptop layout" })
+          : pick({ fa: "هماهنگ با اندازهٔ صفحه", en: "Fits the screen" });
+      return "<button type='button' data-device-set='" + kind + "' title='" + esc(title) +
+        "'" + (on ? " class='on'" : "") + ">" + esc(label) + "</button>";
+    }).join("");
+  }
 
   try { state.lang = localStorage.getItem(LANGKEY) === "fa" ? "fa" : "en"; } catch (err) {}
 
@@ -683,8 +845,354 @@
   }
   function saveData() {
     try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
+    queuePush();
   }
   state.data = loadData();
+
+  /* ---- the database: when the server can be reached the records live in
+     Postgres, and each list the page changes is sent as that one list. Until
+     then the browser keeps them, and the page says which of the two it is. ---- */
+  var LISTS = ["buyers", "suppliers", "products", "rfqs", "deals", "tasks", "alerts", "trash", "contacts"];
+  var SERVER = { on: false, busy: false, error: "", sent: {}, version: 0 };
+  var pushTimer = 0;
+
+  /* ---- the trash: every deleted record is kept whole, so it can be put back
+     exactly as it was, or deleted for good when the owner is sure. ---- */
+  var TRASH_LIST = {
+    buyers: "buyers", suppliers: "suppliers", products: "products", rfqs: "rfqs",
+    deals: "deals", tasks: "tasks", alerts: "alerts", carriers: "carriers",
+    knowledge: "knowledge", messages: "messages"
+  };
+
+  /* Copying works on the phone without a clipboard permission: the text is put
+     in a box of its own, selected and copied the browser's own way. */
+  function copyText(value) {
+    var text = String(value || "");
+    if (!text) return;
+    var box = document.getElementById("copyBox");
+    if (!box) {
+      box = document.createElement("textarea");
+      box.id = "copyBox";
+      box.style.position = "fixed";
+      box.style.top = "-1000px";
+      box.style.opacity = "0";
+      document.body.appendChild(box);
+    }
+    box.value = text;
+    box.select();
+    try { document.execCommand("copy"); } catch (err) {}
+    toast(pick({ fa: "کپی شد", en: "Copied" }));
+  }
+
+  function saveContact(name, title, channel) {
+    state.data.contacts = state.data.contacts || [];
+    var twin = state.data.contacts.filter(function (item) {
+      return String(item.name || "").toLowerCase() === String(name || "").toLowerCase();
+    })[0];
+    if (twin) twin.title = title || twin.title;
+    else state.data.contacts.unshift({ id: "C-" + Date.now(), name: name, title: title,
+      channel: channel || "", at: Date.now() });
+    log("Contact saved: " + name + (title ? " — " + title : ""), "مخاطب ذخیره شد: " + name);
+    saveData();
+    toast(t("saved"));
+  }
+
+  function removeAt(kind, list, index) {
+    var record = list[index];
+    if (!record) return;
+    list.splice(index, 1);
+    state.data.trash = state.data.trash || [];
+    state.data.trash.unshift({
+      id: "TR-" + Date.now() + "-" + state.data.trash.length,
+      kind: kind, at: Date.now(), record: record
+    });
+    state.data.trash = state.data.trash.slice(0, 60);
+    /* The basket is small enough to travel with the records in one request; the
+       oldest fall out first, and the rest are still on the server's side. */
+    while (state.data.trash.length > 1 && JSON.stringify(state.data.trash).length > 16000) {
+      state.data.trash.pop();
+    }
+    log("Deleted: " + (record.company || record.name || record.title || record.product || kind),
+      "حذف شد: " + (record.company || record.name || record.title || record.product || kind));
+    saveData();
+    toast(pick({ fa: "به سطل آشغال رفت", en: "Moved to the trash" }));
+    var modal = document.getElementById("modal");
+    if (modal) modal.classList.remove("open");
+    render();
+  }
+
+  /* The owner moves a supplier file on. The server records the status when it is
+     on; only an approved file reaches the public showcase. */
+  function setIntakeStatus(file, status) {
+    file.status = status;
+    file.history = file.history || [];
+    file.history.unshift({ at: Date.now(), to: status });
+    log("Supplier file " + (file.code || "") + " set to " + status,
+      "وضعیت پروندهٔ " + (file.code || "") + " به " + status + " تغییر کرد");
+    saveData();
+  }
+
+  function intakeMove(id, status) {
+    var files = state.data.intake || [];
+    var file = files.filter(function (item) { return item.id === id; })[0];
+    if (!file) return;
+    if (SERVER.on) {
+      fetch("/api/action", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ type: "intake-move", id: id, status: status }) })
+        .then(readJSON).then(function (result) {
+          if (!result || !result.ok) throw new Error((result && result.error) || t("notReachable"));
+          setIntakeStatus(file, status);
+          render();
+          toast(pick({ fa: "وضعیت ثبت شد", en: "Status saved" }));
+        }).catch(function () { toast(t("notReachable")); });
+      return;
+    }
+    setIntakeStatus(file, status);
+    render();
+    toast(pick({ fa: "وضعیت ثبت شد", en: "Status saved" }));
+  }
+
+  function trashItem(id) {
+    var list = state.data.trash || [];
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i].id === id) return { item: list[i], at: i };
+    }
+    return null;
+  }
+
+  function restoreOne(id) {
+    var found = trashItem(id);
+    if (!found) return;
+    var item = found.item;
+    if (item.kind === "message" && SERVER.on) {
+      fetch("/api/action", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ type: "message-back", id: item.id }) })
+        .then(readJSON).then(function () {
+          (state.data.trash || []).splice(found.at, 1);
+          saveData();
+          loadMessages(true);
+          toast(pick({ fa: "برگردانده شد", en: "Put back" }));
+          render();
+        }).catch(function () { toast(t("notReachable")); });
+      return;
+    }
+    (state.data.trash || []).splice(found.at, 1);
+    var key = TRASH_LIST[item.kind] || item.kind;
+    state.data[key] = state.data[key] || [];
+    state.data[key].unshift(item.record || {});
+    log("Restored: " + (item.record && (item.record.company || item.record.name || item.record.title || item.record.product) || item.kind),
+      "برگردانده شد: " + (item.record && (item.record.company || item.record.name || item.record.title || item.record.product) || item.kind));
+    saveData();
+    toast(t("restoreOne") ? t("restoreOne") : pick({ fa: "برگردانده شد", en: "Put back" }));
+    render();
+  }
+
+  function purgeOne(id) {
+    var found = trashItem(id);
+    if (!found) return;
+    (state.data.trash || []).splice(found.at, 1);
+    log("Deleted for good from the trash", "برای همیشه از سطل آشغال پاک شد");
+    saveData();
+    toast(pick({ fa: "برای همیشه پاک شد", en: "Deleted for good" }));
+    render();
+  }
+
+  function emptyTrash() {
+    if (!(state.data.trash || []).length) return;
+    if (window.confirm && !window.confirm(pick({
+      fa: "همهٔ سطل آشغال برای همیشه پاک شود؟ این کار برگشت‌پذیر نیست.",
+      en: "Empty the whole trash for good? This cannot be undone." }))) return;
+    state.data.trash = [];
+    log("Trash emptied", "سطل آشغال خالی شد");
+    saveData();
+    toast(pick({ fa: "سطل آشغال خالی شد", en: "Trash emptied" }));
+    render();
+  }
+
+  /* Every answer from the server is read as JSON. A page that comes back
+     instead (a gateway error, a sign-in page) is reported by its status only,
+     never with the other service's words on screen. */
+  function readJSON(res) {
+    return res.text().then(function (raw) {
+      var data = null;
+      try { data = JSON.parse(raw); } catch (err) { data = null; }
+      if (!data) {
+        var body = String(raw || "");
+        var page = /<\s*[a-z!]/i.test(body);
+        throw new Error("HTTP " + res.status +
+          (page ? "" : " · " + body.replace(/\s+/g, " ").trim().slice(0, 120)));
+      }
+      return data;
+    });
+  }
+
+  /* What the server says about where the last change really went. "Connected"
+     is only said when the server wrote to a database: a change the server kept
+     in memory is a change that is lost on the next restart, and the page must
+     not call that saved. */
+  function serverNote(text) {
+    SERVER.error = text || "";
+    var note = document.getElementById("dbNote");
+    if (!note) return;
+    if (!SERVER.on) {
+      note.textContent = SERVER.error ||
+        pick({ fa: "بدون پایگاه داده: فقط همین مرورگر", en: "No database: this browser only" });
+      note.className = "tag " + (SERVER.error ? "warn" : "");
+      return;
+    }
+    if (SERVER.storage === "postgres") {
+      note.textContent = pick({ fa: "پایگاه داده: وصل", en: "Database: connected" });
+      note.className = "tag good";
+      return;
+    }
+    note.textContent = pick({
+      fa: "فقط در حافظهٔ سرور: با ری‌استارت پاک می‌شود",
+      en: "Server memory only: lost on restart"
+    });
+    note.className = "tag warn";
+    note.title = pick({
+      fa: "سرور ذخیره‌سازی پایدار ندارد (DATABASE_URL وصل نیست)؛ این تغییر پس از ری‌استارت از بین می‌رود.",
+      en: "The server has no persistent storage (DATABASE_URL is not connected); this change is lost on restart."
+    });
+  }
+
+  function same(key) {
+    return SERVER.sent[key] === JSON.stringify(state.data[key] || []);
+  }
+
+  function pushList(key) {
+    var rows = state.data[key] || [];
+    var text = JSON.stringify(rows);
+    SERVER.busy = true;
+    fetch("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ type: "records", list: key, rows: rows })
+    }).then(function (res) { return res.json(); }).then(function (data) {
+      if (!data || !data.ok) throw new Error((data && data.error) || "save failed");
+      SERVER.sent[key] = text;
+      SERVER.on = true;
+      /* Where the change really went: the server says so, and the page repeats
+         it instead of calling a memory copy "connected". */
+      SERVER.storage = String(data.storage || "");
+      SERVER.version = data.version || SERVER.version;
+      serverNote("");
+      if (SERVER.storage !== "postgres") {
+        toast(pick({ fa: "در حافظهٔ سرور ذخیره شد (پایدار نیست)",
+          en: "Saved in the server's memory (not persistent)" }));
+      }
+    }).catch(function (err) {
+      serverNote(String((err && err.message) || "save failed"));
+      if (state.view === "settings") render();
+    }).then(function () {
+      SERVER.busy = false;
+      var next = LISTS.filter(function (key2) { return !same(key2); });
+      if (next.length && SERVER.on) pushList(next[0]);
+    });
+  }
+
+  /* A change is sent half a second after the last one, so a burst of clicks
+     travels as the one list it ended in, and no two writes race. */
+  function queuePush() {
+    if (!SERVER || !SERVER.on) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(function () {
+      if (SERVER.busy) { queuePush(); return; }
+      var next = LISTS.filter(function (key) { return !same(key); });
+      if (next.length) pushList(next[0]);
+    }, 500);
+  }
+
+  /* Why the database is not connected, in the words the server already keeps
+     for it, so the page shows what to do rather than only that it failed. */
+  function whyDatabase() {
+    fetch("/api/system", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        var list = (data && data.integrations) || [];
+        var entry = null;
+        list.forEach(function (item) { if (item.key === "database") entry = item; });
+        if (data && data.storage === "postgres") {
+          SERVER.on = true;
+          SERVER.error = "";
+        } else if (entry) {
+          SERVER.error = (state.lang === "fa" ? entry.needsFa : entry.needsEn) || entry.reason || t("notReachable");
+        }
+        if (state.view === "settings" || state.view === "database") render();
+      })
+      .catch(function () {});
+  }
+
+  /* The server's records are read once at boot. A list this browser holds more
+     of is kept and sent up, so records written before the database was there
+     are never lost; a fuller list on the server is taken. The server's version
+     is watched afterwards, so a save made on another device shows up here. */
+  function openRecords() {
+    if (SERVER.loading) return;
+    SERVER.loading = true;
+    fetch("/api/state", { headers: { "Accept": "application/json" } })
+      .then(function (res) {
+        if (res.status === 401) return { ok: false, error: "sign-in" };
+        return res.json();
+      })
+      .then(function (data) {
+        SERVER.loading = false;
+        var doc = data && data.data;
+        if (!doc || !Array.isArray(doc.buyers)) {
+          serverNote(data && data.error === "sign-in"
+            ? pick({ fa: "برای ذخیره در پایگاه داده، از تنظیمات وارد شوید",
+              en: "Sign in from Settings to save in the database" })
+            : t("notReachable"));
+          whyDatabase();
+          if (state.view === "settings") render();
+          return;
+        }
+        LISTS.forEach(function (key) {
+          var mine = state.data[key] || [];
+          var theirs = Array.isArray(doc[key]) ? doc[key] : [];
+          if (mine.length > theirs.length) return;
+          state.data[key] = theirs;
+          SERVER.sent[key] = JSON.stringify(theirs);
+        });
+        SERVER.on = true;
+        SERVER.version = data.version || 0;
+        try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
+        serverNote("");
+        if (state.view === "settings") render();
+        queuePush();
+        if (!SERVER.watch) {
+          SERVER.watch = setInterval(function () {
+            fetch("/api/health", { headers: { "Accept": "application/json" } })
+              .then(function (res) { return res.json(); })
+              .then(function (data) {
+                if (!data || data.storage !== "postgres") return;
+                if (data.version && data.version !== SERVER.version) openRecords();
+              })
+              .catch(function () {});
+          }, 30000);
+        }
+      })
+      .catch(function () {
+        SERVER.loading = false;
+        serverNote(t("notReachable"));
+        if (state.view === "settings") render();
+      });
+  }
+
+  /* Old records and old backups get the new fields here, once. */
+  /* A copy of the records as they were before the P1 fields are added, kept
+     once in this browser, so a migration can always be undone. */
+  if (window.IRX_P1) {
+    try {
+      if (!localStorage.getItem("irx.backup.before-p1")) {
+        localStorage.setItem("irx.backup.before-p1", JSON.stringify(state.data));
+      }
+    } catch (err) {}
+    IRX_P1.all(state.data.buyers, "buyer");
+    IRX_P1.all(state.data.suppliers, "supplier");
+  }
 
   function log(en, fa) {
     state.data.log.unshift({ at: Date.now(), en: en, fa: fa });
@@ -699,24 +1207,27 @@
     return prefix + "-" + ("000000" + (max + 1)).slice(-6);
   }
 
-  /* ---- the nine sections of the structure, and the phase that completes each
-     page: 0 is a page of this release, a number is the phase that will finish
-     it, so nothing is offered as working before it is. ---- */
+  /* ---- the fifteen sections of the command center, and the phase that
+     completes each page: 0 is of this release. No page is listed twice. ---- */
   var NAV = [
-    ["gCommand", [["dashboard", 0], ["map", 0], ["aiStatus", 0]]],
-    ["gNetwork", [["buyers", 0], ["suppliers", 0], ["products", 0], ["matching", 0]]],
-    ["gMarket", [["globalResearch", 4], ["opportunities", 0], ["competitors", 4],
-      ["priceIntel", 4], ["tradeData", 4]]],
-    ["gCommercial", [["rfqs", 0], ["quotations", 3], ["exportCost", 0], ["deals", 0],
-      ["documents", 5], ["contracts", 5]]],
-    ["gLogistics", [["logistics", 0], ["freight", 4], ["inspections", 5], ["risk", 0]]],
-    ["gComms", [["emailMgmt", 5], ["aiNegotiation", 6], ["messaging", 5], ["followup", 0]]],
+    ["gCommand", [["dashboard", 0], ["today", 0], ["map", 0], ["aiStatus", 0]]],
+    ["gDealPipeline", [["deals", 0]]],
+    ["gBuyer", [["buyers", 0]]],
+    ["gSupplier", [["suppliers", 0]]],
+    ["gRfq", [["rfqs", 0], ["matching", 0]]],
+    ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
+    ["gContracts", [["contracts", 5], ["documents", 5]]],
+    ["gComms", [["messaging", 0], ["contacts", 0], ["emailMgmt", 5], ["notifications", 0]]],
+    ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
+    ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
+      ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
+    ["gRegions", [["users", 2]]],
+    ["gFinance", [["finance", 0], ["exportCost", 0]]],
+    ["gReports", [["reports", 0], ["audit", 0]]],
     ["gAI", [["ai", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
       ["aiAutomation", 6], ["knowledge", 0]]],
-    ["gManage", [["reports", 0], ["finance", 0], ["tasks", 0], ["notifications", 0],
-      ["audit", 0]]],
-    ["gSystem", [["users", 2], ["settings", 0], ["integrations", 0], ["database", 2],
-      ["security", 7], ["aiSettings", 6], ["logs", 0]]]
+    ["gSettings", [["settings", 0], ["integrations", 0], ["database", 2],
+      ["security", 7], ["aiSettings", 6], ["trash", 0], ["logs", 0]]]
   ];
 
   var ICON = {
@@ -740,14 +1251,6 @@
   var toastTimer = 0;
 
   function renderNav() {
-    /* On the first screen only the section you are in is open, so the menu is a
-       short list; open the others when you need them. */
-    if (!state.navReady) {
-      state.navReady = true;
-      var here = sectionOf(state.view);
-      NAV.forEach(function (group) { open[group[0]] = t(group[0]) === here ? true : false; });
-    }
-
     var html = "";
     NAV.forEach(function (group) {
       var closed = open[group[0]] === false;
@@ -766,6 +1269,13 @@
         if (view === "tasks") {
           var late = state.data.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; }).length;
           if (late) badge = "<span class='nb'>" + num(late) + "</span>";
+        }
+        if (view === "notes") {
+          var unreadNotes = (state.data.knowledge || []).filter(function (n) { return !n.read; }).length;
+          var dueTasks = state.data.tasks.filter(function (x) {
+            return x.status === "open" && x.dueInDays <= 0;
+          }).length;
+          if (unreadNotes + dueTasks) badge = "<span class='nb'>" + num(unreadNotes + dueTasks) + "</span>";
         }
         html += "<a class='link" + (state.view === view ? " on" : "") + (phase ? " later" : "") +
           "' href='#/" + view + "'>" +
@@ -803,6 +1313,11 @@
     return found ? t(found) : "";
   }
 
+  var SEARCHABLE = {
+    buyers: 1, suppliers: 1, products: 1, rfqs: 1, deals: 1,
+    carriers: 1, tasks: 1, notifications: 1, knowledge: 1
+  };
+
   function pageHead(key, actions) {
     var section = sectionOf(key);
     var page = t(key);
@@ -810,12 +1325,16 @@
       (section && section !== page ? "<span>" + esc(section) + "</span><i>/</i>" : "") +
       "<b>" + esc(page) + "</b></div>" +
       "<div class='title'><h1>" + esc(page) + "</h1>" +
-      (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>";
+      (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>" +
+      (SEARCHABLE[key] ? moduleSearch(key, t("searchHint")) : "");
   }
 
   function matches(record, fields) {
-    var q = state.q.trim().toLowerCase();
+    var q = state.q.trim();
+    if (!q) q = moduleQuery(state.view);
     if (!q) return true;
+    if (window.IRX_P1) return IRX_P1.search([record], q, fields).length === 1;
+    q = q.toLowerCase();
     return fields.some(function (field) {
       var value = record[field];
       if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
@@ -828,15 +1347,17 @@
     return "<div class='chips'>" + ["all"].concat(values).map(function (value) {
       return "<button class='chip" + (active === value ? " on" : "") + "' data-filter='" + view + "|" + value + "'>" +
         esc(value === "all" ? t("all") : t(value)) + "</button>";
-    }).join("") + "</div>";
+    }).join("") + sortBar(view) + "</div>";
   }
 
   function stageTag(stage) {
     var kind = "tag";
-    if (stage === "closed" || stage === "done" || stage === "verified") kind += " good";
-    else if (stage === "negotiation" || stage === "quoted") kind += " warn";
-    else if (stage === "new" || stage === "lead" || stage === "matching") kind += " blue";
-    return "<span class='" + kind + "'>" + esc(stage === "matching" ? t("rfqMatching") : t(stage)) + "</span>";
+    if (stage === "completed" || stage === "delivery_confirmed" || stage === "commission") kind += " good";
+    else if (stage === "cancelled" || stage === "lost" || stage === "issue_dispute") kind += " bad";
+    else if (stage === "pending_approval" || stage === "waiting_for_response") kind += " warn";
+    else kind += " blue";
+    var name = window.IRX_P1 ? IRX_P1.label(stage, state.lang === "fa") : t(stage);
+    return "<span class='" + kind + "'>" + esc(name) + "</span>";
   }
 
   function dueText(days) {
@@ -858,6 +1379,123 @@
       esc(t("emptyText")) + "</div></td></tr>";
   }
 
+  /* A search of one module's own list, beside the global one: it reads only
+     that page's records, and keeps its own query apart from the global one. */
+  function moduleQuery(view) {
+    return String(state.filters[view + ".q"] || "").trim().toLowerCase();
+  }
+
+  function moduleSearch(view, hint) {
+    return "<div class='searchbox' style='margin-bottom:10px;max-width:420px'>" +
+      "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.7'><circle cx='11' cy='11' r='7'/><path d='M16.5 16.5 21 21'/></svg>" +
+      "<input data-modsearch='" + view + "' type='search' autocomplete='off' value='" +
+      esc(moduleQuery(view)) + "' placeholder='" + esc(hint) + "' /></div>";
+  }
+
+  function moduleHit(record, view, fields) {
+    var own = moduleQuery(view);
+    if (!own) return true;
+    if (window.IRX_P1) return IRX_P1.search([record], own, fields).length === 1;
+    var text = fields.map(function (field) {
+      var value = record[field];
+      if (value && typeof value === "object") return (value.fa || "") + " " + (value.en || "");
+      return value || "";
+    }).join(" ").toLowerCase();
+    return text.indexOf(own) >= 0;
+  }
+
+  /* Sorting, paging and the marked text of each list: every page keeps its own
+     sort, its own page size and its own query, so one page never changes another. */
+  var SORTING = {
+    buyers: [["value", "desc"], ["score", "desc"], ["stage", "asc"], ["company", "asc"]],
+    suppliers: [["score", "desc"], ["capacity", "desc"], ["level", "desc"], ["name", "asc"]],
+    products: [["name", "asc"], ["group", "asc"], ["rfqs", "desc"]],
+    rfqs: [["dueInDays", "asc"], ["qty", "desc"], ["quotes", "desc"], ["product", "asc"]],
+    deals: [["value", "desc"], ["commission", "desc"], ["stage", "asc"]],
+    carriers: [["score", "desc"], ["name", "asc"]],
+    tasks: [["dueInDays", "asc"], ["title", "asc"]],
+    notifications: [["age", "asc"], ["level", "asc"]],
+    knowledge: [["at", "desc"], ["text", "asc"]]
+  };
+  var SORT_WORD = {
+    value: { fa: "ارزش", en: "Value" }, score: { fa: "امتیاز", en: "Score" },
+    stage: { fa: "مرحله", en: "Stage" }, company: { fa: "شرکت", en: "Company" },
+    name: { fa: "نام", en: "Name" }, capacity: { fa: "ظرفیت", en: "Capacity" },
+    level: { fa: "سطح", en: "Level" }, group: { fa: "دسته", en: "Group" },
+    product: { fa: "محصول", en: "Product" }, qty: { fa: "مقدار", en: "Quantity" },
+    quotes: { fa: "پیشنهادها", en: "Quotes" }, dueInDays: { fa: "مهلت", en: "Due" },
+    age: { fa: "تازگی", en: "Age" }, at: { fa: "زمان", en: "Time" },
+    title: { fa: "عنوان", en: "Title" }, text: { fa: "متن", en: "Text" }
+  };
+  var PAGE = 25;
+
+  function sortState(view) {
+    var fields = SORTING[view] || [];
+    var value = state.filters[view + ".sort"] || (fields[0] ? fields[0][0] + ":" + fields[0][1] : "");
+    var pair = String(value).split(":");
+    return { fields: fields, value: value, key: pair[0], dir: pair[1] === "desc" ? "desc" : "asc" };
+  }
+
+  function sortBar(view) {
+    var now = sortState(view);
+    if (!now.fields.length) return "";
+    return "<select class='sortsel' data-sort='" + esc(view) + "' title='" +
+      esc(pick({ fa: "مرتب‌سازی", en: "Sort" })) + "'>" +
+      now.fields.map(function (pair) {
+        var value = pair[0] + ":" + pair[1];
+        var word = SORT_WORD[pair[0]] || { fa: pair[0], en: pair[0] };
+        return "<option value='" + esc(value) + "'" + (now.value === value ? " selected" : "") + ">" +
+          esc(pick(word)) + (pair[1] === "desc" ? " ↓" : " ↑") + "</option>";
+      }).join("") + "</select>";
+  }
+
+  function sortRows(view, items, getters) {
+    var now = sortState(view);
+    var out = items.slice();
+    if (!now.fields.length) return out;
+    function get(item) {
+      var fn = getters && getters[now.key];
+      return fn ? fn(item) : item[now.key];
+    }
+    out.sort(function (a, b) {
+      var x = get(a), y = get(b);
+      var sx = String(x === null || x === undefined ? "" : x);
+      var sy = String(y === null || y === undefined ? "" : y);
+      var nx = Number(sx), ny = Number(sy);
+      var less = (sx.trim() !== "" && sy.trim() !== "" && !isNaN(nx) && !isNaN(ny))
+        ? nx - ny : sx.localeCompare(sy);
+      return now.dir === "desc" ? -less : less;
+    });
+    return out;
+  }
+
+  function pageSize(view) {
+    return Number(state.filters[view + ".more"]) || PAGE;
+  }
+
+  function moreBar(view, total) {
+    var shown = Math.min(pageSize(view), total);
+    if (total <= shown) return "";
+    return "<div class='morebar'><span class='mut'>" + num(shown) + " / " + num(total) + "</span>" +
+      "<button class='btn mini' data-more='" + esc(view) + "'>" +
+      esc(pick({ fa: "نمایش همه", en: "View all" })) + "</button></div>";
+  }
+
+  /* The words that matched, marked, so a search shows why a row is here. */
+  function hi(text) {
+    var raw = String(text === null || text === undefined ? "" : text);
+    var q = String(state.q || "").trim() || (state.view ? moduleQuery(state.view) : "");
+    q = String(q || "").trim().toLowerCase();
+    if (!q) return esc(raw);
+    var low = raw.toLowerCase(), at = low.indexOf(q), from = 0, html = "";
+    while (at >= 0) {
+      html += esc(raw.slice(from, at)) + "<mark class='hit'>" + esc(raw.slice(at, at + q.length)) + "</mark>";
+      from = at + q.length;
+      at = low.indexOf(q, from);
+    }
+    return html + esc(raw.slice(from));
+  }
+
   function addButton(kind, labelKey) {
     return "<button class='btn gold' data-add='" + kind + "'>" +
       "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M12 5v14M5 12h14'/></svg>" +
@@ -870,6 +1508,11 @@
     "فلزات": "Metals", "غذایی": "Processed food", "کشاورزی": "Agriculture",
     "صنایع‌دستی": "Handicrafts"
   };
+  function buyerScore(buyer) {
+    if (!window.IRX_P1) return Number(buyer.score) || 0;
+    return IRX_P1.score(buyer).score;
+  }
+
   function groupName(group) {
     return state.lang === "fa" ? group : (GROUP_EN[group] || group);
   }
@@ -990,7 +1633,7 @@
       "<section class='row3'>" +
       "<article class='panel span2'><div class='head'><h2>" + icon("<path d='M3 12l4-4 4 3 3-3 4 4'/><path d='M7 15l3 3 3-2 3 2'/>") +
       esc(t("gto")) + "</h2></div><div class='maprow'>" +
-      "<div class='map'><div class='globe' id='globe' aria-hidden='true'><img src='images/earth-globe.jpg' alt='' /></div></div>" +
+      "<div class='map'><div class='globe' id='globe' aria-hidden='true'></div></div>" +
       "<div class='growth'><h3>" + esc(t("growth")) + "</h3><b>" + money(pipeline) + "</b>" +
       "<p class='mut'>" + num(openCount) + " " + esc(t("openDeals")) + " · " +
       num(closedCount) + " " + esc(t("closedDeals")) + "</p>" +
@@ -1001,10 +1644,10 @@
       "</div></article>" +
       "<article class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
       "<div class='chat'><div class='say'>" + esc(t("aiWelcome")) + "</div>" +
-      "<div class='quick one' style='margin-top:10px'>" +
-      "<a class='btn' href='#/ai'>" + esc(t("aiFind")) + "</a>" +
-      "<a class='btn' href='#/ai'>" + esc(t("aiOverdue")) + "</a>" +
-      "<a class='btn' href='#/ai'>" + esc(t("aiPipeline")) + "</a></div></div></article>" +
+      "<div class='quick' style='margin-top:10px'>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS1")) + "</a>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS2")) + "</a>" +
+      "<a class='btn' href='#/ai'>" + esc(t("aiS3")) + "</a></div></div></article>" +
       "</section>" +
       "<section class='row3'>" +
       "<article class='panel'><div class='head'><h2>" + esc(t("pipeline")) + "</h2></div>" +
@@ -1017,26 +1660,35 @@
       "<p class='big'>" + num(d.carriers.length) + "</p><p class='mut'>" + esc(t("logistics")) + "</p>" +
       "<div class='ship'></div></article>" +
       "</section>" +
-      "<section class='row3'><article class='panel span2'><div class='head'><h2>" + esc(t("activity")) +
-      "</h2></div><ul class='feed'>" + feed + "</ul></article>" +
-      "<article class='panel'><div class='head'><h2>" + icon(ICON.more) + esc(t("quick")) + "</h2></div>" +
-      "<div class='quick'>" + quick + "</div></article></section>";
+      "" +
+      "<section class='panel'><div class='head'><h2>" +
+      icon(I_MAIL) + esc(pick({ fa: "پل ارتباطات", en: "Communication hub" })) + "</h2>" +
+      "<a class='btn mini' href='#/settings'>" +
+      esc(pick({ fa: "تغییر تنظیمات", en: "Change the settings" })) + "</a></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(pick({ fa: "کانال", en: "Channel" })) + "</th><th>" +
+      esc(pick({ fa: "وضعیت", en: "Status" })) + "</th><th></th></tr></thead><tbody>" +
+      commRows(true) + "</tbody></table></div></section>";
   };
 
   VIEWS.buyers = function () {
     var stage = state.filters.buyers || "all";
-    var items = state.data.buyers.filter(function (b) {
+    var items = sortRows("buyers", state.data.buyers.filter(function (b) {
       return (stage === "all" || b.stage === stage) &&
-        matches(b, ["company", "city", "product", "email", "country", "industry"]);
-    });
-    var rows = items.map(function (b) {
+        matches(b, ["company", "city", "product", "email", "country", "industry"]) &&
+        moduleHit(b, "buyers", ["company", "city", "product", "email", "country", "industry"]);
+    }), { score: buyerScore, company: function (b) { return b.company || ""; } });
+    var shown = items.slice(0, pageSize("buyers"));
+    var rows = shown.map(function (b) {
       return "<tr data-open='buyer|" + state.data.buyers.indexOf(b) + "'>" +
-        "<td><b>" + esc(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
+        "<td><b>" + hi(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
         "<td>" + esc(pick(b.country)) + "<br><small>" + esc(b.city || "") + "</small></td>" +
         "<td>" + stageTag(b.stage) + "</td><td>" + money(b.value) + "</td>" +
-        "<td>" + num(b.score) + "</td><td>" +
+        "<td>" + num(buyerScore(b)) + "</td><td>" +
         (b.verified ? "<span class='tag good'>" + esc(t("verified")) + "</span>"
-          : "<span class='tag'>" + esc(t("unverified")) + "</span>") + "</td></tr>";
+          : "<span class='tag'>" + esc(t("unverified")) + "</span>") +
+        " <button class='btn mini' type='button' data-del='buyers|" +
+        state.data.buyers.indexOf(b) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
 
     return pageHead("buyers", addButton("buyer", "addBuyer")) +
@@ -1045,21 +1697,80 @@
       "<th>" + esc(t("company")) + "</th><th>" + esc(t("country")) + "</th>" +
       "<th>" + esc(t("stage")) + "</th><th>" + esc(t("value")) + "</th>" +
       "<th>" + esc(t("score")) + "</th><th>" + esc(t("verified")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("buyers", items.length) + "</section>";
   };
+
+  /* The supplier files the public form opened. The owner's own screen shows the
+     private fields, because this is the queue that decides what is published;
+     the public showcase only ever sees an approved product and never the name or
+     the way to reach the supplier. */
+  var INTAKE_NAMES = {
+    submitted: { fa: "ثبت اولیه", en: "Submitted" },
+    under_review: { fa: "در انتظار بررسی", en: "Under review" },
+    needs_info: { fa: "نیازمند اطلاعات", en: "Needs information" },
+    evaluating: { fa: "در حال ارزیابی", en: "Being evaluated" },
+    approved: { fa: "تأییدشده", en: "Approved" },
+    rejected: { fa: "ردشده", en: "Rejected" }
+  };
+
+  function intakePanel() {
+    var files = state.data.intake || [];
+    var rows = files.slice(0, 25).map(function (file) {
+      var label = INTAKE_NAMES[file.status] || { fa: file.status, en: file.status };
+      var priv = file.private || {};
+      var flags = file.flags || {};
+      /* A file that tried to put a way to reach the supplier in the public text
+         is marked here, because it goes round IRX and the owner should know
+         before approving it. */
+      var marks = [];
+      if (flags.email) marks.push(pick({ fa: "ایمیل", en: "email" }));
+      if (flags.phone) marks.push(pick({ fa: "تلفن", en: "phone" }));
+      if (flags.link) marks.push(pick({ fa: "لینک", en: "link" }));
+      if (flags.handle) marks.push(pick({ fa: "آیدی پیام‌رسان", en: "handle" }));
+      if (flags.qr) marks.push(pick({ fa: "بارکد", en: "QR" }));
+      if (flags.price) marks.push(pick({ fa: "قیمت", en: "price" }));
+      var mark = marks.length ? " <span class='tag warn'>" + esc(marks.join(" · ")) + "</span>" : "";
+      return "<tr><td><b>" + esc(file.code || "") + "</b><br><small>" +
+        esc(file.product || "") + " · " + esc(file.country || "") + mark + "</small></td>" +
+        "<td>" + esc(priv.company || "") + "<br><small>" + esc(priv.contact || "") +
+        " · " + esc(priv.email || "") + "</small></td>" +
+        "<td>" + esc(pick(label)) + "</td><td>" +
+        "<button class='btn mini' type='button' data-intake='" + esc(file.id) +
+        "|approved'>" + esc(pick({ fa: "تأیید", en: "Approve" })) + "</button> " +
+        "<button class='btn mini' type='button' data-intake='" + esc(file.id) +
+        "|needs_info'>" + esc(pick({ fa: "اطلاعات بیشتر", en: "Needs info" })) + "</button> " +
+        "<button class='btn mini' type='button' data-intake='" + esc(file.id) +
+        "|rejected'>" + esc(pick({ fa: "رد", en: "Reject" })) + "</button>" +
+        "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    return "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "پرونده‌های تأمین‌کننده از سایت", en: "Supplier files from the site" })) +
+      "</h2></div><p class='mut'>" + esc(pick({
+        fa: "فقط با «تأیید» محصول در ویترین عمومی دیده می‌شود؛ نام و راه تماس تأمین‌کننده هرگز در ویترین نمی‌آید.",
+        en: "Only Approve puts the product in the public showcase; the supplier's name and contact never reach it."
+      })) + "</p><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("product")) + "</th><th>" + esc(t("supplier")) + "</th>" +
+      "<th>" + esc(pick({ fa: "وضعیت", en: "Status" })) + "</th><th></th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  }
 
   VIEWS.suppliers = function () {
     var level = state.filters.suppliers || "all";
-    var items = state.data.suppliers.filter(function (s) {
+    var items = sortRows("suppliers", state.data.suppliers.filter(function (s) {
       return (level === "all" || String(s.level) === level) &&
-        matches(s, ["name", "city", "product", "capacity", "moq"]);
-    });
-    var rows = items.map(function (s) {
+        matches(s, ["name", "city", "product", "capacity", "moq"]) &&
+        moduleHit(s, "suppliers", ["name", "city", "product", "capacity", "moq"]);
+    }), { name: function (s) { return s.name || ""; } });
+    var rows = items.slice(0, pageSize("suppliers")).map(function (s) {
       return "<tr data-open='supplier|" + state.data.suppliers.indexOf(s) + "'>" +
-        "<td><b>" + esc(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
-        "<td>" + esc(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
+        "<td><b>" + hi(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
+        "<td>" + hi(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
         "<td>" + esc(s.moq) + "</td><td>" + num(s.score) + "</td>" +
-        "<td>" + esc(levelWord(s.level)) + "</td></tr>";
+        "<td>" + esc(levelWord(s.level)) +
+        " <button class='btn mini' type='button' data-del='suppliers|" +
+        state.data.suppliers.indexOf(s) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
 
     return pageHead("suppliers", addButton("supplier", "addSupplier")) +
@@ -1068,7 +1779,8 @@
       "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
       "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("moq")) + "</th>" +
       "<th>" + esc(t("score")) + "</th><th>" + esc(t("level")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("suppliers", items.length) + "</section>" + intakePanel();
   };
 
   function levelWord(level) {
@@ -1079,20 +1791,27 @@
 
   VIEWS.products = function () {
     var group = state.filters.products || "all";
-    var list = state.data.products.filter(function (p) {
+    function rfqCount(p) {
+      return state.data.rfqs.filter(function (r) {
+        return String(r.product || "").toLowerCase().indexOf(String(p.en || "").split(" ")[0].toLowerCase()) >= 0;
+      }).length;
+    }
+    var list = sortRows("products", state.data.products.filter(function (p) {
       return (group === "all" || p.group === group) &&
         matches({ name: (p.fa || "") + " " + (p.en || "") }, ["name"]);
+    }), {
+      name: function (p) { return pick(p); },
+      group: function (p) { return groupName(p.group); },
+      rfqs: rfqCount
     });
     var groups = [];
     state.data.products.forEach(function (p) {
       if (groups.indexOf(p.group) < 0) groups.push(p.group);
     });
-    var rows = list.map(function (p) {
-      var rfqs = state.data.rfqs.filter(function (r) {
-        return String(r.product || "").toLowerCase().indexOf(String(p.en || "").split(" ")[0].toLowerCase()) >= 0;
-      }).length;
-      return "<tr><td><b>" + esc(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
-        "<td>" + num(rfqs) + "</td></tr>";
+    var rows = list.slice(0, pageSize("products")).map(function (p) {
+      return "<tr><td><b>" + hi(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
+        "<td>" + num(rfqCount(p)) + " <button class='btn mini' type='button' data-del='products|" +
+        state.data.products.indexOf(p) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(3);
 
     return pageHead("products", addButton("product", "addProduct")) +
@@ -1101,45 +1820,132 @@
       groups.map(function (g) {
         return "<button class='chip" + (group === g ? " on" : "") + "' data-filter='products|" +
           esc(g) + "'>" + esc(groupName(g)) + "</button>";
-      }).join("") + "</div>" +
+      }).join("") + sortBar("products") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("product")) + "</th><th>" + esc(t("group")) + "</th><th>" + esc(t("rfqs")) +
-      "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("products", list.length) + "</section>";
   };
 
   VIEWS.rfqs = function () {
     var stage = state.filters.rfqs || "all";
-    var items = state.data.rfqs.filter(function (r) {
+    var items = sortRows("rfqs", state.data.rfqs.filter(function (r) {
       return (stage === "all" || r.stage === stage) && matches(r, ["product", "qty", "buyer", "dest"]);
-    });
-    var rows = items.map(function (r) {
-      return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + esc(r.buyer) + "</small></td>" +
-        "<td>" + esc(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
+    }), { product: function (r) { return r.product || ""; } });
+    var rows = items.slice(0, pageSize("rfqs")).map(function (r) {
+      return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + hi(r.buyer) + "</small></td>" +
+        "<td>" + hi(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
         "<td>" + esc(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
         "<td>" + num(r.matched) + "</td><td>" + num(r.quotes) + "</td>" +
-        "<td>" + stageTag(r.stage) + "</td></tr>";
+        "<td>" + stageTag(r.stage) +
+        " <button class='btn mini' type='button' data-del='rfqs|" +
+        state.data.rfqs.indexOf(r) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(8);
 
-    return pageHead("rfqs", addButton("rfq", "createRfq")) +
+    return pageHead("rfqs", addButton("rfq", "createRfq") +
+      "<a class='btn mini' href='#/workspace'>" +
+      esc(pick({ fa: "فضای کار", en: "Workspace" })) + "</a>") +
       chipRow("rfqs", ["new", "matching", "quoted", "negotiation"]) +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("rfqs")) + "</th><th>" + esc(t("product")) + "</th>" +
       "<th>" + esc(t("qty")) + "</th><th>" + esc(t("dest")) + "</th>" +
       "<th>" + esc(t("due")) + "</th><th>" + esc(t("matched")) + "</th>" +
       "<th>" + esc(t("quotes")) + "</th><th>" + esc(t("stage")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("rfqs", items.length) + "</section>";
+  };
+
+  /* The request and the deal side by side, as two workspaces that are read
+     together and never written into each other: the case is the request, the
+     deal is the deal, and no stage of one changes the other. No stored link
+     between the two exists yet, so none is invented: the page says so, and the
+     two are chosen by the owner. */
+  VIEWS.workspace = function () {
+    var rfqAt = Number(state.filters["workspace.rfq"]);
+    var dealAt = Number(state.filters["workspace.deal"]);
+    var rfqs = state.data.rfqs || [];
+    var deals = state.data.deals || [];
+    var rfq = rfqs[rfqAt] || rfqs[0] || null;
+    var deal = deals[dealAt] || deals[0] || null;
+    var steps = window.IRX_P1 ? IRX_P1.STAGES : [];
+    var here = deal ? steps.indexOf(deal.stage) : -1;
+
+    var requestPanel = "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "فضای کار درخواست", en: "Request workspace" })) + "</h2></div>" +
+      "<div class='chips'>" + rfqs.slice(0, 12).map(function (one, index) {
+        return "<button class='chip" + (one === rfq ? " on" : "") +
+          "' type='button' data-workspace='rfq|" + index + "'>" + esc(one.id) + "</button>";
+      }).join("") + "</div>" +
+      (rfq ? "<div class='scroll'><table class='table'><tbody>" +
+        [["rfqs", rfq.id], ["buyer", rfq.buyer || ""], ["product", rfq.product || ""],
+          ["qty", rfq.qty || ""], ["dest", pick(rfq.dest)],
+          [pick({ fa: "تأمین‌کنندگان تطبیق‌شده", en: "Suppliers matched" }), num(rfq.matched)],
+          [pick({ fa: "پیشنهادهای دریافتی", en: "Quotes received" }), num(rfq.quotes)],
+          ["stage", window.IRX_P1 ? IRX_P1.label(rfq.stage, state.lang === "fa") : rfq.stage]]
+          .map(function (pair) {
+            return "<tr><th>" + esc(t(pair[0]) === pair[0] ? pair[0] : t(pair[0])) +
+              "</th><td><b>" + esc(pair[1]) + "</b></td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : "<p class='mut'>" + esc(pick({ fa: "درخواستی نیست", en: "No request yet" })) + "</p>") +
+      "<div class='chips' style='margin-top:10px'>" +
+      "<a class='btn' href='#/rfqs'>" + esc(pick({ fa: "همهٔ درخواست‌ها", en: "All requests" })) + "</a>" +
+      "<a class='btn' href='#/matching'>" + esc(t("gSupplier")) + "</a></div></section>";
+
+    var road = deal && steps.length ? steps.map(function (step, index) {
+      var stateClass = index < here ? " done" : index === here ? " here" : "";
+      return "<li class='step" + stateClass + "'><i>" + num(index + 1) + "</i>" +
+        esc(IRX_P1.label(step, state.lang === "fa")) + "</li>";
+    }).join("") : "";
+
+    var dealPanel = "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "فضای کار معامله", en: "Deal workspace" })) + "</h2></div>" +
+      "<div class='chips'>" + deals.slice(0, 12).map(function (one, index) {
+        return "<button class='chip" + (one === deal ? " on" : "") +
+          "' type='button' data-workspace='deal|" + index + "'>" + esc(one.id) + "</button>";
+      }).join("") + "</div>" +
+      (deal ? "<p class='mut'>" + esc(deal.buyerCompany || "") + " · " +
+        esc(deal.product || "") + " · " + money(deal.value) + "</p>" +
+        "<ul class='road'>" + road + "</ul>" +
+        "<p class='mut' style='margin-top:8px'>" +
+        esc(pick({ fa: "مرحلهٔ فعلی: " + (IRX_P1 ? IRX_P1.label(deal.stage, state.lang === "fa") : deal.stage) +
+          (deal.status ? " · " + deal.status : ""),
+          en: "Current stage: " + (IRX_P1 ? IRX_P1.label(deal.stage, false) : deal.stage) +
+          (deal.status ? " · " + deal.status : "") })) + "</p>"
+        : "<p class='mut'>" + esc(pick({ fa: "معامله‌ای نیست", en: "No deal yet" })) + "</p>") +
+      "<div class='chips' style='margin-top:10px'>" +
+      "<a class='btn' href='#/deals'>" + esc(pick({ fa: "همهٔ معاملات", en: "All deals" })) + "</a>" +
+      "</div></section>";
+
+    return "<div class='crumb'><a href='#/dashboard'>" +
+      esc(pick({ fa: "مرکز فرمان", en: "Command center" })) + "</a><i>/</i><b>" +
+      esc(pick({ fa: "فضای کار", en: "Workspace" })) + "</b></div>" +
+      "<div class='title'><h1>" +
+      esc(pick({ fa: "درخواست و معامله", en: "Request and deal" })) + "</h1>" +
+      "<span class='tag'>" + esc(pick({ fa: "نمایش، بدون پیوند ذخیره‌شده",
+        en: "Display only, no stored link" })) + "</span></div>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "این دو فضای جداگانه‌اند: هیچ مرحله‌ای از معامله، درخواست را تغییر نمی‌دهد و برعکس. پیوند پایدار میان پروندهٔ درخواست و معامله هنوز در سرور ذخیره نمی‌شود، پس این صفحه هیچ پیوندی نمی‌سازد و فقط هر دو را کنار هم نشان می‌دهد.",
+        en: "These are two separate workspaces: no stage of a deal changes the request, and the request changes no deal. No persistent link between a case and a deal is stored on the server yet, so this page invents none and only shows the two side by side."
+      })) + "</p>" +
+      "<section class='row3'>" + requestPanel + dealPanel + "</section>";
   };
 
   VIEWS.deals = function () {
     var stage = state.filters.deals || "all";
-    var items = state.data.deals.filter(function (x) {
+    var items = sortRows("deals", state.data.deals.filter(function (x) {
       return (stage === "all" || x.stage === stage) && matches(x, ["product", "buyerCompany", "supplierName"]);
+    }), {
+      product: function (x) { return x.product || ""; },
+      buyerCompany: function (x) { return x.buyerCompany || ""; }
     });
-    var rows = items.map(function (x) {
-      return "<tr><td><b>" + esc(x.id) + "</b><br><small>" + esc(x.product) + "</small></td>" +
-        "<td>" + esc(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
+    var rows = items.slice(0, pageSize("deals")).map(function (x) {
+      return "<tr data-open='deal|" + state.data.deals.indexOf(x) + "'>" +
+        "<td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
+        "<td>" + hi(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
         "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
-        "<td>" + stageTag(x.stage) + "</td></tr>";
+        "<td>" + stageTag(x.stage) +
+        " <button class='btn mini' type='button' data-del='deals|" +
+        state.data.deals.indexOf(x) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
     var total = items.reduce(function (sum, x) { return sum + (Number(x.value) || 0); }, 0);
     var earn = items.reduce(function (sum, x) { return sum + (Number(x.commission) || 0); }, 0);
@@ -1151,59 +1957,78 @@
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("deals")) + "</th><th>" + esc(t("buyer")) + "</th><th>" + esc(t("supplier")) +
       "</th><th>" + esc(t("value")) + "</th><th>" + esc(t("commission")) + "</th><th>" +
-      esc(t("stage")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      esc(t("stage")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("deals", items.length) + "</section>";
   };
 
   VIEWS.carriers = function () {
-    var items = state.data.carriers.filter(function (c) {
+    var items = sortRows("carriers", state.data.carriers.filter(function (c) {
       return matches(c, ["name", "service", "capacity", "city", "moq"]);
-    });
-    var rows = items.map(function (c) {
-      return "<tr><td><b>" + esc(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
+    }), { name: function (c) { return c.name || ""; } });
+    var rows = items.slice(0, pageSize("carriers")).map(function (c) {
+      return "<tr><td><b>" + hi(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
         "<td>" + esc(c.service) + "</td><td>" + esc(c.capacity) + "</td>" +
-        "<td>" + num(c.score) + "</td></tr>";
+        "<td>" + num(c.score) +
+        " <button class='btn mini' type='button' data-del='carriers|" +
+        state.data.carriers.indexOf(c) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(4);
 
     return pageHead("carriers") +
+      "<div class='chips'>" + sortBar("carriers") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("supplier")) + "</th><th>" + esc(t("product")) + "</th>" +
       "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("score")) + "</th>" +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("carriers", items.length) + "</section>";
   };
 
   VIEWS.tasks = function () {
-    var rows = state.data.tasks.map(function (task, index) {
+    var items = sortRows("tasks", state.data.tasks.filter(function (task) {
+      return matches(task, ["title", "owner", "status"]);
+    }), { title: function (task) { return task.title || ""; } });
+    var rows = items.slice(0, pageSize("tasks")).map(function (task) {
+      var index = state.data.tasks.indexOf(task);
       var done = task.status === "done";
       return "<tr><td><b style='text-decoration:" + (done ? "line-through;opacity:.55" : "none") + "'>" +
-        esc(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
+        hi(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
         "<td>" + (done ? "<span class='tag good'>" + esc(t("done")) + "</span>" : dueText(task.dueInDays)) + "</td>" +
         "<td>" + (done ? "" : "<button class='btn mini' data-task='" + index + "'>" + esc(t("markDone")) + "</button>") +
+        " <button class='btn mini' type='button' data-del='tasks|" + index + "'>✕</button>" +
         "</td></tr>";
     }).join("") || emptyRow(4);
 
     return pageHead("tasks", addButton("task", "addTask")) +
+      "<div class='chips'>" + sortBar("tasks") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("title")) + "</th><th>" + esc(t("owner")) + "</th>" +
       "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" +
-      rows + "</tbody></table></div></section>";
+      rows + "</tbody></table></div>" +
+      moreBar("tasks", items.length) + "</section>";
   };
 
   VIEWS.notifications = function () {
-    var rows = state.data.alerts.map(function (alert, index) {
+    var items = sortRows("notifications", state.data.alerts.filter(function (alert) {
+      return matches(alert, ["en", "fa", "ref", "level"]);
+    }), { level: function (alert) { return alert.level || ""; } });
+    var rows = items.slice(0, pageSize("notifications")).map(function (alert) {
+      var index = state.data.alerts.indexOf(alert);
       var kind = alert.level === "critical" ? "bad" : alert.level === "warning" ? "warn" : "blue";
       return "<tr><td><span class='tag " + kind + "'>" + esc(t(alert.level)) + "</span></td>" +
         "<td><b style='text-decoration:" + (alert.done ? "line-through;opacity:.55" : "none") + "'>" +
-        esc(state.lang === "fa" ? alert.fa : alert.en) + "</b><br><small>" + esc(alert.ref || "") + "</small></td>" +
+        hi(state.lang === "fa" ? alert.fa : alert.en) + "</b><br><small>" + esc(alert.ref || "") + "</small></td>" +
         "<td>" + ageText(alert.age) + "</td><td>" +
         (alert.done ? "<span class='tag good'>" + esc(t("done")) + "</span>"
           : "<button class='btn mini' data-alert='" + index + "'>" + esc(t("markDone")) + "</button>") +
+        " <button class='btn mini' type='button' data-del='alerts|" + index + "'>✕</button>" +
         "</td></tr>";
     }).join("") || emptyRow(4);
 
     return pageHead("notifications") +
+      "<div class='chips'>" + sortBar("notifications") + "</div>" +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("stage")) + "</th><th>" + esc(t("title")) + "</th>" +
-      "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+      "<th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      moreBar("notifications", items.length) + "</section>";
   };
 
   VIEWS.settings = function () {
@@ -1212,6 +2037,21 @@
       "</h2></div><div class='lang' style='max-width:320px'>" +
       "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
       "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button></div></section>" +
+      "<section class='panel'><div class='head'><h2>" +
+      icon(I_MAIL) + esc(pick({ fa: "پل ارتباطات", en: "Communication hub" })) + "</h2>" +
+      "<button class='btn mini' type='button' data-comm='1'>" +
+      esc(pick({ fa: "بررسی وضعیت", en: "Check the status" })) + "</button></div>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "هر کانال با یک کلید روشن می‌شود: کارتِ کلید بالای کادر پیام. رمز هیچ‌کدام در این صفحه نوشته نمی‌شود.",
+        en: "Each channel is switched on with a key: the key card above the message field. No key is ever written on this page."
+      })) + "</p>" +
+      "<div class='scroll'><table class='table'><tbody>" + commRows(false) + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2>" +
+      "<span class='tag' id='dbNote'>—</span></div>" +
+      "<label class='field'><span>postgresql://user:password@host/db</span>" +
+      "<input id='dbUrl' type='password' autocomplete='off' /></label>" +
+      "<button class='btn gold' type='button' data-connect='1'>" + esc(t("save")) +
+      "</button><p class='mut'>" + esc(t("storageServer")) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("gateTitle")) + "</h2>" +
       "<span class='tag " + (serverLine().ok ? "good" : "") + "'>" + esc(serverLine().text) +
       "</span></div>" +
@@ -1230,23 +2070,81 @@
   };
 
   VIEWS.ai = function () {
-    var thread = (state.ai || []).map(function (item) {
+    var thread = (state.ai || []).map(function (item, at) {
+      if (item.note) {
+        return "<div class='say' style='margin-bottom:8px;font-size:.7rem;color:var(--muted)'>" +
+          esc(item.text) + "</div>";
+      }
       return "<div class='say' style='margin-bottom:8px'><small>" + esc(item.who) + "</small>" +
-        esc(item.text) + "</div>";
+        (item.role === "user"
+          ? " <button class='btn mini' type='button' data-aidel='" + at + "'>✕</button>"
+          : (item.role === "assistant"
+            ? " <button class='btn mini' type='button' data-copyai='" + at + "'>" +
+              esc(pick({ fa: "کپی", en: "Copy" })) + "</button>"
+            : "")) + esc(item.text) + "</div>";
     }).join("") || "<div class='say'>" + esc(t("aiWelcome")) + "</div>";
     var chips = ["aiS1", "aiS2", "aiS3"].map(function (key) {
       return "<button class='btn' type='button' data-ask='" + key + "'>" + esc(t(key)) + "</button>";
     }).join("");
     return pageHead("ai") +
-      "<section class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2></div>" +
+      "<section class='panel'><div class='head'><h2>" + icon(ICON.ai) + esc(t("ai")) + "</h2>" +
+      (state.ai && state.ai.length
+        ? "<button class='btn mini' type='button' data-aiclear='1'>" + esc(t("aiClear")) + "</button>"
+        : "") + "</div>" +
       "<div class='chat'><div class='who'><span class='ai-avatar'><img src='images/robot.jpg' alt='' /></span>" +
-      "<span><b>" + esc(t("ai")) + "</b><small>" + esc(t("aiSource")) + "</small></span></div>" +
+      "<span><b>" + esc(t("ai")) + "</b><small>" +
+      esc(pick({ fa: "از رکوردها؛ با کلید هوش مصنوعی از مدل.",
+        en: "From the records; with an AI key, from the model." })) + "</small></span></div>" +
       "<div id='thread'>" + thread + "</div>" +
       "<form id='askForm' style='display:flex;gap:8px;margin-top:10px'>" +
       "<input id='ask' autocomplete='off' style='flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:.82rem' placeholder='" +
       esc(t("aiHintAsk")) + "' />" +
       "<button class='btn gold' type='submit'>➤</button></form>" +
       "<div class='quick' style='margin-top:8px'>" + chips + "</div></div></section>";
+  };
+
+  /* ---- Today's Action Center: what needs you before anything else, worked
+     out from the records, each with a way into its own page. ---- */
+  VIEWS.today = function () {
+    var d = state.data;
+    var waiting = d.rfqs.filter(function (rfq) { return rfq.quotes === 0; });
+    var late = d.tasks.filter(function (task) {
+      return task.status === "open" && task.dueInDays <= 0;
+    });
+    var soon = d.rfqs.filter(function (rfq) {
+      return rfq.dueInDays >= 0 && rfq.dueInDays <= 3;
+    });
+    var alerts = d.alerts.filter(function (alert) { return !alert.done; });
+    var stale = d.buyers.filter(function (buyer) {
+      return Number(buyer.last) > 7 * 1440;
+    });
+    var negotiating = d.deals.filter(function (deal) { return deal.stage === "final_negotiation"; });
+
+    function block(title, items, line, view) {
+      return "<section class='panel'><div class='head'><h2>" + esc(title) +
+        "</h2><a class='btn mini' href='#/" + view + "'>" + esc(t("openPage")) +
+        "</a></div><ul class='feed'>" + (items.map(function (item) {
+          return "<li><i class='b4'>" + icon(I_MAIL) + "</i><div><b>" + line(item) +
+            "</b></div></li>";
+        }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>") +
+        "</ul></section>";
+    }
+
+    return pageHead("today") +
+      "<p class='mut'>" + esc(t("pGrowthEngine")) + "</p>" +
+      block(t("rfqs"), waiting, function (rfq) {
+        return rfq.product + " · " + rfq.qty + " · " + pick(rfq.dest);
+      }, "rfqs") +
+      block(t("overdue"), late, function (task) { return task.title; }, "tasks") +
+      block(t("due"), soon, function (rfq) {
+        return rfq.id + " · " + num(rfq.dueInDays) + " " + t("days");
+      }, "rfqs") +
+      block(t("notifications"), alerts, function (alert) {
+        return state.lang === "fa" ? alert.fa : alert.en;
+      }, "notifications") +
+      block(t("buyers"), stale, function (buyer) {
+        return buyer.company + " · " + ageText(buyer.last);
+      }, "buyers");
   };
 
   function plannedView(key) {
@@ -1273,7 +2171,7 @@
     }).join("");
     return pageHead("map") +
       "<section class='panel'><div class='map tall'>" +
-      "<div class='globe' id='globe' aria-hidden='true'><img src='images/earth-globe.jpg' alt='' /></div>" +
+      "<div class='globe' id='globe' aria-hidden='true'></div>" +
       "</div><p class='mut' style='margin-top:8px'>" + esc(t("aiRule4")) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("map")) + "</h2></div>" +
       "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("country")) +
@@ -1477,7 +2375,31 @@
       "<div class='chips'>" +
       ["buyers", "suppliers", "products", "rfqs", "deals", "tasks"].map(function (kind) {
         return "<button class='chip' data-csv='" + kind + "'>" + esc(t(kind)) + "</button>";
-      }).join("") + "</div></section>";
+      }).join("") + "</div></section>" +
+      /* The plan itself, read from docs/PLAN-V2.md by the server and shown only
+         to the owner: the same file the work follows, not a second copy of it. */
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "نقشهٔ اجرایی", en: "Execution plan" })) + "</h2>" +
+      "<button class='btn mini' type='button' data-plan='1'>" +
+      esc(pick({ fa: "نمایش نقشه", en: "Show the plan" })) + "</button>" +
+      "<button class='btn mini' type='button' data-audit='1'>" +
+      esc(pick({ fa: "گزارش ممیزی", en: "Audit report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-security='1'>" +
+      esc(pick({ fa: "ممیزی امنیت", en: "Security audit" })) + "</button>" +
+      "<button class='btn mini' type='button' data-cyber='1'>" +
+      esc(pick({ fa: "ممیزی سایبری", en: "Cyber audit" })) + "</button>" +
+      "<button class='btn mini' type='button' data-gap='1'>" +
+      esc(pick({ fa: "شکاف و نقشهٔ راه", en: "Gap & roadmap" })) + "</button>" +
+      "<button class='btn mini' type='button' data-migration='1'>" +
+      esc(pick({ fa: "بازبینی مرحلهٔ ۳ و ۴", en: "Stage 3 & 4 review" })) + "</button>" +
+      "<button class='btn mini' type='button' data-reportcsv='1'>" +
+      esc(pick({ fa: "گزارش مدیریتی (CSV)", en: "Management report (CSV)" })) + "</button></div>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "از فایل‌های docs/ خوانده می‌شود (PLAN-V2، AUDIT-V3، AUDIT-SECURITY، AUDIT-CYBER، MASTER-GAP، MIGRATION-REVIEW)؛ فقط با نشست مدیر.",
+        en: "Read from the docs/ files (PLAN-V2, AUDIT-V3, AUDIT-SECURITY, AUDIT-CYBER, MASTER-GAP, MIGRATION-REVIEW); only with the owner's session."
+      })) + "</p>" +
+      "<pre id='planText' style='white-space:pre-wrap;font-size:.72rem;line-height:1.6;" +
+      "color:#c3d1e2;margin:0'></pre></section>";
   };
 
   VIEWS.audit = function () {
@@ -1493,20 +2415,230 @@
 
   VIEWS.knowledge = function () {
     state.data.knowledge = state.data.knowledge || [];
-    var notes = state.data.knowledge.filter(function (note) {
+    var found = sortRows("knowledge", state.data.knowledge.filter(function (note) {
       return matches(note, ["text"]);
-    }).map(function (note) {
-      return "<li><i class='b3'>" + icon(I_CHECK) + "</i><div><b>" + esc(note.text) +
+    }), { text: function (note) { return note.text || ""; } });
+    var notes = found.slice(0, pageSize("knowledge")).map(function (note) {
+      return "<li><i class='b3'>" + icon(I_CHECK) + "</i><div><b>" + hi(note.text) +
         "</b><small>" + esc(note.who) + " · " + ageText(Math.round((Date.now() - note.at) / 60000)) +
-        "</small></div></li>";
+        " <button class='btn mini' type='button' data-del='knowledge|" +
+        state.data.knowledge.indexOf(note) + "'>✕</button></small></div></li>";
     }).join("") || "<li><div><b>" + esc(t("emptyTitle")) + "</b></div></li>";
     return pageHead("knowledge") +
       "<section class='panel'><div class='head'><h2>" + esc(t("knowledge")) + "</h2></div>" +
+      "<div class='chips'>" + sortBar("knowledge") + "</div>" +
       "<form id='noteForm' style='display:flex;gap:8px'>" +
-      "<input id='note' autocomplete='off' placeholder='" + esc(t("knowledgeNote")) +
+      "<input id='noteText' autocomplete='off' placeholder='" + esc(t("knowledgeNote")) +
       "' style='flex:1;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04)' />" +
       "<button class='btn gold' type='submit'>" + esc(t("knowledgeAdd")) + "</button></form>" +
-      "<ul class='feed' style='margin-top:12px'>" + notes + "</ul></section>";
+      "<ul class='feed' style='margin-top:12px'>" + notes + "</ul>" +
+      moreBar("knowledge", found.length) + "</section>";
+  };
+
+  /* ---- the inbox: what arrived from the connected services, and what is
+     written here to go out. It shows only what the server really holds; with
+     no server, no database and no Telegram it says so instead of inventing
+     a message. ---- */
+  var MSG = { loading: false, loaded: false, storage: "", telegram: false, list: [], error: "" };
+
+  /* ---- the channels of the hub: what is connected, what is not, and where
+     each is set up. Every token is entered in the app's key card; the page only
+     reads whether the server can see it, never the key itself. ---- */
+  var COMM = { loading: false, loaded: false, error: "", list: [] };
+  var CHANNEL = {
+    telegram: { fa: "تلگرام", en: "Telegram" },
+    whatsapp: { fa: "واتس‌اپ", en: "WhatsApp" },
+    instagram: { fa: "اینستاگرام", en: "Instagram" },
+    email: { fa: "ایمیل", en: "Email" },
+    ai: { fa: "هوش مصنوعی", en: "AI provider" },
+    model3d: { fa: "طراحی سه‌بعدی", en: "3D design" },
+    database: { fa: "پایگاه داده", en: "Database" }
+  };
+
+  function loadComm() {
+    if (COMM.loading || COMM.loaded) return;
+    COMM.loading = true;
+    fetch("/api/system", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
+      .then(readJSON).then(function (data) {
+        COMM.loading = false;
+        COMM.loaded = true;
+        COMM.error = "";
+        COMM.list = ((data && data.integrations) || []).filter(function (item) {
+          return CHANNEL[item.key];
+        });
+        if (state.view === "dashboard" || state.view === "settings" || state.view === "messaging") render();
+      })
+      .catch(function () {
+        COMM.loading = false;
+        COMM.loaded = true;
+        COMM.error = t("notReachable");
+      });
+  }
+
+  function commRows(compact) {
+    return COMM.list.map(function (item) {
+      var word = CHANNEL[item.key];
+      return "<tr><td><b>" + esc(pick(word)) + "</b>" +
+        (compact ? "" : "<br><small>" + esc((state.lang === "fa" ? item.needsFa : item.needsEn) || "") + "</small>") +
+        "</td><td><span class='tag " + (item.status ? "good" : "warn") + "'>" +
+        esc(item.status ? pick({ fa: "وصل", en: "Connected" }) : pick({ fa: "وصل نیست", en: "Not connected" })) +
+        "</span></td><td style='white-space:nowrap'><a class='btn mini' href='#/settings'>" +
+        esc(pick({ fa: "تنظیم", en: "Set up" })) + "</a></td></tr>";
+    }).join("") || "<tr><td colspan='3'><div class='empty'><b>" +
+      esc(COMM.error || t("emptyTitle")) + "</b></div></td></tr>";
+  }
+
+
+  function loadMessages(force) {
+    if (MSG.loading || (MSG.loaded && !force)) return;
+    MSG.loading = true;
+    fetch("/api/messages", { headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        MSG.loading = false;
+        MSG.loaded = true;
+        MSG.error = "";
+        MSG.storage = (data && data.storage) || "memory";
+        MSG.telegram = Boolean(data && data.telegram);
+        MSG.list = Array.isArray(data && data.messages) ? data.messages : [];
+        if (state.view === "messaging") render();
+      })
+      .catch(function () {
+        MSG.loading = false;
+        MSG.loaded = true;
+        MSG.storage = "";
+        MSG.error = t("notReachable");
+        if (state.view === "messaging") render();
+      });
+  }
+
+  VIEWS.messaging = function () {
+    if (!MSG.loaded && !MSG.loading) loadMessages();
+    var list = (MSG.list.length ? MSG.list : (state.data.messages || []));
+    var rows = list.map(function (message) {
+      var out = message.dir === "out";
+      var who = out ? (message.to || "") : (message.buyer || message.from || "");
+      var at = Number(message.at) || Date.now();
+      return "<tr><td><span class='tag " + (out ? "blue" : "good") + "'>" +
+        esc(pick({ fa: out ? "ارسالی" : "دریافت", en: out ? "Sent" : "Received" })) + "</span></td>" +
+        "<td><b>" + esc(message.fa || "") + "</b><br><small dir='ltr'>" + esc(message.en || "") + "</small></td>" +
+        "<td>" + esc(who) + "</td><td>" + ageText(Math.round((Date.now() - at) / 60000)) +
+        " <button class='btn mini' type='button' data-mreply='" + list.indexOf(message) + "'>" +
+        esc(t("reply")) + "</button>" +
+        " <button class='btn mini' type='button' data-mfwd='" + list.indexOf(message) + "'>" +
+        esc(t("forward")) + "</button>" +
+        " <button class='btn mini' type='button' data-copy='messages|" + list.indexOf(message) + "'>" +
+        esc(pick({ fa: "کپی", en: "Copy" })) + "</button>" +
+        " <button class='btn mini' type='button' data-msgdel='" + list.indexOf(message) + "'>✕</button>" +
+        "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    var status = MSG.error
+      ? "<span class='tag bad'>" + esc(MSG.error) + "</span>"
+      : "<span class='tag " + (MSG.telegram ? "good" : "warn") + "'>" +
+        esc(MSG.telegram
+          ? pick({ fa: "تلگرام وصل است", en: "Telegram connected" })
+          : pick({ fa: "تلگرام وصل نیست (TELEGRAM_BOT_TOKEN)", en: "Telegram not connected (TELEGRAM_BOT_TOKEN)" })) +
+        "</span><span class='tag " + (MSG.storage === "postgres" ? "good" : "warn") + "'>" +
+        esc(MSG.storage === "postgres"
+          ? pick({ fa: "ذخیره: پایگاه داده", en: "Storage: database" })
+          : pick({ fa: "ذخیره: حافظهٔ سرور", en: "Storage: server memory" })) + "</span>";
+
+    return pageHead("messaging") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("messaging")) + "</h2>" + status +
+      "</div>" +
+      "<label class='field'><span>" + esc(pick({ fa: "متن فارسی", en: "Persian text" })) + "</span>" +
+      "<textarea id='msgFa' rows='3' autocomplete='off'></textarea></label>" +
+      "<div class='chips'><button class='btn' type='button' data-msg='translate'>" +
+      esc(pick({ fa: "ساختن انگلیسی", en: "Write the English" })) + "</button>" +
+      "<button class='btn gold' type='button' data-msg='send'>" +
+      esc(pick({ fa: "ارسال", en: "Send" })) + "</button></div>" +
+      "<label class='field' style='margin-top:10px'><span>" +
+      esc(pick({ fa: "متن انگلیسی", en: "English text" })) + "</span>" +
+      "<textarea id='msgEn' rows='3' dir='ltr' autocomplete='off'></textarea></label>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "پیام تازه فقط وقتی می‌رسد که سرور در حال اجرا و تلگرام وصل باشد؛ بدون پایگاه داده هیچ پیامی ساخته نمی‌شود.",
+        en: "A message arrives only while the server runs and Telegram is connected; without a database none is invented."
+      })) + "</p></section>" +
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "پیام‌ها", en: "Messages" })) + "</h2>" +
+      "<button class='btn mini' type='button' data-msg='reload'>" +
+      esc(pick({ fa: "تازه‌سازی", en: "Refresh" })) + "</button></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("stage")) + "</th><th>" + esc(pick({ fa: "متن", en: "Text" })) + "</th>" +
+      "<th>" + esc(pick({ fa: "به", en: "To" })) + "</th><th>" +
+      esc(t("due")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  };
+
+  /* ---- notes and reminders, with read and unread, so nothing is forgotten ---- */
+  VIEWS.notes = function () {
+    state.data.knowledge = state.data.knowledge || [];
+    var rows = state.data.knowledge.map(function (note, i) {
+      var read = Boolean(note.read);
+      return "<tr><td style='white-space:nowrap'><button class='btn mini' type='button' data-note='" +
+        i + "'>" + esc(read ? t("markUnread") : t("markRead")) + "</button></td>" +
+        "<td><b style='opacity:" + (read ? ".6" : "1") + "'>" + esc(note.text) + "</b>" +
+        "<br><small>" + esc(note.who) + " · " + ageText(Math.round((Date.now() - note.at) / 60000)) +
+        "</small></td><td><button class='btn mini' type='button' data-del='knowledge|" + i +
+        "'>✕</button></td></tr>";
+    }).join("") || emptyRow(3);
+    var reminders = state.data.tasks.map(function (task, i) {
+      var done = task.status === "done";
+      return "<tr><td><span class='tag " + (done ? "good" : "blue") + "'>" +
+        esc(done ? t("done") : t("reminder")) + "</span></td><td><b>" + esc(task.title) +
+        "</b><br><small>" + dueText(task.dueInDays) + "</small></td>" +
+        "<td><button class='btn mini' type='button' data-del='tasks|" + i + "'>✕</button></td></tr>";
+    }).join("") || emptyRow(3);
+    return pageHead("notes") +
+      "<p class='mut'>" + esc(t("notesHint")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("notes")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><tbody>" + rows + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("reminder")) + "</h2></div>" +
+      "<div class='scroll'><table class='table'><tbody>" + reminders + "</tbody></table></div></section>";
+  };
+
+  /* ---- contacts: every name the desk knows, with a short title of its own, so a
+     message can be answered or passed on by the name on it ---- */
+  VIEWS.contacts = function () {
+    state.data.contacts = state.data.contacts || [];
+    var q = moduleQuery("contacts");
+    var found = state.data.contacts.filter(function (item) {
+      if (!q) return true;
+      var text = (item.name || "") + " " + (item.title || "") + " " + (item.channel || "");
+      return text.toLowerCase().indexOf(q) >= 0;
+    });
+    var rows = found.map(function (item) {
+      var index = state.data.contacts.indexOf(item);
+      return "<tr><td><b>" + hi(item.name) + "</b><br><small>" + hi(item.title || "") +
+        "</small></td><td>" + esc(item.channel || "") + "</td><td style='white-space:nowrap'>" +
+        "<button class='btn mini' type='button' data-reply='" + index + "'>" +
+        esc(t("reply")) + "</button> <button class='btn mini' type='button' data-del='contacts|" +
+        index + "'>✕</button></td></tr>";
+    }).join("") || emptyRow(3);
+    return pageHead("contacts") +
+      "<p class='mut'>" + esc(t("contactHint")) + "</p>" +
+      "<p class='mut'><span class='tag " +
+      (SERVER.on && same("contacts") ? "good" : "warn") + "'>" +
+      esc(SERVER.on && same("contacts")
+        ? pick({ fa: "مخاطبین در پایگاه داده نوشته شده‌اند", en: "Contacts are written in the database" })
+        : SERVER.on
+          ? pick({ fa: "آخرین تغییر هنوز در پایگاه داده نوشته نشده؛ ذخیره دوباره",
+            en: "The last change is not written in the database yet; save again" })
+          : pick({ fa: "مخاطبین فقط در این مرورگرند؛ برای ذخیره در پایگاه داده وارد شوید",
+            en: "Contacts are in this browser only; sign in to save them in the database" })) +
+      "</span></p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("contacts")) + "</h2></div>" +
+      moduleSearch("contacts", t("searchHint")) +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("company")) +
+      "</th><th>" + esc(t("channel")) + "</th><th></th></tr></thead><tbody>" + rows +
+      "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("contactAdd")) + "</h2></div>" +
+      "<form id='contactForm' style='display:grid;gap:8px'>" +
+      "<input id='contactName' autocomplete='off' placeholder='" + esc(t("contactName")) +
+      "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
+      "<input id='contactTitle' autocomplete='off' placeholder='" + esc(t("contactTitle")) +
+      "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
+      "<button class='btn gold' type='submit'>" + esc(t("saved")) + "</button></form></section>";
   };
 
   VIEWS.users = function () {
@@ -1548,6 +2680,16 @@
           "</b></td></tr>";
       }).join("");
     return pageHead("database") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("storage")) + "</h2>" +
+      "<span class='tag " + (SERVER.on ? "good" : "warn") + "'>" +
+      esc(SERVER.on
+        ? pick({ fa: "پایگاه داده: وصل", en: "Database: connected" })
+        : pick({ fa: "پایگاه داده: وصل نیست", en: "Database: not connected" })) + "</span></div>" +
+      "<p class='mut'>" + esc(SERVER.on ? t("backupNote")
+        : (SERVER.error || pick({
+          fa: "رکوردها فقط در این مرورگر نگه داشته می‌شوند و با پاک‌کردن داده‌های مرورگر از دست می‌روند.",
+          en: "Records stay in this browser only and are lost with the browser's data."
+        }))) + "</p></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("recordCounts")) + "</h2>" +
       "<span class='tag'>" + esc(t("storageLocal")) + "</span></div>" +
       "<div class='scroll'><table class='table'><tbody>" + counts +
@@ -1556,9 +2698,83 @@
       "<span class='tag' id='healthState'>—</span></div>" +
       "<p class='mut'>" + esc(t("backupNote")) + "</p>" +
       "<div class='chips'><button class='btn' data-backup='1'>" + esc(t("backup")) + "</button>" +
+      "<button class='btn' type='button' data-signcheck='1'>" +
+      esc(pick({ fa: "وضعیت امضای پشتیبان", en: "Backup signing" })) + "</button>" +
+      "<span class='tag' id='signNote'>—</span>" +
+      "<button class='btn gold' type='button' data-selftest='1'>" +
+      esc(pick({ fa: "آزمون بازیابی روی Dev", en: "Restore test on Dev" })) + "</button>" +
       "<button class='btn' data-health='1'>" + esc(t("health")) + "</button></div>" +
+      "<label class='field' style='margin-top:10px'><span>" +
+      esc(pick({ fa: "رشتهٔ اتصال شاخهٔ Dev (برای بازیابی)", en: "Dev branch connection string (for a restore)" })) +
+      "</span><input id='devUrl' type='password' autocomplete='off' dir='ltr' " +
+      "placeholder='postgresql://…?sslmode=require' /></label>" +
+      "<div class='chips'><button class='btn' type='button' data-devconnect='1'>" +
+      esc(pick({ fa: "ذخیرهٔ اتصال Dev", en: "Save the dev connection" })) + "</button>" +
+      "<span class='tag' id='devNote'>—</span></div>" +
       "<label class='field' style='margin-top:10px'><span>" + esc(t("restore")) + "</span>" +
-      "<input id='restoreFile' type='file' accept='application/json' /></label></section>";
+      "<input id='restoreFile' type='file' accept='application/json' /></label></section>" +
+      selftestPanel();
+  };
+
+  /* What the last stage-one test found, written out so it can be read and sent. */
+  function selftestPanel() {
+    var r = SERVER.selftest;
+    if (!r) return "";
+    var t2 = r.tests || {};
+    function line(name, ok, extra) {
+      return "<tr><td>" + esc(name) + "</td><td><span class='tag " + (ok ? "good" : "bad") + "'>" +
+        (ok ? "PASS" : "FAIL") + "</span></td><td><small>" + esc(extra || "") + "</small></td></tr>";
+    }
+    return "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "نتیجهٔ آزمون بازیابی", en: "Restore test result" })) + "</h2>" +
+      "<span class='tag " + (r.ok ? "good" : "bad") + "'>" + (r.ok ? "PASS" : "FAIL") + "</span></div>" +
+      "<div class='scroll'><table class='table'><tbody>" +
+      line(pick({ fa: "Dev و اصلی جدا هستند", en: "Dev and live are apart" }),
+        t2.environmentsDiffer && t2.environmentsDiffer.ok,
+        "live " + (r.liveInfo ? r.liveInfo.fingerprint + " / " + r.liveInfo.database : "") +
+        " · dev " + (r.devInfo ? r.devInfo.fingerprint + " / " + r.devInfo.database : "")) +
+      line(pick({ fa: "پشتیبان Dev", en: "Dev backup" }), t2.devBackup && t2.devBackup.ok,
+        t2.devBackup ? String(t2.devBackup.checksum).slice(0, 16) + "…" : "") +
+      line(pick({ fa: "نوشتن رکورد آزمایشی", en: "Test row written" }),
+        t2.testRowWritten && t2.testRowWritten.ok,
+        t2.testRowWritten ? t2.testRowWritten.before + " → " + t2.testRowWritten.after : "") +
+      line(pick({ fa: "بازگرداندن پشتیبان", en: "Backup put back" }),
+        t2.restoreBack && t2.restoreBack.ok,
+        t2.restoreBack ? "→ " + t2.restoreBack.after : "") +
+      line(pick({ fa: "رد فایل خراب", en: "Damaged file refused" }),
+        t2.damagedFileRefused && t2.damagedFileRefused.ok,
+        t2.damagedFileRefused ? String(t2.damagedFileRefused.error).slice(0, 80) : "") +
+      line(pick({ fa: "دیتابیس اصلی دست‌نخورده", en: "Live database untouched" }),
+        t2.liveUntouched && t2.liveUntouched.ok,
+        t2.liveUntouched ? "buyers " + t2.liveUntouched.before.buyers + " → " +
+          t2.liveUntouched.after.buyers : "") +
+      "</tbody></table></div></section>";
+  }
+
+  /* ---- the trash: what was deleted, with a way back and a way out ---- */
+  VIEWS.trash = function () {
+    var list = state.data.trash || [];
+    var rows = list.map(function (item) {
+      var record = item.record || {};
+      var title = record.company || record.name || record.title || record.product ||
+        pick(record) || item.kind;
+      var age = Math.round((Date.now() - (Number(item.at) || Date.now())) / 60000);
+      return "<tr><td><span class='tag blue'>" + esc(t(item.kind)) + "</span></td>" +
+        "<td><b>" + esc(title) + "</b><br><small>" + esc(t("deleted")) + " · " +
+        ageText(age) + "</small></td>" +
+        "<td style='white-space:nowrap'><button class='btn mini' type='button' data-restore='" +
+        esc(item.id) + "'>" + esc(t("restoreOne")) + "</button> " +
+        "<button class='btn mini' type='button' data-purge='" + esc(item.id) + "'>" +
+        esc(t("purge")) + "</button></td></tr>";
+    }).join("") || "<tr><td colspan='3'><div class='empty'><b>" +
+      esc(t("emptyTitle")) + "</b></div></td></tr>";
+    return pageHead("trash", list.length
+      ? "<button class='btn' type='button' data-empty='1'>" + esc(t("trashEmpty")) + "</button>"
+      : "") +
+      "<p class='mut'>" + esc(t("trashHint")) + "</p>" +
+      "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("stage")) + "</th><th>" + esc(t("title")) + "</th><th></th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
   };
 
   VIEWS.logs = function () {
@@ -1841,30 +3057,124 @@
   var KEY_LABEL = { email: "emailText", last: "lastContact" };
   function keyLabel(key) { return t(KEY_LABEL[key] || key); }
 
+  /* The road a deal walks: the twenty stages in order, the one it stands on,
+     and the steps behind it, so a deal's progress is read, not assumed. */
+  var LEGACY_STAGE = {
+    lead: "new_lead", verified: "buyer_qualification", quoted: "offer_submitted",
+    negotiation: "initial_negotiation", deal: "final_negotiation", matching: "supplier_sourcing",
+    contract: "contract", inspection: "inspection", shipping: "shipment", closed: "completed"
+  };
+
+  function dealStage(deal) {
+    if (!window.IRX_P1) return { at: -1, next: "" };
+    var at = IRX_P1.STAGES.indexOf(deal && deal.stage);
+    if (at < 0) at = IRX_P1.STAGES.indexOf(LEGACY_STAGE[deal && deal.stage] || "");
+    return { at: at, next: at >= 0 && at + 1 < IRX_P1.STAGES.length ? IRX_P1.STAGES[at + 1] : "" };
+  }
+
+  function openDeal(index) {
+    var deal = state.data.deals[Number(index)];
+    if (!deal) return;
+    var fa = state.lang === "fa";
+    var now = dealStage(deal);
+    var road = window.IRX_P1 ? IRX_P1.STAGES.map(function (stage, i) {
+      var done = now.at >= 0 && i < now.at;
+      var here = i === now.at;
+      return "<li class='step" + (here ? " here" : done ? " done" : "") + "'>" +
+        "<i>" + num(i + 1) + "</i><span>" + esc(IRX_P1.label(stage, fa)) + "</span></li>";
+    }).join("") : "";
+    var walk = (deal.history || []).slice(0, 6).map(function (item) {
+      var name = window.IRX_P1 ? IRX_P1.label(item.to, fa) : String(item.to || "");
+      return "<li class='step'><i>·</i><span>" + esc(name) +
+        (item.note ? " · " + esc(item.note) : "") + "</span></li>";
+    }).join("");
+
+    state.form = null;
+    document.getElementById("sheet").innerHTML =
+      "<h3>" + esc(t("deals")) + " · " + esc(deal.id) + "</h3>" +
+      "<div class='field'><span>" + esc(t("product")) + "</span><div>" + esc(deal.product || "") + "</div></div>" +
+      "<div class='field'><span>" + esc(t("buyer")) + "</span><div>" + esc(deal.buyerCompany || "") + "</div></div>" +
+      "<div class='field'><span>" + esc(t("supplier")) + "</span><div>" + esc(deal.supplierName || "") + "</div></div>" +
+      "<div class='field'><span>" + esc(t("value")) + "</span><div>" + money(deal.value) + "</div></div>" +
+      "<div class='field'><span>" + esc(t("stage")) + "</span><div>" + stageTag(deal.stage) + "</div></div>" +
+      (road ? "<ul class='road'>" + road + "</ul>" : "") +
+      (walk ? "<ul class='road'>" + walk + "</ul>" : "") +
+      "<div class='actions'>" +
+      (now.next ? "<button type='button' class='btn gold' data-next='" + esc(index) + "'>" +
+        esc(pick({ fa: "مرحلهٔ بعد", en: "Next stage" })) + ": " +
+        esc(IRX_P1.label(now.next, fa)) + "</button>" : "") +
+      "<button type='button' class='btn' data-lost='" + esc(index) + "'>" +
+      esc(pick({ fa: "از دست رفت", en: "Mark as lost" })) + "</button>" +
+      "<button type='button' class='btn gold' data-close='1'>" + esc(t("close")) + "</button></div>";
+    document.getElementById("modal").classList.add("open");
+  }
+
+  /* Every text in the record is an editable field of its own, so anything here
+     can be selected, copied, cut and pasted, and saved back as it was written. */
   function openDetail(kind, index) {
     var list = kind === "buyer" ? state.data.buyers : state.data.suppliers;
     var record = list[Number(index)];
     if (!record) return;
     var rows = "";
     Object.keys(record).forEach(function (key) {
+      if (key === "id" || key === "history" || key === "orders") return;
       var value = record[key];
       if (value && typeof value === "object") value = pick(value);
-      if (typeof value === "boolean") value = value ? t("verified") : t("unverified");
-      if (key === "last") value = ageText(value);
-      if (key === "value") value = money(value);
-      if (key === "level") value = levelWord(value);
+      if (typeof value === "boolean") {
+        rows += "<div class='field'><span>" + esc(keyLabel(key)) + "</span><div style='font-size:.82rem'>" +
+          esc(value ? t("verified") : t("unverified")) + "</div></div>";
+        return;
+      }
+      var shown = key === "last" ? String(value || 0) : value === undefined || value === null ? "" : String(value);
       rows += "<div class='field'><span>" + esc(keyLabel(key)) + "</span>" +
-        "<div style='font-size:.82rem'>" + esc(value) + "</div></div>";
+        "<input class='edit' data-field='" + esc(key) + "' dir='auto' value='" +
+        esc(String(shown).replace(/&/g, "&amp;").replace(/'/g, "&#39;")) + "' /></div>";
     });
-    state.form = null;
+    state.form = { kind: kind, index: Number(index) };
     document.getElementById("sheet").innerHTML = "<h3>" + esc(t("details")) + "</h3>" + rows +
-      "<div class='actions'><button type='button' class='btn gold' data-close='1'>" +
+      "<div class='actions'><button type='button' class='btn gold' data-save='1'>" +
+      esc(pick({ fa: "ذخیره", en: "Save" })) + "</button>" +
+      "<button type='button' class='btn' data-del='" + (kind === "buyer" ? "buyers" : "suppliers") +
+      "|" + esc(index) + "'>" + esc(t("del")) + "</button>" +
+      "<button type='button' class='btn' data-close='1'>" +
       esc(t("close")) + "</button></div>";
     document.getElementById("modal").classList.add("open");
   }
 
+  /* What was typed in the sheet is written back, and the number fields stay
+     numbers, so a score or a value is never turned into text by a save. */
+  var NUMBER_FIELD = { value: 1, score: 1, level: 1, capacity: 1, last: 1, dueInDays: 1, quotes: 1, matched: 1 };
+
+  function saveDetail() {
+    var form = state.form;
+    if (!form) return;
+    var list = form.kind === "buyer" ? state.data.buyers : state.data.suppliers;
+    var record = list[Number(form.index)];
+    if (!record) return;
+    var sheet = document.getElementById("sheet");
+    Array.prototype.forEach.call(sheet.querySelectorAll("[data-field]"), function (input) {
+      var key = input.getAttribute("data-field");
+      record[key] = NUMBER_FIELD[key] ? Number(input.value) || 0 : input.value;
+    });
+    log("Record " + (record.company || record.name || record.id) + " edited",
+      "رکورد " + (record.company || record.name || record.id) + " ویرایش شد");
+    saveData();
+    toast(t("saved"));
+    document.getElementById("modal").classList.remove("open");
+    render();
+  }
+
   function addRecord(kind, v) {
     var d = state.data;
+    /* A company already here is not added twice: an email or a name, with the
+       legal form dropped, is enough to recognise it. */
+    if (window.IRX_P1 && (kind === "buyer" || kind === "supplier")) {
+      var twin = IRX_P1.duplicate(kind === "buyer" ? d.buyers : d.suppliers, v);
+      if (twin) {
+        toast(t("duplicateFound") + " " + (twin.company || twin.name || ""));
+        return;
+      }
+    }
     if (kind === "buyer") {
       d.buyers.unshift({ id: nextId("BUY", d.buyers), company: v.company,
         country: { fa: v.country, en: v.country }, city: v.city,
@@ -1960,14 +3270,30 @@
   }
 
   /* ---- the globe: a real sphere, drawn once for the dashboard ---- */
-  var globeNow = { renderer: null, frame: 0 };
+  var globeNow = { renderer: null, frame: 0, live: false };
+
+  /* The sphere is stopped before anything else: leaving the page must not leave
+     a loop drawing a scene that is no longer on screen, nor a WebGL context
+     held open. */
+  function stopGlobe() {
+    globeNow.live = false;
+    if (globeNow.frame) cancelAnimationFrame(globeNow.frame);
+    globeNow.frame = 0;
+    if (globeNow.renderer) {
+      try { globeNow.renderer.dispose(); } catch (err) {}
+      try {
+        var gl = globeNow.renderer.getContext && globeNow.renderer.getContext();
+        var loss = gl && gl.getExtension("WEBGL_lose_context");
+        if (loss) loss.loseContext();
+      } catch (err) {}
+      globeNow.renderer = null;
+    }
+  }
 
   function startGlobe() {
+    stopGlobe();
     var box = document.getElementById("globe");
     if (!box || !window.THREE) return;
-    if (globeNow.frame) cancelAnimationFrame(globeNow.frame);
-    if (globeNow.renderer) { globeNow.renderer.dispose(); globeNow.renderer = null; }
-    globeNow.frame = 0;
 
     var renderer;
     try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }
@@ -2089,7 +3415,10 @@
 
       var calm = window.matchMedia &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      globeNow.live = true;
       (function draw() {
+        if (!globeNow.live) return;
+        if (!box.isConnected) { stopGlobe(); return; }
         if (!held && !calm) sphere.rotation.y += 0.0016;
         renderer.render(scene, camera);
         globeNow.frame = requestAnimationFrame(draw);
@@ -2101,22 +3430,37 @@
   function onSearch() {
     var input = document.getElementById("q");
     var box = document.getElementById("results");
-    var q = input.value.trim().toLowerCase();
+    var raw = input.value.trim();
+    var q = window.IRX_P1 ? IRX_P1.fold(raw) : raw.toLowerCase();
     if (!q) { box.classList.remove("open"); box.innerHTML = ""; return; }
+    var pickValue = raw;
 
     var found = [];
+    var hits = 0;
+    function mark(text) {
+      var raw = String(text === null || text === undefined ? "" : text);
+      var needle = pickValue.toLowerCase();
+      if (!needle) return esc(raw);
+      var low = raw.toLowerCase(), at = low.indexOf(needle), from = 0, html = "";
+      while (at >= 0) {
+        html += esc(raw.slice(from, at)) + "<mark class='hit'>" + esc(raw.slice(at, at + needle.length)) + "</mark>";
+        from = at + needle.length;
+        at = low.indexOf(needle, from);
+      }
+      return html + esc(raw.slice(from));
+    }
     function scan(list, typeKey, view, title) {
       list.forEach(function (record) {
-        if (found.length >= 12) return;
         var text = "";
         Object.keys(record).forEach(function (key) {
           var value = record[key];
           if (value && typeof value === "object") value = (value.en || "") + " " + (value.fa || "");
-          if (typeof value === "string") text += " " + value.toLowerCase();
+          if (typeof value === "string") text += " " + value;
         });
-        if (text.indexOf(q) >= 0) {
-          found.push({ view: view, type: t(typeKey), title: title(record) });
-        }
+        text = window.IRX_P1 ? IRX_P1.fold(text) : text.toLowerCase();
+        if (text.indexOf(q) < 0) return;
+        hits++;
+        if (found.length < 12) found.push({ view: view, type: t(typeKey), title: title(record) });
       });
     }
     var d = state.data;
@@ -2128,10 +3472,19 @@
     scan(d.products, "products", "products", function (r) { return pick(r); });
     scan(d.tasks, "tasks", "tasks", function (r) { return r.title; });
 
-    box.innerHTML = found.length ? found.map(function (item) {
-      return "<a href='#/" + item.view + "' data-pick='" + esc(q) + "'>" + esc(item.title) +
+    if (!found.length) {
+      box.innerHTML = "<div class='empty'><b>" + esc(t("emptyTitle")) + "</b></div>";
+      box.classList.add("open");
+      return;
+    }
+    box.innerHTML = found.map(function (item) {
+      return "<a href='#/" + item.view + "' data-pick='" + esc(pickValue) + "'>" + mark(item.title) +
         "<span>" + esc(item.type) + "</span></a>";
-    }).join("") : "<div class='empty'><b>" + esc(t("emptyTitle")) + "</b></div>";
+    }).join("") + (hits > found.length
+      ? "<a href='#/" + found[0].view + "' data-pick='" + esc(pickValue) + "'>" +
+        esc(pick({ fa: "نمایش همهٔ نتیجه‌ها", en: "View all results" })) +
+        "<span>" + num(hits) + "</span></a>"
+      : "");
     box.classList.add("open");
   }
 
@@ -2146,10 +3499,73 @@
     else location.hash = "#/" + view;
   }
 
+  /* The answer is written at once from the records, so nothing on screen ever
+     waits and no error is shown; the model, when it answers, quietly takes its
+     place. A gateway page, a slow model or a model that cannot be reached
+     changes nothing on screen. */
   function ask(text) {
+    /* «مخاطب: نام — عنوان» is saved before anything else, so the desk keeps
+       every name the owner writes to the assistant. */
+    var said = String(text || "").trim();
+    var asContact = said.match(/^(?:مخاطب|contact)\s*[:：]\s*(.+)$/i);
+    if (asContact) {
+      var parts = asContact[1].split(/\s+[—–-]\s+|\s*\|\s*/);
+      var name = String(parts[0] || "").trim();
+      var title = String(parts[1] || "").trim();
+      if (name) {
+        saveContact(name, title, "");
+        state.ai = state.ai || [];
+        state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text, role: "user" });
+        state.ai.push({ who: t("ai"), role: "assistant",
+          text: pick({ fa: "مخاطب ذخیره شد: ", en: "Contact saved: " }) + name +
+            (title ? " — " + title : "") });
+        render();
+        return;
+      }
+    }
     state.ai = state.ai || [];
-    state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text });
-    state.ai.push({ who: t("ai"), text: answer(text) });
+    state.ai.push({ who: state.lang === "fa" ? "شما" : "You", text: text, role: "user" });
+    var thought = { who: t("ai"), role: "assistant", text: answer(text), local: true };
+    state.ai.push(thought);
+    render();
+    if (SERVER.aiDown) return;
+    var history = state.ai.slice(0, -2).slice(-8).map(function (turn) {
+      return { role: turn.role || "user", text: turn.text };
+    });
+    tryModel(text, history, thought, true);
+  }
+
+  /* One retry a second later, because a cold model or a waking server often
+     answers the second time; after two failures the model is left for this
+     session and the records keep the answer. */
+  function tryModel(text, history, thought, again) {
+    fetch("/api/assistant", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ text: text, history: history })
+    }).then(readJSON).then(function (data) {
+      if (!data || !data.ok || !(data.en || data.fa)) throw new Error("no answer");
+      SERVER.aiFailed = 0;
+      thought.text = state.lang === "fa" ? (data.fa || data.en) : (data.en || data.fa);
+      thought.local = false;
+      render();
+    }).catch(function (err) {
+      if (/HTTP 5\d\d\b/.test(String((err && err.message) || ""))) {
+        SERVER.aiFailed = (SERVER.aiFailed || 0) + 1;
+        if (SERVER.aiFailed >= 2) SERVER.aiDown = true;
+      }
+      if (again && !SERVER.aiDown) {
+        setTimeout(function () { tryModel(text, history, thought, false); }, 1200);
+      }
+    });
+  }
+
+  /* A row opens its own workspace: the request in one, the deal in the other.
+     The two are never written into each other by this. */
+  function openWorkspace(kind, index) {
+    state.filters["workspace." + kind] = Number(index) || 0;
+    state.view = "workspace";
+    location.hash = "#/workspace";
     render();
   }
 
@@ -2171,9 +3587,13 @@
     badge.style.display = unread ? "block" : "none";
 
     document.getElementById("view").innerHTML = (VIEWS[view] || plannedView)(view);
+    if (document.getElementById("dbNote")) serverNote(SERVER.error);
     renderNav();
+    applyDevice();
 
     if (view === "dashboard" || view === "map") startGlobe();
+    else stopGlobe();
+    if (view === "dashboard" || view === "settings" || view === "messaging") loadComm();
 
     if (view === "exportCost") {
       Array.prototype.forEach.call(document.querySelectorAll("#calc input"), function (input) {
@@ -2182,10 +3602,21 @@
       calcCost();
     }
 
+    var contactForm = document.getElementById("contactForm");
+    if (contactForm) contactForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var nameInput = document.getElementById("contactName");
+      var titleInput = document.getElementById("contactTitle");
+      var who = nameInput ? nameInput.value.trim() : "";
+      if (!who) return;
+      saveContact(who, titleInput ? titleInput.value.trim() : "", "");
+      render();
+    });
+
     var noteForm = document.getElementById("noteForm");
     if (noteForm) noteForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      var input = document.getElementById("note");
+      var input = noteForm.querySelector("input");
       var text = input ? input.value.trim() : "";
       if (!text) return;
       state.data.knowledge = state.data.knowledge || [];
@@ -2204,17 +3635,68 @@
       reader.onload = function () {
         var data = null;
         try { data = JSON.parse(String(reader.result || "")); } catch (err) { data = null; }
-        if (!data || !data.buyers || !data.suppliers || !data.rfqs) {
+        if (!data || !data.buyers) {
           toast(t("restoreBad"));
           return;
         }
         if (!window.confirm(t("restore"))) return;
-        state.data = data;
-        saveData();
-        toast(t("restored"));
-        render();
+        /* A restore runs on the separate development connection only; the
+           server refuses it with its own words when that is not there. */
+        fetch("/api/restore", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ backup: data, by: "" })
+        }).then(readJSON).then(function (result) {
+          if (!result || !result.ok) {
+            toast(String((result && (result.error || result.why)) || t("restoreBad")));
+            return;
+          }
+          toast(pick({ fa: "بازیابی روی پایگاه دادهٔ توسعه انجام شد", en: "Restored on the development database" }));
+          state.data = data;
+          saveData();
+          setTimeout(openRecords, 900);
+          render();
+        }).catch(function (err) {
+          var why = String((err && err.message) || "");
+          toast(why.indexOf("501") >= 0
+            ? pick({ fa: "بازیابی فقط با اتصال جداگانهٔ توسعه ممکن است", en: "a restore needs the separate development connection" })
+            : why || t("notReachable"));
+        });
       };
       reader.readAsText(file);
+    });
+
+    /* Each module's own search box: its query is kept apart from the global
+       one, so a search here never narrows another page. */
+    Array.prototype.forEach.call(document.querySelectorAll("[data-modsearch]"), function (input) {
+      input.addEventListener("input", function () {
+        state.filters[input.getAttribute("data-modsearch") + ".q"] = input.value;
+        render();
+        var again = document.querySelector("[data-modsearch='" + input.getAttribute("data-modsearch") + "']");
+        if (again) {
+          again.focus();
+          try { again.setSelectionRange(again.value.length, again.value.length); } catch (err) {}
+        }
+      });
+    });
+
+    /* Each page's own sort and its own page size: kept apart from every other
+       page, so sorting one list never reorders another. */
+    Array.prototype.forEach.call(document.querySelectorAll("[data-sort]"), function (select) {
+      select.addEventListener("change", function () {
+        var view = select.getAttribute("data-sort");
+        state.filters[view + ".sort"] = select.value;
+        state.filters[view + ".more"] = 0;
+        render();
+      });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll("[data-more]"), function (button) {
+      button.addEventListener("click", function () {
+        var view = button.getAttribute("data-more");
+        state.filters[view + ".more"] = pageSize(view) + PAGE;
+        render();
+      });
     });
 
     var askForm = document.getElementById("askForm");
@@ -2232,6 +3714,7 @@
   function onSubmit(event) {
     event.preventDefault();
     if (!state.form) return;
+    if (state.form.index !== undefined) { saveDetail(); return; }
     var sheet = document.getElementById("sheet");
     var values = {};
     var missing = false;
@@ -2257,19 +3740,191 @@
     var node = event.target;
     var target = node && node.closest ? node.closest(
       "[data-lang],[data-add],[data-filter],[data-open],[data-task],[data-alert]," +
-      "[data-reset],[data-close],[data-ask],[data-pick]") : null;
+      "[data-reset],[data-close],[data-ask],[data-pick],[data-connect],[data-signout]," +
+      "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
+      "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
+      "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
+      "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
+      "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
+      "[data-migration],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
     if (target.hasAttribute("data-add")) { openForm(target.getAttribute("data-add")); return; }
     if (target.hasAttribute("data-csv")) { exportCsv(target.getAttribute("data-csv")); return; }
+    if (target.hasAttribute("data-devconnect")) {
+      var devField = document.getElementById("devUrl");
+      var devNote = document.getElementById("devNote");
+      var devValue = devField ? devField.value.trim() : "";
+      if (!devValue) return;
+      if (devNote) { devNote.textContent = t("checking"); devNote.className = "tag"; }
+      fetch("/api/setup/database", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ url: devValue, dev: true }) })
+        .then(readJSON).then(function (result) {
+          if (!result || !result.ok) {
+            if (devNote) {
+              devNote.textContent = String((result && result.error) || "failed");
+              devNote.className = "tag bad";
+            }
+            return;
+          }
+          if (devField) devField.value = "";
+          if (devNote) {
+            devNote.textContent = "dev · " + (result.dev ? result.dev.database + " · " + result.dev.host : "ok");
+            devNote.className = "tag good";
+          }
+          toast(pick({ fa: "اتصال Dev ذخیره شد", en: "The dev connection is saved" }));
+        }).catch(function (err) {
+          if (devNote) { devNote.textContent = String((err && err.message) || t("notReachable")); devNote.className = "tag bad"; }
+        });
+      return;
+    }
+    if (target.hasAttribute("data-workspace")) {
+      var bits = String(target.getAttribute("data-workspace")).split("|");
+      openWorkspace(bits[0], bits[1]);
+      return;
+    }
+    if (target.hasAttribute("data-intake")) {
+      var bits = String(target.getAttribute("data-intake")).split("|");
+      intakeMove(bits[0], bits[1]);
+      return;
+    }
+    if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit") ||
+        target.hasAttribute("data-security") || target.hasAttribute("data-cyber") ||
+        target.hasAttribute("data-gap") || target.hasAttribute("data-migration")) {
+      var planBox = document.getElementById("planText");
+      var which = target.hasAttribute("data-migration") ? "/api/migration"
+        : target.hasAttribute("data-gap") ? "/api/gap"
+        : target.hasAttribute("data-cyber") ? "/api/cyber"
+          : target.hasAttribute("data-security") ? "/api/security"
+            : target.hasAttribute("data-audit") ? "/api/audit" : "/api/plan";
+      if (planBox) planBox.textContent = t("checking");
+      fetch(which, { headers: { "Accept": "text/markdown", "x-irx-csrf": "1" } })
+        .then(readJSON).then(function (data) {
+          if (!data || !data.ok) throw new Error((data && data.error) || t("notReachable"));
+          if (planBox) planBox.textContent = data.text || "";
+        })
+        .catch(function (err) {
+          if (planBox) planBox.textContent = String((err && err.message) || t("notReachable"));
+        });
+      return;
+    }
+    if (target.hasAttribute("data-selftest")) {
+      /* Stage one's test, run by the server on the development connection only:
+         the two environments are compared, the development one is backed up, a
+         test row is written and put back, a damaged file is refused, and the
+         live database is counted before and after. */
+      toast(pick({ fa: "در حال آزمون…", en: "Testing…" }));
+      fetch("/api/backup/selftest", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" }, body: "{}" })
+        .then(readJSON).then(function (result) {
+          SERVER.selftest = result;
+          if (!result || !result.ok) {
+            toast(pick({ fa: "آزمون موفق نبود: ", en: "The test did not pass: " }) +
+              String((result && (result.error || result.stage)) || ""));
+            return;
+          }
+          var t2 = result.tests || {};
+          toast(pick({ fa: "همهٔ آزمون‌ها PASS: ", en: "All tests PASS: " }) +
+            "env " + (t2.environmentsDiffer && t2.environmentsDiffer.ok ? "✓" : "✗") +
+            " backup " + (t2.devBackup && t2.devBackup.ok ? "✓" : "✗") +
+            " write " + (t2.testRowWritten && t2.testRowWritten.ok ? "✓" : "✗") +
+            " restore " + (t2.restoreBack && t2.restoreBack.ok ? "✓" : "✗") +
+            " bad " + (t2.damagedFileRefused && t2.damagedFileRefused.ok ? "✓" : "✗") +
+            " live " + (t2.liveUntouched && t2.liveUntouched.ok ? "✓" : "✗"));
+          render();
+        }).catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
     if (target.hasAttribute("data-backup")) {
-      download("irx-backup.json", JSON.stringify(state.data, null, 2));
-      toast(t("saved"));
+      /* The real backup: every table, read from the live database by the
+         server, downloaded over the owner's own session. The browser copy is
+         kept as it is, for the page alone. */
+      /* The owner's session comes from this page, so the request carries the
+         page's own change header; without it the server refuses it as another
+         site's, which is not the same as being signed out. */
+      fetch("/api/backup", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
+        .then(function (res) {
+          if (res.status === 401) throw new Error(pick({ fa: "برای پشتیبان، وارد شوید", en: "sign in to download the backup" }));
+          /* A refusal is an answer, not a file: the reason is read and shown,
+             so a 409 (no signing key) never lands on the phone as a backup of
+             a few words. */
+          if (!res.ok) return res.json().then(function (data) {
+            throw new Error((data && data.error) ||
+              pick({ fa: "پشتیبان ساخته نشد", en: "the backup was not made" }));
+          });
+          return res.text();
+        })
+        .then(function (text) {
+          download("irx-backup-" + new Date().toISOString().slice(0, 10) + ".json", text);
+          toast(t("saved"));
+        })
+        .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
+    if (target.hasAttribute("data-reportcsv")) {
+      /* The report is counted by the server from the records themselves, so the
+         numbers cannot disagree with the lists on this page. It is read-only. */
+      fetch("/api/report?format=csv", { headers: { "x-irx-csrf": "1" } })
+        .then(function (res) {
+          if (!res.ok) return res.json().then(function (data) {
+            throw new Error((data && data.error) || t("notReachable"));
+          });
+          return res.text();
+        })
+        .then(function (text) {
+          download("irx-report-" + new Date().toISOString().slice(0, 10) + ".csv", text);
+          toast(t("saved"));
+        })
+        .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
+    if (target.hasAttribute("data-signcheck")) {
+      /* Whether a backup can be signed at all. The key itself is never shown:
+         only whether the server has one, and the sentence that says what is
+         missing, because a backup that cannot be signed is not handed out. */
+      var signNote = document.getElementById("signNote");
+      if (signNote) { signNote.textContent = t("checking"); signNote.className = "tag"; }
+      fetch("/api/backup/status", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
+        .then(readJSON).then(function (data) {
+          if (!signNote) return;
+          var state = (data && data.signing) || {};
+          signNote.textContent = state.ok
+            ? pick({ fa: "امضا: روشن", en: "signing · on" })
+            : pick({ fa: "امضا: خاموش", en: "signing · off" });
+          signNote.className = "tag " + (state.ok ? "good" : "bad");
+          signNote.title = String(state.why || "");
+        }).catch(function () {
+          if (signNote) { signNote.textContent = t("notReachable"); signNote.className = "tag bad"; }
+        });
       return;
     }
     if (target.hasAttribute("data-health")) { checkHealth(); return; }
     if (target.hasAttribute("data-print")) { window.print(); return; }
+    if (target.hasAttribute("data-connect")) {
+      var field = document.getElementById("dbUrl");
+      var note = document.getElementById("dbNote");
+      var value = field ? field.value.trim() : "";
+      if (!value) return;
+      if (note) note.textContent = t("checking");
+      fetch("/api/setup/database", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ url: value })
+      }).then(function (res) { return res.json(); }).then(function (data) {
+        if (!data || !data.ok) {
+          if (note) note.textContent = (data && data.error) || "Failed";
+          return;
+        }
+        if (field) field.value = "";
+        if (note) note.textContent = data.storage + " · " + num(data.buyers) + " / " + num(data.suppliers);
+        toast(t("saved"));
+      }).catch(function () {
+        if (note) note.textContent = t("notReachable");
+      });
+      return;
+    }
     if (target.hasAttribute("data-signout")) {
       fetch("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
         .then(function () { location.reload(); })
@@ -2288,9 +3943,199 @@
     }
     if (target.hasAttribute("data-open")) {
       var bit = target.getAttribute("data-open").split("|");
-      openDetail(bit[0], bit[1]);
+      if (bit[0] === "deal") openDeal(bit[1]);
+      else openDetail(bit[0], bit[1]);
       return;
     }
+    if (target.hasAttribute("data-next")) {
+      var at = Number(target.getAttribute("data-next"));
+      var walker = state.data.deals[at];
+      var step = walker ? dealStage(walker).next : "";
+      if (step) {
+        var stepName = window.IRX_P1 ? IRX_P1.label(step, state.lang === "fa") : step;
+        if (window.IRX_P1) IRX_P1.move(walker, step, "");
+        else {
+          walker.history = walker.history || [];
+          walker.history.unshift({ at: Date.now(), from: walker.stage, to: step, note: "" });
+          walker.stage = step;
+        }
+        log("Deal " + walker.id + " moved to " + step, "معامله " + walker.id + " به " + stepName + " رفت");
+        saveData();
+        render();
+        openDeal(String(at));
+        toast(stepName);
+      }
+      return;
+    }
+    if (target.hasAttribute("data-lost")) {
+      var away = Number(target.getAttribute("data-lost"));
+      var gone = state.data.deals[away];
+      if (gone) {
+        var reason = window.prompt ? window.prompt(pick({ fa: "دلیل از دست رفتن؟", en: "Why was it lost?" }), "") : "";
+        if (window.IRX_P1) IRX_P1.lost(gone, reason || "");
+        else gone.stage = "lost";
+        log("Deal " + gone.id + " lost", "معامله " + gone.id + " از دست رفت");
+        saveData();
+        render();
+        openDeal(String(away));
+        toast(t("saved"));
+      }
+      return;
+    }
+    if (target.hasAttribute("data-msg")) {
+      var what = target.getAttribute("data-msg");
+      var faBox = document.getElementById("msgFa");
+      var enBox = document.getElementById("msgEn");
+      if (what === "reload") { loadMessages(true); return; }
+      if (what === "copy" && enBox) {
+        if (navigator.clipboard) navigator.clipboard.writeText(enBox.value || "").then(function () { toast(t("saved")); });
+        return;
+      }
+      if (what === "translate") {
+        var source = faBox ? faBox.value.trim() : "";
+        if (!source) return;
+        toast(t("checking"));
+        fetch("/api/translate", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ text: source }) })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if (enBox && data && data.ok && data.en) { enBox.value = data.en; return; }
+            toast(t("notConfigured"));
+          })
+          .catch(function () { toast(t("notReachable")); });
+        return;
+      }
+      if (what === "send") {
+        var persian = faBox ? faBox.value.trim() : "";
+        var english = enBox ? enBox.value.trim() : "";
+        if (!persian) return;
+        fetch("/api/message", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ fa: persian, en: english, buyer: "" }) })
+          .then(function (res) { return res.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            state.data.messages = state.data.messages || [];
+            state.data.messages.unshift({ fa: persian, en: english, dir: "out", at: Date.now(), to: "" });
+            saveData();
+            if (faBox) faBox.value = "";
+            loadMessages(true);
+            toast(t("saved"));
+          })
+          .catch(function () {
+            state.data.messages = state.data.messages || [];
+            state.data.messages.unshift({ fa: persian, en: english, dir: "out", at: Date.now(), to: "" });
+            saveData();
+            toast(t("notReachable"));
+            render();
+          });
+        return;
+      }
+      return;
+    }
+    if (target.hasAttribute("data-mreply") || target.hasAttribute("data-mfwd")) {
+      var isReply = target.hasAttribute("data-mreply");
+      var at3 = Number(target.getAttribute(isReply ? "data-mreply" : "data-mfwd"));
+      var rows3 = MSG.list.length ? MSG.list : (state.data.messages || []);
+      var shown = rows3[at3];
+      if (!shown) return;
+      var who2 = shown.dir === "out" ? (shown.to || "") : (shown.buyer || shown.from || "");
+      var box = document.getElementById("msgFa");
+      if (box) {
+        box.value = isReply
+          ? pick({ fa: "پاسخ به ", en: "Reply to " }) + who2 + ":\n"
+          : pick({ fa: "هدایت: ", en: "Forwarded: " }) + (shown.fa || "") + "\n";
+        box.focus();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-reply")) {
+      var who3 = (state.data.contacts || [])[Number(target.getAttribute("data-reply"))];
+      if (!who3) return;
+      go("messaging");
+      setTimeout(function () {
+        var box2 = document.getElementById("msgFa");
+        if (box2) { box2.value = pick({ fa: "به ", en: "To " }) + who3.name + ":\n"; box2.focus(); }
+      }, 120);
+      return;
+    }
+    if (target.hasAttribute("data-save")) { saveDetail(); return; }
+    if (target.hasAttribute("data-copyai")) {
+      var aiAt = Number(target.getAttribute("data-copyai"));
+      var said = (state.ai || [])[aiAt];
+      if (said) copyText(said.text || "");
+      return;
+    }
+    if (target.hasAttribute("data-copy")) {
+      var cut2 = target.getAttribute("data-copy").split("|");
+      var from = cut2[0] === "messages"
+        ? (MSG.list.length ? MSG.list : (state.data.messages || []))
+        : (state.data[cut2[0]] || []);
+      var found = from[Number(cut2[1])];
+      var text2 = found ? String(found.fa || found.company || found.name || found.title || "") : "";
+      if (found && found.en) text2 += (text2 ? "\n" : "") + String(found.en);
+      copyText(text2);
+      return;
+    }
+    if (target.hasAttribute("data-note")) {
+      var noteAt = Number(target.getAttribute("data-note"));
+      var note = (state.data.knowledge || [])[noteAt];
+      if (note) {
+        note.read = !note.read;
+        saveData();
+        render();
+      }
+      return;
+    }
+    if (target.hasAttribute("data-aidel")) {
+      var pairAt = Number(target.getAttribute("data-aidel"));
+      var turns = state.ai || [];
+      turns.splice(pairAt, 1);
+      while (turns[pairAt] && turns[pairAt].role !== "user") turns.splice(pairAt, 1);
+      render();
+      return;
+    }
+    if (target.hasAttribute("data-aiclear")) {
+      if (!state.ai || !state.ai.length) return;
+      if (window.confirm && !window.confirm(t("aiClearAsk"))) return;
+      state.ai = [];
+      render();
+      toast(t("saved"));
+      return;
+    }
+    if (target.hasAttribute("data-device-set")) {
+      var pickDevice = target.getAttribute("data-device-set");
+      state.device = pickDevice === "mobile" || pickDevice === "laptop" ? pickDevice : "auto";
+      try { localStorage.setItem(DEVICEKEY, state.device); } catch (err) {}
+      applyDevice();
+      render();
+      return;
+    }
+    if (target.hasAttribute("data-comm")) { COMM.loaded = false; loadComm(); return; }
+    if (target.hasAttribute("data-msgdel")) {
+      var msgAt = Number(target.getAttribute("data-msgdel"));
+      var live = MSG.list.length ? MSG.list : (state.data.messages || []);
+      var msg = live[msgAt];
+      if (!msg) return;
+      if (SERVER.on && msg.id) {
+        fetch("/api/action", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify({ type: "message-delete", id: msg.id }) })
+          .catch(function () { toast(t("notReachable")); });
+      }
+      removeAt("messages", live, msgAt);
+      return;
+    }
+    if (target.hasAttribute("data-del")) {
+      var cut = target.getAttribute("data-del").split("|");
+      var cutList = state.data[cut[0]] || [];
+      removeAt(cut[0], cutList, Number(cut[1]));
+      return;
+    }
+    if (target.hasAttribute("data-restore")) { restoreOne(target.getAttribute("data-restore")); return; }
+    if (target.hasAttribute("data-purge")) { purgeOne(target.getAttribute("data-purge")); return; }
+    if (target.hasAttribute("data-empty")) { emptyTrash(); return; }
     if (target.hasAttribute("data-task")) {
       var task = state.data.tasks[Number(target.getAttribute("data-task"))];
       if (task) {
@@ -2422,6 +4267,11 @@
     });
     gate();
     render();
+    applyDevice();
+    window.addEventListener("resize", function () {
+      if (state.device === "auto") applyDevice();
+    });
+    openRecords();
   }
 
   boot();
