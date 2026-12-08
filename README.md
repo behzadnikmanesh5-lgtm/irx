@@ -32,6 +32,9 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 | `/api/action` | One command-center action |
 | `/api/reset` | Restore the seed data |
 | `/api/public/rfq` | Public RFQ form intake (rate limited) |
+| `/api/public/supplier` | A supplier registers a product (rate limited) |
+| `/api/public/showcase` | The approved products, with no supplier in them |
+| `/api/intake` | The owner's queue of supplier files (session) |
 
 ## Configuration
 

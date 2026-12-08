@@ -921,6 +921,38 @@
     render();
   }
 
+  /* The owner moves a supplier file on. The server records the status when it is
+     on; only an approved file reaches the public showcase. */
+  function setIntakeStatus(file, status) {
+    file.status = status;
+    file.history = file.history || [];
+    file.history.unshift({ at: Date.now(), to: status });
+    log("Supplier file " + (file.code || "") + " set to " + status,
+      "وضعیت پروندهٔ " + (file.code || "") + " به " + status + " تغییر کرد");
+    saveData();
+  }
+
+  function intakeMove(id, status) {
+    var files = state.data.intake || [];
+    var file = files.filter(function (item) { return item.id === id; })[0];
+    if (!file) return;
+    if (SERVER.on) {
+      fetch("/api/action", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ type: "intake-move", id: id, status: status }) })
+        .then(readJSON).then(function (result) {
+          if (!result || !result.ok) throw new Error((result && result.error) || t("notReachable"));
+          setIntakeStatus(file, status);
+          render();
+          toast(pick({ fa: "وضعیت ثبت شد", en: "Status saved" }));
+        }).catch(function () { toast(t("notReachable")); });
+      return;
+    }
+    setIntakeStatus(file, status);
+    render();
+    toast(pick({ fa: "وضعیت ثبت شد", en: "Status saved" }));
+  }
+
   function trashItem(id) {
     var list = state.data.trash || [];
     for (var i = 0; i < list.length; i += 1) {
@@ -1643,6 +1675,49 @@
       moreBar("buyers", items.length) + "</section>";
   };
 
+  /* The supplier files the public form opened. The owner's own screen shows the
+     private fields, because this is the queue that decides what is published;
+     the public showcase only ever sees an approved product and never the name or
+     the way to reach the supplier. */
+  var INTAKE_NAMES = {
+    submitted: { fa: "ثبت اولیه", en: "Submitted" },
+    under_review: { fa: "در انتظار بررسی", en: "Under review" },
+    needs_info: { fa: "نیازمند اطلاعات", en: "Needs information" },
+    evaluating: { fa: "در حال ارزیابی", en: "Being evaluated" },
+    approved: { fa: "تأییدشده", en: "Approved" },
+    rejected: { fa: "ردشده", en: "Rejected" }
+  };
+
+  function intakePanel() {
+    var files = state.data.intake || [];
+    var rows = files.slice(0, 25).map(function (file) {
+      var label = INTAKE_NAMES[file.status] || { fa: file.status, en: file.status };
+      var priv = file.private || {};
+      return "<tr><td><b>" + esc(file.code || "") + "</b><br><small>" +
+        esc(file.product || "") + " · " + esc(file.country || "") + "</small></td>" +
+        "<td>" + esc(priv.company || "") + "<br><small>" + esc(priv.contact || "") +
+        " · " + esc(priv.email || "") + "</small></td>" +
+        "<td>" + esc(pick(label)) + "</td><td>" +
+        "<button class='btn mini' type='button' data-intake='" + esc(file.id) +
+        "|approved'>" + esc(pick({ fa: "تأیید", en: "Approve" })) + "</button> " +
+        "<button class='btn mini' type='button' data-intake='" + esc(file.id) +
+        "|needs_info'>" + esc(pick({ fa: "اطلاعات بیشتر", en: "Needs info" })) + "</button> " +
+        "<button class='btn mini' type='button' data-intake='" + esc(file.id) +
+        "|rejected'>" + esc(pick({ fa: "رد", en: "Reject" })) + "</button>" +
+        "</td></tr>";
+    }).join("") || emptyRow(4);
+
+    return "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "پرونده‌های تأمین‌کننده از سایت", en: "Supplier files from the site" })) +
+      "</h2></div><p class='mut'>" + esc(pick({
+        fa: "فقط با «تأیید» محصول در ویترین عمومی دیده می‌شود؛ نام و راه تماس تأمین‌کننده هرگز در ویترین نمی‌آید.",
+        en: "Only Approve puts the product in the public showcase; the supplier's name and contact never reach it."
+      })) + "</p><div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(t("product")) + "</th><th>" + esc(t("supplier")) + "</th>" +
+      "<th>" + esc(pick({ fa: "وضعیت", en: "Status" })) + "</th><th></th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div></section>";
+  }
+
   VIEWS.suppliers = function () {
     var level = state.filters.suppliers || "all";
     var items = sortRows("suppliers", state.data.suppliers.filter(function (s) {
@@ -1667,7 +1742,7 @@
       "<th>" + esc(t("capacity")) + "</th><th>" + esc(t("moq")) + "</th>" +
       "<th>" + esc(t("score")) + "</th><th>" + esc(t("level")) + "</th>" +
       "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
-      moreBar("suppliers", items.length) + "</section>";
+      moreBar("suppliers", items.length) + "</section>" + intakePanel();
   };
 
   function levelWord(level) {
@@ -3542,7 +3617,7 @@
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration]") : null;
+      "[data-migration],[data-intake]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3574,6 +3649,11 @@
         }).catch(function (err) {
           if (devNote) { devNote.textContent = String((err && err.message) || t("notReachable")); devNote.className = "tag bad"; }
         });
+      return;
+    }
+    if (target.hasAttribute("data-intake")) {
+      var bits = String(target.getAttribute("data-intake")).split("|");
+      intakeMove(bits[0], bits[1]);
       return;
     }
     if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit") ||

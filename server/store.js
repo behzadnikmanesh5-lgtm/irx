@@ -4,6 +4,7 @@
 
 const { irxSeedState } = require("../irx-data.js");
 const { applyAction, submitRFQ } = require("./actions.js");
+const showcase = require("./showcase.js");
 const telegram = require("./telegram.js");
 const translate = require("./translate.js");
 const db = require("./db.js");
@@ -172,6 +173,42 @@ async function reset() {
   return snapshot();
 }
 
+/* The supplier's own file number, counted in the document like every other
+   record's number, so two devices cannot hand out the same one after a reload. */
+function nextNumber(kind) {
+  if (!doc.seq) doc.seq = {};
+  doc.seq[kind] = (doc.seq[kind] || 0) + 1;
+  return doc.seq[kind];
+}
+
+/* A supplier registers a product in a short form. A product and a country of
+   origin are enough to open a file; the same product from the same way back is
+   the file already here, not a second one; and nothing is published until the
+   owner approves it. The answer carries only the public words, never the private
+   way back to the supplier. */
+async function registerSupplier(payload) {
+  const result = showcase.registration(payload);
+  if (!result.ok) return result;
+  const record = result.record;
+  if (!Array.isArray(doc.intake)) doc.intake = [];
+  const twin = showcase.duplicate(doc.intake, record);
+  if (twin) {
+    return { ok: false, duplicate: true, error: "this product is already in a supplier file",
+      code: twin.code || "" };
+  }
+  record.id = "SUP-INT-" + Date.now();
+  record.code = "IRX-SUP-" + String(nextNumber("supplierFile")).padStart(6, "0");
+  record.at = Date.now();
+  doc.intake.unshift(record);
+  doc.intake = doc.intake.slice(0, 500);
+
+  const saved = await commit(false);
+  if (!saved.ok) return saved;
+
+  return { ok: true, code: record.code, product: record.product, country: record.country,
+    status: record.status };
+}
+
 async function send(payload) {
   if (!Array.isArray(doc.messages)) doc.messages = [];
   const body = payload || {};
@@ -262,6 +299,7 @@ module.exports = {
   init: init,
   act: act,
   intake: intake,
+  registerSupplier: registerSupplier,
   send: send,
   incoming: incoming,
   reset: reset,

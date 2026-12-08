@@ -3,6 +3,7 @@
    to the single IRX document. */
 
 const RISK = require("./risk.js");
+const showcase = require("./showcase.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
@@ -231,6 +232,21 @@ function applyAction(doc, action) {
       tasks: ["وظایف", "tasks"], alerts: ["اعلان‌ها", "notifications"],
       trash: ["سطل آشغال", "trash"], contacts: ["مخاطبین", "contacts"] }[key];
     logBoth(doc, "فهرست " + name[0] + " در مرکز فرمان ذخیره شد", "Command Center " + name[1] + " saved");
+    return ok();
+  }
+
+  /* A supplier's file changes status; only the owner approves it, and only an
+     approved product reaches the public showcase. The status is one of the six,
+     so a page cannot invent a seventh that nobody reviews. */
+  if (type === "intake-move") {
+    const intake = Array.isArray(doc.intake) ? doc.intake : [];
+    const item = findById(intake, id);
+    if (!item) return fail("unknown supplier file");
+    const result = showcase.move(item, action && action.status);
+    if (!result.ok) return result;
+    logBoth(doc,
+      "وضعیت پروندهٔ تأمین‌کننده " + item.code + " به " + showcase.label(action.status, true) + " تغییر کرد",
+      "Supplier file " + item.code + " set to " + showcase.label(action.status, false));
     return ok();
   }
 

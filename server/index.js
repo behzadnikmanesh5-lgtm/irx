@@ -769,6 +769,96 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the public showcase: only a product the owner approved, and only its
+     public words. A supplier's own file - company, contact, email, phone - is
+     never part of this answer, however the page is asked. ---- */
+  if (pathname === "/api/public/showcase") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    const snap = store.snapshot();
+    sendJSON(res, 200, {
+      ok: true,
+      items: require("./showcase.js").project((snap.data && snap.data.intake) || [])
+    });
+    return;
+  }
+
+  /* A supplier registers a product: two answers open a file, and nothing is
+     public until the owner approves it in the queue. */
+  if (pathname === "/api/public/supplier") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (limited(String(clientAddress(req)))) {
+      sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      if (risk.isRisky([body && body.product, body && body.description,
+        body && body.company, body && body.category])) {
+        sendJSON(res, 422, {
+          ok: false,
+          error: "suspicious request: weapons or other dangerous goods are never accepted in wartime"
+        });
+        return;
+      }
+      const result = await store.registerSupplier(body);
+      if (!result.ok) {
+        sendJSON(res, result.duplicate ? 409 : 400, result);
+        return;
+      }
+      sendJSON(res, 200, result);
+    } catch (err) {
+      console.error("[irx] supplier registration failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the registration could not be saved" });
+    }
+    return;
+  }
+
+  /* The owner's queue of supplier files: the private fields are here, with the
+     status of each, because this is the screen that decides what is published. */
+  if (pathname === "/api/intake") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    const showcase = require("./showcase.js");
+    const snap = store.snapshot();
+    const items = ((snap.data && snap.data.intake) || []).map(function (item) {
+      return {
+        id: item.id,
+        code: item.code,
+        product: item.product,
+        country: item.country,
+        category: item.category || "",
+        description: item.description || "",
+        status: item.status,
+        statusFa: showcase.label(item.status, true),
+        statusEn: showcase.label(item.status, false),
+        at: item.at || 0,
+        history: item.history || [],
+        private: item.private || {}
+      };
+    });
+    sendJSON(res, 200, { ok: true, statuses: showcase.STATUSES, items: items });
+    return;
+  }
+
   if (pathname === "/api/action") {
     if (req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });

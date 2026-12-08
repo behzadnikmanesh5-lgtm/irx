@@ -175,6 +175,84 @@ async function main() {
     ok("the owner gets the real dashboard, not the sign-in card",
       ownCommand.text.length > 20000, "length " + ownCommand.text.length);
 
+    /* ---- the supplier showcase: a file opens, nothing is published ---- */
+    const emptyShowcase = await ask("/api/public/showcase");
+    ok("the public showcase answers", emptyShowcase.status === 200, "status " + emptyShowcase.status);
+    ok("nothing is published before approval", emptyShowcase.text.indexOf('"items":[]') >= 0,
+      emptyShowcase.text.slice(0, 80));
+
+    const registered = await ask("/api/public/supplier", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", country: "Iran", category: "nuts",
+        description: "Shelled pistachios, 500 kg a month.", company: "Nordlicht Handel GmbH",
+        contact: "Frau Müller", email: "buyer@example.com", phone: "+49 40 1234567" })
+    });
+    ok("a supplier registers a product", registered.status === 200, "status " + registered.status);
+    ok("the registration returns a file number", registered.text.indexOf('"code":"IRX-SUP-') >= 0,
+      registered.text.slice(0, 80));
+    ok("the registration returns no private data", registered.text.indexOf("Nordlicht") === -1 &&
+      registered.text.indexOf("buyer@example.com") === -1, registered.text.slice(0, 80));
+
+    const againSupplier = await ask("/api/public/supplier", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", country: "Iran",
+        email: "buyer@example.com", company: "Nordlicht Handel GmbH" })
+    });
+    ok("the same product from the same supplier is one file", againSupplier.status === 409,
+      "status " + againSupplier.status);
+
+    const weaponSupplier = await ask("/api/public/supplier", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "rifle", country: "Iran", company: "Test",
+        email: "x@example.com" })
+    });
+    ok("a weapons product is refused", weaponSupplier.status === 422,
+      "status " + weaponSupplier.status);
+
+    const hidden = await ask("/api/public/showcase");
+    ok("a file under review is not published", hidden.text.indexOf("pistachio") === -1,
+      hidden.text.slice(0, 80));
+    ok("the showcase carries no supplier", hidden.text.indexOf("Nordlicht") === -1 &&
+      hidden.text.indexOf("buyer@example.com") === -1, hidden.text.slice(0, 80));
+
+    const queue = await ask("/api/intake");
+    ok("the supplier queue is refused without a session", queue.status === 401,
+      "status " + queue.status);
+
+    const ownQueue = await ask("/api/intake", { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the supplier queue", ownQueue.status === 200, "status " + ownQueue.status);
+    ok("the owner sees the private fields", ownQueue.text.indexOf("Nordlicht Handel GmbH") >= 0);
+    let fileId = "";
+    try {
+      fileId = String(JSON.parse(ownQueue.text).items[0].id || "");
+    } catch (err) { fileId = ""; }
+    ok("the queue names the file", Boolean(fileId), ownQueue.text.slice(0, 80));
+
+    const approved = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "intake-move", id: fileId, status: "approved" })
+    });
+    ok("the owner approves the file", approved.status === 200, "status " + approved.status);
+
+    const published = await ask("/api/public/showcase");
+    ok("an approved product is published", published.text.indexOf("pistachio") >= 0,
+      published.text.slice(0, 80));
+    ok("the published card names no supplier", published.text.indexOf("Nordlicht") === -1 &&
+      published.text.indexOf("buyer@example.com") === -1 &&
+      published.text.indexOf("+49") === -1, published.text.slice(0, 120));
+
+    const unknownFile = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "intake-move", id: "SUP-INT-none", status: "approved" })
+    });
+    ok("an unknown supplier file is refused", unknownFile.status === 400,
+      "status " + unknownFile.status);
+
     /* ---- a change with the session but without the page's own header is refused ---- */
     const noHeader = await ask("/api/action", {
       method: "POST",
@@ -183,18 +261,23 @@ async function main() {
     });
     ok("a change without the change header is refused", noHeader.status === 401, "status " + noHeader.status);
 
-    /* ---- a session is not a licence to rewrite the records without end ---- */
+    /* ---- a session is not a licence to rewrite the records without end ----
+       The ceiling is 120 changes per address per minute and the changes above
+       count towards it, so the loop counts how many are accepted before the
+       first refusal instead of assuming a number. */
     const change = { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
       body: JSON.stringify({ type: "records", list: "contacts", rows: [] }) };
-    let lastChange = 0;
-    for (let i = 0; i < 120; i += 1) {
+    let accepted = 0;
+    let refused = 0;
+    for (let i = 0; i < 200; i += 1) {
       const sent = await ask("/api/action", change);
-      lastChange = sent.status;
+      if (sent.status === 429) { refused = sent.status; break; }
+      if (sent.status === 200) accepted += 1;
     }
-    ok("a change within the allowance is accepted", lastChange === 200, "status " + lastChange);
-    const over = await ask("/api/action", change);
-    ok("a change past the allowance is refused", over.status === 429, "status " + over.status);
+    ok("changes are accepted up to a ceiling", accepted >= 100, "accepted " + accepted);
+    ok("the ceiling is the one the server names", accepted <= 120, "accepted " + accepted);
+    ok("a change past the ceiling is refused", refused === 429, "refused " + refused);
 
     /* ---- signing out ends the session ---- */
     const out = await ask("/api/auth/logout", {
