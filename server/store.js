@@ -147,13 +147,51 @@ function snapshot() {
   return { storage: mode, version: version, data: doc, reason: reason };
 }
 
+/* A request that arrives twice - a double tap, a retried fetch on a slow link -
+   must not write twice. The same `requestId` within ten minutes returns the
+   answer of the first and writes nothing. It lives in the process, so it is a
+   guard against a repeat and not a table: a restart forgets it, and the durable
+   answer is the `outbox` of the migration. */
+const seen = new Map();
+const TEN_MIN = 10 * 60 * 1000;
+const SEEN_MAX = 500;
+
+function earlier(key) {
+  if (!key) return null;
+  const found = seen.get(key);
+  if (!found) return null;
+  if (Date.now() - found.at > TEN_MIN) {
+    seen.delete(key);
+    return null;
+  }
+  return found.result;
+}
+
+function remember(key, result) {
+  if (!key) return;
+  seen.set(key, { at: Date.now(), result: result });
+  /* The oldest fall out first, so the map cannot grow without a bound. */
+  while (seen.size > SEEN_MAX) {
+    const first = seen.keys().next();
+    if (first.done) break;
+    seen.delete(first.value);
+  }
+}
+
 async function act(action) {
+  const requestId = String((action && action.requestId) || "");
+  const first = earlier(requestId);
+  if (first) {
+    /* The same request again: the answer of the first, and nothing written. */
+    return { ok: true, id: first.id, version: version, data: doc, repeated: true };
+  }
   const result = applyAction(doc, action);
   if (!result.ok) return result;
 
   const saved = await commit(false);
   if (!saved.ok) return saved;
 
+  remember(requestId, { id: result.id || null });
   return { ok: true, id: result.id || null, version: version, data: doc };
 }
 
@@ -210,8 +248,13 @@ async function registerSupplier(payload) {
 }
 
 async function send(payload) {
-  if (!Array.isArray(doc.messages)) doc.messages = [];
   const body = payload || {};
+  /* The same send twice - a double tap on a slow link - is one message. */
+  const requestId = String(body.requestId || "");
+  const first = earlier(requestId);
+  if (first) return Object.assign({}, first, { repeated: true });
+
+  if (!Array.isArray(doc.messages)) doc.messages = [];
   const message = {
     id: "MSG-" + Date.now(),
     dir: "out",
@@ -238,7 +281,9 @@ async function send(payload) {
   const saved = await commit(false);
   if (!saved.ok) return saved;
 
-  return { ok: true, id: message.id, sent: sent, at: message.at };
+  const answer = { ok: true, id: message.id, sent: sent, at: message.at };
+  remember(requestId, answer);
+  return answer;
 }
 
 async function incoming(payload) {

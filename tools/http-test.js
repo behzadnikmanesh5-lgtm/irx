@@ -473,6 +473,45 @@ async function main() {
     ok("the refusal names the missing setting",
       unsafeRestore.text.indexOf("DATABASE_URL_DEV") >= 0, unsafeRestore.text.slice(0, 100));
 
+    /* ---- the same request twice is one change, not two ---- */
+    const once = { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "contacts", requestId: "build-idem-1",
+        rows: [{ id: "C-IDEM-1", name: "One change", title: "test", channel: "test" }] }) };
+    const firstWrite = await ask("/api/action", once);
+    ok("the first request is applied", firstWrite.status === 200, "status " + firstWrite.status);
+    let firstVersion = 0;
+    try { firstVersion = Number(JSON.parse(firstWrite.text).version) || 0; } catch (err) {}
+    const secondWrite = await ask("/api/action", once);
+    ok("a repeated request is answered, not refused", secondWrite.status === 200,
+      "status " + secondWrite.status);
+    ok("a repeated request says it is a repeat",
+      secondWrite.text.indexOf('"repeated":true') >= 0, secondWrite.text.slice(0, 120));
+    let secondVersion = 0;
+    try { secondVersion = Number(JSON.parse(secondWrite.text).version) || 0; } catch (err) {}
+    ok("a repeated request writes nothing", secondVersion === firstVersion,
+      firstVersion + " to " + secondVersion);
+
+    const oneMessage = { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ fa: "یک پیام", en: "One message", buyer: "Test",
+        requestId: "build-idem-2" }) };
+    const sentOnce = await ask("/api/message", oneMessage);
+    let sentId = "";
+    try { sentId = String(JSON.parse(sentOnce.text).id || ""); } catch (err) {}
+    const sentTwice = await ask("/api/message", oneMessage);
+    let twiceId = "";
+    try { twiceId = String(JSON.parse(sentTwice.text).id || ""); } catch (err) {}
+    ok("a repeated send is the same message", Boolean(sentId) && sentId === twiceId,
+      sentId + " then " + twiceId);
+    const inboxAfter = await ask("/api/messages", { headers: { cookie: cookie } });
+    ok("a repeated send leaves one message", (function () {
+      try {
+        const list = JSON.parse(inboxAfter.text).messages || [];
+        return list.filter(function (item) { return item.id === sentId; }).length === 1;
+      } catch (err) { return false; }
+    })());
+
     /* ---- scenario C: a lost deal keeps its reason, its history, and settles
        the tasks that were tied to it ---- */
     const beforeDeals = await ask("/api/state", { headers: { cookie: cookie } });
