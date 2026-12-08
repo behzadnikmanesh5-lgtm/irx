@@ -1028,15 +1028,34 @@
     });
   }
 
+  /* What the server says about where the last change really went. "Connected"
+     is only said when the server wrote to a database: a change the server kept
+     in memory is a change that is lost on the next restart, and the page must
+     not call that saved. */
   function serverNote(text) {
     SERVER.error = text || "";
     var note = document.getElementById("dbNote");
-    if (note) {
-      note.textContent = SERVER.on
-        ? pick({ fa: "پایگاه داده: وصل", en: "Database: connected" })
-        : (SERVER.error || pick({ fa: "بدون پایگاه داده: فقط همین مرورگر", en: "No database: this browser only" }));
-      note.className = "tag " + (SERVER.on ? "good" : SERVER.error ? "warn" : "");
+    if (!note) return;
+    if (!SERVER.on) {
+      note.textContent = SERVER.error ||
+        pick({ fa: "بدون پایگاه داده: فقط همین مرورگر", en: "No database: this browser only" });
+      note.className = "tag " + (SERVER.error ? "warn" : "");
+      return;
     }
+    if (SERVER.storage === "postgres") {
+      note.textContent = pick({ fa: "پایگاه داده: وصل", en: "Database: connected" });
+      note.className = "tag good";
+      return;
+    }
+    note.textContent = pick({
+      fa: "فقط در حافظهٔ سرور: با ری‌استارت پاک می‌شود",
+      en: "Server memory only: lost on restart"
+    });
+    note.className = "tag warn";
+    note.title = pick({
+      fa: "سرور ذخیره‌سازی پایدار ندارد (DATABASE_URL وصل نیست)؛ این تغییر پس از ری‌استارت از بین می‌رود.",
+      en: "The server has no persistent storage (DATABASE_URL is not connected); this change is lost on restart."
+    });
   }
 
   function same(key) {
@@ -1055,8 +1074,15 @@
       if (!data || !data.ok) throw new Error((data && data.error) || "save failed");
       SERVER.sent[key] = text;
       SERVER.on = true;
+      /* Where the change really went: the server says so, and the page repeats
+         it instead of calling a memory copy "connected". */
+      SERVER.storage = String(data.storage || "");
       SERVER.version = data.version || SERVER.version;
       serverNote("");
+      if (SERVER.storage !== "postgres") {
+        toast(pick({ fa: "در حافظهٔ سرور ذخیره شد (پایدار نیست)",
+          en: "Saved in the server's memory (not persistent)" }));
+      }
     }).catch(function (err) {
       serverNote(String((err && err.message) || "save failed"));
       if (state.view === "settings") render();

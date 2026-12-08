@@ -25,6 +25,11 @@ RUN node tools/secret-scan.js
 # a robots file that lets a password page into a search index fails the publish.
 RUN node tools/site-test.js
 
+# The proposed migration and the code are compared here: a table the server
+# writes and the migration forgets, or a foreign key to a table that does not
+# exist, fails the publish. Nothing is connected to and nothing is executed.
+RUN node tools/migration-check.js
+
 # The server is started for real and asked what an anonymous caller gets and
 # what the owner gets, so a guard that only looks right cannot be published.
 RUN node tools/http-test.js

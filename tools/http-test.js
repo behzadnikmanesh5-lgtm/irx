@@ -491,6 +491,10 @@ async function main() {
     try { secondVersion = Number(JSON.parse(secondWrite.text).version) || 0; } catch (err) {}
     ok("a repeated request writes nothing", secondVersion === firstVersion,
       firstVersion + " to " + secondVersion);
+    /* Where the change really went: the build has no database, so the answer
+       must say memory and never call a memory copy a database write. */
+    ok("a change says where it was saved",
+      firstWrite.text.indexOf('"storage":"memory"') >= 0, firstWrite.text.slice(0, 120));
 
     const oneMessage = { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },

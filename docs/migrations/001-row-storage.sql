@@ -25,7 +25,8 @@ declare t text;
 begin
   foreach t in array array[
     'units','buyers','suppliers','rfqs','deals','tasks','alerts','products',
-    'channels','messages','contacts','suppliers_intake','trash','seq'
+    'channels','messages','contacts','suppliers_intake','trash','seq',
+    'meta','activity','backups'
   ] loop
     execute format('alter table %I add column if not exists rev integer not null default 1', t);
     execute format('alter table %I add column if not exists updated_ms bigint not null default 0', t);

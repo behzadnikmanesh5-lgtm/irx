@@ -948,8 +948,11 @@ async function handler(req, res) {
         sendJSON(res, 400, result);
         return;
       }
+      /* The answer says where the change really went, so the page can tell a
+         database write from a copy kept in this process. */
       sendJSON(res, 200, { ok: true, id: result.id || null, version: result.version,
-        data: result.data, repeated: Boolean(result.repeated) });
+        data: result.data, repeated: Boolean(result.repeated),
+        storage: (store.snapshot() || {}).storage || "memory" });
     } catch (err) {
       console.error("[irx] action failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "action failed" });

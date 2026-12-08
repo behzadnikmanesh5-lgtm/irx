@@ -17,6 +17,25 @@ const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "ta
   "alerts", "products", "channels", "trash", "contacts", "suppliers_intake", "seq",
   "meta", "activity", "backups"];
 
+/* The tables the migration adds. A backup must carry them the day they exist,
+   and must not fail the day they do not: so they are read only when the
+   database says they are there, and written back only when they are there. The
+   list is the migration's own list, in one place, so the two cannot drift. */
+const OPTIONAL = ["requests", "request_suppliers", "offers", "negotiations",
+  "negotiation_events", "documents", "document_versions", "contracts", "inspections",
+  "shipments", "commission_agreements", "commission_payments", "audit_event", "outbox",
+  "roles", "users", "sessions"];
+
+/* Which tables this backup covers, given the tables the database really has:
+   every required table, and the optional ones that exist. A pure function, so a
+   test can prove it without a database. */
+function tablesFor(present) {
+  const there = Array.isArray(present) ? present : [];
+  return TABLES.concat(OPTIONAL.filter(function (table) {
+    return there.indexOf(table) !== -1;
+  }));
+}
+
 let mainPool = null;
 let devPool = null;
 
@@ -257,6 +276,21 @@ async function counts(pool) {
   return out;
 }
 
+/* Which tables the database really has: a name it does not answer with is not
+   read as an empty table, it is simply not part of this backup. */
+async function existing(pool) {
+  try {
+    const result = await pool.query(
+      "select table_name from information_schema.tables where table_schema = current_schema()"
+    );
+    return (result.rows || []).map(function (row) {
+      return String(row.table_name || "");
+    });
+  } catch (err) {
+    return [];
+  }
+}
+
 /* Every table is read as the rows it holds, column for column, so a restore can
    write them back exactly as they were — no field is renamed or lost. A table
    this database does not have yet is read as empty, so a fresh branch is still
@@ -272,8 +306,9 @@ async function dump(pool) {
     throw new Error("BACKUP_SIGNING_KEY is not set (or is shorter than " + MIN_KEY +
       " characters): a backup without a signature cannot be proven, so none is made");
   }
+  const list = tablesFor(await existing(pool));
   const tables = {};
-  for (const table of TABLES) {
+  for (const table of list) {
     try {
       const result = await pool.query("select * from " + table);
       tables[table] = result.rows;
@@ -321,6 +356,19 @@ function validate(doc) {
   for (const table of TABLES) {
     if (!Array.isArray(doc.tables[table])) return { ok: false, why: "table " + table + " is missing from the backup" };
   }
+  /* A table the migration adds may be in the file; when it is, it must be whole
+     and every row a record, or the file is refused rather than half written. */
+  for (const table of OPTIONAL) {
+    if (!(table in doc.tables)) continue;
+    if (!Array.isArray(doc.tables[table])) {
+      return { ok: false, why: "table " + table + " is not a list in the backup" };
+    }
+    for (const row of doc.tables[table]) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        return { ok: false, why: "a row of " + table + " is not a record" };
+      }
+    }
+  }
   /* A file made before the key was set has no signature. It stays readable as a
      document, and it is never restored: an unsigned file cannot be told from a
      changed one. */
@@ -356,6 +404,9 @@ async function restore(pool, doc, by) {
 
   const before = await dump(pool);
   const snapshotId = "B-" + Date.now();
+  /* The tables this database has, so a table the migration has not added yet is
+     not written to, and one it has added is restored with the rest. */
+  const list = tablesFor(await existing(pool));
   const client = await pool.connect();
   try {
     await client.query("begin");
@@ -363,8 +414,11 @@ async function restore(pool, doc, by) {
     await client.query("insert into backups (id, at_ms, doc) values ($1,$2,$3)", [
       snapshotId, Date.now(), JSON.stringify(before)
     ]);
-    for (const table of TABLES) {
-      if (table === "backups") continue;
+    for (const table of list) {
+      if (table === "backups" || table === "audit_event") continue;
+      /* A table in the file this database does not have is skipped, never
+         guessed: the file came from another schema version. */
+      if (!Array.isArray(doc.tables[table])) continue;
       await client.query("delete from " + table);
       await client.query(
         "insert into " + table + " select * from jsonb_populate_recordset(null::" + table + ", $1::jsonb)",
@@ -563,5 +617,6 @@ function last() {
 }
 
 module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
-  identify, selftest, last, setDev, looks, checksum, signatureOf, signing, MIN_KEY, SCHEMA_VERSION };
+  identify, selftest, last, setDev, looks, checksum, signatureOf, signing, MIN_KEY, SCHEMA_VERSION,
+  OPTIONAL, tablesFor, existing };
 
