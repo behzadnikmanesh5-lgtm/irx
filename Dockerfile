@@ -20,6 +20,11 @@ RUN node tools/selftest.js
 # repository is public, and a secret in it is a secret spent.
 RUN node tools/secret-scan.js
 
+# The pages the build just wrote are read back: a product page that is missing,
+# a catalogue link to nothing, a sitemap that skips a page or names one twice, or
+# a robots file that lets a password page into a search index fails the publish.
+RUN node tools/site-test.js
+
 # The server is started for real and asked what an anonymous caller gets and
 # what the owner gets, so a guard that only looks right cannot be published.
 RUN node tools/http-test.js

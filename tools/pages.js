@@ -167,10 +167,15 @@ function sitemap(urls) {
     "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" + rows + "\n</urlset>\n";
 }
 
+/* The owner's own screens, the API and the private folders are kept out of a
+   search index: a password page in a search result is noise at best, and a plan
+   or a tool in a search result is worse. */
 function robots() {
   return "User-agent: *\nAllow: /\n" +
-    "Disallow: /api/\nDisallow: /server/\nDisallow: /irx-board.html\n" +
-    "Disallow: /irx-command.html\nDisallow: /Dockerfile\nDisallow: /package.json\n\n" +
+    "Disallow: /api/\nDisallow: /server/\nDisallow: /docs/\nDisallow: /tools/\n" +
+    "Disallow: /irx.html\nDisallow: /irx-board.html\nDisallow: /irx-command.html\n" +
+    "Disallow: /irx-db.html\n" +
+    "Disallow: /Dockerfile\nDisallow: /package.json\n\n" +
     "Sitemap: " + BASE + "/sitemap.xml\n";
 }
 
