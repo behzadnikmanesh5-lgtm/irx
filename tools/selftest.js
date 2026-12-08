@@ -380,6 +380,106 @@ ok("a cancelled request is recorded with its reason",
   stopped.record.status === "cancelled");
 ok("a cancelled request is not offered", auction.offer(stopped.record, NOW).ok === false);
 
+/* The quote standard: what a request needs, what makes two quotes comparable,
+   and what a supplier's own numbers say. No database, no clock. */
+const quote = require("../server/quote.js");
+const base = { currency: "USD", unit: "kg", incoterm: "CIF" };
+
+const thinRfq = quote.readiness({ product: "pistachio", qty: 500, unit: "kg" });
+ok("a request without a destination is not ready", thinRfq.ready === false &&
+  thinRfq.missing.indexOf("destCountry") >= 0, thinRfq.missing.join(","));
+ok("a request without a quantity is not ready",
+  quote.readiness({ product: "x", unit: "kg", destCountry: "DE", incoterm: "CIF",
+    currency: "USD" }).missing.indexOf("qty") >= 0);
+const fullRfq = quote.readiness({ product: "pistachio", qty: 500, unit: "kg",
+  destCountry: "DE", incoterm: "CIF", currency: "USD", quality: "grade A",
+  packing: "25 kg bags", paymentTerms: "LC", deliveryPlace: "Hamburg",
+  dueDate: "2026-02-01" });
+ok("a complete request is ready", fullRfq.ready === true && fullRfq.score === 100,
+  fullRfq.score);
+ok("a fuller request scores higher than a thin one", fullRfq.score > thinRfq.score);
+
+const quoteGood = { id: "Q1", supplierId: "S1", price: 1000, currency: "USD", unit: "kg",
+  incoterm: "CIF", freight: 50, insurance: 10, packing: 5, handling: 5,
+  documents: 5, validUntil: 9000 };
+const comparableCheck = quote.comparable(quoteGood, base);
+ok("a quote with the same basis is comparable", comparableCheck.ok === true);
+ok("another currency is not comparable",
+  quote.comparable({ currency: "EUR", unit: "kg", incoterm: "CIF" }, base).ok === false);
+ok("another delivery term is not comparable",
+  quote.comparable({ currency: "USD", unit: "kg", incoterm: "FOB" }, base).ok === false);
+ok("another unit is not comparable",
+  quote.comparable({ currency: "USD", unit: "t", incoterm: "CIF" }, base).ok === false);
+
+ok("a rate without a date is not a rate",
+  quote.convert(100, "EUR", "USD", [{ from: "EUR", to: "USD", rate: 1.1 }]).ok === false);
+ok("a rate with its date converts",
+  quote.convert(100, "EUR", "USD",
+    [{ from: "EUR", to: "USD", rate: 1.1, at: 1765000000000 }]).value === 110);
+ok("the same currency converts by one",
+  quote.convert(100, "USD", "USD", []).value === 100);
+
+ok("the total is the goods plus every known line",
+  quote.totalCost(quoteGood, [], base).total === 1075, quote.totalCost(quoteGood, [], base).total);
+const missingLine = Object.assign({}, quoteGood);
+delete missingLine.insurance;
+ok("a missing cost line is not zero",
+  quote.totalCost(missingLine, [], base).complete === false &&
+  quote.totalCost(missingLine, [], base).unknown.indexOf("insurance") >= 0);
+ok("a total that is not complete has no number",
+  quote.totalCost(missingLine, [], base).total === null);
+
+const quoteOther = Object.assign({}, quoteGood, { id: "Q2", supplierId: "S2", price: 900 });
+const quoteExpired = Object.assign({}, quoteGood, { id: "Q3", supplierId: "S3", price: 800,
+  validUntil: 500 });
+const quoteForeign = Object.assign({}, quoteGood, { id: "Q4", supplierId: "S4",
+  currency: "EUR" });
+const compared = quote.compare([quoteGood, quoteOther, quoteExpired, quoteForeign], base, [], 1000);
+ok("an expired quote is not a price",
+  compared.offers.filter(function (one) { return one.id === "Q3"; })[0].out === true &&
+  compared.offers.filter(function (one) { return one.id === "Q3"; })[0].why.indexOf("expired") >= 0);
+ok("a quote in another currency is out with its reason",
+  compared.offers.filter(function (one) { return one.id === "Q4"; })[0].out === true);
+ok("the cheaper quote ranks first",
+  compared.offers.filter(function (one) { return one.rank === 1; })[0].id === "Q2");
+ok("the difference from the cheapest is named",
+  compared.offers.filter(function (one) { return one.id === "Q1"; })[0].overCheapest === 100);
+ok("the comparison chooses nobody", compared.choice === null);
+
+const revised = Object.assign({}, quoteGood, { version: 1, history: [] });
+ok("a new price is a new version",
+  quote.revise(revised, { price: 950, note: "better lot" }, 2000).ok === true &&
+  revised.version === 2 && revised.price === 950);
+ok("the earlier price stays in the history",
+  revised.history.length === 1 && revised.history[0].before === 1000 &&
+  revised.history[0].after === 950);
+
+const measured = quote.performance([
+  { id: "a", kind: "asked", at: 0 }, { id: "a", kind: "answered", at: 7200000, dueAt: 9000000 },
+  { id: "b", kind: "asked", at: 0 }, { id: "b", kind: "answered", at: 10800000, dueAt: 9000000 },
+  { id: "c", kind: "asked", at: 0 }, { id: "c", kind: "answered", at: 3600000, dueAt: 7200000 },
+  { id: "d", kind: "asked", at: 0 }
+]);
+ok("the answers are counted", measured.asked === 4 && measured.answered === 3,
+  measured.asked + "/" + measured.answered);
+ok("a late answer is counted late", measured.late === 1, measured.late);
+ok("the average is from the real times", measured.averageHours === 2, measured.averageHours);
+ok("three answers are enough to measure", measured.enough === true);
+ok("two answers are not enough to judge",
+  quote.performance([{ id: "a", kind: "asked", at: 0 },
+    { id: "a", kind: "answered", at: 10 }]).enough === false);
+
+const exception = quote.exception({ dealId: "DEAL-1", kind: "price", why: "supplier raised it 12%" });
+ok("a price change needs the owner", exception.ok === true &&
+  exception.record.needsApproval === true && exception.record.severity === "critical");
+ok("a delay is not the same as a price change",
+  quote.exception({ dealId: "DEAL-1", kind: "delay", why: "two weeks late" }).record
+    .severity === "high");
+ok("an exception without its deal is refused",
+  quote.exception({ kind: "delay", why: "late" }).ok === false);
+ok("an exception without a reason is refused",
+  quote.exception({ dealId: "DEAL-1", kind: "delay" }).ok === false);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is
