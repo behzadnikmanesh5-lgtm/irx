@@ -1842,7 +1842,9 @@
         state.data.rfqs.indexOf(r) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(8);
 
-    return pageHead("rfqs", addButton("rfq", "createRfq")) +
+    return pageHead("rfqs", addButton("rfq", "createRfq") +
+      "<a class='btn mini' href='#/workspace'>" +
+      esc(pick({ fa: "فضای کار", en: "Workspace" })) + "</a>") +
       chipRow("rfqs", ["new", "matching", "quoted", "negotiation"]) +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("rfqs")) + "</th><th>" + esc(t("product")) + "</th>" +
@@ -1851,6 +1853,81 @@
       "<th>" + esc(t("quotes")) + "</th><th>" + esc(t("stage")) + "</th>" +
       "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
       moreBar("rfqs", items.length) + "</section>";
+  };
+
+  /* The request and the deal side by side, as two workspaces that are read
+     together and never written into each other: the case is the request, the
+     deal is the deal, and no stage of one changes the other. No stored link
+     between the two exists yet, so none is invented: the page says so, and the
+     two are chosen by the owner. */
+  VIEWS.workspace = function () {
+    var rfqAt = Number(state.filters["workspace.rfq"]);
+    var dealAt = Number(state.filters["workspace.deal"]);
+    var rfqs = state.data.rfqs || [];
+    var deals = state.data.deals || [];
+    var rfq = rfqs[rfqAt] || rfqs[0] || null;
+    var deal = deals[dealAt] || deals[0] || null;
+    var steps = window.IRX_P1 ? IRX_P1.STAGES : [];
+    var here = deal ? steps.indexOf(deal.stage) : -1;
+
+    var requestPanel = "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "فضای کار درخواست", en: "Request workspace" })) + "</h2></div>" +
+      "<div class='chips'>" + rfqs.slice(0, 12).map(function (one, index) {
+        return "<button class='chip" + (one === rfq ? " on" : "") +
+          "' type='button' data-workspace='rfq|" + index + "'>" + esc(one.id) + "</button>";
+      }).join("") + "</div>" +
+      (rfq ? "<div class='scroll'><table class='table'><tbody>" +
+        [["rfqs", rfq.id], ["buyer", rfq.buyer || ""], ["product", rfq.product || ""],
+          ["qty", rfq.qty || ""], ["dest", pick(rfq.dest)],
+          [pick({ fa: "تأمین‌کنندگان تطبیق‌شده", en: "Suppliers matched" }), num(rfq.matched)],
+          [pick({ fa: "پیشنهادهای دریافتی", en: "Quotes received" }), num(rfq.quotes)],
+          ["stage", window.IRX_P1 ? IRX_P1.label(rfq.stage, state.lang === "fa") : rfq.stage]]
+          .map(function (pair) {
+            return "<tr><th>" + esc(t(pair[0]) === pair[0] ? pair[0] : t(pair[0])) +
+              "</th><td><b>" + esc(pair[1]) + "</b></td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : "<p class='mut'>" + esc(pick({ fa: "درخواستی نیست", en: "No request yet" })) + "</p>") +
+      "<div class='chips' style='margin-top:10px'>" +
+      "<a class='btn' href='#/rfqs'>" + esc(pick({ fa: "همهٔ درخواست‌ها", en: "All requests" })) + "</a>" +
+      "<a class='btn' href='#/matching'>" + esc(t("gSupplier")) + "</a></div></section>";
+
+    var road = deal && steps.length ? steps.map(function (step, index) {
+      var stateClass = index < here ? " done" : index === here ? " here" : "";
+      return "<li class='step" + stateClass + "'><i>" + num(index + 1) + "</i>" +
+        esc(IRX_P1.label(step, state.lang === "fa")) + "</li>";
+    }).join("") : "";
+
+    var dealPanel = "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "فضای کار معامله", en: "Deal workspace" })) + "</h2></div>" +
+      "<div class='chips'>" + deals.slice(0, 12).map(function (one, index) {
+        return "<button class='chip" + (one === deal ? " on" : "") +
+          "' type='button' data-workspace='deal|" + index + "'>" + esc(one.id) + "</button>";
+      }).join("") + "</div>" +
+      (deal ? "<p class='mut'>" + esc(deal.buyerCompany || "") + " · " +
+        esc(deal.product || "") + " · " + money(deal.value) + "</p>" +
+        "<ul class='road'>" + road + "</ul>" +
+        "<p class='mut' style='margin-top:8px'>" +
+        esc(pick({ fa: "مرحلهٔ فعلی: " + (IRX_P1 ? IRX_P1.label(deal.stage, state.lang === "fa") : deal.stage) +
+          (deal.status ? " · " + deal.status : ""),
+          en: "Current stage: " + (IRX_P1 ? IRX_P1.label(deal.stage, false) : deal.stage) +
+          (deal.status ? " · " + deal.status : "") })) + "</p>"
+        : "<p class='mut'>" + esc(pick({ fa: "معامله‌ای نیست", en: "No deal yet" })) + "</p>") +
+      "<div class='chips' style='margin-top:10px'>" +
+      "<a class='btn' href='#/deals'>" + esc(pick({ fa: "همهٔ معاملات", en: "All deals" })) + "</a>" +
+      "</div></section>";
+
+    return "<div class='crumb'><a href='#/dashboard'>" +
+      esc(pick({ fa: "مرکز فرمان", en: "Command center" })) + "</a><i>/</i><b>" +
+      esc(pick({ fa: "فضای کار", en: "Workspace" })) + "</b></div>" +
+      "<div class='title'><h1>" +
+      esc(pick({ fa: "درخواست و معامله", en: "Request and deal" })) + "</h1>" +
+      "<span class='tag'>" + esc(pick({ fa: "نمایش، بدون پیوند ذخیره‌شده",
+        en: "Display only, no stored link" })) + "</span></div>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "این دو فضای جداگانه‌اند: هیچ مرحله‌ای از معامله، درخواست را تغییر نمی‌دهد و برعکس. پیوند پایدار میان پروندهٔ درخواست و معامله هنوز در سرور ذخیره نمی‌شود، پس این صفحه هیچ پیوندی نمی‌سازد و فقط هر دو را کنار هم نشان می‌دهد.",
+        en: "These are two separate workspaces: no stage of a deal changes the request, and the request changes no deal. No persistent link between a case and a deal is stored on the server yet, so this page invents none and only shows the two side by side."
+      })) + "</p>" +
+      "<section class='row3'>" + requestPanel + dealPanel + "</section>";
   };
 
   VIEWS.deals = function () {
@@ -3483,6 +3560,15 @@
     });
   }
 
+  /* A row opens its own workspace: the request in one, the deal in the other.
+     The two are never written into each other by this. */
+  function openWorkspace(kind, index) {
+    state.filters["workspace." + kind] = Number(index) || 0;
+    state.view = "workspace";
+    location.hash = "#/workspace";
+    render();
+  }
+
   function render() {
     var view = (location.hash || "").replace(/^#\/?/, "") || "dashboard";
     state.view = view;
@@ -3660,7 +3746,7 @@
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-intake],[data-signcheck],[data-reportcsv]") : null;
+      "[data-migration],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3692,6 +3778,11 @@
         }).catch(function (err) {
           if (devNote) { devNote.textContent = String((err && err.message) || t("notReachable")); devNote.className = "tag bad"; }
         });
+      return;
+    }
+    if (target.hasAttribute("data-workspace")) {
+      var bits = String(target.getAttribute("data-workspace")).split("|");
+      openWorkspace(bits[0], bits[1]);
       return;
     }
     if (target.hasAttribute("data-intake")) {
