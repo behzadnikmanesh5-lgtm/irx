@@ -266,8 +266,33 @@ function close(record, result, note, now) {
   return { ok: true, outcome: outcome };
 }
 
+/* A supplier is taken off a case, not out of the book and not out of its own
+   history: the link is marked removed with its reason, its offers stay on the
+   case as what it offered, and the case keeps the fact. Taking off a supplier
+   that is not on the case is refused. */
+function removeSupplier(record, supplierId, why, now) {
+  if (!record) return { ok: false, error: "no case" };
+  const id = clean(supplierId, 80);
+  const reason = clean(why, 300);
+  if (!id) return { ok: false, error: "a supplier is needed" };
+  if (!reason) return { ok: false, error: "taking a supplier off the case needs its reason" };
+  const found = (record.suppliers || []).filter(function (one) { return one.id === id; })[0];
+  if (!found) return { ok: false, error: "this supplier is not on the case" };
+  if (found.status === "removed") return { ok: false, error: "this supplier is already off the case" };
+  const at = num(now) || Date.now();
+  found.status = "removed";
+  found.removedAt = at;
+  found.removedReason = reason;
+  record.history.unshift({ at: at, from: record.status, to: record.status,
+    by: "owner", note: "supplier " + id + " taken off: " + reason });
+  return { ok: true, offers: record.offers.filter(function (one) {
+    return one.supplierId === id;
+  }).length };
+}
+
 module.exports = {
   STEPS: STEPS, SIDES: SIDES, REQUIRED: REQUIRED,
   code: code, create: create, duplicate: duplicate, advance: advance,
-  addSupplier: addSupplier, addOffer: addOffer, view: view, close: close
+  addSupplier: addSupplier, removeSupplier: removeSupplier, addOffer: addOffer,
+  view: view, close: close
 };

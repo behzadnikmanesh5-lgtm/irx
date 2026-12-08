@@ -661,6 +661,36 @@ async function main() {
     });
     ok("an unknown contact is refused", noContact.status === 400, "status " + noContact.status);
 
+    /* ---- the channel link is taken off the contact, not the contact ---- */
+    await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [
+        { id: "C-CHANNEL-1", name: "Channel Test", title: "buyer", channel: "telegram", at: 1 }] })
+    });
+    const channelOff = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "contact-channel", id: "C-CHANNEL-1" })
+    });
+    ok("the channel is taken off the contact", channelOff.status === 200,
+      "status " + channelOff.status);
+    const afterChannel = await ask("/api/state", { headers: { cookie: cookie } });
+    ok("the contact stays, without its channel", (function () {
+      try {
+        const one = (JSON.parse(afterChannel.text).data.contacts || [])
+          .filter(function (item) { return item.id === "C-CHANNEL-1"; })[0];
+        return Boolean(one) && one.channel === "";
+      } catch (err) { return false; }
+    })());
+    const channelAgain = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "contact-channel", id: "C-CHANNEL-1" })
+    });
+    ok("a contact with no channel is refused, not deleted", channelAgain.status === 400,
+      "status " + channelAgain.status);
+
     /* ---- a change with the session but without the page's own header is refused ---- */
     const noHeader = await ask("/api/action", {
       method: "POST",

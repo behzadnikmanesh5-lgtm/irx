@@ -970,6 +970,26 @@ ok("a closed case takes no new supplier",
 ok("a close without its reason is refused",
   request.close(request.create(ask, 126, T2).record, "lost", "", T2).ok === false);
 
+/* The three deletes are three things: the channel link, the supplier's link to a
+   case, the contact itself. No database, no clock. */
+const linked = request.create(Object.assign({}, ask, { product: "saffron" }), 200, T2).record;
+request.addSupplier(linked, "SUP-1", T2);
+ok("a supplier is taken off the case with its reason",
+  request.removeSupplier(linked, "SUP-1", "no capacity this month", T2).ok === true &&
+  linked.suppliers[0].status === "removed" &&
+  linked.suppliers[0].removedReason.indexOf("capacity") >= 0);
+ok("the supplier stays in the book of the case", linked.suppliers.length === 1);
+ok("taking a supplier off without a reason is refused", (function () {
+  const other = request.create(Object.assign({}, ask, { product: "cumin" }), 201, T2).record;
+  request.addSupplier(other, "SUP-2", T2);
+  return request.removeSupplier(other, "SUP-2", "", T2).ok === false &&
+    other.suppliers[0].status === "invited";
+})());
+ok("a supplier already off is not taken off twice",
+  request.removeSupplier(linked, "SUP-1", "again", T2).ok === false);
+ok("a supplier not on the case is refused",
+  request.removeSupplier(linked, "SUP-9", "why", T2).ok === false);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is

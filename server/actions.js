@@ -269,6 +269,23 @@ function applyAction(doc, action) {
     return ok();
   }
 
+  /* Three deletes are three things, never one: a contact's channel link can be
+     taken off without losing the contact, the contact itself goes to the trash,
+     and a supplier's link to a case is taken off on the case. A channel taken
+     off is written in the log, because a lost way to reach someone is a fact
+     the owner must see; a contact with no channel is not a deleted contact. */
+  if (type === "contact-channel") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const contact = list.filter(function (item) { return item.id === id; })[0];
+    if (!contact) return fail("unknown contact");
+    if (!contact.channel) return fail("this contact has no channel to take off");
+    const gone = contact.channel;
+    contact.channel = "";
+    logBoth(doc, "کانال " + gone + " از مخاطب " + contact.name + " برداشته شد",
+      "Channel " + gone + " taken off " + contact.name);
+    return { ok: true, channel: gone };
+  }
+
   if (type === "contact-back") {
     doc.trash = doc.trash || [];
     const at = doc.trash.findIndex(function (item) { return item.id === id; });
