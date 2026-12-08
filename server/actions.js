@@ -254,6 +254,37 @@ function applyAction(doc, action) {
     return ok();
   }
 
+  /* A contact is moved to the trash whole, so it can be put back exactly as it
+     was, with the same id: a message keeps pointing at that id, and a contact
+     that comes back does not sit in the book twice. */
+  if (type === "contact-delete") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const at = list.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown contact");
+    const gone = list.splice(at, 1)[0];
+    doc.trash = doc.trash || [];
+    doc.trash.unshift({ id: "TR-" + Date.now(), kind: "contact", at: Date.now(), record: gone });
+    doc.trash = doc.trash.slice(0, 60);
+    logBoth(doc, "مخاطب به سطل آشغال رفت", "Contact moved to the trash");
+    return ok();
+  }
+
+  if (type === "contact-back") {
+    doc.trash = doc.trash || [];
+    const at = doc.trash.findIndex(function (item) { return item.id === id; });
+    if (at < 0) return fail("unknown trash item");
+    const back = doc.trash.splice(at, 1)[0];
+    const record = back.record && typeof back.record === "object" ? back.record : {};
+    doc.contacts = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const twin = doc.contacts.filter(function (item) {
+      return item && record.id && item.id === record.id;
+    })[0];
+    if (!twin) doc.contacts.unshift(record);
+    doc.contacts = doc.contacts.slice(0, 500);
+    logBoth(doc, "مخاطب از سطل آشغال برگشت", "Contact restored from the trash");
+    return ok();
+  }
+
   /* One list of the Command Center's own records, sent by the page as it
      changes: checked for its shape, kept to the sample's size, and written with
      every table by the store inside one transaction. The units, the messages and

@@ -608,6 +608,59 @@ async function main() {
       } catch (err) { return false; }
     })());
 
+    /* ---- a contact goes to the trash and comes back ---- */
+    const book = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [
+        { id: "C-TRASH-1", name: "Trash Test", title: "buyer", channel: "test", at: 1 }] })
+    });
+    ok("a contact is written", book.status === 200, "status " + book.status);
+
+    const contactGone = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "contact-delete", id: "C-TRASH-1" })
+    });
+    ok("a contact is moved to the trash", contactGone.status === 200,
+      "status " + contactGone.status);
+
+    const bookAfter = await ask("/api/state", { headers: { cookie: cookie } });
+    let inBook = true;
+    let contactTrashId = "";
+    try {
+      const data = JSON.parse(bookAfter.text).data;
+      inBook = (data.contacts || []).some(function (one) { return one.id === "C-TRASH-1"; });
+      contactTrashId = String(((data.trash || []).filter(function (one) {
+        return one.kind === "contact";
+      })[0] || {}).id || "");
+    } catch (err) { contactTrashId = ""; }
+    ok("the contact is out of the book", inBook === false);
+    ok("the trash holds the contact", Boolean(contactTrashId));
+
+    const contactBack = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "contact-back", id: contactTrashId })
+    });
+    ok("the contact is put back", contactBack.status === 200, "status " + contactBack.status);
+
+    const bookAgain = await ask("/api/state", { headers: { cookie: cookie } });
+    ok("the contact is in the book again, with its id", (function () {
+      try {
+        const data = JSON.parse(bookAgain.text).data;
+        return (data.contacts || []).filter(function (one) { return one.id === "C-TRASH-1"; })
+          .length === 1;
+      } catch (err) { return false; }
+    })());
+
+    const noContact = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "contact-delete", id: "C-none" })
+    });
+    ok("an unknown contact is refused", noContact.status === 400, "status " + noContact.status);
+
     /* ---- a change with the session but without the page's own header is refused ---- */
     const noHeader = await ask("/api/action", {
       method: "POST",
