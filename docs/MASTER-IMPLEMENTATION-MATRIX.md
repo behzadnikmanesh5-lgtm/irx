@@ -735,3 +735,42 @@ IMPLEMENTED & TESTED — گزارش خواندنی، CSV استاندارد، د
 ### وضعیت
 M-46 → **PARTIAL**: اجرای تکراری در همان پروسه مهار شد؛ صف پایدار (`outbox`) و
 idempotency بین چند نسخه، BLOCKED با تأیید Migration.
+
+
+## به‌روزرسانی — بستهٔ Migration و اصلاح معماری داده (طرح، اجرا نشده)
+
+بستهٔ کامل: `docs/MIGRATION-PACKAGE.md` و فایل پیشنهادی
+`docs/migrations/001-row-storage.sql` (اجرا نمی‌شود؛ Dockerfile آن را نمی‌شناسد).
+
+**هیچ Migration، Backfill، Restore، حذف داده یا تغییر Main انجام نشد؛ هیچ کد سروری هم
+تغییر نکرد.** این فقط طرح و روش بازگشت است.
+
+### آنچه بسته پوشش می‌دهد
+| بخش | محتوا |
+|---|---|
+| Lost Update | نوشتن ردیفی با `rev`، تعارض `409`، تراکنش همراه رویداد، حذف نرم، پرچم بازگشت |
+| هستهٔ تجاری | `requests` (`IRX-REQ-…`)، `request_suppliers`، `offers` دوطرفه، `negotiations` و رویدادها |
+| اسناد | `documents` + `document_versions` (نسخه بازنویسی نمی‌شود) + `contracts` |
+| اجرا | `inspections`، `shipments` با مدرک سند |
+| کمیسیون | `commission_agreements` (درصد/مبلغ/توافقی) + `commission_payments` |
+| زیرساخت | `audit_event`، `outbox` با `idempotency_key` یکتا، `roles`/`users`/`sessions` |
+| روابط | `tasks.request_id/deal_id`، `messages.request_id/negotiation_id`، `deals.request_id/commission_id` |
+| Backfill | لازم نیست: همهٔ ستون‌ها `default` دارند |
+| بازگشت | ستون‌ها بی‌اثر، جدول‌ها بی‌استفاده، پرچم `IRX_DB_WRITE=full`؛ **بدون `drop`** |
+
+### بندهای ماتریس که این بسته می‌بندد (پس از اجرا)
+M-02، M-03، M-04، M-05، M-26، M-27، M-28، M-29، M-30، M-35، M-36، M-39، M-46،
+M-50، M-51، M-53، M-58، M-61، M-62، M-65، M-67، M-68، M-69، M-90.
+
+وضعیت آن‌ها **NOT IMPLEMENTED / BLOCKED** می‌ماند تا اجرا و آزمون؛ این سند آن‌ها را
+«انجام‌شده» نمی‌شمارد.
+
+### تصمیم‌های لازم برای اجرا
+1. تأیید صریح این Migration (گام‌های ۱ تا ۷ بسته).
+2. رشتهٔ اتصال شاخهٔ Dev برای اجرا و آزمون روی محیط جدا.
+3. `BACKUP_SIGNING_KEY` برای بکاپ پیش از Migration و بازیابی.
+4. به‌روزرسانی `TABLES` در `server/backup.js` همراه Migration (تا بکاپ جدول‌های تازه را بیاورد).
+
+### آنچه نوشته نشد (صادقانه)
+آزمون‌های هم‌زمانی و ۱۰٬۰۰۰ رکورد فقط **طرح و معیار پذیرش** دارند؛ بدون دیتابیس
+اجراشدنی نیستند و اجرا نشده‌اند.
