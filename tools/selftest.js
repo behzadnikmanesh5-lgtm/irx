@@ -630,6 +630,12 @@ const stale = market.record(Object.assign({}, marketPrice,
 ok("a quote past its validity is expired", stale.record.status === "expired" &&
   stale.record.stale === true);
 ok("a current quote is current", marketReading.record.status === "current");
+/* A reference has no validity of its own, so its own day decides: an old
+   number is stale even when nobody wrote an expiry on it. */
+const oldReference = market.record(Object.assign({}, marketPrice, { publishedAt: T }), T);
+ok("a fresh reference is not stale", oldReference.record.stale === false);
+const twoDays = market.record(Object.assign({}, marketPrice, { publishedAt: T }), T + 2 * 86400000);
+ok("a reference two days old is stale", twoDays.record.stale === true);
 
 const publicPrice = market.publicView(marketReading.record, T + 3000);
 ok("a public reference is shown with its source and dates",
@@ -693,6 +699,50 @@ const airNoDivisor = market.landedCost({ price: 100, currency: "USD", freight: 0
   actualWeight: 10, volumeCm3: 120000, ratePerKg: 2 });
 ok("air freight without a divisor stays unknown", airNoDivisor.complete === false &&
   airNoDivisor.unknown.indexOf("chargeableWeight") >= 0);
+
+/* The visibility table: who may see which price, and that a supplier's identity
+   never leaves the owner's side. No database, no session - only the rule. */
+ok("a market reference is public", market.allowed("GLOBAL_REFERENCE_PRICE", "public").ok === true);
+ok("a market reference carries no supplier, even for the owner",
+  market.allowed("GLOBAL_REFERENCE_PRICE", "manager").fields.indexOf("supplierRef") === -1);
+ok("an indicative price is not public",
+  market.allowed("SUPPLIER_INDICATIVE_PRICE", "public").ok === false);
+ok("an indicative price is not for a buyer either",
+  market.allowed("SUPPLIER_INDICATIVE_PRICE", "buyer").ok === false);
+ok("an indicative price is for the owner",
+  market.allowed("SUPPLIER_INDICATIVE_PRICE", "manager").ok === true);
+ok("a verified quote is not public",
+  market.allowed("VERIFIED_SUPPLIER_QUOTE", "public").ok === false);
+ok("a buyer sees a quote only for its own request",
+  market.allowed("VERIFIED_SUPPLIER_QUOTE", "buyer", { sameRequest: false }).ok === false);
+ok("a buyer sees its own quote without the supplier name", (function () {
+  const table = market.allowed("VERIFIED_SUPPLIER_QUOTE", "buyer", { sameRequest: true });
+  return table.ok === true && table.anonymous === true &&
+    table.fields.indexOf("supplierRef") === -1;
+})());
+ok("the owner sees the supplier of a quote",
+  market.allowed("VERIFIED_SUPPLIER_QUOTE", "manager").fields.indexOf("supplierRef") >= 0);
+ok("a confirmed transaction is not public",
+  market.allowed("CONFIRMED_TRANSACTION_PRICE", "public").ok === false);
+ok("an estimate is not public", market.allowed("IRX_ESTIMATED_PRICE", "public").ok === false);
+ok("an estimate is labelled for the buyer who asked",
+  market.allowed("IRX_ESTIMATED_PRICE", "buyer", { sameRequest: true }).ok === true);
+ok("an unknown class is refused for everyone",
+  market.allowed("SOMETHING", "manager").ok === false);
+
+const ownerView = market.project(hiddenQuote.record, "manager");
+ok("the owner's projection names the supplier",
+  ownerView.ok === true && ownerView.supplier === "SUP-9", ownerView.supplier);
+const buyerView = market.project(hiddenQuote.record, "buyer", { sameRequest: true });
+ok("the buyer's projection hides the supplier",
+  buyerView.ok === true && buyerView.supplier === "Supplier A", buyerView.supplier);
+ok("the buyer's projection carries no supplier reference",
+  JSON.stringify(buyerView).indexOf("SUP-9") === -1);
+ok("a private price is not projected to a visitor",
+  market.project(hiddenQuote.record, "public").ok === false);
+ok("a public reference is projected without a supplier",
+  market.project(marketReading.record, "public").ok === true &&
+  market.project(marketReading.record, "public").supplier === "Supplier A");
 
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema

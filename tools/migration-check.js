@@ -43,7 +43,8 @@ function read(file) {
 const schemaText = read("server/db.js");
 /* Every proposed migration, in order, as one text: a table created in 002 can be
    referenced by a key added in 001 and the check sees both. */
-const files = ["docs/migrations/001-row-storage.sql", "docs/migrations/002-auction.sql"];
+const files = ["docs/migrations/001-row-storage.sql", "docs/migrations/002-auction.sql",
+  "docs/migrations/003-market.sql"];
 const migration = files.map(read).join("\n");
 const backup = require("../server/backup.js");
 

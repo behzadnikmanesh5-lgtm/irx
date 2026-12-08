@@ -28,6 +28,17 @@ const USE = {
   IRX_ESTIMATED_PRICE: { public: false, comparable: false, binding: false }
 };
 
+/* How long each kind stays current, when it carries no validity of its own: a
+   market reference is a day, an indication a week, an estimate a month, and a
+   confirmed transaction is a fact that does not expire. */
+const MAX_AGE = {
+  GLOBAL_REFERENCE_PRICE: 24 * 3600 * 1000,
+  SUPPLIER_INDICATIVE_PRICE: 7 * 24 * 3600 * 1000,
+  VERIFIED_SUPPLIER_QUOTE: 0,
+  CONFIRMED_TRANSACTION_PRICE: 0,
+  IRX_ESTIMATED_PRICE: 30 * 24 * 3600 * 1000
+};
+
 const TYPES = ["exchange", "government", "association", "supplier", "marketplace", "irx"];
 
 function clean(value, max) {
@@ -137,10 +148,11 @@ function record(input, now) {
       /* The key that makes the same reading twice one record. */
       key: [clean(body.sourceId, 60), product.toLowerCase(), clean(body.grade, 60).toLowerCase(),
         kind, currency, unit, String(value), String(num(body.publishedAt) || 0)].join("|"),
-      stale: Boolean(validUntil && at && at > validUntil),
-      /* A price is not current when it is stale or older than its own kind's
-         rule: a reference older than a day, a quote after its validity. */
-      status: validUntil && at && at > validUntil ? "expired" : "current"
+      /* A quote expires with its own validity; a reference goes stale after
+         its own day, so an old number is never sold as today's. */
+      stale: Boolean((validUntil && at && at > validUntil) ||
+        (!validUntil && at && MAX_AGE[kind] > 0 && at - num(body.publishedAt) > MAX_AGE[kind])),
+      status: (validUntil && at && at > validUntil) ? "expired" : "current"
     }
   };
 }
@@ -281,8 +293,99 @@ function landedCost(input) {
   };
 }
 
+/* Who may see which price, in one table instead of a habit: a visitor sees a
+   market reference and nothing else; a buyer sees the numbers that belong to its
+   own request, with the supplier called "Supplier A"; the manager sees
+   everything; the operations role sees the trade but not a supplier's contact.
+   A private class is never public, and a supplier's reference never leaves the
+   owner and the operations desk. */
+const VISIBILITY = {
+  GLOBAL_REFERENCE_PRICE: {
+    public: { price: true, supplier: false, own: false },
+    buyer: { price: true, supplier: false, own: false },
+    manager: { price: true, supplier: false, own: false },
+    ops: { price: true, supplier: false, own: false }
+  },
+  SUPPLIER_INDICATIVE_PRICE: {
+    public: { price: false, supplier: false, own: false },
+    buyer: { price: false, supplier: false, own: false },
+    manager: { price: true, supplier: true, own: false },
+    ops: { price: true, supplier: true, own: false }
+  },
+  VERIFIED_SUPPLIER_QUOTE: {
+    public: { price: false, supplier: false, own: false },
+    buyer: { price: true, supplier: false, own: true },
+    manager: { price: true, supplier: true, own: false },
+    ops: { price: true, supplier: true, own: false }
+  },
+  CONFIRMED_TRANSACTION_PRICE: {
+    public: { price: false, supplier: false, own: false },
+    buyer: { price: false, supplier: false, own: false },
+    manager: { price: true, supplier: true, own: false },
+    ops: { price: true, supplier: true, own: false }
+  },
+  IRX_ESTIMATED_PRICE: {
+    public: { price: false, supplier: false, own: false },
+    buyer: { price: true, supplier: false, own: true },
+    manager: { price: true, supplier: true, own: false },
+    ops: { price: true, supplier: false, own: false }
+  }
+};
+
+/* What one role may be shown of one record: the fields, and never a supplier's
+   identity when the table says no. A buyer sees only a record of its own
+   request, and even then the supplier is anonymous. */
+function allowed(kindClass, role, options) {
+  const body = options && typeof options === "object" ? options : {};
+  const who = ["public", "buyer", "manager", "ops"].indexOf(clean(role)) >= 0
+    ? clean(role) : "public";
+  const row = VISIBILITY[clean(kindClass).toUpperCase()];
+  if (!row) return { ok: false, why: "unknown price class", fields: [] };
+  const rule = row[who];
+  if (!rule.price) {
+    return { ok: false, why: "this kind of price is not shown to " + who, fields: [] };
+  }
+  if (rule.own && !body.sameRequest) {
+    return { ok: false, why: "this price belongs to another request", fields: [] };
+  }
+  const fields = ["value", "currency", "unit", "grade", "kindClass", "sourceId",
+    "publishedAt", "fetchedAt", "validUntil", "label"];
+  if (rule.supplier) fields.push("supplierRef");
+  else fields.push("supplierLabel");
+  return { ok: true, fields: fields, anonymous: !rule.supplier };
+}
+
+/* The same rule as a projection: a caller that may not see a price gets the
+   reason and the product, and never a number or a supplier. */
+function project(record, role, options) {
+  if (!record) return { ok: false, why: "no record", available: false };
+  const table = allowed(record.kindClass, role, options);
+  if (!table.ok) {
+    return { ok: false, why: table.why, available: false, product: record.product,
+      kindClass: record.kindClass };
+  }
+  return {
+    ok: true,
+    available: true,
+    product: record.product,
+    grade: record.grade,
+    value: record.value,
+    currency: record.currency,
+    unit: record.unit,
+    kindClass: record.kindClass,
+    sourceId: record.sourceId,
+    publishedAt: record.publishedAt,
+    fetchedAt: record.fetchedAt,
+    validUntil: record.validUntil,
+    label: record.stale ? "expired" : "current",
+    /* The supplier is a label to anyone but the owner and the operations desk. */
+    supplier: table.anonymous ? "Supplier A" : record.supplierRef
+  };
+}
+
 module.exports = {
-  CLASSES: CLASSES, USE: USE, TYPES: TYPES,
+  CLASSES: CLASSES, USE: USE, TYPES: TYPES, VISIBILITY: VISIBILITY,
   source: source, record: record, publicView: publicView, ingest: ingest,
-  comparable: comparable, analysis: analysis, landedCost: landedCost
+  comparable: comparable, analysis: analysis, landedCost: landedCost,
+  allowed: allowed, project: project
 };

@@ -27,7 +27,10 @@ const OPTIONAL = ["requests", "request_suppliers", "offers", "negotiations",
   "roles", "users", "sessions",
   /* The reverse buying auction: a bid is a version, never an overwrite. */
   "auctions", "auction_participants", "auction_rounds", "auction_bids",
-  "auction_bid_versions", "auction_events", "auction_evaluations"];
+  "auction_bid_versions", "auction_events", "auction_evaluations",
+  /* Market intelligence: a price is a record, never a cell. */
+  "market_sources", "market_prices", "market_price_versions", "market_analysis",
+  "market_alerts", "market_ingest_log"];
 
 /* Which tables this backup covers, given the tables the database really has:
    every required table, and the optional ones that exist. A pure function, so a
