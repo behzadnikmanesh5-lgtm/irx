@@ -10,6 +10,7 @@
    key the assistant keeps its prepared answer, as it always did. */
 
 const ai = require("./ai.js");
+const risk = require("./risk.js");
 
 const SYSTEM = [
   "You are the IRX assistant inside the command center of IRX, an independent sourcing and trade representation house in Iran.",
@@ -21,7 +22,10 @@ const SYSTEM = [
   "You cannot send anything yourself: you write what the operator can send."
 ].join(" ");
 
-const LIMITS = /(اسلحه|سلاح|مهمات|فشنگ|منفجره|موشک|پهپاد|بمب|مین|مواد شیمیایی|هسته‌ای|رادیواکتیو|مواد مخدر|weapon|ammunition|explosive|missile|drone|narcotic|radioactive)/i;
+/* The one rule that never bends is the server's own tested rule, not a second
+   copy of it: `server/risk.js` folds the words first, so the assistant refuses
+   what the API refuses, and a list that improves in one place improves here. */
+const LIMITS = risk;
 
 /* Without a key the prepared answer stands; with the switch on, it is said
    plainly. Neither case is an error, and neither invents a model answer. */
@@ -41,7 +45,7 @@ async function chat(text, history) {
   const clean = String(text || "").trim().slice(0, 2000);
   if (!clean) throw new Error("empty question");
 
-  if (LIMITS.test(clean)) {
+  if (LIMITS.isRisky(clean)) {
     return {
       en: "IRX does not work with weapons or other dangerous goods, so I cannot help with this.",
       fa: "IRX با اسلحه یا سایر کالاهای خطرناک کار نمی‌کند؛ در این مورد نمی‌توانم کمک کنم."
