@@ -851,6 +851,9 @@ async function handler(req, res) {
         statusFa: showcase.label(item.status, true),
         statusEn: showcase.label(item.status, false),
         at: item.at || 0,
+        /* What the supplier tried to put in the public text, so the owner sees
+           a file that goes round IRX before approving it. */
+        flags: item.flags || showcase.signs([item.description, item.category, item.product].join(" ")),
         history: item.history || [],
         private: item.private || {}
       };

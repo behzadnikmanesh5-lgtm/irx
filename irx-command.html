@@ -1693,8 +1693,20 @@
     var rows = files.slice(0, 25).map(function (file) {
       var label = INTAKE_NAMES[file.status] || { fa: file.status, en: file.status };
       var priv = file.private || {};
+      var flags = file.flags || {};
+      /* A file that tried to put a way to reach the supplier in the public text
+         is marked here, because it goes round IRX and the owner should know
+         before approving it. */
+      var marks = [];
+      if (flags.email) marks.push(pick({ fa: "ایمیل", en: "email" }));
+      if (flags.phone) marks.push(pick({ fa: "تلفن", en: "phone" }));
+      if (flags.link) marks.push(pick({ fa: "لینک", en: "link" }));
+      if (flags.handle) marks.push(pick({ fa: "آیدی پیام‌رسان", en: "handle" }));
+      if (flags.qr) marks.push(pick({ fa: "بارکد", en: "QR" }));
+      if (flags.price) marks.push(pick({ fa: "قیمت", en: "price" }));
+      var mark = marks.length ? " <span class='tag warn'>" + esc(marks.join(" · ")) + "</span>" : "";
       return "<tr><td><b>" + esc(file.code || "") + "</b><br><small>" +
-        esc(file.product || "") + " · " + esc(file.country || "") + "</small></td>" +
+        esc(file.product || "") + " · " + esc(file.country || "") + mark + "</small></td>" +
         "<td>" + esc(priv.company || "") + "<br><small>" + esc(priv.contact || "") +
         " · " + esc(priv.email || "") + "</small></td>" +
         "<td>" + esc(pick(label)) + "</td><td>" +

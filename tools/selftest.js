@@ -94,12 +94,55 @@ const short = p1.review([["Nordhandel", ""]], ["company", "country"], []);
 ok("a missing field is a failed line", short.bad.length === 1 &&
   short.bad[0].why.indexOf("missing") === 0);
 
+/* A backup file is checked before anything is written, and the check must not be
+   talked round: a row added by hand, a table removed, or a step in the schema
+   version is refused. No database is touched here: the document is made up, and
+   `dump` (which needs a database) is not called. */
+const backup = require("../server/backup.js");
+
+function emptyBackup() {  const doc = { product: "IRX backup", schemaVersion: backup.SCHEMA_VERSION,
+    at: new Date().toISOString(), tables: {}, counts: {}, checksum: "" };
+  backup.TABLES.forEach(function (table) { doc.tables[table] = []; });
+  doc.checksum = backup.checksum(JSON.stringify(doc.tables));
+  return doc;
+}
+
+ok("a whole backup is accepted", backup.validate(emptyBackup()).ok === true);
+ok("a backup survives being written and read", backup.validate(
+  JSON.parse(JSON.stringify(emptyBackup()))).ok === true);
+
+const changed = emptyBackup();
+changed.tables.contacts.push({ id: "C-1", name: "hand written" });
+const changedCheck = backup.validate(changed);
+ok("a row added by hand is refused", changedCheck.ok === false);
+ok("the refusal names the checksum", String(changedCheck.why).indexOf("checksum") >= 0);
+
+const missing = emptyBackup();
+delete missing.tables.buyers;
+ok("a missing table is refused", backup.validate(missing).ok === false);
+
+const older = emptyBackup();
+older.schemaVersion = Number(backup.SCHEMA_VERSION) + 1;
+ok("another schema version is refused", backup.validate(older).ok === false);
+
+const notBackup = emptyBackup();
+notBackup.product = "something else";
+ok("another product's file is refused", backup.validate(notBackup).ok === false);
+
+ok("an empty file is refused", backup.validate(null).ok === false);
+
+/* The restore is refused before a single write while the development
+   connection is not set: no database is touched, and the reason says why. */
+const apart = backup.separate();
+ok("the restore is refused while the environments are not apart", apart.ok === false);
+ok("the refusal says which setting is missing",
+  String(apart.why).indexOf("DATABASE_URL_DEV") >= 0);
+
 /* A pasted connection string is named, not only refused: a half copy is the
    common mistake, and the owner needs the sentence that says which half is
    missing. The server hands `looks` the value after `clean`, so these are the
    raw shapes it must still name; nothing is connected to, and every string
    below is made up. */
-const backup = require("../server/backup.js");
 ok("a whole string is recognised",
   backup.looks("postgresql://user:pass@ep-x.neon.tech/neondb?sslmode=require") === "whole");
 ok("a string without its scheme is named",

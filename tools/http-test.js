@@ -185,7 +185,8 @@ async function main() {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ product: "pistachio", country: "Iran", category: "nuts",
-        description: "Shelled pistachios, 500 kg a month.", company: "Nordlicht Handel GmbH",
+        description: "Shelled pistachios, 500 kg a month. Telegram @nordlicht_nuts",
+        company: "Nordlicht Handel GmbH",
         contact: "Frau Müller", email: "buyer@example.com", phone: "+49 40 1234567" })
     });
     ok("a supplier registers a product", registered.status === 200, "status " + registered.status);
@@ -225,6 +226,9 @@ async function main() {
     const ownQueue = await ask("/api/intake", { headers: { cookie: cookie, "x-irx-csrf": "1" } });
     ok("the owner reads the supplier queue", ownQueue.status === 200, "status " + ownQueue.status);
     ok("the owner sees the private fields", ownQueue.text.indexOf("Nordlicht Handel GmbH") >= 0);
+    ok("the owner sees the contact hidden in the public text",
+      ownQueue.text.indexOf('"handle":true') >= 0 || ownQueue.text.indexOf('"email":true') >= 0,
+      ownQueue.text.slice(0, 200));
     let fileId = "";
     try {
       fileId = String(JSON.parse(ownQueue.text).items[0].id || "");
@@ -244,6 +248,8 @@ async function main() {
     ok("the published card names no supplier", published.text.indexOf("Nordlicht") === -1 &&
       published.text.indexOf("buyer@example.com") === -1 &&
       published.text.indexOf("+49") === -1, published.text.slice(0, 120));
+    ok("the published text carries no handle", published.text.indexOf("@nordlicht_nuts") === -1,
+      published.text.slice(0, 160));
 
     const unknownFile = await ask("/api/action", {
       method: "POST",
@@ -252,6 +258,26 @@ async function main() {
     });
     ok("an unknown supplier file is refused", unknownFile.status === 400,
       "status " + unknownFile.status);
+
+    /* ---- the backup routes: nothing is written, and a restore that would reach
+       the live database is refused before anything is read ---- */
+    const backupFile = await ask("/api/backup");
+    ok("the backup is refused without a session", backupFile.status === 401,
+      "status " + backupFile.status);
+    const testRun = await ask("/api/backup/selftest", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" }, body: "{}" });
+    ok("the restore test is refused without a session", testRun.status === 401,
+      "status " + testRun.status);
+    const unsafeRestore = await ask("/api/restore", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ backup: null }) });
+    /* No development connection is set here, so the route answers 501 before it
+       reads the file or asks who is calling: the live database is never the
+       target of a restore. */
+    ok("a restore without a separate environment is refused", unsafeRestore.status === 501,
+      "status " + unsafeRestore.status);
+    ok("the refusal names the missing setting",
+      unsafeRestore.text.indexOf("DATABASE_URL_DEV") >= 0, unsafeRestore.text.slice(0, 100));
 
     /* ---- a change with the session but without the page's own header is refused ---- */
     const noHeader = await ask("/api/action", {

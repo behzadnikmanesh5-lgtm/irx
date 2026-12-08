@@ -42,6 +42,23 @@ function redact(text) {
     .trim();
 }
 
+/* A public text is checked for the ways to reach the supplier behind IRX's back:
+   an email, a phone number, a link, a messenger handle or a QR code. Nothing is
+   refused for it - the text is redacted before it is shown - but the owner sees
+   it in the queue, because a supplier who tries to go round IRX is a fact about
+   the file, not a typo. */
+function signs(text) {
+  const value = String(text === null || text === undefined ? "" : text);
+  return {
+    email: /[\w.+-]+@[\w-]+\.[\w.-]+/.test(value),
+    phone: /(?:\+?\d[\d\s()\-]{6,}\d)/.test(value),
+    link: /(https?:\/\/|www\.)\S+/i.test(value),
+    handle: /(?:@|t\.me\/|wa\.me\/|instagram\.com\/)\S+/i.test(value),
+    qr: /\bqr\b|کیو‌?آر|بارکد|barcode/i.test(value),
+    price: /(?:€|\$|usd|eur|یورو|دلار)\s?\d|\d\s?(?:€|\$|usd|eur)/i.test(value)
+  };
+}
+
 /* A registration is only its two required answers and the private way back to
    the supplier; a country and a product are enough to open a file. */
 function registration(body) {
@@ -67,6 +84,7 @@ function registration(body) {
       category: category,
       description: description,
       status: "submitted",
+      flags: signs([description, category, product].join(" ")),
       private: { company: company, contact: contact, email: email, phone: phone }
     }
   };
@@ -128,4 +146,4 @@ function label(status, fa) {
 
 module.exports = { STATUSES: STATUSES, PUBLIC_FIELDS: PUBLIC_FIELDS, PRIVATE_FIELDS: PRIVATE_FIELDS,
   registration: registration, duplicate: duplicate, project: project, redact: redact,
-  move: move, label: label, clean: clean };
+  move: move, label: label, clean: clean, signs: signs };

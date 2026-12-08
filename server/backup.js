@@ -495,5 +495,5 @@ function last() {
 }
 
 module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
-  identify, selftest, last, setDev, looks };
+  identify, selftest, last, setDev, looks, checksum, SCHEMA_VERSION };
 
