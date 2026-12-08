@@ -206,6 +206,180 @@ const tricky = report.csv({ at: "a,b", storage: 'say "hi"', version: 1 });
 ok("a comma in a cell is quoted", tricky.indexOf('"a,b"') >= 0);
 ok("a quote in a cell is doubled", tricky.indexOf('"say ""hi"""') >= 0);
 
+/* The reverse buying auction, checked on its rules alone: no database, no clock
+   of its own, and no real supplier anywhere. Every rule below is the one the
+   auction will follow the day it is connected. */
+const auction = require("../server/auction.js");
+const NOW = 1000;
+const made = auction.create({ rfqId: "RFQ-1", buyerId: "BUY-1", product: "pistachio",
+  qty: 500, unit: "kg", currency: "usd", incoterm: "cif", opensAt: NOW,
+  closesAt: NOW + 1000, now: NOW });
+ok("an auction is made from a real RFQ", made.ok === true && made.record.rfqId === "RFQ-1");
+ok("sealed bid is the default", made.record.type === "sealed");
+ok("an auction without an RFQ is refused",
+  auction.create({ buyerId: "B", product: "x", qty: 1, currency: "USD" }).ok === false);
+ok("a closing time before the opening is refused",
+  auction.create({ rfqId: "R", buyerId: "B", product: "x", qty: 1, currency: "USD",
+    opensAt: 10, closesAt: 5 }).ok === false);
+ok("a quantity of zero is refused",
+  auction.create({ rfqId: "R", buyerId: "B", product: "x", qty: 0, currency: "USD",
+    opensAt: 1, closesAt: 2 }).ok === false);
+
+const race = made.record;
+ok("a bid before the auction opens is refused",
+  auction.canBid(race, { participantId: "S1", price: 10, currency: "USD", qty: 1 }, NOW).ok === false);
+ok("an invitation is needed", auction.invite(race, "S1", NOW).ok === true);
+ok("the same supplier is not invited twice", auction.invite(race, "S1", NOW).ok === false);
+ok("the rules must be accepted before a bid", auction.accept(race, "S1", NOW).ok === true);
+ok("a second supplier is invited and accepts",
+  auction.invite(race, "S2", NOW).ok === true && auction.accept(race, "S2", NOW).ok === true);
+ok("an invitation after the start is refused",
+  (function () {
+    auction.open(race, NOW);
+    return auction.invite(race, "S9", NOW).ok === false;
+  })());
+ok("an auction with an accepted supplier opens", race.status === "running");
+
+const first = auction.place(race, { participantId: "S1", price: "1,200", currency: "usd",
+  qty: 500, unit: "kg", incoterm: "cif", transitDays: 20, payment: "LC",
+  requestId: "BID-REQ-1" }, NOW + 10);
+ok("a sealed bid is accepted", first.ok === true && first.bid.price === 1200,
+  first.bid && first.bid.price);
+ok("the first bid is version one", first.bid.version === 1);
+ok("the same request twice is one bid", (function () {
+  const again = auction.place(race, { participantId: "S1", price: "1,100", currency: "USD",
+    qty: 500, unit: "kg", incoterm: "CIF", requestId: "BID-REQ-1" }, NOW + 20);
+  return again.ok === true && again.repeated === true && race.bids.length === 1;
+})());
+
+const second = auction.place(race, { participantId: "S1", price: 1150, currency: "USD",
+  qty: 500, unit: "kg", incoterm: "CIF", transitDays: 18, payment: "LC",
+  freight: 50, insurance: 10 }, NOW + 30);
+ok("a new price is a new version", second.ok === true && second.bid.version === 2);
+ok("the earlier version stays in the history", race.bids.length === 2);
+ok("a bid after the deadline is refused",
+  auction.canBid(race, { participantId: "S1", price: 1000, currency: "USD", qty: 1 },
+    race.closesAt + 1).ok === false);
+ok("a missing mandatory field is refused", (function () {
+  const strict = auction.create({ rfqId: "R", buyerId: "B", product: "x", qty: 1,
+    currency: "USD", opensAt: 1, closesAt: 2, mandatory: ["quality"] }).record;
+  auction.invite(strict, "S2", 1);
+  auction.accept(strict, "S2", 1);
+  auction.open(strict, 1);
+  return auction.canBid(strict, { participantId: "S2", price: 5, currency: "USD", qty: 1 }, 1).ok === false;
+})());
+
+/* What a supplier may see: its own bids and how many are competing, and never
+   another supplier's name or price. */
+const rival = auction.place(race, { participantId: "S2", price: 900, currency: "USD",
+  qty: 500, unit: "kg", incoterm: "CIF", transitDays: 25, payment: "LC",
+  freight: 60, insurance: 10 }, NOW + 40);
+ok("a second supplier bids", Boolean(rival.bid), rival.error);
+const seen = auction.view(race, "S1");
+ok("a supplier sees only its own bids",
+  seen.bids.length === 2 && seen.bids.every(function (bid) { return !("participantId" in bid); }));
+ok("a supplier never sees a rival price",
+  JSON.stringify(seen).indexOf("900") === -1, JSON.stringify(seen).slice(0, 80));
+ok("a supplier never sees a rival name", JSON.stringify(seen).indexOf("S2") === -1);
+ok("the competitor count is shown", seen.competitors === 1, seen.competitors);
+
+/* The comparison: a total cost that is not complete is never counted as zero. */
+const incomplete = auction.totalCost({ price: 1000, freight: null, insurance: 20, currency: "USD" });
+ok("a missing cost is not zero",
+  incomplete.complete === false && incomplete.unknown.indexOf("freight") >= 0);
+
+const judged = auction.evaluate(race, race.bids);
+ok("every complete bid is ranked", judged.offers.filter(function (offer) {
+  return !offer.out;
+}).length === 2, judged.offers.length);
+ok("a rank carries its reason", judged.offers.every(function (offer) {
+  return offer.out || String(offer.why).indexOf("score") >= 0;
+}));
+ok("the cheaper bid ranks first", (function () {
+  const ranked = judged.offers.filter(function (offer) { return !offer.out && offer.rank; });
+  return ranked[0].price === 900;
+})(), judged.offers.map(function (offer) { return offer.price + ":" + offer.rank; }).join(" "));
+ok("the system only suggests, it does not choose",
+  race.status === "running" && Boolean(judged.suggestion) && !race.chosen);
+ok("an award without a reason is refused",
+  auction.award(race, { bidId: rival.bid.id }, "owner", NOW + 50).ok === false);
+ok("an award needs a real bid",
+  auction.award(race, { bidId: "BID-none", reason: "cheapest" }, "owner", NOW + 50).ok === false);
+
+const chosen = auction.award(race, { bidId: rival.bid.id, reason: "cheapest complete offer" },
+  "owner", NOW + 60);
+ok("the owner awards the auction with a reason",
+  chosen.ok === true && race.status === "awarded" && race.chosen.bidId === rival.bid.id);
+ok("the award is in the history", race.events.some(function (one) { return one.kind === "award"; }));
+ok("an awarded auction cannot be awarded again",
+  auction.award(race, { bidId: rival.bid.id, reason: "again" }, "owner", NOW + 70).ok === false);
+
+/* Different currencies are not compared as if they were one currency. */
+const mixedAuction = auction.create({ rfqId: "R", buyerId: "B", product: "x", qty: 1,
+  currency: "USD", incoterm: "CIF", opensAt: 1, closesAt: 900 }).record;
+auction.invite(mixedAuction, "S3", 1);
+auction.accept(mixedAuction, "S3", 1);
+auction.open(mixedAuction, 2);
+auction.place(mixedAuction, { participantId: "S3", price: 10, currency: "EUR", qty: 1,
+  unit: "", incoterm: "CIF" }, 3);
+const mixed = auction.evaluate(mixedAuction, mixedAuction.bids);
+ok("another currency is not ranked", mixed.offers[0].out === true, mixed.offers[0].why);
+
+/* An empty auction is void with its reason, and never silently. */
+ok("an empty auction needs its reason", auction.empty(mixedAuction, "", 5).ok === false);
+ok("an empty auction is recorded",
+  auction.empty(mixedAuction, "no valid offer", 5).ok === true &&
+  mixedAuction.status === "failed");
+
+/* The buyer's own request for an auction, and the offer of it: the system never
+   offers an auction it cannot run, and never offers the same one twice. */
+const asked = auction.request({ rfqId: "RFQ-1", buyerId: "BUY-1", entry: "at_request" });
+ok("a buyer can ask for an auction at the form", asked.ok === true &&
+  asked.record.status === "requested" && asked.record.entry === "at_request");
+ok("an auction request without an RFQ is refused",
+  auction.request({ buyerId: "BUY-1" }).ok === false);
+
+const thin = auction.feasible({ eligibleSuppliers: 1, qty: 500, daysAvailable: 10 });
+ok("one supplier is not enough", thin.ok === false && thin.why.indexOf("three") >= 0, thin.why);
+const worth = auction.feasible({ eligibleSuppliers: 4, qty: 500, daysAvailable: 10, daysNeeded: 5 });
+ok("four suppliers and enough time is worth it", worth.ok === true);
+
+ok("an auction that is not worth it is not offered",
+  auction.offer(asked.record, NOW).ok === false);
+ok("the check says why it is not worth it",
+  auction.check(asked.record, { eligibleSuppliers: 2, qty: 500, daysAvailable: 10 }, NOW).ok === true &&
+  asked.record.status === "not_feasible");
+
+const good = auction.request({ rfqId: "RFQ-2", buyerId: "BUY-1", entry: "after_offer" });
+auction.check(good.record, { eligibleSuppliers: 4, qty: 500, daysAvailable: 10, daysNeeded: 5 }, NOW);
+ok("a good request waits for the owner", good.record.status === "awaiting_approval");
+ok("the owner sees the same reason the buyer got",
+  good.record.check && good.record.check.ok === true);
+ok("the auction is offered to the buyer", auction.offer(good.record, NOW).ok === true &&
+  good.record.status === "suggested");
+ok("the same auction is not offered twice", auction.offer(good.record, NOW).ok === false);
+
+ok("the buyer says no, and the reason is kept",
+  auction.answer(good.record, false, "we already have a supplier", NOW).ok === true &&
+  good.record.declinedAt > 0 && good.record.reason.indexOf("already") >= 0);
+ok("a declined auction is never offered again", auction.offer(good.record, NOW).ok === false);
+ok("a declined auction cannot be approved",
+  auction.approve(good.record, "owner", NOW).ok === false);
+
+const willing = auction.request({ rfqId: "RFQ-3", buyerId: "BUY-1" });
+auction.check(willing.record, { eligibleSuppliers: 5, qty: 900, daysAvailable: 12, daysNeeded: 7 }, NOW);
+ok("an approval needs its owner", auction.approve(willing.record, "", NOW).ok === false);
+ok("the owner approves, and only then may it start",
+  auction.approve(willing.record, "owner", NOW).ok === true &&
+  willing.record.status === "approved" && willing.record.approvedBy === "owner");
+
+const stopped = auction.request({ rfqId: "RFQ-4", buyerId: "BUY-1" });
+auction.check(stopped.record, { eligibleSuppliers: 5, qty: 900, daysAvailable: 12, daysNeeded: 7 }, NOW);
+ok("a cancelled request is recorded with its reason",
+  auction.cancel(stopped.record, "the buyer withdrew", NOW).ok === true &&
+  stopped.record.status === "cancelled");
+ok("a cancelled request is not offered", auction.offer(stopped.record, NOW).ok === false);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is

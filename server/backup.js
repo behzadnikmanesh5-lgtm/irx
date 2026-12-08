@@ -24,7 +24,10 @@ const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "ta
 const OPTIONAL = ["requests", "request_suppliers", "offers", "negotiations",
   "negotiation_events", "documents", "document_versions", "contracts", "inspections",
   "shipments", "commission_agreements", "commission_payments", "audit_event", "outbox",
-  "roles", "users", "sessions"];
+  "roles", "users", "sessions",
+  /* The reverse buying auction: a bid is a version, never an overwrite. */
+  "auctions", "auction_participants", "auction_rounds", "auction_bids",
+  "auction_bid_versions", "auction_events", "auction_evaluations"];
 
 /* Which tables this backup covers, given the tables the database really has:
    every required table, and the optional ones that exist. A pure function, so a

@@ -41,11 +41,16 @@ function read(file) {
 }
 
 const schemaText = read("server/db.js");
-const migration = read("docs/migrations/001-row-storage.sql");
+/* Every proposed migration, in order, as one text: a table created in 002 can be
+   referenced by a key added in 001 and the check sees both. */
+const files = ["docs/migrations/001-row-storage.sql", "docs/migrations/002-auction.sql"];
+const migration = files.map(read).join("\n");
 const backup = require("../server/backup.js");
 
 ok("the schema file is here", schemaText.length > 1000, schemaText.length);
-ok("the migration file is here", migration.length > 1000, migration.length);
+ok("every migration file is here", files.every(function (file) {
+  return read(file).length > 800;
+}), files.filter(function (file) { return read(file).length <= 800; }).join(", "));
 
 /* The tables the server writes today, from its own schema. */
 const current = [];
@@ -106,7 +111,8 @@ ok("the migration drops nothing", !/^\s*drop\s/im.test(migration));
 ok("the migration deletes no row", !/^\s*delete\s/im.test(migration));
 ok("the migration truncates nothing", !/^\s*truncate\s/im.test(migration));
 ok("the migration is one transaction",
-  /^\s*begin;/im.test(migration) && /^\s*commit;/im.test(migration));
+  (migration.match(/^\s*begin;/gim) || []).length === files.length &&
+  (migration.match(/^\s*commit;/gim) || []).length === files.length);
 
 /* Every create and every add is guarded, so a second run changes nothing. */
 const creates = (migration.match(/create table (?!if not exists)/g) || []).length;
