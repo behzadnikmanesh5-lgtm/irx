@@ -273,6 +273,15 @@ async function status() {
   } catch (err) { out.dev.resolveError = String((err && err.code) || ""); }
   if (live()) out.mainCounts = await counts(live());
   if (pair.ok) out.devCounts = await counts(dev());
+
+  /* A ping each way, so a string that resolves but cannot sign in is told apart
+     from one that really connects. Nothing is written by it. */
+  out.live.ping = false;
+  out.dev.ping = false;
+  try { if (live()) { await live().query("select 1"); out.live.ping = true; } }
+  catch (err) { out.live.pingError = String((err && err.message) || "").slice(0, 80); }
+  try { if (pair.ok) { await dev().query("select 1"); out.dev.ping = true; } }
+  catch (err) { out.dev.pingError = String((err && err.message) || "").slice(0, 80); }
   return out;
 }
 

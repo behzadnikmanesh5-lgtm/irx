@@ -18,10 +18,11 @@ const SCHEMA = [
   "create table if not exists messages (id text primary key, dir text not null, at_ms bigint not null, fa text, en text, buyer text, read boolean not null default false)",
   "create table if not exists activity (at_ms bigint not null, fa text, en text, unique (at_ms, fa))",
   "create table if not exists trash (id text primary key, kind text not null, at_ms bigint not null, body text not null)",
+  "create table if not exists contacts (id text primary key, name text not null, title text, channel text, at_ms bigint not null default 0)",
   "create table if not exists seq (kind text primary key, value integer not null)"
 ];
 
-const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "seq"];
+const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "contacts", "seq"];
 
 function pad(index) {
   const n = index + 1;
@@ -172,6 +173,21 @@ async function write(client, doc, full) {
     );
   }
 
+  /* The address book: each name with its short title, so a message can be
+     answered by the name on it from any device. */
+  for (const contact of (doc.contacts || []).slice(0, 500)) {
+    await client.query(
+      "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
+      [
+        contact.id || "C-" + String(contact.name || "").slice(0, 20),
+        String(contact.name || "").slice(0, 120),
+        String(contact.title || "").slice(0, 160),
+        String(contact.channel || "").slice(0, 40),
+        Number(contact.at) || 0
+      ]
+    );
+  }
+
   const productList = doc.products || [];
   for (let p = 0; p < productList.length; p += 1) {
     const product = productList[p];
@@ -258,7 +274,8 @@ async function read(pool) {
     pool.query("select * from channels order by id"),
     pool.query("select * from activity order by at_ms desc limit 200"),
     pool.query("select * from trash order by at_ms desc limit 120"),
-    pool.query("select * from seq")
+    pool.query("select * from seq"),
+    pool.query("select * from contacts order by at_ms desc limit 500")
   ]);
 
   const units = results[0];
@@ -274,6 +291,7 @@ async function read(pool) {
   const activity = results[10];
   const trash = results[11];
   const seq = results[12];
+  const contacts = results[13];
 
   const doc = {
     version: 2,
@@ -390,6 +408,10 @@ async function read(pool) {
       let record = {};
       try { record = JSON.parse(row.body || "{}"); } catch (err) { record = {}; }
       return { id: row.id, kind: row.kind, at: Number(row.at_ms), record: record };
+    }),
+    contacts: contacts.rows.map(function (row) {
+      return { id: row.id, name: row.name, title: row.title || "",
+        channel: row.channel || "", at: Number(row.at_ms) };
     })
   };
 
