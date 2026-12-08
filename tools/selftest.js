@@ -846,6 +846,130 @@ ok("the assistant still refuses a dangerous request",
 ok("the assistant still answers without a key, from the templates",
   assistantSays("hello") === "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.");
 
+/* The case: one number, one road forward, several suppliers without mixing,
+   and a buyer who never sees a supplier's name. No database, no clock. */
+const request = require("../server/request.js");
+const T2 = 1765000000000;
+
+ok("the case number is six digits", request.code(125) === "IRX-REQ-000125",
+  request.code(125));
+ok("a case with no number is refused", request.code(0) === "");
+
+const ask = { buyerId: "BUY-1", product: "pistachio", qty: 500, unit: "kg",
+  currency: "usd", destination: "Germany", incoterm: "CIF", quality: "grade A" };
+const opened = request.create(ask, 125, T2);
+ok("a case is opened with its number", opened.ok === true &&
+  opened.record.code === "IRX-REQ-000125" && opened.record.status === "received");
+ok("its opening is in its history", opened.record.history.length === 1 &&
+  opened.record.history[0].to === "received");
+ok("a case without a product is refused",
+  request.create({ buyerId: "B", qty: 1, unit: "kg", currency: "USD" }, 1, T2).ok === false);
+ok("a case without a quantity is refused",
+  request.create({ buyerId: "B", product: "x", unit: "kg", currency: "USD" }, 1, T2).ok === false);
+ok("a case without a number from the sequence is refused",
+  request.create(ask, 0, T2).ok === false);
+ok("the case keeps its buyer and its specification",
+  opened.record.buyerId === "BUY-1" && opened.record.quality === "grade A");
+
+/* The same request twice is one case. */
+ok("the same request again is the case already here",
+  Boolean(request.duplicate([opened.record], ask, T2 + 1000)));
+ok("another product is not a duplicate",
+  request.duplicate([opened.record], Object.assign({}, ask, { product: "saffron" }), T2) === null);
+ok("another quantity is not a duplicate",
+  request.duplicate([opened.record], Object.assign({}, ask, { qty: 900 }), T2) === null);
+ok("the same request a year later is a new case",
+  request.duplicate([opened.record], ask, T2 + 400 * 24 * 3600 * 1000) === null);
+
+const caseFile = opened.record;
+ok("the case moves one step forward",
+  request.advance(caseFile, "buyer_check", "owner", "checked", T2).ok === true &&
+  caseFile.status === "buyer_check");
+ok("a step already passed is refused",
+  request.advance(caseFile, "received", "owner", "", T2).ok === false);
+ok("a step two ahead is refused",
+  request.advance(caseFile, "sourcing", "owner", "", T2).ok === false);
+ok("an unknown step is refused",
+  request.advance(caseFile, "teleported", "owner", "", T2).ok === false);
+ok("a side state needs its reason",
+  request.advance(caseFile, "on_hold", "owner", "", T2).ok === false);
+ok("a side state with its reason is recorded",
+  request.advance(caseFile, "on_hold", "owner", "the buyer is travelling", T2).ok === true &&
+  caseFile.sideReason.indexOf("travelling") >= 0);
+request.advance(caseFile, "validated", "owner", "", T2);
+ok("the case is validated", caseFile.status === "validated");
+
+/* Several suppliers on one case, each with its own offer. */
+ok("a supplier is invited", request.addSupplier(caseFile, "SUP-1", T2).ok === true);
+ok("the same supplier twice is refused",
+  request.addSupplier(caseFile, "SUP-1", T2).ok === false);
+request.addSupplier(caseFile, "SUP-2", T2);
+ok("two suppliers are on the case", caseFile.suppliers.length === 2);
+ok("an offer from a supplier on the case is taken", (function () {
+  const one = request.addOffer(caseFile, { supplierId: "SUP-1", price: "1,200",
+    currency: "USD", qty: 500, unit: "kg", incoterm: "CIF", validUntil: T2 + 86400000 }, T2);
+  const two = request.addOffer(caseFile, { supplierId: "SUP-2", price: 1100,
+    currency: "USD", qty: 500, unit: "kg", incoterm: "CIF", validUntil: T2 + 86400000 }, T2);
+  return one.ok === true && two.ok === true && caseFile.offers.length === 2;
+})());
+ok("a second price from one supplier is a new version", (function () {
+  const again = request.addOffer(caseFile, { supplierId: "SUP-1", price: 1150,
+    currency: "USD", qty: 500, unit: "kg", incoterm: "CIF" }, T2);
+  return again.ok === true && again.offer.version === 2 &&
+    caseFile.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 2;
+})());
+ok("an offer from a supplier not on the case is refused",
+  request.addOffer(caseFile, { supplierId: "SUP-9", price: 10, currency: "USD" }, T2).ok === false);
+ok("an offer without a price is refused",
+  request.addOffer(caseFile, { supplierId: "SUP-1", currency: "USD" }, T2).ok === false);
+
+/* What the buyer may see: their case, and the suppliers named as letters. */
+const buyerCaseView = request.view(caseFile, "buyer");
+ok("the buyer reads the case", buyerCaseView.ok === true && buyerCaseView.full === false);
+ok("the buyer sees the offers' numbers",
+  buyerCaseView.record.offers.length === 3 && buyerCaseView.record.offers[0].price > 0);
+ok("the buyer sees no supplier id",
+  JSON.stringify(buyerCaseView).indexOf("SUP-1") === -1 &&
+  JSON.stringify(buyerCaseView).indexOf("SUP-2") === -1);
+ok("the buyer sees the suppliers as letters",
+  buyerCaseView.record.suppliers.indexOf("Supplier A") === 0,
+  buyerCaseView.record.suppliers.join(","));
+const ownerView2 = request.view(caseFile, "manager");
+ok("the owner reads the whole case", ownerView2.ok === true && ownerView2.full === true &&
+  ownerView2.record === caseFile);
+
+/* The case ends with its result and its reason, once. */
+ok("a case is not completed before it is delivered",
+  request.close(caseFile, "completed", "all good", T2).ok === false);
+request.advance(caseFile, "sourcing", "owner", "", T2);
+request.advance(caseFile, "supplier_check", "owner", "", T2);
+request.advance(caseFile, "quotes", "owner", "", T2);
+/* An offer cannot be prepared on a case that has no offer yet. */
+const emptyCase = request.create(ask, 127, T2).record;
+request.advance(emptyCase, "buyer_check", "owner", "", T2);
+request.advance(emptyCase, "validated", "owner", "", T2);
+request.advance(emptyCase, "sourcing", "owner", "", T2);
+request.advance(emptyCase, "supplier_check", "owner", "", T2);
+request.advance(emptyCase, "quotes", "owner", "", T2);
+ok("an offer is not prepared before a quote is on the case",
+  request.advance(emptyCase, "offer_prepared", "owner", "", T2).ok === false);
+
+/* The way forward to delivery, then the close. */
+["offer_prepared", "negotiating", "agreed", "risk_documents", "contract",
+  "inspection", "logistics", "delivery"].forEach(function (step) {
+  request.advance(caseFile, step, "owner", "", T2);
+});
+ok("the case reached delivery", caseFile.status === "delivery", caseFile.status);
+ok("the case is closed with its result",
+  request.close(caseFile, "completed", "delivered and paid", T2).ok === true &&
+  caseFile.status === "closed" && caseFile.result.outcome === "completed");
+ok("a closed case is not closed twice",
+  request.close(caseFile, "completed", "again", T2).ok === false);
+ok("a closed case takes no new supplier",
+  request.addSupplier(caseFile, "SUP-3", T2).ok === false);
+ok("a close without its reason is refused",
+  request.close(request.create(ask, 126, T2).record, "lost", "", T2).ok === false);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is
