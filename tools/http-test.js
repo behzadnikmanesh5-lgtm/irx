@@ -191,6 +191,85 @@ async function main() {
       ownMigration.text.indexOf("بازبینی طرح مرحلهٔ ۳ و ۴") >= 0,
       ownMigration.text.slice(0, 80));
 
+    /* ---- the owner's report: numbers counted from the records, read-only ---- */
+    const beforeReport = await ask("/api/state", { headers: { cookie: cookie } });
+    let beforeVersion = 0;
+    let buyersInState = 0;
+    let rfqsInState = 0;
+    try {
+      const doc = JSON.parse(beforeReport.text);
+      beforeVersion = Number(doc.version) || 0;
+      buyersInState = (doc.data.buyers || []).length;
+      rfqsInState = (doc.data.rfqs || []).length;
+    } catch (err) { beforeVersion = 0; }
+
+    const reportAnon = await ask("/api/report");
+    ok("the report is refused without a session", reportAnon.status === 401,
+      "status " + reportAnon.status);
+
+    const reportJSON = await ask("/api/report",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the report", reportJSON.status === 200, "status " + reportJSON.status);
+    let counted = {};
+    try { counted = JSON.parse(reportJSON.text); } catch (err) { counted = {}; }
+    ok("the report counts the buyers it was given",
+      Boolean(counted.buyers) && counted.buyers.total === buyersInState,
+      (counted.buyers && counted.buyers.total) + " of " + buyersInState);
+    ok("the report counts the RFQs it was given",
+      Boolean(counted.rfqs) && counted.rfqs.total === rfqsInState,
+      (counted.rfqs && counted.rfqs.total) + " of " + rfqsInState);
+    ok("the report carries no email", reportJSON.text.indexOf("@") === -1,
+      reportJSON.text.slice(0, 80));
+    ok("the report carries no supplier name",
+      reportJSON.text.indexOf("Nordlicht") === -1, reportJSON.text.slice(0, 80));
+
+    const reportCSV = await ask("/api/report?format=csv",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the CSV report answers", reportCSV.status === 200, "status " + reportCSV.status);
+    ok("the CSV report is sent as a CSV",
+      String(reportCSV.headers.get("content-type") || "").indexOf("text/csv") >= 0,
+      reportCSV.headers.get("content-type"));
+    ok("the CSV report starts with its header",
+      reportCSV.text.replace(/^\uFEFF/, "").split("\n")[0] === "section,key,value",
+      reportCSV.text.slice(0, 40));
+    ok("the CSV report carries no email", reportCSV.text.indexOf("@") === -1,
+      reportCSV.text.slice(0, 80));
+
+    const reportBad = await ask("/api/report?format=xml",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("an unknown report format is refused", reportBad.status === 400,
+      "status " + reportBad.status);
+
+    const afterReport = await ask("/api/state", { headers: { cookie: cookie } });
+    let afterVersion = 0;
+    try { afterVersion = Number(JSON.parse(afterReport.text).version) || 0; } catch (err) {}
+    ok("the report writes nothing", afterVersion === beforeVersion,
+      beforeVersion + " to " + afterVersion);
+
+    /* ---- scenario F: a caller without the session cannot see a supplier's own
+       file, and cannot reach any owner route that carries one ---- */
+    const privateRoutes = ["/api/state", "/api/intake", "/api/report", "/api/messages",
+      "/api/system", "/api/net"];
+    let leakedRoutes = 0;
+    for (const route of privateRoutes) {
+      const answer = await ask(route);
+      if (answer.status !== 401) leakedRoutes += 1;
+      if (answer.text.indexOf("Nordlicht") >= 0 || answer.text.indexOf("@example.com") >= 0) {
+        leakedRoutes += 1;
+      }
+    }
+    ok("no owner route answers a caller without the session", leakedRoutes === 0,
+      String(leakedRoutes));
+
+    /* A wrong session is as good as none: a cookie signed with another key is
+       refused by every one of those routes. */
+    let forgedLeaks = 0;
+    for (const route of privateRoutes) {
+      const answer = await ask(route, { headers: { cookie: "irx_session=not.a-real-signature" } });
+      if (answer.status !== 401) forgedLeaks += 1;
+    }
+    ok("a forged session opens no owner route", forgedLeaks === 0, String(forgedLeaks));
+
     const ownCommand = await ask("/irx-command.html", { headers: { cookie: cookie } });
     ok("the owner opens the dashboard", ownCommand.status === 200, "status " + ownCommand.status);
     /* The dashboard is one large document (about 200,000 characters); the

@@ -114,6 +114,98 @@ ok("an empty text is not risky", risk.isRisky("") === false);
 ok("a list is risky if one entry is", risk.isRisky(["pistachio", "rifle"]) === true);
 ok("a list of clean entries is not", risk.isRisky(["pistachio", "saffron"]) === false);
 
+/* The owner's report is counted from the records, so the count is checked on a
+   made-up document: every figure here is known, and a wrong one fails the build.
+   The report never carries a name or a way to reach anyone, so the CSV is
+   searched for both. No database is touched. */
+const report = require("../server/report.js");
+const sample = {
+  buyers: [
+    { stage: "lead", value: 100, verified: false },
+    { stage: "deal", value: 900, verified: true },
+    { stage: "lead", value: 0, verified: false }
+  ],
+  suppliers: [{ level: 2 }, { level: 2 }, { level: 0 }],
+  rfqs: [{ stage: "new", quotes: 0 }, { stage: "quoted", quotes: 3 }],
+  deals: [{ stage: "contract", value: 5000, commission: 500, fee: 20 },
+    { stage: "closed", value: 1000, commission: 100, fee: 0 }],
+  tasks: [{ status: "open", dueInDays: -2 }, { status: "done", dueInDays: 1 }],
+  alerts: [{ done: false }, { done: true }],
+  messages: [{ read: false }, { read: true }, { read: true }],
+  contacts: [{ name: "Someone", email: "someone@example.com" }],
+  intake: [{ status: "approved", private: { email: "supplier@example.com" } },
+    { status: "submitted", private: { email: "second@example.com" } }],
+  channels: [{ spend: 10, leads: 2, deals: 1 }, { spend: 5, leads: 1, deals: 0 }]
+};
+
+const counted = report.summary(sample, { storage: "memory", version: 7 });
+ok("the report counts every buyer", counted.buyers.total === 3, counted.buyers.total);
+ok("the report counts a stage", counted.buyers.byStage.lead === 2, counted.buyers.byStage.lead);
+ok("a stage with no record is 0", counted.buyers.byStage.negotiation === 0);
+ok("the report counts verified buyers", counted.buyers.verified === 1);
+ok("the report sums a value", counted.buyers.value === 1000, counted.buyers.value);
+ok("the report counts suppliers by level", counted.suppliers.byLevel["2"] === 2);
+ok("the report counts unanswered RFQs", counted.rfqs.unanswered === 1);
+ok("the report sums commission", counted.deals.commission === 600, counted.deals.commission);
+ok("the report counts late tasks", counted.tasks.late === 1);
+ok("the report counts open tasks", counted.tasks.open === 1);
+ok("the report counts unread messages", counted.messages.unread === 1);
+ok("the report counts a supplier file by status", counted.supplierFiles.byStatus.approved === 1);
+ok("the report sums channel spend", counted.channels.spend === 15);
+ok("the report carries the storage and version", counted.storage === "memory" && counted.version === 7);
+
+const empty = report.summary({}, { storage: "memory", version: 1 });
+ok("an empty document counts 0 and does not throw", empty.buyers.total === 0 &&
+  empty.deals.value === 0 && empty.channels.spend === 0);
+
+const sheet = report.csv(counted);
+ok("the CSV starts with a byte-order mark", sheet.charAt(0) === "\uFEFF");
+ok("the CSV starts with its header",
+  sheet.replace(/^\uFEFF/, "").split("\n")[0] === "section,key,value");
+ok("the CSV carries a count", sheet.indexOf("buyers,total,3") >= 0);
+ok("the CSV carries a nested stage", sheet.indexOf("buyers,byStage.lead,2") >= 0);
+ok("the CSV carries no email", sheet.indexOf("@") === -1);
+ok("the CSV carries no name", sheet.indexOf("Someone") === -1);
+ok("the CSV carries no supplier file", sheet.indexOf("supplier@example.com") === -1);
+ok("the CSV stays small", sheet.length < 20000, sheet.length);
+ok("clean data reports no duplicate", counted.duplicates.buyers === 0, counted.duplicates.buyers);
+
+/* A repeated record is counted as a duplicate, not as a second record. */
+const repeated = report.summary({ buyers: [
+  { id: "BUY-1", stage: "lead", value: 100 },
+  { id: "BUY-1", stage: "deal", value: 900 },
+  { id: "BUY-2", stage: "lead", value: 50 }
+] }, { storage: "memory", version: 1 });
+ok("a repeated id is reported", repeated.duplicates.buyers === 1, repeated.duplicates.buyers);
+ok("a repeated id is still counted twice in the list", repeated.buyers.total === 3,
+  repeated.buyers.total);
+
+/* A cell a spreadsheet would run as a formula is defused. */
+ok("a formula in a cell is defused", report.defuse("=HYPERLINK(\"http://x\")").charAt(0) === "'");
+ok("a plus in a cell is defused", report.defuse("+1").charAt(0) === "'");
+ok("an @ in a cell is defused", report.defuse("@SUM").charAt(0) === "'");
+ok("a number is left as it is", report.defuse("500") === "500");
+const tricked = report.csv({ at: "=1+1", storage: "memory", version: 1 });
+ok("a defused cell is in the CSV with its quote", tricked.indexOf("'=1+1") >= 0);
+
+/* A large document is counted without being copied, and the CSV stays the same
+   size however many records there are: only counts travel. */
+const many = { buyers: [], deals: [] };
+for (let i = 0; i < 20000; i += 1) {
+  many.buyers.push({ id: "BUY-" + i, stage: i % 2 ? "lead" : "deal", value: 10 });
+  many.deals.push({ id: "DEAL-" + i, stage: "closed", value: 5, commission: 1, fee: 0 });
+}
+const big = report.summary(many, { storage: "postgres", version: 3 });
+ok("twenty thousand buyers are counted", big.buyers.total === 20000, big.buyers.total);
+ok("twenty thousand deals are summed", big.deals.value === 100000, big.deals.value);
+ok("a large document still makes a small CSV", report.csv(big).length < 20000,
+  report.csv(big).length);
+
+/* A cell with a comma or a quote must not become two columns. */
+const tricky = report.csv({ at: "a,b", storage: 'say "hi"', version: 1 });
+ok("a comma in a cell is quoted", tricky.indexOf('"a,b"') >= 0);
+ok("a quote in a cell is doubled", tricky.indexOf('"say ""hi"""') >= 0);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is

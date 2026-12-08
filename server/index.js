@@ -781,6 +781,44 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the owner's own report: numbers counted from the records, and the same
+     numbers as a CSV. It only reads, it needs the session, and it carries no
+     name, no contact and no message: a copy of it leaks nothing. ---- */
+  if (pathname === "/api/report") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    /* One switch only: anything else is refused rather than silently ignored,
+       so a typo never returns a file that is not what was asked for. */
+    const format = url.searchParams.get("format") || "json";
+    if (format !== "json" && format !== "csv") {
+      sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+      return;
+    }
+    const report = require("./report.js");
+    const snap = store.snapshot();
+    const out = report.summary((snap && snap.data) || {}, snap);
+    if (format === "json") {
+      sendJSON(res, 200, Object.assign({ ok: true }, out));
+      return;
+    }
+    const text = report.csv(out);
+    res.writeHead(200, {
+      "content-type": "text/csv; charset=utf-8",
+      "cache-control": "no-store",
+      "content-disposition": "attachment; filename=irx-report-" + out.at.slice(0, 10) + ".csv",
+      "x-irx-rows": String(report.rows(out).length),
+      "content-length": Buffer.byteLength(text)
+    });
+    res.end(text);
+    return;
+  }
+
   /* ---- the public showcase: only a product the owner approved, and only its
      public words. A supplier's own file - company, contact, email, phone - is
      never part of this answer, however the page is asked. ---- */

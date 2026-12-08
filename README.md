@@ -35,6 +35,7 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 | `/api/public/supplier` | A supplier registers a product (rate limited) |
 | `/api/public/showcase` | The approved products, with no supplier in them |
 | `/api/intake` | The owner's queue of supplier files (session) |
+| `/api/report` | The owner's own numbers, and the same as a CSV (session) |
 
 ## Configuration
 
