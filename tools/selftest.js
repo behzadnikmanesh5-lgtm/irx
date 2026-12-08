@@ -94,6 +94,38 @@ const short = p1.review([["Nordhandel", ""]], ["company", "country"], []);
 ok("a missing field is a failed line", short.bad.length === 1 &&
   short.bad[0].why.indexOf("missing") === 0);
 
+/* The rules above cover shared/p1.js only. The server files are checked here
+   too, so a syntax error fails the build instead of reaching a publish, where
+   its only sign would be a page that never answers. Nothing is run: each file
+   is parsed, not executed, so no connection and no password is touched. */
+const fs = require("fs");
+const nodePath = require("path");
+const { execFileSync } = require("child_process");
+
+const serverDir = nodePath.join(__dirname, "..", "server");
+const serverFiles = fs.readdirSync(serverDir).filter(function (name) {
+  return name.slice(-3) === ".js";
+});
+ok("the server has files to check", serverFiles.length > 0);
+serverFiles.forEach(function (name) {
+  try {
+    execFileSync(process.execPath, ["--check", nodePath.join(serverDir, name)], { stdio: "pipe" });
+    passed += 1;
+  } catch (err) {
+    failures.push("server/" + name + " does not parse");
+  }
+});
+
+/* The pages that are served must exist and be whole, or the owner gets a blank
+   screen with no idea why. irx.html is a redirect stub on purpose, so it is
+   held to a smaller floor than the two real pages. */
+[["index.html", 2000], ["irx-command.html", 2000], ["irx.html", 120]].forEach(function (pair) {
+  const file = nodePath.join(__dirname, "..", pair[0]);
+  ok(pair[0] + " is here", fs.existsSync(file));
+  const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  ok(pair[0] + " is not an empty file", text.length > pair[1]);
+});
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

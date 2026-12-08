@@ -1,0 +1,191 @@
+/* The build runs this: the server is started for real, with a password set, and
+   asked the questions that matter — what an anonymous caller gets, what the
+   owner gets, and whether the site still answers. It runs in memory mode (no
+   database is set here) and touches nothing outside this build: no file, no
+   record, no outside host. A failure fails the publish. */
+
+const { spawn } = require("child_process");
+const nodePath = require("path");
+
+const PORT = 8099;
+const BASE = "http://127.0.0.1:" + PORT;
+const PASSWORD = "build-check-only-not-a-real-password";
+
+const failures = [];
+let passed = 0;
+
+function ok(name, condition, detail) {
+  if (condition) {
+    passed += 1;
+    return;
+  }
+  failures.push(name + (detail ? " (" + String(detail).slice(0, 120) + ")" : ""));
+}
+
+function wait(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+/* A request that never follows a redirect and never throws on a status: the
+   status itself is what is being tested. */
+async function ask(path, options) {
+  const opts = Object.assign({ redirect: "manual" }, options || {});
+  const res = await fetch(BASE + path, opts);
+  let text = "";
+  try { text = await res.text(); } catch (err) { text = ""; }
+  return { status: res.status, headers: res.headers, text: text };
+}
+
+async function main() {
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: Object.assign({}, process.env, {
+      PORT: String(PORT),
+      OWNER_PASSWORD: PASSWORD,
+      OWNER_PASSWORD_HASH: "",
+      DATABASE_URL: "",
+      DATABASE_URL_DEV: "",
+      TELEGRAM_BOT_TOKEN: "",
+      IRX_API_KEY: ""
+    }),
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      const res = await ask("/api/health");
+      if (res.status === 200) { up = true; break; }
+    } catch (err) {}
+    await wait(250);
+  }
+
+  if (!up) {
+    console.error("[irx] http test could not start the server:\n" + log);
+    child.kill("SIGKILL");
+    process.exit(1);
+  }
+
+  try {
+    /* ---- the public site keeps working ---- */
+    const home = await ask("/");
+    ok("the public catalogue answers", home.status === 200, "status " + home.status);
+    ok("the public catalogue is the real page", home.text.indexOf("IRX") >= 0);
+
+    /* ---- the owner's screens are refused without the session ---- */
+    const command = await ask("/irx-command.html");
+    ok("/irx-command.html is refused without a session", command.status === 401, "status " + command.status);
+    ok("/irx-command.html shows a password field instead", command.text.indexOf('type="password"') >= 0);
+    ok("/irx-command.html leaks no dashboard", command.text.indexOf("COMMAND CENTER") === -1);
+
+    const board = await ask("/irx-board.html");
+    ok("/irx-board.html is refused without a session", board.status === 401, "status " + board.status);
+
+    /* ---- the records and the owner's routes are refused without the session ---- */
+    const messages = await ask("/api/messages");
+    ok("/api/messages is refused without a session", messages.status === 401, "status " + messages.status);
+    ok("/api/messages returns no record", messages.text.indexOf("Nordhandel") === -1 && messages.text.indexOf('"messages"') === -1);
+
+    const state = await ask("/api/state");
+    ok("/api/state is refused without a session", state.status === 401, "status " + state.status);
+
+    const translate = await ask("/api/translate", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ text: "سلام" })
+    });
+    ok("/api/translate is refused without a session", translate.status === 401, "status " + translate.status);
+
+    const assistant = await ask("/api/assistant", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ text: "hello" })
+    });
+    ok("/api/assistant is refused without a session", assistant.status === 401, "status " + assistant.status);
+
+    const action = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [] })
+    });
+    ok("/api/action is refused without a session", action.status === 401, "status " + action.status);
+
+    /* ---- the private folders stay private ---- */
+    const docs = await ask("/docs/BACKUP.md");
+    ok("/docs/ is not served", docs.status === 404, "status " + docs.status);
+    const serverFile = await ask("/server/index.js");
+    ok("/server/ is not served", serverFile.status === 404, "status " + serverFile.status);
+
+    /* ---- the security headers are on the answer ---- */
+    ok("nosniff is sent", String(home.headers.get("x-content-type-options") || "") === "nosniff");
+    ok("a referrer policy is sent", Boolean(home.headers.get("referrer-policy")));
+    const csp = String(home.headers.get("content-security-policy-report-only") || "");
+    ok("a report-only CSP is sent", csp.indexOf("default-src") >= 0);
+    ok("the CSP names no outside host", csp.indexOf("http") === -1, csp.slice(0, 60));
+
+    /* ---- the wrong password is refused, the right one works ---- */
+    const wrong = await ask("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: "not-the-password" })
+    });
+    ok("a wrong password is refused", wrong.status === 401, "status " + wrong.status);
+
+    const right = await ask("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    ok("the owner's password signs in", right.status === 200, "status " + right.status);
+    const cookie = String(right.headers.get("set-cookie") || "").split(";")[0];
+    ok("the sign-in sets a session cookie", cookie.indexOf("irx_session=") === 0);
+    ok("the cookie is HttpOnly", String(right.headers.get("set-cookie") || "").indexOf("HttpOnly") >= 0);
+
+    /* ---- the owner still gets everything: the guard did not break the app ---- */
+    const ownMessages = await ask("/api/messages", { headers: { cookie: cookie } });
+    ok("the owner reads the inbox", ownMessages.status === 200, "status " + ownMessages.status);
+
+    const ownState = await ask("/api/state", { headers: { cookie: cookie } });
+    ok("the owner reads the records", ownState.status === 200, "status " + ownState.status);
+
+    const ownCommand = await ask("/irx-command.html", { headers: { cookie: cookie } });
+    ok("the owner opens the dashboard", ownCommand.status === 200, "status " + ownCommand.status);
+    /* The dashboard is one large document (about 200,000 characters); the
+       sign-in card is about 1,500. Size alone tells them apart, and it does not
+       depend on any word the dashboard also happens to contain. */
+    ok("the owner gets the real dashboard, not the sign-in card",
+      ownCommand.text.length > 20000, "length " + ownCommand.text.length);
+
+    /* ---- a change with the session but without the page's own header is refused ---- */
+    const noHeader = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [] })
+    });
+    ok("a change without the change header is refused", noHeader.status === 401, "status " + noHeader.status);
+
+    /* ---- signing out ends the session ---- */
+    const out = await ask("/api/auth/logout", {
+      method: "POST",
+      headers: { "x-irx-csrf": "1", cookie: cookie }
+    });
+    ok("signing out is accepted", out.status === 200, "status " + out.status);
+  } finally {
+    child.kill("SIGKILL");
+  }
+
+  if (failures.length) {
+    console.error("[irx] http test FAILED: " + failures.join(" | "));
+    process.exit(1);
+  }
+
+  console.log("[irx] http test: " + passed + " checks passed");
+}
+
+main().catch(function (err) {
+  console.error("[irx] http test failed:", (err && err.message) || err);
+  process.exit(1);
+});

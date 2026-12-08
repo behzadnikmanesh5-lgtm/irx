@@ -37,6 +37,81 @@ const TYPES = {
 const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/",
   "/docs/", "/tools/", "/REPORT.md", "/README.md", "/CREDITS.md", "/netlify.toml"];
 
+/* The owner's own screens. They are refused to a visitor without the session,
+   served by the server and not only by the page's own script: hiding a link is
+   not access control. The sign-in page below stays open, or nobody could sign in. */
+const OWNER_PAGES = ["/irx.html", "/irx-board.html", "/irx-command.html", "/irx-db.html"];
+
+/* A policy written for what these pages really use: their own files, their own
+   inline scripts and styles, their own images. Nothing is loaded from another
+   host, so nothing from another host is allowed. It is sent in report-only mode
+   for now, so a rule that is too tight cannot break a page while it is checked. */
+const CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "img-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "connect-src 'self'",
+  "font-src 'self' data:",
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+].join("; ");
+
+/* The headers that are safe to enforce today. Content-Security-Policy is sent
+   report-only beside them; X-Frame-Options is deliberately not sent yet, because
+   the preview may show the app inside another page and a refused frame is a
+   blank screen. */
+function securityHeaders(res) {
+  if (res.headersSent) return;
+  try {
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("referrer-policy", "strict-origin-when-cross-origin");
+    res.setHeader("permissions-policy", "geolocation=(), microphone=(), camera=()");
+    res.setHeader("content-security-policy-report-only", CSP);
+  } catch (err) {}
+}
+
+/* The one page a visitor without the session gets for the owner's screens: it
+   signs in against the same route the app uses and reloads. It carries no
+   record, no figure and no name. */
+function signInPage() {
+  return "<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\" />" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />" +
+    "<title>IRX — sign in</title><style>" +
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;" +
+    "background:#070f1e;color:#e9eff8;font-family:-apple-system,Helvetica,Arial,sans-serif}" +
+    "main{width:min(92vw,340px);padding:26px;border:1px solid rgba(240,207,133,.28);" +
+    "border-radius:14px;background:rgba(255,255,255,.03)}" +
+    "h1{margin:0 0 4px;font-size:19px;color:#f0cf85}" +
+    "p{margin:0 0 16px;font-size:13px;line-height:1.6;color:#9fb0c9}" +
+    "input{width:100%;box-sizing:border-box;padding:12px;border-radius:9px;margin-bottom:10px;" +
+    "border:1px solid rgba(255,255,255,.18);background:#0b1628;color:#e9eff8;font-size:16px}" +
+    "button{width:100%;padding:12px;border:0;border-radius:9px;background:#f0cf85;color:#0b1628;" +
+    "font-size:15px;font-weight:700;cursor:pointer}" +
+    "#note{margin-top:12px;font-size:12px;color:#f0a0a0;min-height:16px}" +
+    "</style></head><body><main><h1>IRX</h1>" +
+    "<p>ورود مدیر / Owner sign-in</p>" +
+    "<form id=\"f\"><input id=\"p\" type=\"password\" autocomplete=\"current-password\" " +
+    "placeholder=\"رمز مدیر / password\" /><button type=\"submit\">ورود / Sign in</button></form>" +
+    "<div id=\"note\"></div></main><script>" +
+    "document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();" +
+    "var n=document.getElementById('note');n.textContent='…';" +
+    "fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({password:document.getElementById('p').value})})" +
+    ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})" +
+    ".then(function(x){if(x.ok){location.reload();}else{n.textContent=(x.d&&x.d.error)||'sign-in failed';}})" +
+    ".catch(function(){n.textContent='not reachable';});});" +
+    "</script></body></html>";
+}
+
+/* Open mode (no password set) stays as it is, so nothing that works today stops
+   working; with a password, a record and a message need the session. */
+function signedIn(req) {
+  return !auth.enabled() || Boolean(auth.session(req));
+}
+
 /* One small limiter for the public form: 10 requests per address per hour. */
 const hits = new Map();
 const HOUR = 60 * 60 * 1000;
@@ -278,20 +353,13 @@ async function serveStatic(req, res, pathname) {
     }
   }
 
-  /* The dashboards show business records, so they open only for the owner;
-     the public site, the product pages and the sign-in page stay open. */
-  if (auth.enabled() && !auth.session(req) &&
-      (clean === "/irx-board.html" || clean === "/irx.html")) {
-    const page = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\" />" +
-      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />" +
-      "<title>IRX — sign in</title></head><body style=\"margin:0;min-height:100vh;" +
-      "display:flex;align-items:center;justify-content:center;background:#070f1e;" +
-      "color:#e9eff8;font-family:-apple-system,Helvetica,Arial,sans-serif\">" +
-      "<p>IRX — the dashboard opens after sign-in at " +
-      "<a style=\"color:#f0cf85\" href=\"/irx-command.html\">the Command Center</a>.</p>" +
-      "</body></html>";
+  /* The owner's screens show business records, so the server refuses them
+     without the session; the public site, the product pages and the sign-in
+     page stay open. Refusing here, not only in the page's own script, is what
+     makes it access control rather than a hidden link. */
+  if (auth.enabled() && !auth.session(req) && OWNER_PAGES.indexOf(clean) !== -1) {
     res.writeHead(401, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-    res.end(page);
+    res.end(signInPage());
     return;
   }
 
@@ -327,6 +395,7 @@ async function serveStatic(req, res, pathname) {
 async function handler(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const pathname = url.pathname;
+  securityHeaders(res);
 
   /* ---- a read-only diagnosis of the network: does this container resolve
      names at all, and does the database's host resolve? No secret is shown:
@@ -566,6 +635,12 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
+    /* The assistant answers with the owner's model key and reads the owner's
+       records, so it needs the session as well as the rate limit. */
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
     const address = clientAddress(req);
     if (limited(String(address))) {
       sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
@@ -594,6 +669,12 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
+    /* The English is written by the owner's own model key, so this is the
+       owner's route: an anonymous caller could spend that key. */
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
     let body = null;
     try {
       const raw = await readBody(req);
@@ -615,6 +696,12 @@ async function handler(req, res) {
   if (pathname === "/api/messages") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    /* The inbox is correspondence with buyers and suppliers: it opens for the
+       owner's session, never for an anonymous visitor. */
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
     const snap = store.snapshot();
@@ -814,9 +901,12 @@ async function handler(req, res) {
       return;
     }
     const backup = require("./backup.js");
-    const apart = backup.separate();
-    if (!apart.ok) {
-      sendJSON(res, 501, { ok: false, error: apart.why });
+    /* Apart is proven by asking each connection which database it is, not by
+       comparing the two strings; a restore that reached the live database
+       would replace its records, so this is refused before anything is read. */
+    const pair = await backup.apart();
+    if (!pair.ok) {
+      sendJSON(res, 501, { ok: false, error: pair.why });
       return;
     }
     if (!authorized(req)) {

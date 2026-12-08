@@ -14,7 +14,8 @@ const db = require("./db.js");
 
 const SCHEMA_VERSION = 1;
 const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks",
-  "alerts", "products", "channels", "trash", "contacts", "seq", "meta", "activity", "backups"];
+  "alerts", "products", "channels", "trash", "contacts", "suppliers_intake", "seq",
+  "meta", "activity", "backups"];
 
 let mainPool = null;
 let devPool = null;
@@ -124,6 +125,49 @@ function separate() {
   return { ok: true, why: "" };
 }
 
+/* Which database a connection is really talking to, asked of the server itself:
+   the name, the address it came in on and the port. Two strings can differ while
+   reaching one database (an alias, a pooler, a second name for the same host), so
+   this is the proof, and the strings alone are not. */
+async function identity(pool) {
+  const result = await pool.query(
+    "select current_database() as db, coalesce(inet_server_addr()::text,'') as addr, " +
+    "coalesce(inet_server_port(),0)::text as port"
+  );
+  const row = (result.rows && result.rows[0]) || {};
+  return String(row.db || "") + "@" + String(row.addr || "") + ":" + String(row.port || "");
+}
+
+/* Proof that the live and development connections are apart, before anything is
+   written. The raw identity never leaves this function: only a short fingerprint
+   of each comes back, so no address is written into a reply. */
+async function apart() {
+  const pair = separate();
+  if (!pair.ok) return { ok: false, why: pair.why };
+  const livePool = live();
+  const devPool = dev();
+  if (!livePool || !devPool) return { ok: false, why: "one of the two connections is missing" };
+  let liveId = "";
+  let devId = "";
+  try {
+    liveId = await identity(livePool);
+  } catch (err) {
+    return { ok: false, why: "the live database could not say which database it is: " + String((err && err.message) || "").slice(0, 100) };
+  }
+  try {
+    devId = await identity(devPool);
+  } catch (err) {
+    return { ok: false, why: "the development database could not be reached: " + String((err && err.message) || "").slice(0, 100) };
+  }
+  const same = liveId === devId;
+  return {
+    ok: !same,
+    why: same ? "both connections reach the same database; a restore is refused" : "",
+    live: checksum(liveId).slice(0, 12),
+    dev: checksum(devId).slice(0, 12)
+  };
+}
+
 function live() {
   const url = liveUrl();
   if (!url) return null;
@@ -154,7 +198,9 @@ async function counts(pool) {
 /* Every table is read as the rows it holds, column for column, so a restore can
    write them back exactly as they were — no field is renamed or lost. A table
    this database does not have yet is read as empty, so a fresh branch is still
-   backed up. */
+   backed up; but any other failure (a dropped connection, a permission, a
+   broken table) stops the whole backup with its own error, because a backup
+   that quietly leaves a table out is worse than no backup: it looks whole. */
 async function dump(pool) {
   if (!pool) throw new Error("no database connection");
   const tables = {};
@@ -163,7 +209,14 @@ async function dump(pool) {
       const result = await pool.query("select * from " + table);
       tables[table] = result.rows;
     } catch (err) {
-      tables[table] = [];
+      /* 42P01 is "undefined_table": the table was never made here, so nothing
+         was lost by reading it as empty. Everything else is a real failure. */
+      if (err && err.code === "42P01") {
+        tables[table] = [];
+        continue;
+      }
+      const why = String((err && err.message) || "unreadable");
+      throw new Error("the backup stopped: table " + table + " could not be read (" + why.slice(0, 120) + ")");
     }
   }
   const body = JSON.stringify(tables);
@@ -326,6 +379,16 @@ async function selftest(by) {
     return { ok: false, stage: "apart", error: "both connections are the same database", liveInfo, devInfo };
   }
 
+  /* The strings differing is not proof; each connection is asked which database
+     it is. Nothing is written before both answers differ. */
+  const proof = await apart();
+  if (!proof.ok) {
+    return {
+      ok: false, stage: "apart", error: proof.why, wrote: false,
+      liveInfo: liveInfo, devInfo: devInfo
+    };
+  }
+
   /* Nothing is written anywhere until the two environments are proven apart,
      and then only on the development connection. A development connection that
      cannot be reached stops the test here, before a single write. */
@@ -381,6 +444,8 @@ async function selftest(by) {
     tests: {
       environmentsDiffer: { ok: liveInfo.fingerprint !== devInfo.fingerprint,
         live: liveInfo.fingerprint, dev: devInfo.fingerprint },
+      /* The stronger proof: which database each connection actually reached. */
+      databaseIdentity: { ok: true, live: proof.live, dev: proof.dev },
       devBackup: { ok: devBackup.checksum.length === 64, checksum: devBackup.checksum,
         rows: devBackup.tables && devBackup.tables.contacts ? devBackup.tables.contacts.length : 0 },
       testRowWritten: { ok: grew, before: devBefore.contacts, after: afterInsert.contacts },
@@ -397,6 +462,6 @@ function last() {
   return lastTest || { ok: false, stage: "none", error: "no test has run yet" };
 }
 
-module.exports = { dump, restore, validate, status, separate, counts, live, dev, hostOf, TABLES,
+module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
   identify, selftest, last, setDev };
 

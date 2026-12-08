@@ -16,6 +16,10 @@ RUN node tools/pages.js
 # instead of reaching the owner.
 RUN node tools/selftest.js
 
+# The server is started for real and asked what an anonymous caller gets and
+# what the owner gets, so a guard that only looks right cannot be published.
+RUN node tools/http-test.js
+
 ENV PORT=8080
 EXPOSE 8080
 
