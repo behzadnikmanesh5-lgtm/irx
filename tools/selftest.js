@@ -591,6 +591,109 @@ ok("an estimated price is marked, not confirmed",
   quote.comparable(Object.assign({}, richGood, { estimated: true }), richBase)
     .estimates.indexOf("price") >= 0);
 
+/* Market intelligence: a price is a record before it is a number. No provider is
+   called, no clock is read, and no supplier identity ever reaches a public view. */
+const market = require("../server/market.js");
+const T = 1765000000000;
+
+const paidSource = market.source({ name: "Paid feed", type: "exchange", paid: true, adapter: "x" });
+ok("a paid source is registered but inactive", paidSource.ok === true &&
+  paidSource.record.active === false && paidSource.record.inactiveWhy.indexOf("paid") >= 0);
+const openSource = market.source({ name: "Open reference", type: "government",
+  adapter: "csv", redistributable: true });
+ok("a free source with an adapter is active", openSource.record.active === true);
+ok("a source without an adapter is not active",
+  market.source({ name: "No adapter", type: "exchange" }).record.active === false);
+ok("an unknown source type is refused",
+  market.source({ name: "x", type: "blog" }).ok === false);
+
+const marketPrice = { product: "pistachio", grade: "Akbari", value: "7.40", currency: "usd",
+  unit: "kg", sourceId: "SRC-open", publishedAt: T, fetchedAt: T + 1000,
+  kindClass: "GLOBAL_REFERENCE_PRICE" };
+const marketReading = market.record(marketPrice, T + 2000);
+ok("a public reference price is a record", marketReading.ok === true &&
+  marketReading.record.value === 7.4);
+ok("a price without its source is refused",
+  market.record(Object.assign({}, marketPrice, { sourceId: "" })).ok === false);
+ok("a price without its publication date is refused",
+  market.record(Object.assign({}, marketPrice, { publishedAt: 0 })).ok === false);
+ok("a price without a kind is refused",
+  market.record(Object.assign({}, marketPrice, { kindClass: "SOMETHING" })).ok === false);
+ok("a verified quote needs its supplier and validity",
+  market.record(Object.assign({}, marketPrice, { kindClass: "VERIFIED_SUPPLIER_QUOTE" })).ok === false);
+ok("a verified quote with both is a record",
+  market.record(Object.assign({}, marketPrice, { kindClass: "VERIFIED_SUPPLIER_QUOTE",
+    supplierRef: "SUP-9", validUntil: T + 86400000 }), T).ok === true);
+
+const stale = market.record(Object.assign({}, marketPrice,
+  { kindClass: "VERIFIED_SUPPLIER_QUOTE", supplierRef: "SUP-9", validUntil: T - 1000 }), T);
+ok("a quote past its validity is expired", stale.record.status === "expired" &&
+  stale.record.stale === true);
+ok("a current quote is current", marketReading.record.status === "current");
+
+const publicPrice = market.publicView(marketReading.record, T + 3000);
+ok("a public reference is shown with its source and dates",
+  publicPrice.available === true && publicPrice.sourceId === "SRC-open" &&
+  publicPrice.publishedAt === T);
+const hiddenQuote = market.record(Object.assign({}, marketPrice,
+  { kindClass: "VERIFIED_SUPPLIER_QUOTE", supplierRef: "SUP-9", validUntil: T + 86400000 }), T);
+const publicQuote = market.publicView(hiddenQuote.record, T);
+ok("a verified quote is not public", publicQuote.available === false);
+ok("the public view carries no supplier", JSON.stringify(publicQuote).indexOf("SUP-9") === -1);
+ok("a missing price is unavailable, not zero",
+  market.publicView(null, T).available === false &&
+  market.publicView(null, T).why.indexOf("no price") >= 0);
+/* An expired price of a public kind is shown, and labelled expired: the point
+   is that a stale number is never shown as current. */
+const stalePublic = market.record(Object.assign({}, marketPrice, { validUntil: T - 1000 }), T);
+const expiredView = market.publicView(stalePublic.record, T);
+ok("an expired price is labelled expired",
+  expiredView.available === true && expiredView.label === "expired", expiredView.label);
+ok("an expired private quote is not public at all",
+  market.publicView(stale.record, T).available === false);
+
+const list = [];
+market.ingest(list, marketReading.record);
+const again = market.ingest(list, market.record(marketPrice, T + 2000).record);
+ok("the same reading twice is one record", list.length === 1 && again.repeated === true);
+
+const other = market.record(Object.assign({}, marketPrice, { currency: "EUR" }), T).record;
+ok("another currency is not comparable",
+  market.comparable(marketReading.record, other).ok === false);
+ok("another kind of price is not comparable",
+  market.comparable(marketReading.record, hiddenQuote.record).ok === false);
+ok("the same basis is comparable",
+  market.comparable(marketReading.record,
+    market.record(Object.assign({}, marketPrice, { value: 8 }), T).record).ok === true);
+
+ok("an analysis without records is refused",
+  market.analysis({ text: "the market rose" }).ok === false);
+ok("an analysis that cites its records is accepted",
+  market.analysis({ text: "the market rose", cited: [marketReading.record.id] }).ok === true &&
+  market.analysis({ text: "x", cited: ["P-1"] }).binding === false);
+
+const landed = market.landedCost({ price: 1000, freight: 50, insurance: 10, inland: 20,
+  handling: 5, customs: 5, port: 5, documents: 5, currency: "USD" });
+ok("a complete landed cost is summed", landed.complete === true && landed.total === 1100,
+  landed.total);
+const partial = market.landedCost({ price: 1000, freight: 50, currency: "USD" });
+ok("an unknown cost is not zero", partial.complete === false &&
+  partial.unknown.indexOf("insurance") >= 0 && partial.total === null);
+const doubled = market.landedCost({ price: 1000, freight: 50, insurance: 10, inland: 20,
+  handling: 5, customs: 5, port: 5, documents: 5, currency: "USD", included: ["freight"] });
+ok("a cost already in the price is not added twice", doubled.total === 1050, doubled.total);
+const air = market.landedCost({ price: 0, currency: "USD" });
+ok("a landed cost without the goods is refused", air.ok === false && air.total === null);
+const airCost = market.landedCost({ price: 100, currency: "USD", freight: 0, insurance: 0,
+  inland: 0, handling: 0, customs: 0, port: 0, documents: 0, mode: "air",
+  actualWeight: 10, volumeCm3: 120000, divisor: 6000, ratePerKg: 2 });
+ok("air freight counts the greater weight", airCost.total === 140, airCost.total);
+const airNoDivisor = market.landedCost({ price: 100, currency: "USD", freight: 0,
+  insurance: 0, inland: 0, handling: 0, customs: 0, port: 0, documents: 0, mode: "air",
+  actualWeight: 10, volumeCm3: 120000, ratePerKg: 2 });
+ok("air freight without a divisor stays unknown", airNoDivisor.complete === false &&
+  airNoDivisor.unknown.indexOf("chargeableWeight") >= 0);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is
