@@ -381,3 +381,65 @@ Migration اجرا نشد.
 
 این‌ها نه به‌خاطر «تنظیم نبودن» متوقف شده‌اند، بلکه چون **اجرایشان** بدون محیط جدا
 ریسک دارد: بازیابی روی دیتابیس اصلی و Migration بی‌آزمون. کد و سندشان آماده است.
+
+
+## تطبیق کامل موارد باز P0 با شواهد این دور
+
+این بخش، ردیف‌های P0 جدول بالا را جایگزین می‌کند. منبع مقایسه: گزارش ممیزی `7a57b82`
+(`docs/AUDIT-V3.md`، `docs/AUDIT-SECURITY.md`، `docs/AUDIT-CYBER.md`، `docs/MASTER-GAP.md`،
+`docs/MASTER-INSTRUCTION-COMPLIANCE.md`) و کد امروز. شاهد، فقط آزمون اجراشده در build است
+(`tools/selftest.js`، `tools/http-test.js`، `tools/secret-scan.js`) یا آزمون واحد بدون دیتابیس.
+
+| ID | الزام | وضعیت واقعی امروز | شاهد | چه چیزی مانده |
+|---|---|---|---|---|
+| M-02 | نوشتن ردیفی با revision و تعارض ۴۰۹ | NOT IMPLEMENTED | `server/db.js`: هر ذخیره همهٔ جدول‌ها را پاک و از نو می‌نویسد | نوشتن ردیفی؛ پیش‌نیاز: M-04 و تأیید |
+| M-03 | حذف نرم، سطل آشغال، بازیابی | IMPLEMENTED NOT TESTED | آزمون build: پیام → سطل → برگشت → در فهرست | مخاطب و خریدار سمت صفحه آزمون نشده |
+| M-04 | مهاجرت نسخه‌دار و برگشت‌پذیر | NOT IMPLEMENTED | فقط `create table if not exists` | اسکریپت مهاجرت و جدول نسخه؛ تأیید مدیر |
+| M-07 | جدایی Dev و Main با اثرانگشت | PARTIAL | `/api/backup/status`: `separate:false`، `dev.ping:false`، `looks:"not-a-string"` | رشتهٔ Dev؛ فقط مدیر |
+| M-08 | پشتیبان JSON از Main فقط خواندنی | IMPLEMENTED NOT TESTED | `GET /api/backup` بدون نشست ۴۰۱ | یک بکاپ واقعی و بازخوانی آن؛ نیازمند دیتابیس |
+| M-09 | بازیابی فقط روی Dev، رد هم‌میزبان | IMPLEMENTED NOT TESTED | `POST /api/restore` بدون Dev: ۵۰۱ با نام `DATABASE_URL_DEV`، پیش از خواندن فایل | اجرای واقعی روی Dev |
+| M-10 | Checksum و اعتبارسنجی پیش از بازیابی | PARTIAL | سند کامل پذیرفته؛ ردیف دست‌نویس رد با دلیل «checksum»؛ جدول حذف‌شده رد؛ نسخهٔ schema متفاوت رد | checksum هنوز HMAC نیست |
+| M-11 | رد فایل خراب بدون هیچ نوشتن | BLOCKED | کد آماده؛ آزمون روی Dev انجام نشده | اتصال Dev |
+| M-12 | Snapshot از Dev پیش از بازیابی و rollback | BLOCKED | جدول `backups` در کد | اتصال Dev |
+| M-13 | بکاپ جدول خراب را خاموش خالی نکند | IMPLEMENTED NOT TESTED | `dump` فقط `42P01` را خالی می‌خواند، بقیه را خطا می‌دهد | آزمون با جدول واقعاً خراب؛ نیازمند دیتابیس |
+| M-14 | آزمون شش‌گانهٔ بازیابی روی Dev | BLOCKED | `/api/backup/selftest/last` | اتصال Dev |
+| M-15 | شمارش Main قبل و بعد یکی بماند | BLOCKED | در همان آزمون شش‌گانه | اتصال Dev |
+| M-19 | `/api/state` بدون نشست ۴۰۱ | IMPLEMENTED & TESTED | بدون کوکی ۴۰۱؛ با کوکی ۲۰۰ | — |
+| M-20 | گارد سمت سرور برای `/irx-command.html` | IMPLEMENTED & TESTED | بدون کوکی ۴۰۱ با فرم رمز و بدون داشبورد؛ با کوکی ۲۰۰ و بیش از ۲۰٬۰۰۰ کاراکتر | — |
+| M-21 | پیام‌ها، ترجمه و دستیار با نشست | IMPLEMENTED & TESTED | هر سه بدون نشست ۴۰۱؛ با نشست ۲۰۰ | — |
+| M-22 | هدرهای امنیتی و CSP | PARTIAL | `nosniff`، `referrer-policy`، `permissions-policy` و CSP گزارش‌گیری آزمون‌شده | اعمال CSP (نه گزارشی) نیازمند تصمیم مدیر، چون می‌تواند صفحه را بشکند |
+| M-23 | پوشه‌های خصوصی پنهان | IMPLEMENTED & TESTED | `/docs/BACKUP.md` و `/server/index.js` هر دو ۴۰۴ | — |
+| M-24 | جلوگیری از path traversal | IMPLEMENTED & TESTED | پنج مسیر بالا‌رونده هیچ‌کدام ۲۰۰ و بدون کد سرور | — |
+| M-25 | رمز و کلید در پاسخ و لاگ نباشد | IMPLEMENTED & TESTED | `/api/health`، `/api/system`، `/api/backup/status` بدون `postgresql://`، `npg_` یا رمز | — |
+| M-26 | `audit_event` مرکزی | NOT IMPLEMENTED | طرح در `docs/DESIGN-ROW-STORAGE-AND-AUDIT.md` و بازبینی در `docs/MIGRATION-REVIEW.md` | تأیید مدیر، سپس جدول |
+| M-27 | سابقهٔ ورود بعد از ری‌استارت | NOT IMPLEMENTED | `server/auth.js`: ۳۰ رویداد در حافظه | همان جدول M-26 |
+| M-28 | تغییر رکورد در سابقهٔ غیرقابل‌ویرایش | PARTIAL | آزمون build: ارسال `records` با `list:"log"` → ۴۰۰؛ لاگ فقط با `logBoth` در سرور نوشته می‌شود | ثبت در `audit_event` (M-26) |
+| M-32 | کالای خطرناک رد شود | IMPLEMENTED & TESTED | `/api/public/rfq` با «rifle» → ۴۲۲؛ `/api/public/supplier` با «rifle» → ۴۲۲؛ متن عادی → ۲۰۰ | فهرست واژه‌ها کامل نیست؛ گسترش آن یک کار مستقل است |
+| M-46 | صف ارسال با idempotency | NOT IMPLEMENTED | طرح در `docs/MIGRATION-REVIEW.md` | جدول outbox؛ نیازمند تأیید |
+| M-73 | پیش‌نویس هوش مصنوعی بدون تأیید ارسال نشود | IMPLEMENTED & TESTED | `/api/message` بدون نشست ۴۰۱، با نشست ولی بدون هدر ۴۰۱، با هر دو ۲۰۰ و `sent:false` | — |
+| M-90 | تشخیص ویرایش هم‌زمان دو دستگاه | NOT IMPLEMENTED | — | همان M-02 |
+| M-110 | کلیدها فقط در کارت‌های امن | IMPLEMENTED & TESTED | `tools/secret-scan.js` در build: یک کلید واقعی در هر فایل، انتشار را شکست می‌دهد؛ پاسخ‌ها هم پاک‌اند | اسکن، الگوها را می‌شناسد، نه هر رمزی را |
+
+### شمارش موارد P0 (۲۷ بند)
+| وضعیت | تعداد | شناسه‌ها |
+|---|---|---|
+| IMPLEMENTED & TESTED | 9 | M-19، M-20، M-21، M-23، M-24، M-25، M-32، M-73، M-110 |
+| PARTIAL | 5 | M-03، M-07، M-10، M-22، M-28 |
+| IMPLEMENTED NOT TESTED | 3 | M-08، M-09، M-13 |
+| NOT IMPLEMENTED | 6 | M-02، M-04، M-26، M-27، M-46، M-90 |
+| BLOCKED | 4 | M-11، M-12، M-14، M-15 |
+| **جمع P0** | **27** | |
+
+### سه بستهٔ اجراشدهٔ این دور
+| بسته | commit | شاهد |
+|---|---|---|
+| سقف نوشتن، آزمون traversal، اسرار، RFQ و محدودیت ورود | `1cd2322` | ۴ آزمون MATRIX قبلی + ۱۲۱ تغییر |
+| بازبینی مرحلهٔ ۳ و ۴ و `.gitignore` | `a362fde` | آزمون بدون نشست/با نشست |
+| ویترین تأمین‌کننده، ضد‌دورزدن، اعتبارسنجی بکاپ | `a067cfc`، `7697de5`، `b8435b5` | جدول‌های همان بخش‌ها |
+
+### آنچه فقط با مدیر باز می‌شود (بدون این‌ها پیش نمی‌رود)
+1. رشتهٔ اتصال شاخهٔ Dev — تنها مانع چهار بند BLOCKED.
+2. تأیید Migration افزودنی و ساخت `audit_event` (M-02، M-04، M-26، M-27، M-46، M-90).
+3. تصمیم اعمال CSP به‌جای حالت گزارشی (M-22).
+
+هیچ Migration، Restore، عملیات مخرب یا تغییری در `main`/Production در این دور انجام نشد.

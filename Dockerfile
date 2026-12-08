@@ -16,6 +16,10 @@ RUN node tools/pages.js
 # instead of reaching the owner.
 RUN node tools/selftest.js
 
+# A key pasted into a file instead of a key card fails the build here: this
+# repository is public, and a secret in it is a secret spent.
+RUN node tools/secret-scan.js
+
 # The server is started for real and asked what an anonymous caller gets and
 # what the owner gets, so a guard that only looks right cannot be published.
 RUN node tools/http-test.js

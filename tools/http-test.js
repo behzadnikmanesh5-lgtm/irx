@@ -175,6 +175,73 @@ async function main() {
     ok("the owner gets the real dashboard, not the sign-in card",
       ownCommand.text.length > 20000, "length " + ownCommand.text.length);
 
+    /* ---- nothing is sent without the owner, and nothing is sent by an AI ---- */
+    const sendAnon = await ask("/api/message", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ fa: "سلام", en: "Hello", buyer: "Test" })
+    });
+    ok("a message is refused without a session", sendAnon.status === 401,
+      "status " + sendAnon.status);
+
+    const sendNoHeader = await ask("/api/message", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: cookie },
+      body: JSON.stringify({ fa: "سلام", en: "Hello", buyer: "Test" })
+    });
+    ok("a message is refused without the change header", sendNoHeader.status === 401,
+      "status " + sendNoHeader.status);
+
+    const sent = await ask("/api/message", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ fa: "سلام، نمونه", en: "Hello, a test", buyer: "Test" })
+    });
+    ok("the owner prepares a message", sent.status === 200, "status " + sent.status);
+    ok("a prepared message is not sent while the channel is off",
+      sent.text.indexOf('"sent":false') >= 0, sent.text.slice(0, 80));
+    let messageId = "";
+    try { messageId = String(JSON.parse(sent.text).id || ""); } catch (err) { messageId = ""; }
+    ok("the prepared message has its number", Boolean(messageId), sent.text.slice(0, 80));
+
+    /* ---- a message goes to the trash and comes back ---- */
+    const inbox = await ask("/api/messages", { headers: { cookie: cookie } });
+    ok("the prepared message is in the inbox", inbox.text.indexOf(messageId) >= 0,
+      inbox.text.slice(0, 80));
+
+    const binned = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "message-delete", id: messageId })
+    });
+    ok("a message is moved to the trash", binned.status === 200, "status " + binned.status);
+
+    const afterDelete = await ask("/api/state", { headers: { cookie: cookie } });
+    let trashId = "";
+    let stillThere = true;
+    try {
+      const data = JSON.parse(afterDelete.text).data;
+      stillThere = (data.messages || []).some(function (item) { return item.id === messageId; });
+      trashId = String(((data.trash || [])[0] || {}).id || "");
+    } catch (err) { trashId = ""; }
+    ok("the message is out of the inbox", stillThere === false, messageId);
+    ok("the trash holds the message", Boolean(trashId));
+
+    const putBack = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "message-back", id: trashId })
+    });
+    ok("the message is put back", putBack.status === 200, "status " + putBack.status);
+
+    const afterRestore = await ask("/api/state", { headers: { cookie: cookie } });
+    let backInInbox = false;
+    try {
+      const data = JSON.parse(afterRestore.text).data;
+      backInInbox = (data.messages || []).some(function (item) { return item.id === messageId; });
+    } catch (err) { backInInbox = false; }
+    ok("the message is in the inbox again", backInInbox === true, messageId);
+
     /* ---- the supplier showcase: a file opens, nothing is published ---- */
     const emptyShowcase = await ask("/api/public/showcase");
     ok("the public showcase answers", emptyShowcase.status === 200, "status " + emptyShowcase.status);
@@ -258,6 +325,15 @@ async function main() {
     });
     ok("an unknown supplier file is refused", unknownFile.status === 400,
       "status " + unknownFile.status);
+
+    /* ---- the activity log is written by the server, not by the page ---- */
+    const forgeLog = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "log", rows: [] })
+    });
+    ok("a page cannot rewrite the activity log", forgeLog.status === 400,
+      "status " + forgeLog.status);
 
     /* ---- the backup routes: nothing is written, and a restore that would reach
        the live database is refused before anything is read ---- */
