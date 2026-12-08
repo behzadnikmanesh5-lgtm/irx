@@ -2185,7 +2185,19 @@
       "<div class='chips'>" +
       ["buyers", "suppliers", "products", "rfqs", "deals", "tasks"].map(function (kind) {
         return "<button class='chip' data-csv='" + kind + "'>" + esc(t(kind)) + "</button>";
-      }).join("") + "</div></section>";
+      }).join("") + "</div></section>" +
+      /* The plan itself, read from docs/PLAN-V2.md by the server and shown only
+         to the owner: the same file the work follows, not a second copy of it. */
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "نقشهٔ اجرایی", en: "Execution plan" })) + "</h2>" +
+      "<button class='btn mini' type='button' data-plan='1'>" +
+      esc(pick({ fa: "نمایش نقشه", en: "Show the plan" })) + "</button></div>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "از فایل docs/PLAN-V2.md خوانده می‌شود؛ فقط با نشست مدیر.",
+        en: "Read from docs/PLAN-V2.md; only with the owner's session."
+      })) + "</p>" +
+      "<pre id='planText' style='white-space:pre-wrap;font-size:.72rem;line-height:1.6;" +
+      "color:#c3d1e2;margin:0'></pre></section>";
   };
 
   VIEWS.audit = function () {
@@ -3518,7 +3530,8 @@
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
-      "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest],[data-devconnect]") : null;
+      "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
+      "[data-devconnect],[data-plan]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3549,6 +3562,19 @@
           toast(pick({ fa: "اتصال Dev ذخیره شد", en: "The dev connection is saved" }));
         }).catch(function (err) {
           if (devNote) { devNote.textContent = String((err && err.message) || t("notReachable")); devNote.className = "tag bad"; }
+        });
+      return;
+    }
+    if (target.hasAttribute("data-plan")) {
+      var planBox = document.getElementById("planText");
+      if (planBox) planBox.textContent = t("checking");
+      fetch("/api/plan", { headers: { "Accept": "text/markdown", "x-irx-csrf": "1" } })
+        .then(readJSON).then(function (data) {
+          if (!data || !data.ok) throw new Error((data && data.error) || t("notReachable"));
+          if (planBox) planBox.textContent = data.text || "";
+        })
+        .catch(function (err) {
+          if (planBox) planBox.textContent = String((err && err.message) || t("notReachable"));
         });
       return;
     }

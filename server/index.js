@@ -844,6 +844,28 @@ async function handler(req, res) {
     return;
   }
 
+  /* The project's own plan, as the file it is: docs/ is kept off the public
+     site, so the owner reads it here, with a session, instead of a second copy
+     of the text living inside the page. */
+  if (pathname === "/api/plan") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    fs.readFile(path.join(ROOT, "docs", "PLAN-V2.md"), "utf8", function (err, text) {
+      if (err) {
+        sendJSON(res, 404, { ok: false, error: "the plan file is not here" });
+        return;
+      }
+      sendJSON(res, 200, { ok: true, text: text });
+    });
+    return;
+  }
+
   if (pathname.indexOf("/api/") === 0) {
     sendJSON(res, 404, { ok: false, error: "unknown endpoint" });
     return;
