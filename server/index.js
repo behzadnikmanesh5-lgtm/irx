@@ -127,6 +127,23 @@ function limited(address) {
   return list.length > 10;
 }
 
+/* A change is a write, and a session left open on a shared phone is not a
+   licence to rewrite the records in a loop: the owner's own screens send a
+   handful when a page loads, so the ceiling is high, but it is a ceiling. */
+const writes = new Map();
+const MINUTE = 60 * 1000;
+
+function tooManyWrites(address) {
+  const now = Date.now();
+  const list = (writes.get(address) || []).filter(function (at) {
+    return now - at < MINUTE;
+  });
+  list.push(now);
+  writes.set(address, list);
+  if (writes.size > 2000) writes.clear();
+  return list.length > 120;
+}
+
 function sendJSON(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -759,6 +776,12 @@ async function handler(req, res) {
     }
     if (!authorized(req)) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
+      return;
+    }
+    /* Counted after the session is proven, so an anonymous caller still gets
+       the plain refusal and cannot use up the owner's allowance. */
+    if (tooManyWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
       return;
     }
 

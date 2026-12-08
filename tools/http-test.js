@@ -167,12 +167,87 @@ async function main() {
     });
     ok("a change without the change header is refused", noHeader.status === 401, "status " + noHeader.status);
 
+    /* ---- a session is not a licence to rewrite the records without end ---- */
+    const change = { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [] }) };
+    let lastChange = 0;
+    for (let i = 0; i < 120; i += 1) {
+      const sent = await ask("/api/action", change);
+      lastChange = sent.status;
+    }
+    ok("a change within the allowance is accepted", lastChange === 200, "status " + lastChange);
+    const over = await ask("/api/action", change);
+    ok("a change past the allowance is refused", over.status === 429, "status " + over.status);
+
     /* ---- signing out ends the session ---- */
     const out = await ask("/api/auth/logout", {
       method: "POST",
       headers: { "x-irx-csrf": "1", cookie: cookie }
     });
     ok("signing out is accepted", out.status === 200, "status " + out.status);
+
+    /* ---- a path that climbs out of the folder reaches nothing private ----
+       A dot segment is either normalized away by the URL parser or refused by
+       the server, and in no case is the body a file of the project's own. */
+    const climbs = ["/..%2fserver%2findex.js", "/..%2f..%2fpackage.json",
+      "/%2e%2e/docs/BACKUP.md", "/..%5cserver%5cindex.js", "/../.git/config"];
+    for (const climb of climbs) {
+      const res = await ask(climb);
+      ok(climb + " is not served", res.status !== 200, "status " + res.status);
+      ok(climb + " returns no source", res.text.indexOf("createServer") === -1 &&
+        res.text.indexOf("require(") === -1, res.text.slice(0, 60));
+    }
+
+    /* ---- no answer carries a secret: not a connection string, not a key ---- */
+    const quiet = [["/api/health", await ask("/api/health")],
+      ["/api/system", await ask("/api/system")],
+      ["/api/backup/status", await ask("/api/backup/status")]];
+    for (const [name, res] of quiet) {
+      const body = res.text || "";
+      const clean = body.indexOf("postgresql://") === -1 && body.indexOf("postgres://") === -1 &&
+        body.indexOf("npg_") === -1 && body.indexOf(PASSWORD) === -1;
+      ok(name + " carries no connection string and no key", clean, body.slice(0, 60));
+    }
+
+    /* ---- the hard rule: a weapons request is refused, a real one is taken ---- */
+    const weapons = await ask("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "rifle", message: "500 rifles, delivered",
+        company: "Test Buyer", email: "buyer@example.com", country: "Germany" })
+    });
+    ok("a weapons request is refused", weapons.status === 422, "status " + weapons.status);
+
+    const normal = await ask("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", message: "Please quote 500 kg.",
+        company: "Test Buyer", email: "buyer@example.com", country: "Germany",
+        quantity: "500 kg" })
+    });
+    ok("a normal request is accepted", normal.status === 200, "status " + normal.status);
+    ok("the accepted request returns its number", normal.text.indexOf('"id":"RFQ-') >= 0,
+      normal.text.slice(0, 80));
+
+    /* ---- a wrong password cannot be retried without end ---- */
+    let lastTry = 0;
+    for (let i = 0; i < 5; i += 1) {
+      const tryAgain = await ask("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ password: "not-the-password-" + i })
+      });
+      lastTry = tryAgain.status;
+    }
+    ok("each of five wrong passwords is refused", lastTry === 401, "status " + lastTry);
+
+    const sixth = await ask("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: "not-the-password-again" })
+    });
+    ok("the sixth attempt is blocked", sixth.status === 429, "status " + sixth.status);
   } finally {
     child.kill("SIGKILL");
   }
