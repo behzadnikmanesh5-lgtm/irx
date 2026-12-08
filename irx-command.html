@@ -1082,7 +1082,7 @@
   /* Why the database is not connected, in the words the server already keeps
      for it, so the page shows what to do rather than only that it failed. */
   function whyDatabase() {
-    fetch("/api/system", { headers: { "Accept": "application/json" } })
+    fetch("/api/system", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
       .then(function (res) { return res.json(); })
       .then(function (data) {
         var list = (data && data.integrations) || [];
@@ -2353,7 +2353,7 @@
   function loadComm() {
     if (COMM.loading || COMM.loaded) return;
     COMM.loading = true;
-    fetch("/api/system", { headers: { "Accept": "application/json" } })
+    fetch("/api/system", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
       .then(readJSON).then(function (data) {
         COMM.loading = false;
         COMM.loaded = true;

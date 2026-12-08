@@ -537,3 +537,27 @@ IMPLEMENTED & TESTED — اعتبارسنجی، checksum و امضای HMAC با
 می‌دهد و این عمدی است. یک کلید تصادفی ≥۳۲ نویسه کافی است.
 
 هیچ Restore، Migration یا تغییر `main`/Production انجام نشد.
+
+
+## به‌روزرسانی — کاهش سطح افشا (یافتهٔ ۷ ممیزی سایبری)
+
+| تغییر | قبل | بعد |
+|---|---|---|
+| `GET /api/system` | عمومی؛ هر کسی می‌فهمید کدام سرویس تنظیم شده | فقط با نشست مدیر + هدر CSRF؛ بدون نشست ۴۰۱ |
+| `GET /api/net` | عمومی؛ میزبان ماسک‌شده و نتیجهٔ DNS | فقط با نشست مدیر؛ بدون نشست ۴۰۱ |
+| `GET /api/backup/status` (بدون نشست) | میزبان ماسک‌شده، نام دیتابیس (`neondb`)، `pingError` | فقط `separate`، `why`، `schemaVersion`، `liveConfigured`، `devConfigured` و `"signing":{"ok":…}` |
+| `GET /api/health` | `storage`، `version`، `auth` | بدون تغییر (برای بررسی سلامت لازم است) |
+
+داشبورد همان دو فراخوانی `/api/system` را با هدر `x-irx-csrf` می‌فرستد، پس با نشست کار می‌کند و بدون نشست هیچ‌چیز از دست نمی‌دهد (خود صفحه گارد دارد).
+
+**مدرک آزمون (build اجرا شد، انتشار موفق)**
+| آزمون | نتیجه |
+|---|---|
+| `/api/system` بدون نشست | ۴۰۱ و بدون واژهٔ `integrations` |
+| `/api/net` بدون نشست | ۴۰۱ |
+| `/api/backup/status` بدون نشست | بدون `neondb` و بدون `ep-`، با `"separate":` |
+| `/api/system` با نشست | ۲۰۰ با `"integrations"` |
+
+**وضعیت:** یافتهٔ ۷ ممیزی سایبری از FAIL به PASS رسید (با شاهد آزمون). `docs/AUDIT-CYBER.md` هم به‌روزرسانی شد، و ردیف کهنهٔ «`irx-command.html` گارد ندارد» اصلاح شد.
+
+هیچ Restore، Migration یا تغییر `main`/Production انجام نشد.

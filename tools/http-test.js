@@ -93,6 +93,23 @@ async function main() {
     const state = await ask("/api/state");
     ok("/api/state is refused without a session", state.status === 401, "status " + state.status);
 
+    /* ---- the picture of the install is the owner's own, not a map for a
+       visitor: which services are configured, which host a database sits on ---- */
+    const system = await ask("/api/system");
+    ok("/api/system is refused without a session", system.status === 401, "status " + system.status);
+    ok("/api/system names no integration for a visitor",
+      system.text.indexOf("integrations") === -1, system.text.slice(0, 80));
+
+    const net = await ask("/api/net");
+    ok("/api/net is refused without a session", net.status === 401, "status " + net.status);
+
+    const publicStatus = await ask("/api/backup/status");
+    ok("the public backup status carries no host or database",
+      publicStatus.text.indexOf("neondb") === -1 && publicStatus.text.indexOf("ep-") === -1,
+      publicStatus.text.slice(0, 120));
+    ok("the public backup status says whether a restore could run",
+      publicStatus.text.indexOf('"separate":') >= 0, publicStatus.text.slice(0, 120));
+
     const translate = await ask("/api/translate", {
       method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
@@ -159,6 +176,12 @@ async function main() {
 
     const ownState = await ask("/api/state", { headers: { cookie: cookie } });
     ok("the owner reads the records", ownState.status === 200, "status " + ownState.status);
+
+    const ownSystem = await ask("/api/system", { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner sees which services are configured", ownSystem.status === 200,
+      "status " + ownSystem.status);
+    ok("the owner's status names the integrations",
+      ownSystem.text.indexOf('"integrations"') >= 0, ownSystem.text.slice(0, 80));
 
     const ownMigration = await ask("/api/migration",
       { headers: { cookie: cookie, "x-irx-csrf": "1" } });

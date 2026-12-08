@@ -416,8 +416,13 @@ async function handler(req, res) {
 
   /* ---- a read-only diagnosis of the network: does this container resolve
      names at all, and does the database's host resolve? No secret is shown:
-     the host is shortened, and only an error code comes back. ---- */
+     the host is shortened, and only an error code comes back. It is the owner's
+     own diagnostic, because the masked host is still a map of the install. ---- */
   if (pathname === "/api/net") {
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
     const dns = require("dns").promises;
     const raw = String(process.env.DATABASE_URL || "").trim();
     /* Quotes, a stray space or the variable's own name in front are taken off
@@ -482,7 +487,14 @@ async function handler(req, res) {
     return;
   }
 
+  /* Which services the server can see is the owner's own picture of the install:
+     a visitor does not need it, and an anonymous caller reading it is a map of
+     the stack. The dashboard asks for it with the owner's session. */
   if (pathname === "/api/system") {
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
     const snap = store.snapshot();
     sendJSON(res, 200, {
       ok: true,
@@ -942,10 +954,12 @@ async function handler(req, res) {
       try {
         const out = await backup.status();
         if (!owner) {
+          /* A visitor learns only whether a restore could run, and never which
+             host or database is behind it: the names are the owner's map. */
           sendJSON(res, 200, { ok: true, limited: true, separate: out.separate,
             why: out.why, schemaVersion: out.schemaVersion,
             liveConfigured: out.live.configured, devConfigured: out.dev.configured,
-            live: out.live, dev: out.dev });
+            signing: { ok: Boolean(out.signing && out.signing.ok) } });
           return;
         }
         sendJSON(res, 200, Object.assign({ ok: true }, out));

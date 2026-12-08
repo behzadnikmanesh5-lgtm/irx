@@ -35,9 +35,9 @@
 |---|---|---|---|---|---|---|---|
 | Broken Access Control | **بالا** | `server/index.js` | `authorized()` سمت سرور روی `/api/action`, `/api/restore`, `/api/backup`, `/api/backup/selftest`, `/api/setup/database` | **PASS** | — | — | — |
 | IDOR | متوسط | `/api/state` | یک مدیر، همهٔ رکوردها؛ شناسه در URL نیست ولی هر رکورد با شمارهٔ فهرست در کلاینت باز می‌شود | **PARTIAL** | با یک حساب، محدودیت معنا ندارد | با RBAC، فیلتر رکورد بر اساس نقش | RBAC |
-| دسترسی عمومی به `/api/health`, `/api/system`, `/api/net`, `/api/backup/status` | متوسط | `server/index.js` | بدون نشست پاسخ می‌دهند؛ میزبان ماسک‌شده و نام دیتابیس (`neondb`/`Dev`) دیده می‌شود | **FAIL (کم‌اثر)** | نقشه‌برداری از پشته | محدود به نشست یا حذف نام دیتابیس | — |
+| دسترسی عمومی به `/api/health`، `/api/system`، `/api/net`، `/api/backup/status` | متوسط | `server/index.js` | `GET /api/system` و `GET /api/net` اکنون با نشست مدیر (بدون نشست ۴۰۱)؛ `/api/backup/status` عمومی فقط `separate`/`configured` و وضعیت امضا را می‌دهد، بدون میزبان و بدون نام دیتابیس؛ `/api/health` فقط `storage`/`version`/`auth` | **PASS** (مدرک: آزمون build) | الگوی درخواست همچنان قابل شمارش است | — | — |
 | Authorization Bypass با `IRX_API_KEY` | پایین | `auth.canEdit` | اگر `IRX_API_KEY` تنظیم شود، هدر کلید به‌جای نشست کار می‌کند | **PARTIAL** | کلید ثابت، بدون انقضا | فقط نشست، یا کلید با چرخش | — |
-| داشبورد بدون نشست | — | `serveStatic` | `irx-command.html` **گارد ندارد**؛ فقط `/irx.html` و `/irx-board.html` | **FAIL** | هر کسی می‌تواند صفحه را باز کند (داده‌ها با ۴۰۱ نمی‌آیند، ولی رابط لو می‌رود) | گارد برای `irx-command.html` | — |
+| داشبورد بدون نشست | — | `serveStatic` | `irx-command.html` در `OWNER_PAGES` است و سمت سرور گارد می‌شود (بدون نشست ۴۰۱ با فرم رمز) | **PASS** (مدرک: آزمون build) | — | — | — |
 
 ## ۴. مسیر فایل و SSRF
 
@@ -184,7 +184,7 @@
 | ۴ | نبود هدرهای امنیتی و CSP | بالا | یک تابع `securityHeaders()` |
 | ۵ | داشبورد `irx-command.html` بدون گارد | بالا | همان گارد صفحه‌های دیگر |
 | ۶ | نبود RBAC و MFA | بالا | نقش + TOTP |
-| ۷ | افشای وضعیت سیستم بدون نشست (`/api/system`, `/api/net`, `/api/backup/status`) | متوسط | محدود به نشست |
+| ۷ | افشای وضعیت سیستم بدون نشست (`/api/system`, `/api/net`, `/api/backup/status`) | متوسط | **انجام شد**: `/api/system` و `/api/net` با نشست؛ وضعیت عمومی بکاپ بدون میزبان و نام دیتابیس (آزمون build) |
 | ۸ | نبود فیلتر دور زدن و غربالگری تحریمی | بالا | `redact()` + فهرست رسمی |
 | ۹ | نبود صف/Idempotency | بالا | `outbox` با کلید یکتا |
 | ۱۰ | نبود پشتیبان خودکار روزانه و RTO/RPO تعریف‌شده | متوسط | زمان‌بند + سند تداوم |
