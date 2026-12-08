@@ -19,10 +19,11 @@ const SCHEMA = [
   "create table if not exists activity (at_ms bigint not null, fa text, en text, unique (at_ms, fa))",
   "create table if not exists trash (id text primary key, kind text not null, at_ms bigint not null, body text not null)",
   "create table if not exists contacts (id text primary key, name text not null, title text, channel text, at_ms bigint not null default 0)",
+  "create table if not exists suppliers_intake (id text primary key, code text, product text not null, country text not null, category text, description text, status text not null default 'submitted', company text, contact text, email text, phone text, at_ms bigint not null default 0, body jsonb)",
   "create table if not exists seq (kind text primary key, value integer not null)"
 ];
 
-const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "contacts", "seq"];
+const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "contacts", "suppliers_intake", "seq"];
 
 function pad(index) {
   const n = index + 1;
@@ -188,6 +189,31 @@ async function write(client, doc, full) {
     );
   }
 
+  /* The supplier intake: the two answers a supplier gives, its own private
+     details beside them, and the status that decides whether the product may
+     appear in the showcase. The whole record is kept in body as well, so a field
+     added later is never lost by a column that does not exist yet. */
+  for (const item of (doc.intake || []).slice(0, 500)) {
+    await client.query(
+      "insert into suppliers_intake (id, code, product, country, category, description, status, company, contact, email, phone, at_ms, body) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+      [
+        String(item.id || "SUP-INT-" + Date.now()),
+        String(item.code || ""),
+        String(item.product || ""),
+        String(item.country || ""),
+        String(item.category || ""),
+        String(item.description || ""),
+        String(item.status || "submitted"),
+        String((item.private && item.private.company) || ""),
+        String((item.private && item.private.contact) || ""),
+        String((item.private && item.private.email) || ""),
+        String((item.private && item.private.phone) || ""),
+        Number(item.at) || Date.now(),
+        JSON.stringify(item)
+      ]
+    );
+  }
+
   const productList = doc.products || [];
   for (let p = 0; p < productList.length; p += 1) {
     const product = productList[p];
@@ -275,7 +301,8 @@ async function read(pool) {
     pool.query("select * from activity order by at_ms desc limit 200"),
     pool.query("select * from trash order by at_ms desc limit 120"),
     pool.query("select * from seq"),
-    pool.query("select * from contacts order by at_ms desc limit 500")
+    pool.query("select * from contacts order by at_ms desc limit 500"),
+    pool.query("select * from suppliers_intake order by at_ms desc limit 500")
   ]);
 
   const units = results[0];
@@ -292,6 +319,7 @@ async function read(pool) {
   const trash = results[11];
   const seq = results[12];
   const contacts = results[13];
+  const intake = results[14];
 
   const doc = {
     version: 2,
@@ -412,6 +440,18 @@ async function read(pool) {
     contacts: contacts.rows.map(function (row) {
       return { id: row.id, name: row.name, title: row.title || "",
         channel: row.channel || "", at: Number(row.at_ms) };
+    }),
+    intake: intake.rows.map(function (row) {
+      let whole = null;
+      try { whole = JSON.parse(row.body || "null"); } catch (err) { whole = null; }
+      if (whole && whole.product) return whole;
+      return {
+        id: row.id, code: row.code || "", product: row.product, country: row.country,
+        category: row.category || "", description: row.description || "",
+        status: row.status, at: Number(row.at_ms),
+        private: { company: row.company || "", contact: row.contact || "",
+          email: row.email || "", phone: row.phone || "" }
+      };
     })
   };
 
