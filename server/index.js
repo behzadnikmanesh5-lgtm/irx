@@ -1127,7 +1127,8 @@ async function handler(req, res) {
     "/api/security": "AUDIT-SECURITY.md",
     "/api/cyber": "AUDIT-CYBER.md",
     "/api/gap": "MASTER-GAP.md",
-    "/api/migration": "MIGRATION-REVIEW.md"
+    "/api/migration": "MIGRATION-REVIEW.md",
+    "/api/readiness": "READINESS-REPORT.md"
   };
   if (Object.prototype.hasOwnProperty.call(DOCS, pathname)) {
     if (req.method !== "GET") {

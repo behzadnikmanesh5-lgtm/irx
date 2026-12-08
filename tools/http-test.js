@@ -138,6 +138,9 @@ async function main() {
     const migration = await ask("/api/migration");
     ok("the migration review is refused without a session", migration.status === 401,
       "status " + migration.status);
+    const readiness = await ask("/api/readiness");
+    ok("the readiness report is refused without a session", readiness.status === 401,
+      "status " + readiness.status);
 
     /* ---- the private folders stay private ---- */
     const docs = await ask("/docs/BACKUP.md");
@@ -187,6 +190,13 @@ async function main() {
       { headers: { cookie: cookie, "x-irx-csrf": "1" } });
     ok("the owner reads the migration review", ownMigration.status === 200,
       "status " + ownMigration.status);
+
+    const ownReadiness = await ask("/api/readiness",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the readiness report", ownReadiness.status === 200,
+      "status " + ownReadiness.status);
+    ok("the readiness report is the document itself",
+      ownReadiness.text.indexOf("Final Readiness") >= 0, ownReadiness.text.slice(0, 80));
     ok("the migration review is the document itself",
       ownMigration.text.indexOf("بازبینی طرح مرحلهٔ ۳ و ۴") >= 0,
       ownMigration.text.slice(0, 80));

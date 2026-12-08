@@ -2392,6 +2392,8 @@
       esc(pick({ fa: "شکاف و نقشهٔ راه", en: "Gap & roadmap" })) + "</button>" +
       "<button class='btn mini' type='button' data-migration='1'>" +
       esc(pick({ fa: "بازبینی مرحلهٔ ۳ و ۴", en: "Stage 3 & 4 review" })) + "</button>" +
+      "<button class='btn mini' type='button' data-readiness='1'>" +
+      esc(pick({ fa: "گزارش آمادگی بهره‌برداری", en: "Readiness report" })) + "</button>" +
       "<button class='btn mini' type='button' data-reportcsv='1'>" +
       esc(pick({ fa: "گزارش مدیریتی (CSV)", en: "Management report (CSV)" })) + "</button></div>" +
       "<p class='mut'>" + esc(pick({
@@ -3746,7 +3748,7 @@
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
+      "[data-migration],[data-readiness],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3792,9 +3794,11 @@
     }
     if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit") ||
         target.hasAttribute("data-security") || target.hasAttribute("data-cyber") ||
-        target.hasAttribute("data-gap") || target.hasAttribute("data-migration")) {
+        target.hasAttribute("data-gap") || target.hasAttribute("data-migration") ||
+        target.hasAttribute("data-readiness")) {
       var planBox = document.getElementById("planText");
-      var which = target.hasAttribute("data-migration") ? "/api/migration"
+      var which = target.hasAttribute("data-readiness") ? "/api/readiness"
+        : target.hasAttribute("data-migration") ? "/api/migration"
         : target.hasAttribute("data-gap") ? "/api/gap"
         : target.hasAttribute("data-cyber") ? "/api/cyber"
           : target.hasAttribute("data-security") ? "/api/security"
