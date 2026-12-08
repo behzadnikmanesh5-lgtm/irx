@@ -473,6 +473,98 @@ async function main() {
     ok("the refusal names the missing setting",
       unsafeRestore.text.indexOf("DATABASE_URL_DEV") >= 0, unsafeRestore.text.slice(0, 100));
 
+    /* ---- scenario C: a lost deal keeps its reason, its history, and settles
+       the tasks that were tied to it ---- */
+    const beforeDeals = await ask("/api/state", { headers: { cookie: cookie } });
+    let dealId = "";
+    let secondDeal = "";
+    let taskId = "";
+    let dealsInState = 0;
+    try {
+      const data = JSON.parse(beforeDeals.text).data;
+      /* A completed deal is not marked lost afterwards, so the test picks the
+         deals that are still running. */
+      const running = (data.deals || []).filter(function (item) {
+        return item.stage !== "closed" && item.stage !== "lost";
+      });
+      dealId = String((running[0] || {}).id || "");
+      secondDeal = String((running[1] || (data.deals || [])[0] || {}).id || "");
+      taskId = String(((data.tasks || [])[0] || {}).id || "");
+      dealsInState = (data.deals || []).length;
+    } catch (err) { dealId = ""; }
+    ok("the records name a deal and a task", Boolean(dealId) && Boolean(secondDeal) &&
+      Boolean(taskId), dealsInState);
+
+    const lostNoReason = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "deal-lost", id: dealId, tasks: [taskId] })
+    });
+    ok("a lost deal without a reason is refused", lostNoReason.status === 400,
+      "status " + lostNoReason.status);
+
+    const lostUnknownTask = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "deal-lost", id: secondDeal, reason: "price",
+        tasks: ["TASK-none"] })
+    });
+    ok("an unknown task refuses the whole change", lostUnknownTask.status === 400,
+      "status " + lostUnknownTask.status);
+
+    const lost = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "deal-lost", id: dealId, reason: "buyer chose another supplier",
+        tasks: [taskId] })
+    });
+    ok("the owner marks a deal lost", lost.status === 200, "status " + lost.status);
+
+    const afterLost = await ask("/api/state", { headers: { cookie: cookie } });
+    let lostDeal = null;
+    let lostTask = null;
+    let otherDeal = null;
+    try {
+      const data = JSON.parse(afterLost.text).data;
+      lostDeal = (data.deals || []).filter(function (item) { return item.id === dealId; })[0];
+      otherDeal = (data.deals || []).filter(function (item) { return item.id === secondDeal; })[0];
+      lostTask = (data.tasks || []).filter(function (item) { return item.id === taskId; })[0];
+    } catch (err) { lostDeal = null; }
+    ok("the deal is lost", Boolean(lostDeal) && lostDeal.stage === "lost",
+      lostDeal && lostDeal.stage);
+    ok("the deal keeps its reason", Boolean(lostDeal) &&
+      String(lostDeal.lostReason).indexOf("another supplier") >= 0,
+      lostDeal && lostDeal.lostReason);
+    ok("the deal keeps its history", Boolean(lostDeal) && Array.isArray(lostDeal.history) &&
+      lostDeal.history.length > 0 && lostDeal.history[0].to === "lost",
+      lostDeal && lostDeal.history && lostDeal.history.length);
+    ok("the tied task is settled, not left open", Boolean(lostTask) &&
+      lostTask.status === "cancelled", lostTask && lostTask.status);
+    ok("the other deal is untouched", Boolean(otherDeal) && otherDeal.stage !== "lost",
+      otherDeal && otherDeal.stage);
+    ok("no deal is lost by counting", (function () {
+      try {
+        return JSON.parse(afterLost.text).data.deals.length === dealsInState;
+      } catch (err) { return false; }
+    })());
+
+    const lostAgain = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "deal-lost", id: dealId, reason: "again", tasks: [] })
+    });
+    ok("a repeated lost request is refused", lostAgain.status === 400,
+      "status " + lostAgain.status);
+
+    const historyOnce = await ask("/api/state", { headers: { cookie: cookie } });
+    ok("the repeated request adds no second history line", (function () {
+      try {
+        const data = JSON.parse(historyOnce.text).data;
+        const deal = data.deals.filter(function (item) { return item.id === dealId; })[0];
+        return deal.history.filter(function (line) { return line.to === "lost"; }).length === 1;
+      } catch (err) { return false; }
+    })());
+
     /* ---- a change with the session but without the page's own header is refused ---- */
     const noHeader = await ask("/api/action", {
       method: "POST",

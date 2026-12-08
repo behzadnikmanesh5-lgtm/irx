@@ -29,6 +29,10 @@ RUN node tools/site-test.js
 # what the owner gets, so a guard that only looks right cannot be published.
 RUN node tools/http-test.js
 
+# Scenario E: the server is started with a database that cannot be reached, and
+# must keep answering, say why, and keep a change in the memory it fell back to.
+RUN node tools/offline-test.js
+
 ENV PORT=8080
 EXPOSE 8080
 

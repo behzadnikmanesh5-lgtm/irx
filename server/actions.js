@@ -4,6 +4,7 @@
 
 const RISK = require("./risk.js");
 const showcase = require("./showcase.js");
+const p1 = require("../shared/p1.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
@@ -152,6 +153,46 @@ function applyAction(doc, action) {
     deal.stage = DEAL_FLOW[Math.min(index === -1 ? 0 : index + 1, DEAL_FLOW.length - 1)];
     logBoth(doc, "معامله " + deal.id + " به مرحله " + stageName(deal.stage, "fa") + " رفت", "Deal " + deal.id + " moved to " + stageName(deal.stage, "en"));
     return ok();
+  }
+
+  /* A deal that was lost keeps the reason it was lost for, and the tasks that
+     were tied to it are settled in the same change: each one is named by the
+     page, all of them are checked before anything is written, and then they are
+     cancelled, so no task is left open for a deal that ended and nothing is
+     half written. A deal that is already lost is refused rather than written
+     twice: a repeated request must not add a second history line, and a request
+     with an unknown task must not change the deal at all. */
+  if (type === "deal-lost") {
+    const deal = findById(doc.deals, id);
+    if (!deal) return fail("unknown deal");
+    if (deal.stage === "lost") return fail("this deal is already lost");
+    if (deal.stage === "closed") return fail("a completed deal is not lost afterwards");
+    const reason = cleanText(action && action.reason, 200);
+    if (!reason) return fail("a lost deal needs its reason");
+    const named = Array.isArray(action && action.tasks) ? action.tasks.slice(0, 20) : [];
+    const settle = [];
+    for (const value of named) {
+      const taskId = String(value || "");
+      if (!taskId) continue;
+      if (settle.some(function (task) { return task.id === taskId; })) continue;
+      const task = findById(doc.tasks, taskId);
+      if (!task) return fail("unknown task: " + taskId);
+      settle.push(task);
+    }
+
+    /* Nothing above this line has changed the deal or a task: a refusal leaves
+       the document exactly as it was. */
+    const before = deal.stage;
+    p1.lost(deal, reason);
+    settle.forEach(function (task) {
+      task.status = "cancelled";
+    });
+    logBoth(doc,
+      "معامله " + deal.id + " از دست رفت (" + reason + ")" +
+        (settle.length ? " و " + settle.length + " وظیفهٔ وابسته لغو شد" : ""),
+      "Deal " + deal.id + " lost (" + reason + ")" +
+        (settle.length ? " and " + settle.length + " tied task(s) cancelled" : ""));
+    return { ok: true, id: deal.id, stage: before, tasks: settle.length };
   }
 
   if (type === "alert-resolve") {
