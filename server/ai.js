@@ -13,11 +13,163 @@
    without a key is simply not available - it is never called and never shown as
    connected. */
 const MODELS = [
-  { id: "claude", kind: "primary", needsKey: "ANTHROPIC_API_KEY", pricePer1k: 0.003 },
-  { id: "gpt", kind: "primary", needsKey: "AI_API_KEY", pricePer1k: 0.002 },
-  { id: "fast", kind: "fast", needsKey: "AI_API_KEY", pricePer1k: 0.0005 },
-  { id: "embedded", kind: "embedding", needsKey: "AI_API_KEY", pricePer1k: 0.0001 }
+  { id: "claude", kind: "primary", provider: "anthropic", needsKey: "ANTHROPIC_API_KEY", pricePer1k: 0.003 },
+  { id: "gpt", kind: "primary", provider: "openai", needsKey: "AI_API_KEY", pricePer1k: 0.002 },
+  { id: "fast", kind: "fast", provider: "openai", needsKey: "AI_API_KEY", pricePer1k: 0.0005 },
+  { id: "embedded", kind: "embedding", provider: "openai", needsKey: "AI_API_KEY", pricePer1k: 0.0001 }
 ];
+
+/* The switch the owner can throw: with it on, no model is asked at all, and
+   every caller gets the same honest refusal. */
+function off() {
+  return String(process.env.IRX_AI_OFF || "") === "1";
+}
+
+/* Which provider serves a model, and the adapter that serves it. A model with no
+   adapter is not offered: it is never called and never named as available. */
+const ADAPTERS = {
+  anthropic: "./provider-anthropic.js",
+  openai: "./provider-openai.js"
+};
+
+function resolve(modelId) {
+  const model = MODELS.filter(function (one) { return one.id === clean(modelId); })[0];
+  if (!model) return null;
+  const file = ADAPTERS[model.provider];
+  if (!file) return null;
+  try {
+    return { model: model, adapter: require(file) };
+  } catch (err) {
+    return null;
+  }
+}
+
+/* What the gateway knows about each provider's health, in this process: three
+   failures in five minutes and it is out of the rotation, one success puts it
+   back. A restart forgets it, which is acceptable for a routing hint. */
+const seen = {};
+
+function healthOf(modelId) {
+  const found = seen[clean(modelId)];
+  if (!found) return "up";
+  return found.state;
+}
+
+function note(modelId, ok, at) {
+  const id = clean(modelId);
+  if (!id) return "up";
+  const result = health(id, { ok: Boolean(ok) }, at, seen[id] ? seen[id].history : []);
+  seen[id] = result;
+  return result.state;
+}
+
+/* The candidates for a task, in the order they are tried: a model the owner
+   named, then the agent's own, then the task's kind, then the default - and
+   only a model whose key is set and whose provider is not in trouble. */
+function candidates(task, state) {
+  if (off()) return [];
+  const body = state || {};
+  const keys = body.keys || {};
+  const spent = num(body.spent);
+  const budget = num(body.budget);
+  const asked = clean(body.model);
+  const agent = clean(body.agentModel);
+  const list = [];
+  const kinds = kindFor(task);
+
+  [asked, agent].forEach(function (name) {
+    if (!name) return;
+    const found = MODELS.filter(function (one) { return one.id === name; })[0];
+    if (found) list.push(found);
+  });
+  kinds.forEach(function (kind) {
+    MODELS.filter(function (one) {
+      return one.kind === kind && keys[one.needsKey] && healthOf(one.id) !== "down";
+    }).forEach(function (one) { if (list.indexOf(one) < 0) list.push(one); });
+  });
+
+  const usable = list.filter(function (one) { return keys[one.needsKey]; });
+  if (budget > 0 && spent >= budget) return [];
+  return usable;
+}
+
+function kindFor(task) {
+  const kind = TASK_KIND[clean(task, 40)] || "primary";
+  if (kind === "fast") return ["fast", "primary"];
+  if (kind === "embedding") return ["embedding"];
+  return ["primary"];
+}
+
+/* One answer, through one gateway: the model is chosen, asked with a timeout,
+   and a failure that another model may survive is tried once more. The answer
+   carries the model, the tokens, the cost and what was tried, so nothing has to
+   be guessed later. */
+async function ask(options) {
+  const body = options && typeof options === "object" ? options : {};
+  const at = num(body.now) || Date.now();
+
+  if (off()) return { ok: false, code: "off", why: "the AI is switched off (IRX_AI_OFF=1)" };
+
+  const shortlist = candidates(body.task, body);
+  if (!shortlist.length) {
+    const anyKey = MODELS.some(function (one) {
+      return (body.keys || {})[one.needsKey];
+    });
+    return {
+      ok: false,
+      code: anyKey ? "unavailable" : "no-key",
+      why: anyKey
+        ? "every model of this kind is unhealthy, or the budget is used up"
+        : "no model key is set; the local rules answer instead"
+    };
+  }
+
+  const tried = [];
+  let last = null;
+  for (const model of shortlist.slice(0, 2)) {
+    const ready = resolve(model.id);
+    if (!ready) continue;
+    const started = Date.now();
+    try {
+      const answer = await ready.adapter.chat({
+        system: body.system,
+        messages: body.messages,
+        maxTokens: body.maxTokens,
+        temperature: body.temperature,
+        timeoutMs: body.timeoutMs
+      });
+      const price = cost(model.id, answer.tokensIn, answer.tokensOut);
+      note(model.id, true, at);
+      tried.push(model.id);
+      return {
+        ok: true,
+        text: answer.text,
+        model: model.id,
+        provider: model.provider,
+        tokensIn: answer.tokensIn,
+        tokensOut: answer.tokensOut,
+        usd: price.ok ? price.usd : 0,
+        latencyMs: Date.now() - started,
+        tried: tried
+      };
+    } catch (err) {
+      const code = (err && err.code) || "server";
+      note(model.id, false, at);
+      tried.push(model.id + ":" + code);
+      last = { code: code, why: String((err && err.message) || code) };
+      /* An auth or a bad request is not tried again: another provider would
+         only repeat it. Only timeout, rate and server may fall through. */
+      if (code === "auth" || code === "bad-request" || code === "no-key") break;
+    }
+  }
+
+  return {
+    ok: false,
+    code: (last && last.code) || "unavailable",
+    why: (last && last.why) || "no model of this kind answered",
+    tried: tried
+  };
+}
 
 /* Which kind of model a task needs: a short draft or a translation is cheap
    work, an analysis or a negotiation draft is careful work, and a search over
@@ -53,6 +205,7 @@ function route(task, state) {
   const budget = num(body.budget);
   const kind = TASK_KIND[clean(task, 40)] || "primary";
 
+  if (off()) return { ok: false, why: "the AI is switched off (IRX_AI_OFF=1)", model: "" };
   if (budget > 0 && spend >= budget) {
     return { ok: false, why: "the budget for this month is used up", model: "" };
   }
@@ -171,5 +324,6 @@ function publishable(draft) {
 module.exports = {
   MODELS: MODELS, TASK_KIND: TASK_KIND,
   route: route, cost: cost, health: health, funnel: funnel,
-  attribution: attribution, publishable: publishable
+  attribution: attribution, publishable: publishable,
+  off: off, resolve: resolve, ask: ask, candidates: candidates, note: note, healthOf: healthOf
 };

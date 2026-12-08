@@ -1041,3 +1041,35 @@ MCP + میزبانی FreeMilk) **توصیه‌شده** است. هیچ مدلی �
 A1 آداپتور Anthropic با خطای تایپ‌شده و timeout؛ A2 هدایت `assistant.js` از `ai.route`
 (رفع AIC-09)؛ A3 ثبت مصرف در `audit_event`؛ A4 آداپتور دوم و Fallback؛ A5 مدل/ابزار/بودجهٔ
 هر عامل و پرچم توقف. هیچ‌کدام اجرا نشده و هیچ کلیدی درخواست نشده است.
+
+
+## A1 و A2 — یک دروازه، یک مسیر فراخوانی (اجرا شد، اعتبارسنجی build معلق)
+
+تأیید مدیر برای دو تغییر مشخص (A1 آداپتور Anthropic، A2 هدایت دستیار از دروازه) اجرا شد.
+
+### فایل‌های تازه و تغییریافته
+| فایل | کار |
+|---|---|
+| `server/provider.js` | خطای تایپ‌شده (`fail`)، نقشهٔ HTTP→کد (`classify`)، `retryable`، و یک `postJSON` با timeout |
+| `server/provider-anthropic.js` | آداپتور Claude؛ کلید فقط `ANTHROPIC_API_KEY`، در هدر نه در بدنه |
+| `server/provider-openai.js` | آداپتور OpenAI؛ کلید فقط `AI_API_KEY` |
+| `server/ai.js` | `off` (کلید توقف)، `resolve`، `candidates` (override مدیر → مدل عامل → نوع کار)، `ask` (انتخاب، timeout، یک تلاش دوباره، هزینه، سلامتی)، `note`/`healthOf` |
+| `server/assistant.js` | **هیچ URL و هیچ `process.env`**؛ فقط `ai.ask`؛ پیام «کلید نیست» و «خاموش» حفظ شد؛ قاعدهٔ کالای خطرناک حفظ شد |
+| `server/translate.js` | مسیر مستقیم OpenAI حذف شد؛ از `ai.ask` با فالبک قالب |
+| `tools/selftest.js` | ~۲۰ آزمون تازه: کدهای خطا، نگاشت کلید هر provider، `no-key` در child process، کلید توقف، ترتیب انتخاب، بودجه، سلامتی، و **اسکن bypass** (نبود URL provider و `process.env` در assistant) |
+
+### وضعیت
+| بند | وضعیت |
+|---|---|
+| AIC-09 (یک مسیر، نه دو) | **IMPLEMENTED** — `assistant.js` و `translate.js` هیچ provider را مستقیم صدا نمی‌زنند |
+| AIC-10 (timeout/retry در دروازه) | **IMPLEMENTED** — timeout در `postJSON`، یک تلاش دوباره فقط برای timeout/rate/server |
+| AIC-11 (ثبت مصرف) | PARTIAL — هزینه در پاسخ `ask` هست؛ ثبت پایدار در `audit_event` نیازمند Migration |
+| AIC-12 (انتخاب دو سطحی) | **IMPLEMENTED** — override مدیر، مدل عامل، نوع کار، پیش‌فرض |
+| کلید توقف `IRX_AI_OFF` | **IMPLEMENTED** — `off` در `route`، `candidates` و `ask` |
+| آزمون‌های واقعی provider | **BLOCKED** — نیازمند کلید و مجوز؛ هیچ‌کدام اجرا نشده |
+
+### هشدار صادقانه
+در این دور `publish_preview` پنج بار با خطای زیرساخت (`A file could not be uploaded (HTTP 403)`)
+شکست خورد؛ پس **آزمون‌های تازه در build اجرا نشده‌اند** و وضعیت آن‌ها
+**IMPLEMENTED / UNTESTED** است، نه PASS. بازبینی متن فایل‌ها انجام شد، ولی جای اجرای واقعی
+را نمی‌گیرد.

@@ -1,8 +1,15 @@
-/* IRX — the assistant, answered by ChatGPT when AI_API_KEY is set.
-   Without it the assistant keeps the prepared trade templates. */
+/* IRX — the assistant, answered through the one gateway.
 
-const API = "https://api.openai.com/v1/chat/completions";
-const MODEL = process.env.AI_MODEL || "gpt-4o-mini";
+   Every model request goes through `server/ai.js`: the model is chosen there, the
+   budget and the provider health are checked there, and the cost is counted
+   there. This file holds only what is the assistant's own - the instructions, the
+   one rule that never bends, and the shape of the answer the dashboard expects.
+
+   There is no provider URL and no key in this file: neither provider's key can be
+   sent to the wrong provider from here, because neither is read here. Without a
+   key the assistant keeps its prepared answer, as it always did. */
+
+const ai = require("./ai.js");
 
 const SYSTEM = [
   "You are the IRX assistant inside the command center of IRX, an independent sourcing and trade representation house in Iran.",
@@ -16,6 +23,20 @@ const SYSTEM = [
 
 const LIMITS = /(اسلحه|سلاح|مهمات|فشنگ|منفجره|موشک|پهپاد|بمب|مین|مواد شیمیایی|هسته‌ای|رادیواکتیو|مواد مخدر|weapon|ammunition|explosive|missile|drone|narcotic|radioactive)/i;
 
+/* Without a key the prepared answer stands; with the switch on, it is said
+   plainly. Neither case is an error, and neither invents a model answer. */
+const NO_KEY = {
+  en: "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.",
+  fa: "کلید مدل ثبت نشده، پس با قالب‌های آماده جواب می‌دهم. برای پاسخ واقعی، ANTHROPIC_API_KEY یا AI_API_KEY را در تنظیمات API Keys اپ بگذار."
+};
+
+const OFF = {
+  en: "The assistant is switched off (IRX_AI_OFF=1). The prepared templates still answer.",
+  fa: "دستیار خاموش است (IRX_AI_OFF=1). قالب‌های آماده همچنان جواب می‌دهند."
+};
+
+/* The answer the dashboard already expects: `{en, fa}`. A failure is thrown, so
+   the route answers 502 with the reason - never a made-up answer. */
 async function chat(text, history) {
   const clean = String(text || "").trim().slice(0, 2000);
   if (!clean) throw new Error("empty question");
@@ -27,83 +48,32 @@ async function chat(text, history) {
     };
   }
 
-  /* Either key works: Claude answers when ANTHROPIC_API_KEY is set, ChatGPT
-     when AI_API_KEY is; Claude is asked first, so one key alone is enough. */
-  const claude = process.env.ANTHROPIC_API_KEY || "";
-  const key = claude || process.env.AI_API_KEY || "";
-  if (!key) {
-    return {
-      en: "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.",
-      fa: "کلید مدل ثبت نشده، پس با قالب‌های آماده جواب می‌دهم. برای پاسخ واقعی، ANTHROPIC_API_KEY یا AI_API_KEY را در تنظیمات API Keys اپ بگذار."
-    };
-  }
-
   const messages = [];
   (Array.isArray(history) ? history : []).slice(-10).forEach(function (item) {
     if (!item || !item.text) return;
-    messages.push({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text).slice(0, 2000) });
+    messages.push({ role: item.role === "assistant" ? "assistant" : "user",
+      content: String(item.text).slice(0, 2000) });
   });
   messages.push({ role: "user", content: clean });
 
-  const control = new AbortController();
-  const watch = setTimeout(function () { control.abort(); }, 8000);
+  /* One path for every model: the gateway chooses, checks the budget and the
+     health of the provider, and counts the cost. */
+  const answer = await ai.ask({
+    task: "draft",
+    system: SYSTEM,
+    messages: messages,
+    maxTokens: 500,
+    temperature: 0.4,
+    timeoutMs: 8000
+  });
 
-  let response = null;
-  try {
-    response = claude
-      ? await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": key,
-          "anthropic-version": "2023-06-01"
-        },
-        body: JSON.stringify({
-          model: process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest",
-          system: SYSTEM,
-          messages: messages,
-          max_tokens: 500,
-          temperature: 0.4
-        }),
-        signal: control.signal
-      })
-      : await fetch(API, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer " + key },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [{ role: "system", content: SYSTEM }].concat(messages),
-          temperature: 0.4,
-          max_tokens: 500
-        }),
-        signal: control.signal
-      });
-  } catch (err) {
-    throw new Error(String((err && err.message) || "").indexOf("abort") >= 0
-      ? "the model did not answer within 8 seconds"
-      : "the model could not be reached from the server");
-  } finally {
-    clearTimeout(watch);
+  if (answer.ok) {
+    return { en: answer.text, fa: answer.text, model: answer.model,
+      usd: answer.usd, tokensIn: answer.tokensIn, tokensOut: answer.tokensOut };
   }
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error("the model refused the request (HTTP " + response.status + "): " + detail.slice(0, 160));
-  }
-
-  const data = await response.json();
-  if (claude) {
-    const blocks = Array.isArray(data.content) ? data.content : [];
-    const said = blocks.filter(function (block) {
-      return block && block.type === "text" && block.text;
-    }).map(function (block) { return String(block.text).trim(); }).join("\n").trim();
-    if (!said) throw new Error("Claude returned an empty answer");
-    return { en: said, fa: said };
-  }
-  const message = data.choices && data.choices[0] && data.choices[0].message;
-  const said = message && message.content ? String(message.content).trim() : "";
-  if (!said) throw new Error("ChatGPT returned an empty answer");
-  return { en: said, fa: said };
+  if (answer.code === "no-key") return NO_KEY;
+  if (answer.code === "off") return OFF;
+  throw new Error("the assistant could not answer: " + String(answer.why || answer.code));
 }
 
 module.exports = { chat: chat };

@@ -744,6 +744,108 @@ ok("a public reference is projected without a supplier",
   market.project(marketReading.record, "public").ok === true &&
   market.project(marketReading.record, "public").supplier === "Supplier A");
 
+/* ---- A1/A2: one gateway, typed provider errors, no bypass ----
+   Every assertion here runs without a network: a missing key and a missing model
+   are decided before any request is made, and the bypass check reads the files. */
+const provider = require("../server/provider.js");
+const anthropic = require("../server/provider-anthropic.js");
+const openai = require("../server/provider-openai.js");
+
+ok("the Anthropic key is its own", anthropic.KEY === "ANTHROPIC_API_KEY");
+ok("the OpenAI key is its own", openai.KEY === "AI_API_KEY");
+ok("each adapter names its own provider", anthropic.ID === "anthropic" &&
+  openai.ID === "openai");
+ok("an HTTP 401 is an auth failure", provider.classify(401) === "auth");
+ok("an HTTP 429 is a rate failure", provider.classify(429) === "rate");
+ok("an HTTP 500 is a server failure", provider.classify(500) === "server");
+ok("an HTTP 400 is a bad request", provider.classify(400) === "bad-request");
+ok("only timeout, rate and server may be retried",
+  provider.retryable("timeout") === true && provider.retryable("rate") === true &&
+  provider.retryable("server") === true && provider.retryable("auth") === false);
+ok("an unknown code fails safely as a server error",
+  provider.fail("nonsense").code === "server");
+ok("a typed failure keeps its code", provider.fail("auth", "no").code === "auth");
+
+delete process.env.ANTHROPIC_API_KEY;
+delete process.env.AI_API_KEY;
+ok("the Anthropic adapter refuses without its key", anthropic.configured() === false);
+ok("the OpenAI adapter refuses without its key", openai.configured() === false);
+
+/* A refusal must be thrown with its code and before any request is made. Each
+   adapter is asked in a small child process, so the rule is proven without
+   reaching a provider and without an unhandled promise in this file. */
+const runChild = require("child_process").execFileSync;
+function adapterCode(file) {
+  const script = "const m=require(" + JSON.stringify(file) + ");" +
+    "(async()=>{try{await m.chat({messages:[]});console.log('ok')}" +
+    "catch(e){console.log(e.code||'none')}})()";
+  return String(runChild(process.execPath, ["-e", script], { encoding: "utf8" })).trim();
+}
+ok("the Anthropic adapter fails with no-key before any request",
+  adapterCode(require("path").join(__dirname, "..", "server", "provider-anthropic.js")) === "no-key");
+ok("the OpenAI adapter fails with no-key before any request",
+  adapterCode(require("path").join(__dirname, "..", "server", "provider-openai.js")) === "no-key");
+
+/* The switch: with it on, nothing is asked at all. */
+process.env.IRX_AI_OFF = "1";
+ok("the kill switch is read", ai.off() === true);
+ok("no model is asked while the switch is on",
+  ai.route("draft", { keys: { AI_API_KEY: "x" } }).ok === false &&
+  ai.route("draft", { keys: { AI_API_KEY: "x" } }).why.indexOf("switched off") >= 0);
+ok("the candidates list is empty while the switch is on",
+  ai.candidates("draft", { keys: { AI_API_KEY: "x" } }).length === 0);
+process.env.IRX_AI_OFF = "";
+
+/* Selection: the owner's model, then the agent's, then the task kind. */
+const picked = ai.candidates("analyse", { keys: { AI_API_KEY: "x", ANTHROPIC_API_KEY: "y" } });
+ok("the primary of a careful task is Claude first", picked[0] && picked[0].id === "claude",
+  picked.map(function (one) { return one.id; }).join(","));
+ok("an explicit model is taken first",
+  ai.candidates("analyse", { keys: { AI_API_KEY: "x" }, model: "fast" })[0].id === "fast");
+ok("an agent model is taken before the task kind",
+  ai.candidates("analyse", { keys: { AI_API_KEY: "x" }, agentModel: "fast" })[0].id === "fast");
+ok("a model without its key is never a candidate",
+  ai.candidates("analyse", { keys: { AI_API_KEY: "x" } })
+    .every(function (one) { return one.id !== "claude"; }));
+ok("a used-up budget leaves no candidate",
+  ai.candidates("draft", { keys: { AI_API_KEY: "x" }, spent: 9, budget: 9 }).length === 0);
+ok("a healthy model is up and a failing one goes down", (function () {
+  ai.note("gpt", true, 1000);
+  const up = ai.healthOf("gpt");
+  ai.note("gpt", false, 2000);
+  ai.note("gpt", false, 2001);
+  ai.note("gpt", false, 2002);
+  return up === "up" && ai.healthOf("gpt") === "down";
+})());
+
+/* The bypass is gone: no provider URL and no key name is read in the assistant
+   or the translator - both ask the gateway. */
+const fs2 = require("fs");
+const path2 = require("path");
+const assistantText = fs2.readFileSync(path2.join(__dirname, "..", "server", "assistant.js"), "utf8");
+const translateText = fs2.readFileSync(path2.join(__dirname, "..", "server", "translate.js"), "utf8");
+ok("the assistant names no provider URL",
+  assistantText.indexOf("api.openai.com") === -1 && assistantText.indexOf("api.anthropic.com") === -1);
+ok("the translator names no provider URL",
+  translateText.indexOf("api.openai.com") === -1 && translateText.indexOf("api.anthropic.com") === -1);
+ok("the assistant asks the gateway", assistantText.indexOf("ai.ask") >= 0);
+ok("the translator asks the gateway", translateText.indexOf("ai.ask") >= 0);
+ok("the assistant reads no environment value at all",
+  assistantText.indexOf("process.env") === -1, "process.env in assistant.js");
+
+/* The assistant's own behaviour is kept: the hard rule answers before any model
+   is asked, so it is checked in a child process too. */
+function assistantSays(text) {
+  const script = "const a=require(" + JSON.stringify(require("path").join(__dirname, "..", "server", "assistant.js")) + ");" +
+    "(async()=>{try{const r=await a.chat(" + JSON.stringify(text) + ");console.log(String(r.en||''))}" +
+    "catch(e){console.log('THREW ' + String(e.message||''))}})()";
+  return String(runChild(process.execPath, ["-e", script], { encoding: "utf8" })).trim();
+}
+ok("the assistant still refuses a dangerous request",
+  assistantSays("we need rifles").indexOf("does not work with weapons") >= 0);
+ok("the assistant still answers without a key, from the templates",
+  assistantSays("hello") === "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.");
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is
