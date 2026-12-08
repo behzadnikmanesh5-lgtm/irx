@@ -53,21 +53,99 @@ function readiness(rfq) {
   };
 }
 
-/* A quote is compared only when the currency, the unit, the delivery term and
-   the basis of the cost line up. Anything else is refused with its reason, not
-   silently priced as if it were the same thing. */
+/* Two quotes are compared on the things that make a price a real price: the
+   same product and grade, the same quantity and unit, the same currency (with a
+   recorded rate), the same delivery term and the same place, the same packing
+   and payment terms, and the documents the buyer asked for. Each difference is
+   named, so a buyer sees why two numbers are not the same number; a quote with
+   a blocking difference is not ranked as if it were comparable. */
 function comparable(quote, base) {
-  if (!quote || !base) return { ok: false, why: "no quote to compare" };
+  if (!quote || !base) return { ok: false, why: "no quote to compare", differences: [] };
+  const differences = [];
+  const unverified = [];
+  const estimates = [];
+
+  function differ(field, mine, theirs, blocking) {
+    differences.push({ field: field, quote: clean(mine, 120), request: clean(theirs, 120),
+      blocking: blocking !== false });
+  }
+
   if (clean(quote.currency).toUpperCase() !== clean(base.currency).toUpperCase()) {
-    return { ok: false, why: "another currency; a recorded rate is needed first" };
+    differ("currency", quote.currency, base.currency);
   }
-  if (clean(quote.unit) !== clean(base.unit)) {
-    return { ok: false, why: "another unit; the quantity must be converted first" };
-  }
+  if (clean(quote.unit) !== clean(base.unit)) differ("unit", quote.unit, base.unit);
   if (clean(quote.incoterm).toUpperCase() !== clean(base.incoterm).toUpperCase()) {
-    return { ok: false, why: "another delivery term; the cost is not the same cost" };
+    differ("incoterm", quote.incoterm, base.incoterm);
   }
-  return { ok: true, why: "" };
+  if (clean(base.destCountry) && clean(quote.destCountry) &&
+      clean(base.destCountry).toUpperCase() !== clean(quote.destCountry).toUpperCase()) {
+    differ("destination", quote.destCountry, base.destCountry);
+  }
+  if (clean(base.product) && clean(quote.product) &&
+      clean(base.product).toLowerCase() !== clean(quote.product).toLowerCase()) {
+    differ("product", quote.product, base.product);
+  }
+
+  /* A quantity smaller than the request is not a quote for the request. */
+  if (num(base.qty) > 0 && num(quote.qty) > 0 && num(quote.qty) < num(base.qty)) {
+    differ("quantity", quote.qty, base.qty);
+  }
+  /* A minimum order larger than the request cannot be supplied. */
+  if (num(quote.moq) > 0 && num(base.qty) > 0 && num(quote.moq) > num(base.qty)) {
+    differ("moq", quote.moq, base.qty);
+  }
+  if (num(quote.capacity) > 0 && num(base.qty) > num(quote.capacity)) {
+    differ("capacity", quote.capacity, base.qty);
+  }
+
+  /* A grade the buyer asked for must be the grade that was offered, and a
+     grade nobody declared is unverified - not silently equal. */
+  if (clean(base.quality)) {
+    if (!clean(quote.quality)) unverified.push("quality");
+    else if (clean(base.quality).toLowerCase() !== clean(quote.quality).toLowerCase()) {
+      differ("quality", quote.quality, base.quality);
+    }
+  }
+  if (clean(base.packing)) {
+    if (!clean(quote.packing)) unverified.push("packing");
+    else if (clean(base.packing).toLowerCase() !== clean(quote.packing).toLowerCase()) {
+      differ("packing", quote.packing, base.packing, false);
+    }
+  }
+  if (clean(base.paymentTerms)) {
+    if (!clean(quote.paymentTerms)) unverified.push("paymentTerms");
+    else if (clean(base.paymentTerms).toLowerCase() !== clean(quote.paymentTerms).toLowerCase()) {
+      differ("paymentTerms", quote.paymentTerms, base.paymentTerms, false);
+    }
+  }
+  if (clean(base.deliveryPlace) && clean(quote.deliveryPlace) &&
+      clean(base.deliveryPlace).toLowerCase() !== clean(quote.deliveryPlace).toLowerCase()) {
+    differ("deliveryPlace", quote.deliveryPlace, base.deliveryPlace);
+  }
+
+  /* What the buyer asked for as documents is not assumed to exist. */
+  (Array.isArray(base.documents) ? base.documents : []).forEach(function (doc) {
+    const has = (Array.isArray(quote.documents) ? quote.documents : []).some(function (one) {
+      return clean(one).toLowerCase() === clean(doc).toLowerCase();
+    });
+    if (!has) unverified.push("document:" + clean(doc, 40));
+  });
+
+  /* A price that the supplier itself calls estimated is not a confirmed price. */
+  if (quote.estimated === true || (Array.isArray(quote.estimatedFields) &&
+      quote.estimatedFields.indexOf("price") >= 0)) {
+    estimates.push("price");
+  }
+
+  const blocking = differences.filter(function (one) { return one.blocking; });
+  return {
+    ok: blocking.length === 0,
+    why: blocking.length ? blocking[0].field + ": " + blocking[0].quote + " against " +
+      blocking[0].request : "",
+    differences: differences,
+    unverified: unverified,
+    estimates: estimates
+  };
 }
 
 /* A currency is converted only with a rate that says what it is and when it was
@@ -122,24 +200,26 @@ function totalCost(quote, rates, base) {
 }
 
 /* The quotes as a buyer compares them: an expired quote is not a price, a quote
-   that cannot be compared is out with its reason, and the cheapest is named
-   with what the others cost more - the decision is still the owner's. */
+   that cannot be compared is out with the reason of each difference, an
+   estimated or unverified part is named, and the cheapest complete total is
+   shown with what the others cost more. The decision is still the owner's. */
 function compare(quotes, base, rates, now) {
   const at = num(now) || 0;
   const out = [];
   const live = [];
   (quotes || []).forEach(function (quote) {
     if (num(quote.validUntil) && at && num(quote.validUntil) < at) {
-      out.push({ id: quote.id, out: true, why: "the quote has expired" });
+      out.push({ id: quote.id, out: true, why: "the quote has expired", differences: [] });
       return;
     }
     const same = comparable(quote, base);
     if (!same.ok) {
-      out.push({ id: quote.id, out: true, why: same.why });
+      out.push({ id: quote.id, out: true, why: same.why, differences: same.differences });
       return;
     }
     const cost = totalCost(quote, rates, base);
-    live.push({ quote: quote, cost: cost });
+    live.push({ quote: quote, cost: cost, unverified: same.unverified,
+      estimates: same.estimates, differences: same.differences });
   });
 
   const known = live.filter(function (one) { return one.cost.complete; });
@@ -154,6 +234,9 @@ function compare(quotes, base, rates, now) {
       total: one.cost.total,
       complete: one.cost.complete,
       unknown: one.cost.unknown,
+      unverified: one.unverified,
+      estimates: one.estimates,
+      differences: one.differences,
       overCheapest: cheapest !== null && one.cost.complete
         ? Math.round((one.cost.total - cheapest) * 100) / 100
         : null,
@@ -172,6 +255,14 @@ function compare(quotes, base, rates, now) {
     ok: true,
     offers: ranked.concat(out),
     cheapest: cheapest,
+    /* The basis the buyer compared on, so the page can show it. */
+    basis: {
+      currency: clean(base && base.currency),
+      unit: clean(base && base.unit),
+      incoterm: clean(base && base.incoterm),
+      destCountry: clean(base && base.destCountry),
+      qty: num(base && base.qty)
+    },
     /* The cheapest is not the choice: it is one number the owner reads. */
     choice: null
   };

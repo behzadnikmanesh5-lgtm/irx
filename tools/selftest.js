@@ -480,6 +480,117 @@ ok("an exception without its deal is refused",
 ok("an exception without a reason is refused",
   quote.exception({ dealId: "DEAL-1", kind: "delay" }).ok === false);
 
+/* The multi-model gateway and the growth numbers: routing, cost, health, funnel,
+   source and the publishing gate. No provider is called and no key is read. */
+const ai = require("../server/ai.js");
+
+const noModelKey = ai.route("draft", { keys: {} });
+ok("without a key no model is asked", noModelKey.ok === false &&
+  noModelKey.why.indexOf("no model key") >= 0);
+const fast = ai.route("draft", { keys: { AI_API_KEY: "set" } });
+ok("a cheap task takes the fast model", fast.ok === true && fast.model === "fast");
+const careful = ai.route("analyse", { keys: { AI_API_KEY: "set" } });
+ok("an analysis takes the primary model", careful.ok === true && careful.model === "gpt");
+ok("Claude is asked before the other primary",
+  ai.route("analyse", { keys: { AI_API_KEY: "set", ANTHROPIC_API_KEY: "set" } }).model === "claude");
+ok("a search needs an embedding model",
+  ai.route("search", { keys: { AI_API_KEY: "set" } }).model === "embedded");
+ok("a search is refused when no embedding key is set",
+  ai.route("search", { keys: {} }).ok === false);
+ok("an unhealthy primary is skipped for a healthy fast model",
+  ai.route("draft", { keys: { AI_API_KEY: "set" }, health: { fast: "down" } }).model === "gpt");
+ok("every model down is refused with its reason",
+  ai.route("analyse", { keys: { AI_API_KEY: "set" }, health: { gpt: "down" } }).ok === false);
+ok("a used-up budget refuses the call",
+  ai.route("draft", { keys: { AI_API_KEY: "set" }, spent: 5, budget: 5 }).ok === false);
+
+const price = ai.cost("fast", 2000, 1000);
+ok("a cost is counted from the tokens", price.ok === true && price.usd > 0 && price.usd < 0.01,
+  price.usd);
+ok("an unknown model has no price", ai.cost("nothing", 1, 1).ok === false);
+
+const healthy = ai.health("gpt", { ok: true }, 1000, []);
+ok("one success keeps the provider up", healthy.state === "up" && healthy.failures === 0);
+let history = [];
+for (let i = 0; i < 3; i += 1) history = ai.health("gpt", { ok: false }, 1000 + i, history).history;
+ok("three failures take the provider out", ai.health("gpt", { ok: false }, 2000, history).state === "down");
+ok("a failure long ago does not count",
+  ai.health("gpt", { ok: false }, 400000, history).state === "up");
+
+const funnelCounted = ai.funnel({ visits: 1000, pageViews: 2400, rfqs: 40, qualified: 20,
+  offers: 12, deals: 3, commission: 4500 });
+ok("the funnel counts what it was given", funnelCounted.rfqs === 40 && funnelCounted.deals === 3);
+ok("a rate is counted from the counts", funnelCounted.rfqRate === 4, funnelCounted.rfqRate);
+ok("the visit to deal rate is counted", funnelCounted.visitToDeal === 0.3,
+  funnelCounted.visitToDeal);
+const emptyFunnel = ai.funnel({});
+ok("a rate with no denominator is unknown, not zero",
+  emptyFunnel.rfqRate === null && emptyFunnel.measured === false);
+ok("an estimate is marked as one", ai.funnel({ visits: 10, rfqs: 1, estimated: true }).estimated === true);
+
+const unknownSource = ai.attribution({ campaign: "spring" });
+ok("a lead without a source is unattributed", unknownSource.source === "unattributed" &&
+  unknownSource.ok === false);
+ok("a lead keeps its recorded source",
+  ai.attribution({ source: "google", campaign: "spring" }).source === "google");
+
+const growthDraft = { title: "Saffron for Germany", body: "…", reviewedBy: "owner" };
+ok("a reviewed draft with no price may be published", ai.publishable(growthDraft).ok === true);
+ok("a draft with no review is not published",
+  ai.publishable({ title: "x", body: "y" }).blockers.indexOf("no human review") >= 0);
+ok("a price nobody confirmed is not published",
+  ai.publishable(Object.assign({}, growthDraft, { price: "USD 1000" })).ok === false);
+ok("a supplier's own field blocks publishing",
+  ai.publishable(Object.assign({}, growthDraft, { supplierField: "phone" })).ok === false);
+ok("a claim nobody confirmed blocks publishing",
+  ai.publishable(Object.assign({}, growthDraft, { claim: "best in the world" })).ok === false);
+
+/* The remaining dimensions a price must agree on before it is a comparison:
+   quality, destination, packing, payment, delivery place, quantity, capacity,
+   the documents the buyer asked for, and an estimated price. */
+const richBase = { currency: "USD", unit: "kg", incoterm: "CIF", destCountry: "DE",
+  product: "pistachio", qty: 500, quality: "grade A", packing: "25 kg bags",
+  paymentTerms: "LC at sight", deliveryPlace: "Hamburg",
+  documents: ["COA", "CO"] };
+const richGood = Object.assign({}, quoteGood, { destCountry: "DE", product: "pistachio",
+  qty: 500, unit: "kg", quality: "grade A", packing: "25 kg bags",
+  paymentTerms: "LC at sight", deliveryPlace: "Hamburg", documents: ["COA", "CO"],
+  moq: 100, capacity: 2000 });
+ok("a quote that agrees on every dimension is comparable",
+  quote.comparable(richGood, richBase).ok === true,
+  JSON.stringify(quote.comparable(richGood, richBase).differences));
+ok("another grade is not the same grade",
+  quote.comparable(Object.assign({}, richGood, { quality: "grade B" }), richBase).ok === false);
+ok("an undeclared grade is unverified, not equal", (function () {
+  const check = quote.comparable(Object.assign({}, richGood, { quality: "" }), richBase);
+  return check.ok === true && check.unverified.indexOf("quality") >= 0;
+})());
+ok("another destination blocks the comparison",
+  quote.comparable(Object.assign({}, richGood, { destCountry: "NL" }), richBase).ok === false);
+ok("another delivery place blocks the comparison",
+  quote.comparable(Object.assign({}, richGood, { deliveryPlace: "Rotterdam" }), richBase).ok === false);
+ok("another product blocks the comparison",
+  quote.comparable(Object.assign({}, richGood, { product: "saffron" }), richBase).ok === false);
+ok("a quantity below the request blocks it",
+  quote.comparable(Object.assign({}, richGood, { qty: 200 }), richBase).ok === false);
+ok("a minimum order above the request blocks it",
+  quote.comparable(Object.assign({}, richGood, { moq: 900 }), richBase).ok === false);
+ok("a capacity below the request blocks it",
+  quote.comparable(Object.assign({}, richGood, { capacity: 100 }), richBase).ok === false);
+ok("a missing document is named", (function () {
+  const check = quote.comparable(Object.assign({}, richGood, { documents: ["COA"] }), richBase);
+  return check.unverified.indexOf("document:CO") >= 0;
+})());
+ok("another packing is a difference that does not block",
+  quote.comparable(Object.assign({}, richGood, { packing: "50 kg bags" }), richBase)
+    .differences.some(function (one) { return one.field === "packing" && one.blocking === false; }));
+ok("another payment term is a difference that does not block",
+  quote.comparable(Object.assign({}, richGood, { paymentTerms: "TT" }), richBase)
+    .differences.some(function (one) { return one.field === "paymentTerms"; }));
+ok("an estimated price is marked, not confirmed",
+  quote.comparable(Object.assign({}, richGood, { estimated: true }), richBase)
+    .estimates.indexOf("price") >= 0);
+
 /* A backup file is checked before anything is written, and the check must not be
    talked round: a row added by hand, a table removed, a step in the schema
    version, or a file re-checksummed after a change is refused. The signature is
