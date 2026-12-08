@@ -121,6 +121,10 @@ create table if not exists market_alerts (
   updated_ms bigint not null default 0
 );
 create index if not exists market_alerts_product on market_alerts (product_key, active);
+/* One rule per user, product and condition: a second identical rule would send
+   the same alert twice, and a duplicate notification is noise. */
+create unique index if not exists market_alerts_once
+  on market_alerts (user_id, product_key, condition);
 
 -- 6. The reading log: what was fetched, when, and whether it was new.
 create table if not exists market_ingest_log (

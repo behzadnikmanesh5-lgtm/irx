@@ -32,6 +32,16 @@ const OPTIONAL = ["requests", "request_suppliers", "offers", "negotiations",
   "market_sources", "market_prices", "market_price_versions", "market_analysis",
   "market_alerts", "market_ingest_log"];
 
+/* The order a restore writes in: a parent before its child, so a foreign key
+   always has its row; and the order it clears in, exactly the other way, so no
+   child is left pointing at a row that was already deleted. A restore that
+   cleared a parent first would stop on its own key and roll back - which is
+   safe, but it means no restore ever runs. */
+function orderForRestore(list) {
+  const tables = Array.isArray(list) ? list.slice() : [];
+  return { inserts: tables.slice(), deletes: tables.slice().reverse() };
+}
+
 /* Which tables this backup covers, given the tables the database really has:
    every required table, and the optional ones that exist. A pure function, so a
    test can prove it without a database. */
@@ -420,12 +430,17 @@ async function restore(pool, doc, by) {
     await client.query("insert into backups (id, at_ms, doc) values ($1,$2,$3)", [
       snapshotId, Date.now(), JSON.stringify(before)
     ]);
-    for (const table of list) {
+    /* Cleared child-first, then written parent-first: a key never points at a
+       row that is gone, and nothing is half written. */
+    const order = orderForRestore(list);
+    for (const table of order.deletes) {
       if (table === "backups" || table === "audit_event") continue;
-      /* A table in the file this database does not have is skipped, never
-         guessed: the file came from another schema version. */
       if (!Array.isArray(doc.tables[table])) continue;
       await client.query("delete from " + table);
+    }
+    for (const table of order.inserts) {
+      if (table === "backups" || table === "audit_event") continue;
+      if (!Array.isArray(doc.tables[table])) continue;
       await client.query(
         "insert into " + table + " select * from jsonb_populate_recordset(null::" + table + ", $1::jsonb)",
         [JSON.stringify(doc.tables[table])]
@@ -624,5 +639,5 @@ function last() {
 
 module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
   identify, selftest, last, setDev, looks, checksum, signatureOf, signing, MIN_KEY, SCHEMA_VERSION,
-  OPTIONAL, tablesFor, existing };
+  OPTIONAL, tablesFor, existing, orderForRestore };
 

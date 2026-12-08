@@ -990,3 +990,26 @@ build (۳۲ آزمون بازار) که منتشر شد. هیچ منبعی وص�
 Migration 003 برای ارسال به تأیید مدیر **ایمن** است، با سه شرط: اجرای ۰۰۱ → ۰۰۲ → ۰۰۳ روی Dev
 به‌ترتیب، بکاپ امضاشده پیش از اجرا، و پذیرش سیاست «بکاپ قدیمی جدول بازار را خالی می‌گذارد».
 هیچ آزمون دیتابیس، منبع زنده یا بازیابی ایزوله اجرا نشده و PASS شمرده نشده است.
+
+
+## ردیف‌های تازه — یکپارچگی FreeMilk با IRX (FM-01 تا FM-10)
+
+ممیزی و طراحی، بدون تغییر کد و بدون فعال‌سازی. سند: `docs/FREEMILK-IRX-INTEGRATION.md`.
+
+| ID | الزام | وضعیت | شاهد |
+|---|---|---|---|
+| FM-01 | کلیدها از کارت کلید به `process.env` سرور برسند | TESTED / PASS | کد سرور و `list_api_keys` (۱۲ کارت، ۴ با مقدار) |
+| FM-02 | میزبانی پیش‌نمایش/انتشار و build داکر | TESTED / PASS | `publish_preview` در همین جلسه |
+| FM-03 | MCP server و HTTP API به‌عنوان ابزار | IMPLEMENTED NOT TESTED | `add_integration` موجود؛ هیچ سرور MCP اضافه نشده |
+| FM-04 | یکپارچه‌های iPhone برای عامل | IMPLEMENTED NOT TESTED | `add_integration` نوع `iphone` |
+| FM-05 | انتخاب مدل در چت | **NOT AVAILABLE به کد** | فقط رابط کاربر؛ فراخوانی از سرور ممکن نیست |
+| FM-06 | FreeMilk به‌عنوان API مدل (سناریو A) | **NOT VERIFIED** | هیچ endpoint/SDK مستندی وجود ندارد |
+| FM-07 | مسیر واقعی مدل در IRX: کلید مالک + `server/ai.js` | IMPLEMENTED & TESTED | ۲۴ آزمون route/cost/health/budget |
+| FM-08 | استقلال provider و fallback و بودجه | TESTED / PASS | `ai.route` با health/budget |
+| FM-09 | Context و حافظهٔ IRX مستقل از FreeMilk | PARTIAL | در حافظهٔ سرویس؛ پایدار پس از Migration |
+| FM-10 | Agent Registry با نقش/ابزار/بودجه و توقف اضطراری | NOT IMPLEMENTED | طرح در گزارش؛ نیازمند Migration + RBAC |
+
+### حکم
+سناریو A (FreeMilk به‌عنوان موتور اصلی) **پیشنهاد نمی‌شود**؛ سناریو C (ترکیبی: کلید مالک +
+MCP + میزبانی FreeMilk) **توصیه‌شده** است. هیچ مدلی فراخوانی نشد و هیچ کلیدی افشا نشد.
+`AI_API_KEY` ثبت شده ولی کارکردش آزمون نشده؛ `ANTHROPIC_API_KEY` ثبت نشده است.

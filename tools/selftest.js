@@ -752,6 +752,20 @@ ok("a public reference is projected without a supplier",
    made up. No database is touched: `dump`, which needs one, is not called. */
 const backup = require("../server/backup.js");
 
+/* A restore writes a parent before its child and clears the child first: a key
+   never points at a row that is gone. A pure function, proven without a
+   database. */
+const order = backup.orderForRestore(["units", "buyers", "categories", "contacts"]);
+ok("the restore writes in the order it was given",
+  order.inserts.join(",") === "units,buyers,categories,contacts", order.inserts.join(","));
+ok("the restore clears in the opposite order",
+  order.deletes.join(",") === "contacts,categories,buyers,units", order.deletes.join(","));
+ok("the restore order does not change the list it was given", (function () {
+  const list = ["a", "b"];
+  backup.orderForRestore(list);
+  return list.join(",") === "a,b";
+})());
+
 const KEY = "build-check-only-signing-key-not-a-real-one";
 process.env.BACKUP_SIGNING_KEY = KEY;
 
