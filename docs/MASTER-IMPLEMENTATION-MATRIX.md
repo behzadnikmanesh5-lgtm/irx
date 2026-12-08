@@ -31,8 +31,8 @@
 | M-05 | شناسه پایدار و کلید خارجی بین جدولها | معماری داده | PARTIAL | `server/db.js` (شناسههای متنی) | کد | — | بدون FK؛ معامله به نام خریدار وصل است | افزودن FK در مهاجرت | P1 / M-04 |
 | M-06 | یک هسته مرکزی برای همهٔ ماژولها | معماری کلان | PARTIAL | `irx-command.html`، `irx.js` قدیمی | کد | — | مخاطبین و دستیار هنوز بعضی محلیاند | انتقال باقی‌مانده‌ها | P1 |
 | M-07 | اتصال Dev و Main کاملاً جدا با اثرانگشت | بکاپ امن | PARTIAL | `server/backup.js` (`identify`, `separate`) | `/api/backup/status`: `separate:true`؛ میزبان و دیتابیس متفاوت؛ Dev `ping:false` | آزمون کامل نشده | رشتهٔ Dev رد میشود | مدیر: رشتهٔ Dev را درست کند | P0 / BLOCKED با کلید |
-| M-08 | پشتیبان JSON از Main فقط خواندنی | بکاپ امن | IMPLEMENTED NOT TESTED | `server/backup.js` (`dump`)، `/api/backup` | کد | دانلود تست نشده | — | آزمون دانلود و شمارش | P0 |
-| M-09 | بازیابی فقط روی Dev و رد کردن هم‌میزبان | بکاپ امن | IMPLEMENTED NOT TESTED | `server/backup.js` (`restore`)، `/api/restore` | کد | تست نشده | — | آزمون بازیابی روی Dev | P0 / M-07 |
+| M-08 | پشتیبان JSON از Main فقط خواندنی | بکاپ امن | IMPLEMENTED NOT TESTED | `server/backup.js` (`dump`)، `/api/backup` | کد: خطای خواندن جدول حالا بکاپ را با خطا متوقف می‌کند؛ `suppliers_intake` به فهرست اضافه شد | دانلود با نشست تست نشده | — | آزمون دانلود و شمارش | P0 |
+| M-09 | بازیابی فقط روی Dev و رد کردن هم‌میزبان | بکاپ امن | IMPLEMENTED NOT TESTED | `server/backup.js` (`restore`، `apart`)، `/api/restore` | کد: پیش از بازیابی از خودِ دیتابیس پرسیده می‌شود کدام دیتابیس است | تست نشده | — | آزمون بازیابی روی Dev | P0 / M-07 |
 | M-10 | Checksum و اعتبارسنجی ساختار پیش از بازیابی | بکاپ امن | IMPLEMENTED NOT TESTED | `server/backup.js` (`validate`) | کد | تست نشده | checksum امضا نیست؛ فایل دستکاریشده با checksum تازه رد نمیشود | افزودن HMAC | P0 |
 | M-11 | رد فایل خراب بدون هیچ نوشتن | بکاپ امن | BLOCKED | `server/backup.js` | — | — | Dev در دسترس نیست | آزمون پس از M-07 | P0 / BLOCKED |
 | M-12 | Snapshot از Dev پیش از بازیابی و rollback | بکاپ امن | BLOCKED | `server/backup.js` (جدول `backups`) | — | — | — | آزمون پس از M-07 | P0 / BLOCKED |
@@ -165,3 +165,45 @@
 - درصد پیشرفت اعلام نمیشود، زیرا وزن و معیار تعریفشدهای برای محاسبه وجود ندارد.
 - فقط شمارش بندها به تفکیک وضعیت آمده است.
 - از ۱۱۰ بند، تنها ۳ بند آزمون پذیرش با شاهد دارند.
+
+
+## به‌روزرسانی این دور — commit `ec7c5ad`
+
+این بخش ردیف‌های زیر را جایگزین می‌کند؛ بقیهٔ جدول دست‌نخورده است. مدرک همهٔ PASSها آزمون `tools/http-test.js` است که در build اجرا می‌شود: سرور واقعی بالا می‌آید، بدون کوکی و با کوکی صدا زده می‌شود، و اگر یکی از این انتظارها برنیاید، انتشار شکست می‌خورد.
+
+| ID | وضعیت تازه | مدرک |
+|---|---|---|
+| M-19 | TESTED / PASS | بدون کوکی: ۴۰۱؛ با کوکی: ۲۰۰ |
+| M-20 | TESTED / PASS | `/irx-command.html` بدون کوکی ۴۰۱ با فرم رمز؛ با کوکی ۲۰۰ و ۲۱۱٬۵۸۶ کاراکتر |
+| M-21 | TESTED / PASS | `/api/messages`، `/api/translate`، `/api/assistant` بدون کوکی ۴۰۱ و بدون رکورد؛ با کوکی ۲۰۰ |
+| M-22 | TESTED / PASS | `nosniff`، `referrer-policy`، `permissions-policy` و CSP گزارش‌گیری بدون میزبان بیرونی روی پاسخ |
+| M-08 | IMPLEMENTED / NOT TESTED | خطای خواندن جدول بکاپ را متوقف می‌کند؛ `suppliers_intake` اضافه شد |
+| M-09 | IMPLEMENTED / NOT TESTED | جدایی با پرسیدن از خود دیتابیس (`apart`) پیش از بازیابی |
+| M-13 | IMPLEMENTED / NOT TESTED | فقط `42P01` خالی خوانده می‌شود |
+
+### آزمون‌های تازه‌ای که در build اجرا می‌شوند
+- `node --check` روی هر فایل `server/*.js`: خطای نحوی، انتشار را متوقف می‌کند.
+- وجود و کامل بودن `index.html`، `irx-command.html` و `irx.html`.
+- سایت عمومی ۲۰۰ می‌دهد؛ `/docs/` و `/server/` ۴۰۴ می‌دهند.
+- رمز غلط ۴۰۱؛ رمز درست ۲۰۰ با کوکی `HttpOnly`.
+- تغییر با نشست ولی بدون هدر `x-irx-csrf` ۴۰۱ می‌گیرد.
+- خروج از حساب پذیرفته می‌شود.
+
+### شمارش تازه
+
+| وضعیت | تعداد |
+|---|---|
+| IMPLEMENTED & TESTED | 7 |
+| IMPLEMENTED NOT TESTED | 26 |
+| PARTIAL | 23 |
+| NOT IMPLEMENTED | 39 |
+| NOT VERIFIED | 1 |
+| BLOCKED | 11 |
+| SUPERSEDED | 2 |
+| NOT APPLICABLE | 1 |
+| **جمع** | **110** |
+
+### مواردی که هنوز BLOCKED هستند و فقط مدیر می‌تواند باز کند
+- M-07، M-11، M-12، M-14، M-15: رشتهٔ اتصال Dev (`neondb_owner` رد می‌شود). بدون آن، آزمون بازیابی اجرا نمی‌شود.
+- M-26، M-27: جدول `audit_event` نیازمند تأیید Migration.
+- M-02، M-04: ذخیرهٔ ردیفی و مهاجرت، پس از PASS بازیابی و با تأیید.
