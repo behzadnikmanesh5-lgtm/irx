@@ -844,10 +844,16 @@ async function handler(req, res) {
     return;
   }
 
-  /* The project's own plan, as the file it is: docs/ is kept off the public
-     site, so the owner reads it here, with a session, instead of a second copy
-     of the text living inside the page. */
-  if (pathname === "/api/plan" || pathname === "/api/audit") {
+  /* The project's own documents, as the files they are: docs/ is kept off the
+     public site, so the owner reads them here, with a session, instead of a
+     second copy of the text living inside the page. */
+  const DOCS = {
+    "/api/plan": "PLAN-V2.md",
+    "/api/audit": "AUDIT-V3.md",
+    "/api/security": "AUDIT-SECURITY.md",
+    "/api/cyber": "AUDIT-CYBER.md"
+  };
+  if (Object.prototype.hasOwnProperty.call(DOCS, pathname)) {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
@@ -856,8 +862,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
-    const name = pathname === "/api/plan" ? "PLAN-V2.md" : "AUDIT-V3.md";
-    fs.readFile(path.join(ROOT, "docs", name), "utf8", function (err, text) {
+    fs.readFile(path.join(ROOT, "docs", DOCS[pathname]), "utf8", function (err, text) {
       if (err) {
         sendJSON(res, 404, { ok: false, error: "the file is not here" });
         return;

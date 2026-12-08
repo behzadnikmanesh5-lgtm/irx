@@ -2193,10 +2193,14 @@
       "<button class='btn mini' type='button' data-plan='1'>" +
       esc(pick({ fa: "نمایش نقشه", en: "Show the plan" })) + "</button>" +
       "<button class='btn mini' type='button' data-audit='1'>" +
-      esc(pick({ fa: "گزارش ممیزی", en: "Audit report" })) + "</button></div>" +
+      esc(pick({ fa: "گزارش ممیزی", en: "Audit report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-security='1'>" +
+      esc(pick({ fa: "ممیزی امنیت", en: "Security audit" })) + "</button>" +
+      "<button class='btn mini' type='button' data-cyber='1'>" +
+      esc(pick({ fa: "ممیزی سایبری", en: "Cyber audit" })) + "</button></div>" +
       "<p class='mut'>" + esc(pick({
-        fa: "از فایل docs/PLAN-V2.md و docs/AUDIT-V3.md خوانده می‌شود؛ فقط با نشست مدیر.",
-        en: "Read from docs/PLAN-V2.md and docs/AUDIT-V3.md; only with the owner's session."
+        fa: "از فایل‌های docs/PLAN-V2.md، docs/AUDIT-V3.md، docs/AUDIT-SECURITY.md و docs/AUDIT-CYBER.md خوانده می‌شود؛ فقط با نشست مدیر.",
+        en: "Read from docs/PLAN-V2.md, docs/AUDIT-V3.md, docs/AUDIT-SECURITY.md and docs/AUDIT-CYBER.md; only with the owner's session."
       })) + "</p>" +
       "<pre id='planText' style='white-space:pre-wrap;font-size:.72rem;line-height:1.6;" +
       "color:#c3d1e2;margin:0'></pre></section>";
@@ -3533,7 +3537,7 @@
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
-      "[data-devconnect],[data-plan],[data-audit]") : null;
+      "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3567,9 +3571,12 @@
         });
       return;
     }
-    if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit")) {
+    if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit") ||
+        target.hasAttribute("data-security") || target.hasAttribute("data-cyber")) {
       var planBox = document.getElementById("planText");
-      var which = target.hasAttribute("data-audit") ? "/api/audit" : "/api/plan";
+      var which = target.hasAttribute("data-cyber") ? "/api/cyber"
+        : target.hasAttribute("data-security") ? "/api/security"
+          : target.hasAttribute("data-audit") ? "/api/audit" : "/api/plan";
       if (planBox) planBox.textContent = t("checking");
       fetch(which, { headers: { "Accept": "text/markdown", "x-irx-csrf": "1" } })
         .then(readJSON).then(function (data) {
