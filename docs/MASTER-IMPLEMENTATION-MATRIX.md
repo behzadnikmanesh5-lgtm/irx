@@ -1013,3 +1013,31 @@ Migration 003 برای ارسال به تأیید مدیر **ایمن** است،
 سناریو A (FreeMilk به‌عنوان موتور اصلی) **پیشنهاد نمی‌شود**؛ سناریو C (ترکیبی: کلید مالک +
 MCP + میزبانی FreeMilk) **توصیه‌شده** است. هیچ مدلی فراخوانی نشد و هیچ کلیدی افشا نشد.
 `AI_API_KEY` ثبت شده ولی کارکردش آزمون نشده؛ `ANTHROPIC_API_KEY` ثبت نشده است.
+
+
+## ردیف‌های تازه — هستهٔ هوش مصنوعی IRX (AIC-01 تا AIC-14)
+
+بازبینی معماری، بدون تغییر کد. سند: `docs/AI-CORE-ARCHITECTURE.md`. سناریو C تأیید شد
+(هستهٔ متعلق به IRX + دروازهٔ مستقل از provider + FreeMilk برای توسعه/پیش‌نمایش).
+
+| ID | الزام | وضعیت | شاهد |
+|---|---|---|---|
+| AIC-01 | دروازهٔ مدل: انتخاب بر اساس نوع کار | TESTED / PASS | `ai.route`، ۱۰ آزمون |
+| AIC-02 | بدون کلید هیچ مدلی صدا زده نمی‌شود | TESTED / PASS | `no model key` |
+| AIC-03 | اولویت Claude بر مدل کلان دیگر | TESTED / PASS | با هر دو کلید → `claude` |
+| AIC-04 | سلامتی provider و رد مدل ناسالم | TESTED / PASS | ۳ خطا/۵ دقیقه → `down` |
+| AIC-05 | هزینه از توکن و سقف بودجه | TESTED / PASS | `cost` و `budget` |
+| AIC-06 | `AI_API_KEY` = کلید OpenAI (نه عمومی) | VERIFIED (کد) | `assistant.js` خط ۴، ۷۰–۷۹ |
+| AIC-07 | `ANTHROPIC_API_KEY` = کلید Claude و مقدم | VERIFIED (کد) | `assistant.js` خط ۵۳–۶۹ |
+| AIC-08 | کارکرد واقعی کلید | **NOT VERIFIED** | هیچ فراخوانی‌ای از این محیط انجام نشده |
+| AIC-09 | **یک مسیر فراخوانی، نه دو مسیر** | **PARTIAL / نقص واقعی** | `assistant.js` مستقیم به provider؛ `ai.js` دور زده می‌شود |
+| AIC-10 | Timeout/Retry/Rate در دروازه | NOT IMPLEMENTED | فقط ۸ ثانیه در `assistant.js` |
+| AIC-11 | ثبت مصرف و هزینه در Audit | NOT IMPLEMENTED | نیازمند `audit_event` (Migration) |
+| AIC-12 | انتخاب مدل دو سطحی (عمومی + هر عامل) | PARTIAL | نوع کار هست؛ مدل هر عامل نیست |
+| AIC-13 | حافظه و Context در IRX، مستقل از provider | PARTIAL | `messages`/مذاکره هست؛ بستهٔ Context نیست |
+| AIC-14 | مرزهای مجوز: هیچ اقدام مالی/قراردادی خودکار | TESTED / PASS | `award`، `/api/message`، `publishable` نیازمند انسان |
+
+### کوچک‌ترین گام توجیه‌شده (پس از تأیید)
+A1 آداپتور Anthropic با خطای تایپ‌شده و timeout؛ A2 هدایت `assistant.js` از `ai.route`
+(رفع AIC-09)؛ A3 ثبت مصرف در `audit_event`؛ A4 آداپتور دوم و Fallback؛ A5 مدل/ابزار/بودجهٔ
+هر عامل و پرچم توقف. هیچ‌کدام اجرا نشده و هیچ کلیدی درخواست نشده است.
