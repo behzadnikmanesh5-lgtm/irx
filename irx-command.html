@@ -2199,10 +2199,12 @@
       "<button class='btn mini' type='button' data-cyber='1'>" +
       esc(pick({ fa: "ممیزی سایبری", en: "Cyber audit" })) + "</button>" +
       "<button class='btn mini' type='button' data-gap='1'>" +
-      esc(pick({ fa: "شکاف و نقشهٔ راه", en: "Gap & roadmap" })) + "</button></div>" +
+      esc(pick({ fa: "شکاف و نقشهٔ راه", en: "Gap & roadmap" })) + "</button>" +
+      "<button class='btn mini' type='button' data-migration='1'>" +
+      esc(pick({ fa: "بازبینی مرحلهٔ ۳ و ۴", en: "Stage 3 & 4 review" })) + "</button></div>" +
       "<p class='mut'>" + esc(pick({
-        fa: "از فایل‌های docs/ خوانده می‌شود (PLAN-V2، AUDIT-V3، AUDIT-SECURITY، AUDIT-CYBER، MASTER-GAP)؛ فقط با نشست مدیر.",
-        en: "Read from the docs/ files (PLAN-V2, AUDIT-V3, AUDIT-SECURITY, AUDIT-CYBER, MASTER-GAP); only with the owner's session."
+        fa: "از فایل‌های docs/ خوانده می‌شود (PLAN-V2، AUDIT-V3، AUDIT-SECURITY، AUDIT-CYBER، MASTER-GAP، MIGRATION-REVIEW)؛ فقط با نشست مدیر.",
+        en: "Read from the docs/ files (PLAN-V2, AUDIT-V3, AUDIT-SECURITY, AUDIT-CYBER, MASTER-GAP, MIGRATION-REVIEW); only with the owner's session."
       })) + "</p>" +
       "<pre id='planText' style='white-space:pre-wrap;font-size:.72rem;line-height:1.6;" +
       "color:#c3d1e2;margin:0'></pre></section>";
@@ -3539,7 +3541,8 @@
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
-      "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]") : null;
+      "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
+      "[data-migration]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3575,9 +3578,10 @@
     }
     if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit") ||
         target.hasAttribute("data-security") || target.hasAttribute("data-cyber") ||
-        target.hasAttribute("data-gap")) {
+        target.hasAttribute("data-gap") || target.hasAttribute("data-migration")) {
       var planBox = document.getElementById("planText");
-      var which = target.hasAttribute("data-gap") ? "/api/gap"
+      var which = target.hasAttribute("data-migration") ? "/api/migration"
+        : target.hasAttribute("data-gap") ? "/api/gap"
         : target.hasAttribute("data-cyber") ? "/api/cyber"
           : target.hasAttribute("data-security") ? "/api/security"
             : target.hasAttribute("data-audit") ? "/api/audit" : "/api/plan";

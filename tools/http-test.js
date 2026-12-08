@@ -113,6 +113,14 @@ async function main() {
     });
     ok("/api/action is refused without a session", action.status === 401, "status " + action.status);
 
+    /* The reports are the project's own documents, kept in docs/ and readable
+       only by the owner: they name what is not done yet. */
+    const plan = await ask("/api/plan");
+    ok("the plan is refused without a session", plan.status === 401, "status " + plan.status);
+    const migration = await ask("/api/migration");
+    ok("the migration review is refused without a session", migration.status === 401,
+      "status " + migration.status);
+
     /* ---- the private folders stay private ---- */
     const docs = await ask("/docs/BACKUP.md");
     ok("/docs/ is not served", docs.status === 404, "status " + docs.status);
@@ -150,6 +158,14 @@ async function main() {
 
     const ownState = await ask("/api/state", { headers: { cookie: cookie } });
     ok("the owner reads the records", ownState.status === 200, "status " + ownState.status);
+
+    const ownMigration = await ask("/api/migration",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the migration review", ownMigration.status === 200,
+      "status " + ownMigration.status);
+    ok("the migration review is the document itself",
+      ownMigration.text.indexOf("بازبینی طرح مرحلهٔ ۳ و ۴") >= 0,
+      ownMigration.text.slice(0, 80));
 
     const ownCommand = await ask("/irx-command.html", { headers: { cookie: cookie } });
     ok("the owner opens the dashboard", ownCommand.status === 200, "status " + ownCommand.status);
