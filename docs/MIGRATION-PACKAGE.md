@@ -4,6 +4,18 @@
 فایل پیشنهادی `docs/migrations/001-row-storage.sql` نوشته شده ولی **اجرا نمی‌شود** و
 Dockerfile آن را نمی‌شناسد. هر تغییری فقط پس از تأیید صریح مدیر.
 
+گزارش تازه‌تر و کامل‌ترِ سه فایل (`001`، `002`، `003`) با ترتیب، وابستگی، اثر بر
+داده، Rollback و شواهد سازگاری با `main`: `docs/MIGRATION-001-002-003-REPORT.md`.
+دو نقص کشف‌شده در همان فایل‌ها (`alter table backups` و ستون `contacts.email`) در آن
+گزارش، بند ۵، آمده و در فایل‌های SQL اصلاح شده‌اند. روش امن تنظیم دو مقدار و آزمون
+Restore روی Dev: `docs/SECRETS-AND-RESTORE-TEST.md`.
+
+فایل چهارم (`docs/migrations/004-deal-road.sql`) **پیشنهاد** است و در فهرست اجرای
+`tools/migrate.js` نیست: دو ستون `deals.road` و `offers.cost` را اضافه می‌کند (وضعیت
+کنارِ جادهٔ معامله، و هزینه‌های کنار قیمت پیشنهاد). تا تأیید و افزودن آن به همان فهرست،
+هیچ اجرایی آن را اعمال نمی‌کند و `/api/health` با `"road":false` و `"cost":false`
+همین را می‌گوید.
+
 مبنا: `docs/MASTER-IMPLEMENTATION-MATRIX.md`، `docs/MASTER-DIRECTIVES-REPORT.md`،
 `docs/MIGRATION-REVIEW.md`، `docs/DESIGN-ROW-STORAGE-AND-AUDIT.md`، کد امروز
 `server/db.js`، `server/store.js`، `server/actions.js`، `server/backup.js`.

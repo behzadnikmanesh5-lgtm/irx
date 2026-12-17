@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — Trade core</title>
+<!-- The twenty stages of a deal, and the road's name for an older one: one
+     definition, used by this page and by the server, so neither can show a stage
+     the other does not have. -->
+<script src="/shared/p1.js"></script>
+<style>
+  :root{--bg:#070f1e;--panel:#0e1a2c;--line:rgba(255,255,255,.08);--text:#e9eff8;
+    --muted:#8497ae;--gold:#d8b055;--gold2:#f0cf85;--green:#35c98a;--red:#e2566a;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);
+    font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+    padding:12px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;
+    background:rgba(7,15,30,.96);backdrop-filter:blur(6px);z-index:5}
+  header b{font-size:.95rem;letter-spacing:.06em;color:var(--gold2)}
+  header a{color:var(--muted);font-size:.78rem;text-decoration:none;margin-inline-start:auto}
+  main{padding:14px;display:flex;flex-direction:column;gap:14px;max-width:900px;margin:0 auto}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px}
+  h2{margin:0 0 10px;font-size:.82rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gold)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .row+.row{margin-top:8px}
+  .card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:9px;background:rgba(255,255,255,.02)}
+  .card:last-child{margin-bottom:0}
+  .name{font-weight:600}
+  small{color:var(--muted);font-size:.74rem}
+  .pill{font-size:.66rem;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .pill.run{color:#8be0b6;border-color:rgba(53,201,138,.4)}
+  .pill.done{color:var(--gold2);border-color:rgba(216,176,85,.45)}
+  .pill.bad{color:var(--red);border-color:rgba(226,86,106,.4)}
+  button{font:inherit;font-size:.8rem;padding:7px 11px;border-radius:9px;cursor:pointer;
+    background:rgba(240,207,133,.14);color:var(--gold2);border:1px solid rgba(240,207,133,.35)}
+  button.ghost{background:transparent;color:var(--muted);border-color:var(--line)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input,select{font:inherit;font-size:.82rem;padding:7px 9px;border-radius:9px;width:100%;
+    background:#0b1628;color:var(--text);border:1px solid rgba(255,255,255,.16)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  @media (max-width:520px){.grid,.grid3{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:.8rem}
+  th,td{text-align:start;padding:6px 4px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:500;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
+  #note{font-size:.78rem;color:var(--red);min-height:18px}
+  #ok{font-size:.78rem;color:var(--green);min-height:18px}
+  .hidden{display:none}
+  .money{font-variant-numeric:tabular-nums}
+  .road{list-style:none;margin:8px 0 0;padding:0;display:grid;
+    grid-template-columns:1fr 1fr;gap:2px 10px}
+  .road li{font-size:.72rem;color:var(--muted)}
+  .road li.done{color:#8be0b6}
+  .road li.here{color:var(--gold2);font-weight:600}
+</style>
+<script src="/shared/lang.js" defer></script>
+</head>
+<body>
+<header>
+  <b>IRX — TRADE CORE</b>
+  <a href="/irx-command.html">مرکز فرمان / Command Center</a>
+  <a href="/irx-cost.html">هزینه و قیمت / Cost &amp; price</a>
+</header>
+
+<main>
+  <div id="gate" class="card hidden">
+    <div class="name">برای دیدن این صفحه وارد شوید</div>
+    <small>Sign in on the Command Center first; this page uses the same session.</small>
+    <div class="row" style="margin-top:8px">
+      <button onclick="location.href='/irx-command.html'">ورود / Sign in</button>
+    </div>
+  </div>
+
+  <div id="note"></div>
+  <div id="ok"></div>
+
+  <section id="where">
+    <h2>وضعیت / Where the records are</h2>
+    <div id="whereBody" class="row"><small>…</small></div>
+  </section>
+
+  <section>
+    <h2>درخواست‌ها / Requests</h2>
+    <div id="rfqs"></div>
+  </section>
+
+  <section id="offerBox" class="hidden">
+    <h2>پیشنهادها / Offers — <span id="offerFor"></span></h2>
+    <div id="offers"></div>
+    <div class="card">
+      <div class="name" style="margin-bottom:8px">ثبت پیشنهاد / Record an offer</div>
+      <div class="grid">
+        <select id="offerSupplier"></select>
+        <input id="offerPrice" inputmode="decimal" placeholder="قیمت / price" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="offerCurrency" value="USD" placeholder="currency" />
+        <input id="offerUnit" value="MT" placeholder="unit" />
+        <input id="offerQty" placeholder="qty" />
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <input id="offerIncoterm" value="FOB" placeholder="incoterm" />
+        <input id="offerTransit" inputmode="numeric" placeholder="transit days" />
+      </div>
+      <!-- What the price does not include, line by line: a line left empty is
+           missing, and the comparison names it missing instead of reading a zero. -->
+      <div class="grid" style="margin-top:8px">
+        <input id="offerFreight" inputmode="decimal" placeholder="freight / حمل" />
+        <input id="offerInsurance" inputmode="decimal" placeholder="insurance / بیمه" />
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <input id="offerPackingCost" inputmode="decimal" placeholder="packing cost / هزینهٔ بسته‌بندی" />
+        <input id="offerHandling" inputmode="decimal" placeholder="handling / انبارش" />
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <input id="offerDocumentsCost" inputmode="decimal" placeholder="documents cost / هزینهٔ اسناد" />
+        <input id="offerQuality" placeholder="quality / کیفیت" />
+      </div>
+      <div class="row" style="margin-top:9px">
+        <button onclick="createOffer()">ثبت / Record</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="compareBox" class="hidden">
+    <h2>مقایسهٔ پیشنهادها / Offers compared — <span id="compareFor"></span></h2>
+    <div id="compare"></div>
+    <div class="row" style="margin-top:8px">
+      <small>پایین‌ترین قیمت انتخاب نمی‌شود؛ تصمیم با مدیر است.
+        The cheapest is not the choice: the owner decides.</small>
+    </div>
+  </section>
+
+  <section id="dealBox" class="hidden">
+    <h2>معامله / Deal — <span id="dealFor"></span></h2>
+    <div id="deals"></div>
+    <div class="card">
+      <div class="name" style="margin-bottom:8px">دلیل و قیمت تازه / Reason and new price</div>
+      <div class="grid">
+        <input id="decisionReason" placeholder="دلیل (از دست رفتن، انصراف، انتخاب) / reason" />
+        <input id="decisionPrice" inputmode="decimal" placeholder="قیمت تازه / new price (برای ویرایش پیشنهاد)" />
+      </div>
+      <small>این دو کادر برای عملیات دلیل‌دار همین صفحه به‌کار می‌روند؛ سرور هر دلیل را بررسی می‌کند.</small>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <small>مرحله‌ها همان بیست مرحلهٔ یکتاست؛ هر جابه‌جایی در دفتر رویداد نوشته می‌شود.
+        The steps are the twenty in one place; every move is written to the audit trail.</small>
+    </div>
+  </section>
+
+  <section id="auctionBox" class="hidden">
+    <h2>حراج معکوس / Reverse auction — <span id="auctionFor"></span></h2>
+    <div id="auctions"></div>
+    <div class="card">
+      <div class="name" style="margin-bottom:8px">باز کردن دور تازه / Open a round</div>
+      <div class="grid3">
+        <input id="auctionQty" inputmode="decimal" placeholder="qty" />
+        <input id="auctionCurrency" value="USD" placeholder="currency" />
+        <input id="auctionMinutes" inputmode="numeric" value="1440" placeholder="minutes" />
+      </div>
+      <div class="row" style="margin-top:9px">
+        <button onclick="createAuction()">باز کن / Open</button>
+        <small>پیش‌فرض سربسته است؛ هر پیشنهاد فقط برای خودش دیده می‌شود.</small>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>دفتر رویداد / Audit trail</h2>
+    <div id="audit"><small>…</small></div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var state = { data: null, rfq: "", snapshot: null, compare: null, compareFor: "" };
+
+  function el(id) { return document.getElementById(id); }
+  function say(where, text) { el(where).textContent = text || ""; }
+
+  function api(path, options) {
+    var opts = Object.assign({ headers: {} }, options || {});
+    /* The session cookie is sent by the browser and this page's own fetch says so
+       with the header the server asks for; another site cannot set it. */
+    opts.headers = Object.assign({ "x-irx-csrf": "1" }, opts.headers || {});
+    return fetch(path, opts).then(function (res) {
+      return res.json().then(function (body) { return { status: res.status, body: body }; });
+    });
+  }
+
+  function act(payload) {
+    return api("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (out) {
+      if (!out.body || !out.body.ok) {
+        say("note", (out.body && out.body.error) || ("failed (" + out.status + ")"));
+        return null;
+      }
+      say("note", "");
+      say("ok", "ثبت شد / saved");
+      /* A comparison is a reading of the offers as they were: a change to the
+         offers makes it old, so it is dropped rather than shown beside them. */
+      state.compare = null;
+      return load(true);
+    });
+  }
+
+  function money(value, currency) {
+    if (value === null || value === undefined || value === "") return "—";
+    return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }) + " " + (currency || "");
+  }
+
+  function when(at) {
+    if (!at) return "—";
+    var d = new Date(Number(at));
+    return d.toLocaleString();
+  }
+
+  function chip(text, kind) {
+    return '<span class="pill ' + (kind || "") + '">' + esc(text) + "</span>";
+  }
+
+  /* A record's own words are escaped before they reach the page: a company name
+     or a reason is text, not markup. */
+  function esc(text) {
+    return String(text === null || text === undefined ? "" : text)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  /* The stage of a record, in the language on screen: the road's own name, and
+     its name for a record saved before the road existed. */
+  function stageLabel(stage, fa) {
+    return window.IRX_P1 ? IRX_P1.label(stage, fa) : String(stage || "");
+  }
+
+  /* Where a deal stands on the road: its stage, and the one after it. A stage
+     the road does not have leaves both empty rather than reading as the first
+     step. */
+  function roadOf(deal) {
+    if (!window.IRX_P1) return { at: -1, next: "" };
+    var at = IRX_P1.STAGES.indexOf(IRX_P1.onRoad(deal && deal.stage));
+    return { at: at,
+      next: at >= 0 && at + 1 < IRX_P1.STAGES.length ? IRX_P1.STAGES[at + 1] : "" };
+  }
+
+  function offersOf(rfqId) {
+    var candidates = (state.data.offers || []).filter(function (one) {
+      return String(one.requestId || "").replace(/^REQ-/, "") === rfqId;
+    });
+    return candidates.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+  }
+
+  function auctionsOf(rfqId) {
+    return (state.data.auctions || []).filter(function (one) { return one.rfqId === rfqId; });
+  }
+
+  function bidsOf(auctionId) {
+    return (state.data.bids || []).filter(function (one) { return one.auctionId === auctionId; })
+      .sort(function (a, b) { return (a.price || 0) - (b.price || 0); });
+  }
+
+  function supplierName(id) {
+    var found = (state.data.suppliers || []).filter(function (one) { return one.id === id; })[0];
+    return found ? found.name : id;
+  }
+
+  function renderWhere() {
+    var snap = state.snapshot || {};
+    var where = snap.storage === "postgres"
+      ? (snap.trade ? "Postgres — trade core tables present" : "Postgres — the trade migration has not run here")
+      : "memory (this process only; lost on restart)";
+    /* The road's own state and an offer's cost lines have their own columns; a
+       database without them keeps the stage and holds the rest in this process,
+       and the page says which of the two it is. */
+    var road = snap.storage !== "postgres" ? "road: this process"
+      : (snap.road ? "road: Postgres" : "road: this process (004 not run)");
+    el("whereBody").innerHTML =
+      '<span class="pill ' + (snap.trade ? "run" : "") + '">' + esc(where) + "</span>" +
+      '<span class="pill ' + (snap.road ? "run" : "") + '">' + road + "</span>" +
+      '<span class="pill">version ' + (snap.version || 0) + "</span>" +
+      '<span class="pill">writes ' + (snap.writes || 0) + "</span>";
+  }
+
+  function renderRfqs() {
+    var list = state.data.rfqs || [];
+    if (!list.length) { el("rfqs").innerHTML = "<small>هنوز درخواستی نیست / no request yet</small>"; return; }
+    el("rfqs").innerHTML = list.slice(0, 40).map(function (rfq) {
+      var offers = offersOf(rfq.id).length;
+      var auctions = auctionsOf(rfq.id).length;
+      var mine = state.rfq === rfq.id;
+      return '<div class="card"><div class="row">' +
+        '<span class="name">' + rfq.id + " — " + (rfq.product || "") + "</span>" +
+        chip(rfq.stage || "new") +
+        '<span style="margin-inline-start:auto"></span>' +
+        '<button class="ghost" data-compare="' + rfq.id + '">مقایسه / compare</button>' +
+        '<button class="ghost" data-open="' + rfq.id + '">' + (mine ? "بسته / close" : "باز کن / open") + "</button>" +
+        "</div><small>" + (rfq.qty || "—") + " · " + ((rfq.dest && (rfq.dest.en || rfq.dest.fa)) || "—") +
+        " · " + offers + " offer(s) · " + auctions + " auction(s)</small></div>";
+    }).join("");
+  }
+
+  function renderOffers() {
+    var rfq = state.rfq;
+    if (!rfq) return;
+    el("offerFor").textContent = rfq;
+    var list = offersOf(rfq);
+    if (!list.length) {
+      el("offers").innerHTML = "<small>هنوز پیشنهادی ثبت نشده / no offer yet</small>";
+      return;
+    }
+    el("offers").innerHTML = "<table><thead><tr><th>offer</th><th>supplier</th><th>price</th>" +
+      "<th>v</th><th>status</th><th></th></tr></thead><tbody>" + list.map(function (one) {
+        return "<tr><td>" + one.no + "</td><td>" + supplierName(one.supplierId) + "</td>" +
+          '<td class="money">' + money(one.price, one.currency) + "</td><td>" + one.version + "</td>" +
+          "<td>" + chip(one.status, one.status === "withdrawn" ? "bad" : "") + "</td>" +
+          '<td><button class="ghost" data-revise="' + one.id + '">بازنگری</button> ' +
+          (one.status === "withdrawn" ? "" :
+            '<button class="ghost" data-withdraw="' + one.id + '">پس گرفتن</button>') + "</td></tr>";
+      }).join("") + "</tbody></table>";
+  }
+
+  /* The deal a case already has: one per case, named after the case it was made
+     on, so the offers and the deal are one file and not two. */
+  function dealsOf(rfqId) {
+    return (state.data.deals || []).filter(function (one) {
+      return one.requestId === "REQ-" + rfqId;
+    });
+  }
+
+  function offerById(id) {
+    return (state.data.offers || []).filter(function (one) { return one.id === id; })[0];
+  }
+
+  /* The offers as the server compared them. Nothing is computed here: the ranking,
+     the total and the reason an offer is out are server/quote.js's, and this page
+     shows them as they came. */
+  function renderCompare() {
+    var rfq = state.rfq;
+    /* A comparison is the offers of the case it was asked for: opening another
+       case does not show it beside records it never read. */
+    var out = state.compare && state.compareFor === rfq ? state.compare : null;
+    el("compareBox").classList.toggle("hidden", !rfq || !out);
+    if (!rfq || !out) return;
+    el("compareFor").textContent = rfq;
+    if (out.compared === false) {
+      el("compare").innerHTML = "<small>" + esc(out.error || "") + "</small>";
+      return;
+    }
+    var basis = out.basis || {};
+    var head = "<small>مبنای مقایسه / basis: " + esc((basis.qty || "—") + " " + (basis.unit || "")) +
+      " · " + esc(basis.incoterm || "—") + " · " + esc(basis.destCountry || "—") +
+      " · " + esc(basis.currency || "") + "</small>";
+    var list = out.offers || [];
+    if (!list.length) {
+      el("compare").innerHTML = head +
+        "<div><small>پیشنهادی برای مقایسه نیست / no offer to compare</small></div>";
+      return;
+    }
+    el("compare").innerHTML = head +
+      "<table><thead><tr><th>#</th><th>supplier</th><th>total</th><th>why</th>" +
+      "<th></th></tr></thead><tbody>" + list.map(function (one) {
+        var offer = offerById(one.id) || {};
+        var who = esc(supplierName(offer.supplierId || one.supplierId));
+        if (one.out) {
+          return "<tr><td>—</td><td>" + who + "</td><td>—</td>" +
+            "<td><small>" + esc(one.why || "out") + "</small></td><td></td></tr>";
+        }
+        var why = one.complete
+          ? (one.overCheapest ? "+" + one.overCheapest + " " + esc(basis.currency)
+            : "کمترین / cheapest")
+          : "ناقص: " + esc((one.unknown || []).join(", "));
+        return "<tr><td>" + (one.rank || "—") + "</td><td>" + who + "</td>" +
+          '<td class="money">' + (one.complete ? money(one.total, basis.currency) : "—") + "</td>" +
+          "<td><small>" + why + "</small>" +
+          ((one.unverified && one.unverified.length)
+            ? "<div>" + chip("نامعلوم: " + one.unverified.join(", "), "") + "</div>" : "") +
+          "</td><td>" +
+          '<button class="ghost" data-deal="' + esc(one.id) + '">معامله / deal</button>' +
+          "</td></tr>";
+      }).join("") + "</tbody></table>";
+  }
+
+  /* The road a deal walks, the step it stands on, and the one it may move to:
+     the twenty stages are shared/p1.js's, so this page cannot show a stage the
+     server does not have. */
+  function renderDeal() {
+    var rfq = state.rfq;
+    if (!rfq) return;
+    el("dealFor").textContent = rfq;
+    var deal = dealsOf(rfq)[0];
+    if (!deal) {
+      el("deals").innerHTML = "<small>هنوز معامله‌ای ساخته نشده / no deal yet" +
+        (offersOf(rfq).length ? " — از یک پیشنهاد بساز / make it on one offer" : "") + "</small>";
+      return;
+    }
+    var now = roadOf(deal);
+    var road = window.IRX_P1 ? "<ul class='road'>" + IRX_P1.STAGES.map(function (stage, at) {
+      var here = at === now.at;
+      var done = now.at >= 0 && at < now.at;
+      return "<li class='" + (here ? "here" : (done ? "done" : "")) + "'>" +
+        (at + 1) + ". " + esc(stageLabel(stage, true)) + "</li>";
+    }).join("") + "</ul>" : "";
+    el("deals").innerHTML = '<div class="card"><div class="row">' +
+      '<span class="name">' + esc(deal.id) + "</span>" +
+      chip(stageLabel(deal.stage, true) + " · " + String(deal.stage || ""),
+        deal.stage === "completed" ? "done" : "run") +
+      (deal.status ? chip(deal.status, "bad") : "") +
+      '<small style="margin-inline-start:auto">' + money(deal.value, "") + "</small></div>" +
+      "<small>" + esc(deal.product || "") + " · " + esc(deal.buyerCompany || "") +
+      " · " + esc(deal.supplierName || "") + "</small>" +
+      (deal.status === "lost"
+        ? "<div><small>دلیل: " + esc(deal.lostReason || "") + "</small></div>" : "") +
+      road +
+      ((deal.history || []).length
+        ? "<div><small>آخرین جابه‌جایی / last move: " +
+          esc(stageLabel((deal.history[0] || {}).to, true)) +
+          (((deal.history[0] || {}).note) ? " — " + esc(deal.history[0].note) : "") + "</small></div>"
+        : "") +
+      '<div class="row" style="margin-top:8px">' +
+      (now.next && deal.status !== "lost"
+        ? '<button data-nextdeal="' + esc(deal.id) + '">مرحلهٔ بعد / next: ' +
+          esc(stageLabel(now.next, true)) + "</button>" : "") +
+      (deal.status === "lost" || deal.stage === "completed" ? ""
+        : '<button class="ghost" data-lostdeal="' + esc(deal.id) + '">از دست رفت / lost</button>') +
+      "</div></div>";
+  }
+
+  function participantsOf(auctionId) {
+    return (state.data.participants || []).filter(function (one) {
+      return one.auctionId === auctionId;
+    });
+  }
+
+  function renderAuctions() {
+    var rfq = state.rfq;
+    if (!rfq) return;
+    el("auctionFor").textContent = rfq;
+    var list = auctionsOf(rfq);
+    if (!list.length) {
+      el("auctions").innerHTML = "<small>هنوز حراجی ساخته نشده / no auction yet</small>";
+      return;
+    }
+    el("auctions").innerHTML = list.map(function (auction) {
+      var bids = bidsOf(auction.id);
+      var people = participantsOf(auction.id);
+      var accepted = people.filter(function (one) { return one.status === "accepted"; });
+      var kind = auction.status === "running" ? "run" : (auction.status === "awarded" ? "done" : "");
+      /* The people this auction has, and what each answered: the owner sees the
+         invitation, and the supplier's own acceptance, because this page is the
+         owner's. */
+      var peopleRows = people.map(function (one) {
+        return "<tr><td>" + supplierName(one.supplierId) + "</td>" +
+          "<td>" + chip(one.status, one.status === "accepted" ? "run" : "") + "</td>" +
+          '<td><button class="ghost" data-accept="' + auction.id + "|" + one.supplierId + '">' +
+          (one.status === "accepted" ? "پذیرفته" : "ثبت پذیرش") + "</button></td></tr>";
+      }).join("");
+      var invited = {};
+      people.forEach(function (one) { invited[one.supplierId] = true; });
+      var spare = (state.data.suppliers || []).filter(function (one) {
+        return !invited[one.id];
+      });
+      var inviteOptions = spare.map(function (one) {
+        return '<option value="' + one.id + '">' + one.name + "</option>";
+      }).join("");
+
+      var bidRows = bids.map(function (bid) {
+        return "<tr><td>" + supplierName(bid.supplierId) + "</td>" +
+          '<td class="money">' + money(bid.price, bid.currency) + "</td><td>v" + bid.version + "</td>" +
+          "<td>" + chip(bid.status, bid.status === "chosen" ? "done" : "") + "</td>" +
+          '<td><button class="ghost" data-award="' + auction.id + "|" + bid.id + '">انتخاب</button></td></tr>';
+      }).join("");
+
+      var bidForm = auction.status === "running" && accepted.length
+        ? '<div class="card" style="margin-top:8px"><small>ثبت پیشنهاد سربسته / sealed bid</small>' +
+          '<div class="grid3" style="margin-top:6px">' +
+          '<select data-bidsupplier="' + auction.id + '">' +
+          accepted.map(function (one) {
+            return '<option value="' + one.supplierId + '">' + supplierName(one.supplierId) + "</option>";
+          }).join("") + "</select>" +
+          '<input data-bidprice="' + auction.id + '" inputmode="decimal" placeholder="قیمت / price" />' +
+          '<input data-bidtransit="' + auction.id + '" inputmode="numeric" placeholder="روز حمل / transit" />' +
+          '</div><div class="row" style="margin-top:7px">' +
+          '<button data-bid="' + auction.id + '">ثبت / Place</button>' +
+          "<small>هیچ تأمین‌کننده‌ای پیشنهاد رقیب را نمی‌بیند؛ تصمیم با مدیر است.</small></div></div>"
+        : "";
+
+      return '<div class="card"><div class="row"><span class="name">' + auction.code + "</span>" +
+        chip(auction.status, kind) + chip(auction.type) +
+        '<small style="margin-inline-start:auto">' +
+        (auction.status === "running" ? "بسته می‌شود: " + when(auction.closesAt) : "") + "</small></div>" +
+        "<small>" + (auction.qty || "") + " " + (auction.unit || "") + " · " + auction.currency +
+        " · " + bids.length + " bid(s) · " + accepted.length + " supplier(s) ready</small>" +
+        (peopleRows ? "<table style=\"margin-top:8px\"><thead><tr><th>supplier</th><th>rules</th>" +
+          "<th></th></tr></thead><tbody>" + peopleRows + "</tbody></table>" : "") +
+        '<div class="row" style="margin-top:7px">' +
+        (spare.length ? '<select data-invitee="' + auction.id + '">' + inviteOptions + "</select>" +
+          '<button class="ghost" data-invite="' + auction.id + '">دعوت / Invite</button>' : "") +
+        (auction.status === "draft" && accepted.length
+          ? '<button data-openauction="' + auction.id + '">باز کردن دور / Open round</button>' : "") +
+        (auction.status === "running"
+          ? '<button class="ghost" data-close="' + auction.id + '">بستن دور / Close</button>' : "") +
+        "</div>" +
+        (bidRows ? "<table style=\"margin-top:8px\"><thead><tr><th>supplier</th><th>پیشنهاد</th>" +
+          "<th>v</th><th>status</th><th></th></tr></thead><tbody>" + bidRows + "</tbody></table>" : "") +
+        bidForm +
+        (auction.chosenBidId ? '<div class="row" style="margin-top:7px">' +
+          chip("برنده: " + supplierName(bidSupplier(auction.chosenBidId)), "done") +
+          "<small>دلیل: " + (auction.chosenReason || "") + "</small></div>" : "") +
+        "</div>";
+    }).join("");
+  }
+
+  function bidSupplier(bidId) {
+    var found = (state.data.bids || []).filter(function (one) { return one.id === bidId; })[0];
+    return found ? found.supplierId : bidId;
+  }
+
+  function renderAudit(rows) {
+    if (!rows || !rows.length) {
+      el("audit").innerHTML = "<small>هنوز رویدادی نیست / no audit entry yet</small>";
+      return;
+    }
+    el("audit").innerHTML = "<table><thead><tr><th>when</th><th>action</th><th>record</th><th>note</th></tr></thead><tbody>" +
+      rows.slice(0, 25).map(function (one) {
+        return "<tr><td><small>" + (one.at ? String(one.at).slice(0, 19).replace("T", " ") : "") + "</small></td>" +
+          "<td><small>" + (one.action || "") + "</small></td>" +
+          "<td><small>" + (one.table || "") + (one.recordId ? " · " + one.recordId : "") + "</small></td>" +
+          "<td><small>" + (one.note || "") + "</small></td></tr>";
+      }).join("") + "</tbody></table>";
+  }
+
+  function render() {
+    if (!state.data) return;
+    renderWhere();
+    renderRfqs();
+    el("offerBox").classList.toggle("hidden", !state.rfq);
+    el("auctionBox").classList.toggle("hidden", !state.rfq);
+    el("dealBox").classList.toggle("hidden", !state.rfq);
+    if (state.rfq) { renderOffers(); renderAuctions(); renderCompare(); renderDeal(); }
+    var options = (state.data.suppliers || []).map(function (one) {
+      return '<option value="' + one.id + '">' + one.name + "</option>";
+    }).join("");
+    el("offerSupplier").innerHTML = options;
+  }
+
+  function load(quiet) {
+    if (!quiet) say("note", "");
+    return api("/api/state").then(function (out) {
+      if (out.status === 401) {
+        el("gate").classList.remove("hidden");
+        return null;
+      }
+      el("gate").classList.add("hidden");
+      state.snapshot = out.body;
+      state.data = Object.assign({}, out.body.data || {});
+      if (!state.rfq) {
+        var first = (state.data.rfqs || [])[0];
+        state.rfq = first ? first.id : "";
+      }
+      if (state.rfq && !(state.data.rfqs || []).some(function (one) { return one.id === state.rfq; })) {
+        state.rfq = "";
+      }
+      render();
+      return api("/api/audit?limit=25").then(function (auditOut) {
+        renderAudit((auditOut.body && auditOut.body.trail) || []);
+      }).catch(function () { renderAudit([]); });
+    }).catch(function () {
+      say("note", "سرور پاسخ نداد / the server did not answer");
+    });
+  }
+
+  function createOffer() {
+    var payload = {
+      type: "offer-create",
+      rfqId: state.rfq,
+      supplierId: el("offerSupplier").value,
+      price: el("offerPrice").value,
+      currency: el("offerCurrency").value,
+      unit: el("offerUnit").value,
+      qty: el("offerQty").value,
+      incoterm: el("offerIncoterm").value,
+      transitDays: el("offerTransit").value,
+      quality: el("offerQuality").value,
+      /* The cost lines beside the price: only the ones the owner filled in are
+         sent, so an empty line stays missing instead of becoming a zero. */
+      cost: (function () {
+        var cost = {};
+        [["freight", "offerFreight"], ["insurance", "offerInsurance"],
+          ["packingCost", "offerPackingCost"], ["handling", "offerHandling"],
+          ["documentsCost", "offerDocumentsCost"]]
+          .forEach(function (pair) {
+            var value = String(el(pair[1]).value || "").trim();
+            if (value) cost[pair[0]] = value;
+          });
+        return cost;
+      })(),
+      requestKey: "offer-" + state.rfq + "-" + Date.now()
+    };
+    act(payload).then(function () { el("offerPrice").value = ""; });
+  }
+
+  /* The comparison is the server's: this page asks for it and shows what came
+     back, so no price is ranked here and no rule is a second time in a page. */
+  function compareOffers(rfqId) {
+    state.compare = null;
+    return api("/api/quote-compare?request=" + encodeURIComponent("REQ-" + rfqId))
+      .then(function (out) {
+        if (out.status !== 200) {
+          say("note", (out.body && out.body.error) || ("failed (" + out.status + ")"));
+          render();
+          return null;
+        }
+        say("note", "");
+        state.compare = out.body;
+        state.compareFor = rfqId;
+        render();
+        return out.body;
+      });
+  }
+
+  function createAuction() {
+    act({
+      type: "auction-create",
+      rfqId: state.rfq,
+      qty: el("auctionQty").value,
+      currency: el("auctionCurrency").value,
+      minutes: el("auctionMinutes").value
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target.closest ? event.target.closest("button") : null;
+    if (!target) return;
+    if (target.hasAttribute("data-open")) {
+      var id = target.getAttribute("data-open");
+      state.rfq = state.rfq === id ? "" : id;
+      state.compare = null;
+      render();
+      return;
+    }
+    if (target.hasAttribute("data-compare")) {
+      var onCase = target.getAttribute("data-compare");
+      state.rfq = onCase;
+      compareOffers(onCase);
+      return;
+    }
+    /* The deal is made on the offer the owner names here: the choice is theirs,
+       and nothing on this page picks one. */
+    if (target.hasAttribute("data-deal")) {
+      if (!state.rfq) return;
+      /* The case is named in `caseId`: `requestId` is the key of a repeat. */
+      act({ type: "deal-create", caseId: "REQ-" + state.rfq,
+        offerId: target.getAttribute("data-deal"),
+        requestKey: "deal-" + state.rfq + "-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-nextdeal")) {
+      act({ type: "deal-advance", id: target.getAttribute("data-nextdeal"),
+        note: "moved from the trade page",
+        requestKey: "next-" + target.getAttribute("data-nextdeal") + "-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-lostdeal")) {
+      var gone = el("decisionReason").value.trim();
+      if (!gone) { say("note", "دلیل را در کادر دلیل بنویسید / write the reason in the reason box"); return; }
+      act({ type: "deal-lost", id: target.getAttribute("data-lostdeal"), reason: gone,
+        requestKey: "lost-" + target.getAttribute("data-lostdeal") + "-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-revise")) {
+      var price = el("decisionPrice").value.trim();
+      if (!/^\d+(\.\d{1,4})?$/.test(price) || Number(price) <= 0) {
+        say("note", "قیمت تازه را در کادر قیمت بنویسید / write the new price in the price box");
+        return;
+      }
+      act({ type: "offer-revise", offerId: target.getAttribute("data-revise"),
+        price: price, requestKey: "revise-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-withdraw")) {
+      var why = el("decisionReason").value.trim();
+      if (!why) { say("note", "دلیل را در کادر دلیل بنویسید / write the reason in the reason box"); return; }
+      act({ type: "offer-withdraw", offerId: target.getAttribute("data-withdraw"),
+        reason: why, requestKey: "withdraw-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-invite")) {
+      var auctionId = target.getAttribute("data-invite");
+      var picker = document.querySelector('[data-invitee="' + auctionId + '"]');
+      if (!picker || !picker.value) return;
+      act({ type: "auction-invite", auctionId: auctionId, supplierId: picker.value,
+        requestKey: "invite-" + auctionId + "-" + picker.value + "-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-accept")) {
+      var acc = target.getAttribute("data-accept").split("|");
+      /* There is no supplier sign-in yet, so the owner records the supplier's own
+         answer here. It is written as the supplier's answer and it is on the
+         audit trail; a supplier's own screen replaces this button when RBAC is
+         done. */
+      act({ type: "auction-accept", auctionId: acc[0], supplierId: acc[1],
+        requestKey: "accept-" + acc[0] + "-" + acc[1] });
+      return;
+    }
+    if (target.hasAttribute("data-openauction")) {
+      act({ type: "auction-open", auctionId: target.getAttribute("data-openauction"),
+        requestKey: "open-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-bid")) {
+      var onAuction = target.getAttribute("data-bid");
+      var who = document.querySelector('[data-bidsupplier="' + onAuction + '"]');
+      var price = document.querySelector('[data-bidprice="' + onAuction + '"]');
+      var transit = document.querySelector('[data-bidtransit="' + onAuction + '"]');
+      if (!who || !price || !price.value) return;
+      act({ type: "auction-bid", auctionId: onAuction, supplierId: who.value,
+        price: price.value, transitDays: transit ? transit.value : "",
+        requestKey: "bid-" + onAuction + "-" + who.value + "-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-close")) {
+      act({ type: "auction-close", auctionId: target.getAttribute("data-close"),
+        requestKey: "close-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-award")) {
+      var bits = target.getAttribute("data-award").split("|");
+      var reason = el("decisionReason").value.trim();
+      if (!reason) { say("note", "دلیل را در کادر دلیل بنویسید / write the reason in the reason box"); return; }
+      act({ type: "auction-award", auctionId: bits[0], bidId: bits[1],
+        reason: reason, requestKey: "award-" + Date.now() });
+      return;
+    }
+  });
+
+  load(false);
+})();
+</script>
+</body>
+</html>

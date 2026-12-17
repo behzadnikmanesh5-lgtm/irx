@@ -54,8 +54,11 @@ async function main() {
       PORT: String(PORT),
       OWNER_PASSWORD: PASSWORD,
       OWNER_PASSWORD_HASH: "",
-      DATABASE_URL: CUT,
-      DATABASE_URL_DEV: "",
+      /* Scenario E: a preview whose own database is cut. It falls back to
+         memory and never to the live database, which is not even set here. */
+      IRX_ENV: "preview",
+      DATABASE_URL: "",
+      DATABASE_URL_DEV: CUT,
       BACKUP_SIGNING_KEY: "",
       TELEGRAM_BOT_TOKEN: "",
       IRX_API_KEY: ""

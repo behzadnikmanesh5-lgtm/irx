@@ -1,26 +1,38 @@
-/* IRX — the owner's sign-in: one password, kept as a scrypt hash; a signed
-   session in an HttpOnly cookie; an attempt limit per address; and a short
-   record of every attempt. No dependency, no paid service.
+/* IRX — the owner's sign-in: one password, kept as a scrypt hash; a second factor
+   when the owner turns it on (server/mfa.js); a signed session in an HttpOnly
+   cookie that carries the role the session acts with; an attempt limit per
+   address; and a short record of every attempt. No dependency, no paid service.
 
    Set it in the app's keys, never here:
    - OWNER_PASSWORD       the password itself (hashed once at start-up), or
    - OWNER_PASSWORD_HASH  "salt:hash" from `node server/auth.js hash <password>`
    - OWNER_NAME           the name the session carries (default Behzad Nikmanesh)
    - SESSION_SECRET       optional extra secret for the cookie's signature
+   - SESSION_HOURS        how long a session lasts (default 720 hours, at most 720)
+   - OWNER_MFA_SECRET     the second factor (server/mfa.js); unset = password only
 
    Without either password variable the server runs open, as it did before, so
-   nothing that works today stops working. */
+   nothing that works today stops working. A session signed before this change has
+   no role in it and no second factor, so it is refused and the owner signs in
+   again — a shorter wait is worth more than a session the server cannot describe. */
 
 const crypto = require("crypto");
+const mfa = require("./mfa.js");
 
 const PASSWORD = process.env.OWNER_PASSWORD || "";
 const HASH = process.env.OWNER_PASSWORD_HASH || "";
 const USER = process.env.OWNER_NAME || "Behzad Nikmanesh";
 const EXTRA = process.env.SESSION_SECRET || "";
 const COOKIE = "irx_session";
-const DAYS = 30;
 const WINDOW = 10 * 60 * 1000;
 const MAX_TRIES = 5;
+/* A session is a key to the owner's records: it lasts thirty days at most, and a
+   number outside that is read as the default rather than as "for ever". */
+const HOURS = (function () {
+  const wanted = Number(process.env.SESSION_HOURS);
+  if (!isFinite(wanted) || wanted <= 0) return 720;
+  return Math.min(Math.max(Math.round(wanted), 1), 720);
+})();
 
 let salt = "";
 let digest = "";
@@ -64,10 +76,20 @@ function same(left, right) {
   return crypto.timingSafeEqual(a, b);
 }
 
-function sessionValue() {
-  const expires = Date.now() + DAYS * 24 * 3600 * 1000;
-  const payload = String(expires) + ":" + USER;
-  return Buffer.from(payload).toString("base64url") + "." + sign(payload);
+/* The session carries what the request acts with: who, which role, whether a second
+   factor was given, when it ends, and which session record in server/accounts.js it
+   points at. It is signed whole, so a role cannot be edited by the browser that
+   carries it, and the record is what can be ended at once. */
+function sessionValue(claims) {
+  const body = {
+    exp: Date.now() + HOURS * 3600 * 1000,
+    user: String((claims && claims.user) || USER),
+    role: (claims && claims.role) || "owner",
+    mfa: claims && claims.mfa ? 1 : 0,
+    sid: (claims && claims.sid) || ""
+  };
+  const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
+  return payload + "." + sign(payload);
 }
 
 function cookieOf(req) {
@@ -86,22 +108,61 @@ function cookieOf(req) {
   return "";
 }
 
+/* The one gate past a signed-in owner: the session's signature, and the record the
+   cookie points at. A session ended in server/accounts.js is gone at once, even
+   though its cookie still verifies — otherwise ending a session would be a note in a
+   list and not a way to stop a lost phone. The owner's own cookie carries no
+   session record, so its signature and the role inside it are the whole story. */
 function session(req) {
   if (!enabled()) return null;
   const value = cookieOf(req);
   const cut = value.lastIndexOf(".");
   if (cut < 1) return null;
-  let payload = "";
+  const payload = value.slice(0, cut);
+  if (!same(value.slice(cut + 1), sign(payload))) return null;
+  let body = null;
   try {
-    payload = Buffer.from(value.slice(0, cut), "base64url").toString("utf8");
+    body = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
   } catch (err) {
     return null;
   }
-  if (!same(value.slice(cut + 1), sign(payload))) return null;
-  const split = payload.indexOf(":");
-  const expires = Number(payload.slice(0, split));
+  if (!body || typeof body !== "object") return null;
+  const expires = Number(body.exp);
   if (!expires || expires < Date.now()) return null;
-  return { user: payload.slice(split + 1) };
+  const sid = String(body.sid || "");
+  if (sid) {
+    const record = require("./accounts.js").live(sid);
+    if (!record) return null;
+    return { user: record.uid === "USR-OWNER" ? USER : String(body.user || ""),
+      role: record.role, mfa: Boolean(body.mfa), sid: sid,
+      /* The account's own id, which does not change when the session does: a row
+         stamped with it stays that person's after signing in again. */
+      accountId: String(record.uid || ""),
+      supplierId: String(record.supplierId || ""),
+      partyId: String(record.partyId || ""),
+      repId: String(record.repId || ""), expires: expires };
+  }
+  return { user: String(body.user || ""), role: String(body.role || "owner"),
+    mfa: Boolean(body.mfa), sid: "", accountId: "", supplierId: "",
+    partyId: "", repId: "", expires: expires };
+}
+
+/* The session record a correctly signed, unexpired cookie points at, or "". It reads
+   no record, so the server can load that record before `session()` judges it. */
+function sidOf(req) {
+  if (!enabled()) return "";
+  const value = cookieOf(req);
+  const cut = value.lastIndexOf(".");
+  if (cut < 1) return "";
+  const payload = value.slice(0, cut);
+  if (!same(value.slice(cut + 1), sign(payload))) return "";
+  try {
+    const body = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    if (!body || Number(body.exp) < Date.now()) return "";
+    return String(body.sid || "");
+  } catch (err) {
+    return "";
+  }
 }
 
 /* Five attempts per address per ten minutes, and the sixth waits. */
@@ -136,7 +197,10 @@ function recent() {
   return audit;
 }
 
-function login(password, address) {
+/* The password, then the code when a second factor is set. A wrong password and a
+   wrong code are both a failed attempt, and a wrong code does not say whether the
+   password was right: a caller learns one thing at a time. */
+function login(password, address, code) {
   if (!enabled()) {
     return { ok: false, status: 400, error: "sign-in is not configured" };
   }
@@ -149,22 +213,30 @@ function login(password, address) {
     note("wrong password", address);
     return { ok: false, status: 401, error: "wrong password" };
   }
+  if (mfa.configured()) {
+    const checked = mfa.verify(undefined, code, Date.now(), "owner");
+    if (!checked.ok) {
+      failed(address);
+      note("wrong code", address);
+      return { ok: false, status: 401, mfa: true, error: checked.error };
+    }
+  }
   tries.delete(address);
   note("signed in", address);
-  return { ok: true, user: USER };
+  return { ok: true, user: USER, role: "owner", mfa: mfa.configured() };
 }
 
 function secure(req) {
   return String(req.headers["x-forwarded-proto"] || "").indexOf("https") === 0;
 }
 
-function cookieHeader(req) {
+function cookieHeader(req, claims) {
   const bits = [
-    COOKIE + "=" + encodeURIComponent(sessionValue()),
+    COOKIE + "=" + encodeURIComponent(sessionValue(claims)),
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
-    "Max-Age=" + DAYS * 24 * 3600
+    "Max-Age=" + HOURS * 3600
   ];
   if (secure(req)) bits.push("Secure");
   return bits.join("; ");
@@ -191,11 +263,42 @@ function sameOrigin(req) {
   return req.headers["x-irx-csrf"] === "1";
 }
 
+/* Whether the caller presented the read key: a second key, given to someone who may
+   read and not write (an auditor, a partner reading the numbers). It is never
+   accepted where a change is made. */
+function readKey(req, key) {
+  if (!key) return false;
+  return same(req.headers["x-irx-read-key"] || "", key);
+}
+
+/* The role a request acts with: the one its session carries, `auditor` for the read
+   key, `owner` for the write key and in open mode, and nothing at all for a caller
+   the server cannot name. An empty role is refused by server/rbac.js. */
+function roleOf(req, writeKey, readKeyValue) {
+  const who = session(req);
+  if (who) return who.role || "owner";
+  if (readKey(req, readKeyValue)) return "auditor";
+  if (writeKey && same(req.headers["x-irx-key"] || "", writeKey)) return "owner";
+  if (!enabled() && !writeKey && !readKeyValue) return "owner";
+  return "";
+}
+
+/* A second factor is required for the acts that cannot be undone: a full backup,
+   a restore, the database string, the seed reset. A session signed in without a
+   code — which can only be an older session, since the sign-in refuses without one
+   — is told to sign in again rather than silently given the act. */
+function strong(req) {
+  if (!mfa.configured()) return true;
+  const who = session(req);
+  return Boolean(who && who.mfa);
+}
+
 prepare();
 
 module.exports = {
   enabled: enabled,
   session: session,
+  sidOf: sidOf,
   login: login,
   audit: recent,
   note: note,
@@ -203,7 +306,12 @@ module.exports = {
   clearHeader: clearHeader,
   canEdit: canEdit,
   sameOrigin: sameOrigin,
+  readKey: readKey,
+  roleOf: roleOf,
+  strong: strong,
   hashOf: hashOf,
+  mfa: function () { return mfa.configured(); },
+  hours: function () { return HOURS; },
   USER: USER
 };
 

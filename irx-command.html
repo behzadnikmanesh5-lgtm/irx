@@ -128,6 +128,9 @@
   .head { display:flex; align-items:center; justify-content:space-between; gap:8px;
     margin-bottom:12px; }
   .head h2 { display:flex; align-items:center; gap:7px; font-size:.88rem; font-weight:600; }
+  .report-actions { justify-content:flex-start; flex-wrap:wrap; }
+  .report-actions .btn { min-height:44px; max-width:100%; }
+  #planText { overflow-wrap:anywhere; }
   .head h2 svg { width:16px; height:16px; color:var(--gold); }
   .head h2 small { font-size:.64rem; }
   .big { font:600 1.7rem var(--serif); color:#f4f8ff; }
@@ -193,6 +196,9 @@
     border:1px solid var(--line); border-radius:10px; background:rgba(255,255,255,.035);
     color:#e4eef9; font-size:.72rem; font-weight:600; text-align:start; cursor:pointer; }
   .btn:hover { background:rgba(255,255,255,.07); }
+  /* A request in flight disables its button, so a second tap cannot send the
+     same change twice. */
+  .btn[disabled], button[disabled] { opacity:.55; cursor:progress; }
   .btn svg { width:16px; height:16px; flex:none; }
   .btn.gold { background:linear-gradient(180deg,var(--gold-2),var(--gold));
     border-color:transparent; color:#142038; }
@@ -247,6 +253,7 @@
   .table tbody tr:hover td { background:rgba(255,255,255,.02); }
   .tag { display:inline-block; padding:2px 8px; border-radius:99px; font-size:.62rem;
     border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  #sampleBadge[hidden] { display:none; }
   .tag.good { color:#6fe3b0; border-color:rgba(53,201,138,.35); background:rgba(53,201,138,.1); }
   .tag.warn { color:#f0c070; border-color:rgba(224,163,60,.35); background:rgba(224,163,60,.1); }
   .tag.bad { color:#f08fa0; border-color:rgba(226,86,106,.35); background:rgba(226,86,106,.1); }
@@ -325,6 +332,16 @@
     body.nav-open .side { transform:none; box-shadow:0 0 70px rgba(0,0,0,.6); }
     body.nav-open .veil { display:block; }
   }
+  @media (min-width:761px) and (max-width:1100px) {
+    html[data-device="laptop"] .side { position:sticky; top:0; height:100dvh;
+      width:236px; transform:none; box-shadow:none; }
+    html[data-device="laptop"] .veil, html[data-device="laptop"] .burger { display:none; }
+    html[data-device="mobile"] .side { transform:translateX(-100%); visibility:hidden;
+      pointer-events:none; }
+    html[dir="rtl"][data-device="mobile"] .side { transform:translateX(100%); }
+    html[data-device="mobile"] body.nav-open .side { transform:none; visibility:visible;
+      pointer-events:auto; }
+  }
   @media (min-width:1200px) {
     .kpis { grid-template-columns:repeat(5,minmax(0,1fr)); }
     .row3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -332,6 +349,14 @@
     .quick { grid-template-columns:repeat(6,1fr); }
   }
   @media (max-width:760px) {
+    /* A hidden drawer must never cover the page, even while animations are paused. */
+    .side { visibility:hidden; pointer-events:none; }
+    body.nav-open .side { visibility:visible; pointer-events:auto; transform:none !important; }
+    html[dir="rtl"] .side { transform:translateX(100%); }
+    /* The top bar on a phone: the search field takes a row of its own, so the
+       device switch and the bell can never sit over it. */
+    .top { gap:8px 6px; }
+    .searchbox { order:3; flex:1 1 100%; }
     html { font-size:14px; }
     body { font-size:13px; }
     .wrap { padding:10px; gap:9px; }
@@ -387,6 +412,13 @@
   }
     .table { font-size:.72rem; }
     .table th, .table td { padding:7px 8px; }
+    /* Even if laptop layout was selected earlier, a narrow phone needs a drawer. */
+    html[data-device="laptop"] .side { position:fixed; top:0; bottom:0; height:auto;
+      width:252px; padding:14px 12px 20px; gap:14px; transform:translateX(-100%); }
+    html[dir="rtl"][data-device="laptop"] .side { transform:translateX(100%); }
+    html[data-device="laptop"] body.nav-open .side { transform:none; }
+    html[data-device="laptop"] body.nav-open .veil { display:block; }
+    html[data-device="laptop"] .burger { display:flex; }
   }
 </style>
 </head>
@@ -416,6 +448,7 @@
         <div class="results" id="results"></div>
       </div>
       <div class="right">
+        <b class="tag" id="sampleBadge" hidden></b>
         <div class="devswitch" id="devswitch"></div>
         <button class="bell" id="bell" aria-label="Notifications">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
@@ -473,6 +506,8 @@
       search: "Search", searchHint: "Search buyers, suppliers, products, RFQs…",
       add: "Add", save: "Save", cancel: "Cancel", close: "Close", all: "All",
       sample: "Sample data", emptyTitle: "Nothing here yet",
+      sampleBadge: "SAMPLE DATA",
+      sampleBadgeNote: "Every figure on this page is the sample seed. A record the server really holds is never labelled this way.",
       emptyText: "Records you add will appear here.", saved: "Saved.",
       requiredMsg: "Name and country are needed.", reset: "Restore sample data",
       resetAsk: "Replace every record with the original sample data?",
@@ -528,6 +563,8 @@
       search: "جست‌وجو", searchHint: "جست‌وجو در خریداران، تأمین‌کنندگان، محصولات و درخواست‌ها…",
       add: "افزودن", save: "ذخیره", cancel: "انصراف", close: "بستن", all: "همه",
       sample: "دادهٔ نمونه", emptyTitle: "هنوز چیزی نیست",
+      sampleBadge: "داده نمونه",
+      sampleBadgeNote: "همهٔ اعداد این صفحه دادهٔ نمونه است. رکوردی که سرور واقعاً نگه می‌دارد هرگز این نشان را نمی‌گیرد.",
       emptyText: "رکوردهایی که اضافه کنی اینجا می‌آیند.", saved: "ذخیره شد.",
       requiredMsg: "نام و کشور لازم است.", reset: "بازگردانی دادهٔ نمونه",
       resetAsk: "همهٔ رکوردها با دادهٔ نمونهٔ اولیه جایگزین شود؟",
@@ -606,7 +643,7 @@
       gProduct: "Product & Market Intelligence", gRegions: "Regional Representatives",
       gFinance: "Finance & Commission", gReports: "Reports & Analytics",
       gAI: "AI Assistant", gSettings: "Settings & Security",
-      today: "Today's Action Center",
+      today: "Today's Action Center", dueToday: "Due today",
       duplicateFound: "Already in the records:",
       pGrowthEngine: "Scope: it reads the eleven product pages of the site and the records here, names every content and SEO gap it finds, drafts English text for a buyer (a draft, never published), groups the buyer requests by destination, and lists the next actions. Every suggestion needs the owner's approval before anything is published or sent.",
       restore: "Restore from a backup file", restored: "The backup was restored.",
@@ -670,7 +707,114 @@
       pAiResearch: "Company and product research with its sources, dates and confidence, saved to the knowledge base.",
       pAiAutomation: "Approved workflows that follow up, remind and update a status, each with a log and a stop.",
       pSecurity: "Sign-in, roles, MFA, keys and access review, with every sensitive action in the audit log.",
-      pAiSettings: "Model, permissions and usage, with every AI action kept inside the user's own access."
+      pAiSettings: "Model, permissions and usage, with every AI action kept inside the user's own access.",
+      collections: "Collection Ledger", ledgerDeal: "Deal id", ledgerLoad: "Load the ledger",
+      ledgerDue: "Commission due", ledgerCollected: "Collected", ledgerOutstanding: "Outstanding",
+      ledgerNet: "Net income", ledgerRefunds: "Refunds", ledgerChargebacks: "Chargebacks",
+      ledgerStatus: "Settlement", ledgerEvents: "Money events",
+      ledgerAction: "Action", ledgerAmount: "Amount (minor unit, e.g. cents)",
+      ledgerRef: "Receipt reference", ledgerEventId: "Event id", ledgerCurrency: "Currency",
+      ledgerRep: "Representative", ledgerSide: "Side", ledgerApprovedAt: "Introduction approved (ms)",
+      ledgerApproved: "Owner approved", ledgerPost: "Record", ledgerNoLedger: "This deal has no collection ledger yet.",
+      ledgerHint: "A contract is a term and never money: the commission due is written apart from what was collected. Every money event names its own id, date and receipt; the same id twice is refused.",
+      ledgerRecorded: "Recorded.", ledgerOwnerOnly: "Only a role that reads every row reaches the ledger.",
+      ledgerReward: "Reward proposal", ledgerTotal: "Total reward", ledgerState: "State",
+      ledgerRewards: "Shares", ledgerNone: "No reward computed yet.",
+      parties: "Buyer & Supplier Accounts", partyHint: "Each buyer and supplier is one company, verified apart from each product it offers. Contact details are shown only to the roles that may see them; every other role is told they are withheld.",
+      partyLoad: "Load the companies", partyCreate: "Register a company", partyAction: "Verify, add a product, or link",
+      partyPrivate: "withheld for this role", partyContact: "Contact", partyProducts: "Products",
+      partyAccounts: "Accounts", partyKind: "Kind", partyCompany: "Company",
+      partyCountry: "Country (two letters)", partyCity: "City", partySector: "Sector",
+      partyContactName: "Contact name", partyContactEmail: "Contact email", partyContactPhone: "Contact phone",
+      partyCreateButton: "Register", partyAct: "Action", partyId: "Party id", partyStatus: "Status",
+      partyReason: "Reason (for rejected or suspended)", partyProduct: "Product",
+      partyProductStatus: "Product status", partyAccount: "Account id", partyDealId: "Deal id",
+      partyRequestId: "Request id", partyNoList: "No companies are loaded yet.", partyPost: "Apply",
+      discovery: "Discovery & Registry Control",
+      discHint: "The discovery register and the central registry check: a discovered company with its source and evidence, a probable duplicate waiting for the manager, the categories, the search scopes and the activities of the representatives. A definite duplicate is refused; a probable one makes no attribution or commission until the manager decides.",
+      discLeads: "Discovered records", discReviews: "Probable duplicates (manager review)",
+      discCategories: "Categories", discScopes: "Search scopes",
+      discActivities: "Representative activities", discLoad: "Load the discovery register",
+      discNoList: "Nothing is discovered yet.", discAction: "Manager's decision",
+      discRecord: "Record id", discDecision: "Decision", discReason: "Reason",
+      discConfidence: "Confidence (0–100)", discNote: "Note", discValidate: "Check the source and evidence",
+      discStatus: "Validation", discValidateStatus: "Validation status",
+      discCategoryKey: "Category key (e.g. customs_broker)", discGroup: "Group",
+      discEn: "English name", discFa: "Persian name", discAddCategory: "Add category",
+      discScopeName: "Scope name", discScopeCountries: "Countries (comma: IR, DE)",
+      discScopeCategories: "Categories (comma)", discAddScope: "Save scope",
+      discSource: "Source and evidence", discAdded: "added", discPost: "Apply",
+      discActivityReview: "Review the activity",
+      discSources: "Discovery sources",
+      discSourceManage: "Register of discovery sources",
+      discSourceHint: "The sources the discovery engine proposes: free open data first, then free with a key, the terms to review and the paid ones. Nothing is collected and no record is made from a source until the owner approves it; only the owner approves, pauses or rejects a source, and each fetch is reported with its day and its code or error.",
+      discSourceKey: "Source key (e.g. local_chamber)", discSourceName: "Source name",
+      discSourceDomain: "Domain (e.g. chamber.example)",
+      discSourceCountries: "Countries (comma, * for every country)",
+      discSourceGroups: "Groups (comma: trade, transport, service)",
+      discSourceAccess: "Access (free_open, free_key, terms_review, paid)",
+      discSourceWhy: "Why the owner's approval is needed", discAddSource: "Save the source",
+      discSourceRef: "Source id (e.g. wikidata)",
+      discSourcePauseResume: "Pause or resume a source",
+      discSourceApproveForm: "Approve or reject a source (owner)",
+      discSourceReport: "Report a fetch of a source",
+      discFetchResult: "Result of the fetch",
+      discFetchCode: "Failure code (403, timeout, robots…)",
+      discRecheck: "Check a record again", discPageUrl: "Page URL (https://…)",
+      discLastCheck: "Last check",
+      discStats: "Discovery statistics",
+      discStatsAutomatic: "Automatic discoveries (approved source)",
+      discStatsManual: "Manual entries (no automatic discovery)",
+      discStatsUnapproved: "From a source not approved now",
+      discOrigin: "Origin", discLastResult: "Last content check",
+      discNoMatch: "the page does not name the company",
+      discProbe: "Prepared test of a free source",
+      discProbeHint: "One query of an approved open source; the manager sees the candidates with their country, category or kind, page, source and confidence, and the duplicate check of the central registry before anything is registered. Nothing is written by this test.",
+      discProbeSource: "Open source (approved)", discProbeName: "Company name",
+      discProbeRun: "Run the prepared test",
+      discProbeNone: "No candidate came back",
+      discProbeNeedSource: "Approve an open source first (Approve or reject a source (owner) with source-approve), then run the prepared test.",
+      discProbeResult: "Result of the test", discCandName: "Name", discCandCountry: "Country",
+      discCandCategory: "Category / kind", discCandIdentity: "Identity hint",
+      discCandReview: "Review quality", discCandIds: "Source ID",
+      discCandConfidence: "Name-match hint", discCandDuplicate: "Duplicate check",
+      discCandPage: "Evidence page", discToday: "today",
+      discDuplicateUnavailable: "Central registry could not be read; do not register until the duplicate check is available.",
+      discReviewIncomplete: "Incomplete", discReviewAmbiguous: "Ambiguous",
+      discReviewRequired: "Human review required",
+      discIdentityLegal: "Legal entity record; trade role not established",
+      discIdentityOrganization: "Organization hint only; type is unverified",
+      discIdentityPerson: "Possible person or family name",
+      discIdentityPlace: "Possible place",
+      discIdentityAmbiguous: "Ambiguous item type",
+      discIdentityUnknown: "Item type not classified",
+      discIdentityBusinessLocation: "Mapped business location; not proof of company identity",
+      discIdentityPlaceOnly: "Place only; not a company identity",
+      discFlagMissingName: "name missing", discFlagMissingCountry: "country missing",
+      discFlagMissingId: "source ID missing", discFlagMissingPage: "evidence page missing",
+      discFlagRegistrationStatus: "registration status missing",
+      discFlagEntityStatus: "entity status missing",
+      discFlagTradeRole: "trade activity not established",
+      discFlagRegistrationNotIssued: "LEI registration is not issued",
+      discFlagEntityNotActive: "entity status is not active",
+      discFlagTypeUnverified: "Wikidata type not verified",
+      discFlagDescriptionMissing: "description missing",
+      discFlagPossibleNonCompany: "may not be a company",
+      discFlagIdentityAmbiguous: "item type is ambiguous",
+      discFlagPlaceNotCompany: "OSM place is not company proof",
+      discFlagNonBusinessPlace: "not a business location",
+      discFlagNameNotExact: "name does not exactly match the query",
+      discDiscover: "Record a lead from an approved source",
+      discDiscoverHint: "Review the candidate, evidence, source identity and duplicate result first. Enter the selected candidate's source ID and any website/location data shown; confidence is only a name-match hint. The server checks the central registry again before writing.",
+      discDiscKind: "Kind (supplier, buyer)", discDiscCompany: "Company",
+      discDiscCountry: "Country (ISO2)", discDiscCity: "City",
+      discDiscCategory: "Category (optional)", discDiscWebsite: "Website",
+      discDiscRegistryIds: "Registry/source IDs (comma-separated)",
+      discDiscSourceId: "Source id (approved)",
+      discDiscReviewId: "Approved review id (after the manager approved a probable duplicate)",
+      discDiscUrl: "Evidence page URL (https, on the source's domain)",
+      discDiscEvidence: "Evidence reviewed by manager", discDiscConfidence: "Confidence (0–100)",
+      discDiscoverRun: "Record the lead"
     },
     fa: {
       gCommand: "مرکز فرماندهی", gNetwork: "شبکه تجاری", gMarket: "هوش بازار",
@@ -706,7 +850,7 @@
       gProduct: "هوش محصولات و بازار", gRegions: "نمایندگان منطقه‌ای",
       gFinance: "مالی و کمیسیون", gReports: "گزارش‌ها و تحلیل‌ها",
       gAI: "دستیار هوش مصنوعی", gSettings: "تنظیمات و امنیت",
-      today: "مرکز اقدام امروز",
+      today: "مرکز اقدام امروز", dueToday: "سررسید امروز",
       duplicateFound: "قبلاً ثبت شده:",
       pGrowthEngine: "دامنه: یازده صفحهٔ محصول سایت و رکوردهای همین‌جا را می‌خواند، هر ایراد محتوا و سئو را نام می‌برد، متن انگلیسی پیش‌نویس برای خریدار می‌نویسد (فقط پیش‌نویس)، درخواست خریداران را بر اساس مقصد دسته می‌کند و اقدام بعدی را فهرست می‌کند. هر پیشنهاد پیش از انتشار یا ارسال، تأیید تو را می‌خواهد.",
       restore: "بازیابی از فایل پشتیبان", restored: "پشتیبان بازیابی شد.",
@@ -770,7 +914,114 @@
       pAiResearch: "تحقیق دربارهٔ شرکت و محصول با منبع، تاریخ و اطمینان، ذخیره در پایگاه دانش.",
       pAiAutomation: "گردش‌کارهای تأییدشده که پیگیری می‌کنند، یادآوری می‌سازند و وضعیت را به‌روز می‌کنند، با لاگ و توقف.",
       pSecurity: "ورود، نقش‌ها، MFA، کلیدها و بازبینی دسترسی، با ثبت هر اقدام حساس.",
-      pAiSettings: "مدل، دسترسی‌ها و مصرف، با نگه‌داشتن هر اقدام هوش مصنوعی در سطح دسترسی کاربر."
+      pAiSettings: "مدل، دسترسی‌ها و مصرف، با نگه‌داشتن هر اقدام هوش مصنوعی در سطح دسترسی کاربر.",
+      collections: "دفتر وصول", ledgerDeal: "شناسه معامله", ledgerLoad: "خواندن دفتر",
+      ledgerDue: "کمیسیون قراردادی", ledgerCollected: "وصول‌شده", ledgerOutstanding: "مانده وصول",
+      ledgerNet: "درآمد خالص", ledgerRefunds: "برگشت وجه", ledgerChargebacks: "Chargeback",
+      ledgerStatus: "تسویه", ledgerEvents: "رویدادهای مالی",
+      ledgerAction: "اقدام", ledgerAmount: "مبلغ (واحد خرد، مثلاً سنت)",
+      ledgerRef: "مرجع رسید", ledgerEventId: "شناسه رویداد", ledgerCurrency: "ارز",
+      ledgerRep: "نماینده", ledgerSide: "سمت", ledgerApprovedAt: "تاریخ تأیید معرفی (میلی‌ثانیه)",
+      ledgerApproved: "تأیید مالک", ledgerPost: "ثبت", ledgerNoLedger: "این معامله هنوز دفتر وصولی ندارد.",
+      ledgerHint: "قرارداد تعهد است و پول نیست: کمیسیون قراردادی جدا از مبلغ وصول‌شده ثبت می‌شود. هر رویداد مالی شناسه، تاریخ و رسید خود را دارد؛ ثبت دوبارهٔ همان شناسه رد می‌شود.",
+      ledgerRecorded: "ثبت شد.", ledgerOwnerOnly: "فقط نقشی که همهٔ ردیف‌ها را می‌خواند به دفتر دسترسی دارد.",
+      ledgerReward: "پیشنهاد پاداش", ledgerTotal: "مجموع پاداش", ledgerState: "وضعیت",
+      ledgerRewards: "سهم‌ها", ledgerNone: "هنوز پاداشی محاسبه نشده.",
+      parties: "حساب خریدار و تأمین‌کننده", partyHint: "هر خریدار و تأمین‌کننده یک شرکت است که جدا از هر محصولش اعتبارسنجی می‌شود. اطلاعات تماس فقط به نقش‌هایی نشان داده می‌شود که مجازند؛ بقیه فقط می‌شنوند که پنهان است.",
+      partyLoad: "خواندن شرکت‌ها", partyCreate: "ثبت شرکت", partyAction: "اعتبارسنجی، افزودن محصول یا اتصال",
+      partyPrivate: "برای این نقش پنهان است", partyContact: "تماس", partyProducts: "محصولات",
+      partyAccounts: "حساب‌ها", partyKind: "نوع", partyCompany: "شرکت",
+      partyCountry: "کشور (دو حرف)", partyCity: "شهر", partySector: "حوزه",
+      partyContactName: "نام تماس", partyContactEmail: "ایمیل تماس", partyContactPhone: "تلفن تماس",
+      partyCreateButton: "ثبت", partyAct: "اقدام", partyId: "شناسه شرکت", partyStatus: "وضعیت",
+      partyReason: "دلیل (برای رد یا تعلیق)", partyProduct: "محصول",
+      partyProductStatus: "وضعیت محصول", partyAccount: "شناسه حساب", partyDealId: "شناسه معامله",
+      partyRequestId: "شناسه درخواست", partyNoList: "هنوز شرکتی خوانده نشده.", partyPost: "اعمال",
+      discovery: "کشف و کنترل رجیستری",
+      discHint: "رجیستری کشف و بررسی رجیستری مرکزی: شرکت کشف‌شده با منبع و شواهدش، تکراری احتمالی در انتظار مدیر، دسته‌بندی‌ها، محدوده‌های جست‌وجو و فعالیت‌های نمایندگان. تکراری قطعی رد می‌شود؛ تکراری احتمالی تا تصمیم مدیر هیچ انتساب و پورسانتی نمی‌سازد.",
+      discLeads: "رکوردهای کشف‌شده", discReviews: "تکراری‌های احتمالی (بررسی مدیر)",
+      discCategories: "دسته‌بندی‌ها", discScopes: "محدوده‌های جست‌وجو",
+      discActivities: "فعالیت‌های نمایندگان", discLoad: "خواندن رجیستری کشف",
+      discNoList: "هنوز چیزی کشف نشده.", discAction: "تصمیم مدیر",
+      discRecord: "شناسه رکورد", discDecision: "تصمیم", discReason: "دلیل",
+      discConfidence: "میزان اطمینان (۰ تا ۱۰۰)", discNote: "یادداشت", discValidate: "بررسی منبع و شواهد",
+      discStatus: "اعتبارسنجی", discValidateStatus: "وضعیت اعتبارسنجی",
+      discCategoryKey: "کلید دسته (مثلاً customs_broker)", discGroup: "گروه",
+      discEn: "نام انگلیسی", discFa: "نام فارسی", discAddCategory: "افزودن دسته",
+      discScopeName: "نام محدوده", discScopeCountries: "کشورها (با ویرگول: IR, DE)",
+      discScopeCategories: "دسته‌ها (با ویرگول)", discAddScope: "ذخیرهٔ محدوده",
+      discSource: "منبع و شواهد", discAdded: "افزوده‌شده", discPost: "اعمال",
+      discActivityReview: "بررسی فعالیت",
+      discSources: "منابع کشف",
+      discSourceManage: "دفتر منابع کشف",
+      discSourceHint: "منابعی که موتور کشف پیشنهاد می‌کند: نخست داده‌های باز و آزاد، سپس آزاد با کلید، شرایطی که باید خوانده شود و منابع پولی. تا وقتی مالک یک منبع را تأیید نکند، از آن منبعی گردآوری نمی‌شود و رکوردی ساخته نمی‌شود؛ تأیید، توقف یا رد منبع فقط کار مالک است و هر بار خواندن با روز و کد یا خطایش گزارش می‌شود.",
+      discSourceKey: "کلید منبع (مثلاً local_chamber)", discSourceName: "نام منبع",
+      discSourceDomain: "دامنه (مثلاً chamber.example)",
+      discSourceCountries: "کشورها (با ویرگول، * برای همهٔ کشورها)",
+      discSourceGroups: "گروه‌ها (با ویرگول: trade, transport, service)",
+      discSourceAccess: "دسترسی (free_open، free_key، terms_review، paid)",
+      discSourceWhy: "چرا تأیید مالک لازم است", discAddSource: "ذخیرهٔ منبع",
+      discSourceRef: "شناسه منبع (مثلاً wikidata)",
+      discSourcePauseResume: "توقف یا ازسرگیری یک منبع",
+      discSourceApproveForm: "تأیید یا رد منبع (مالک)",
+      discSourceReport: "گزارش خواندن یک منبع",
+      discFetchResult: "نتیجهٔ خواندن",
+      discFetchCode: "کد خطا (403، timeout، robots…)",
+      discRecheck: "بررسی دوبارهٔ یک رکورد", discPageUrl: "نشانی صفحه (https://…)",
+      discLastCheck: "آخرین بررسی",
+      discStats: "آمار کشف",
+      discStatsAutomatic: "کشف خودکار (منبع تأییدشده)",
+      discStatsManual: "ثبت دستی (کشف خودکار نیست)",
+      discStatsUnapproved: "از منبعی که اکنون تأییدشده نیست",
+      discOrigin: "منشأ", discLastResult: "نتیجهٔ آخرین بررسی محتوا",
+      discNoMatch: "صفحه نام شرکت را ندارد",
+      discProbe: "آزمون آماده از یک منبع رایگان",
+      discProbeHint: "یک پرس‌وجو از منبع بازِ تأییدشده؛ مدیر کاندیدها را با کشور، دسته یا نوع، صفحه، منبع و میزان اطمینان، و بررسی تکراری‌بودن در رجیستری مرکزی پیش از هر ثبت می‌بیند. این آزمون چیزی نمی‌نویسد.",
+      discProbeSource: "منبع باز (تأییدشده)", discProbeName: "نام شرکت",
+      discProbeRun: "اجرای آزمون آماده",
+      discProbeNone: "هیچ کاندیدی بازنگشت",
+      discProbeNeedSource: "نخست یک منبع باز را تأیید کنید (تأیید یا رد منبع (مالک) با source-approve)، سپس آزمون آماده را اجرا کنید.",
+      discProbeResult: "نتیجهٔ آزمون", discCandName: "نام", discCandCountry: "کشور",
+      discCandCategory: "دسته / نوع", discCandIdentity: "نشانهٔ هویت",
+      discCandReview: "کیفیت بازبینی", discCandIds: "شناسهٔ منبع",
+      discCandConfidence: "نشانهٔ تطبیق نام", discCandDuplicate: "بررسی تکراری‌بودن",
+      discCandPage: "صفحهٔ شواهد", discToday: "امروز",
+      discDuplicateUnavailable: "رجیستری مرکزی خوانده نشد؛ تا در دسترس‌شدن بررسی تکراری‌بودن ثبت نکنید.",
+      discReviewIncomplete: "ناقص", discReviewAmbiguous: "مبهم",
+      discReviewRequired: "بازبینی انسانی لازم است",
+      discIdentityLegal: "رکورد شخص حقوقی؛ نقش تجاری مشخص نیست",
+      discIdentityOrganization: "فقط نشانهٔ سازمان؛ نوع تأیید نشده",
+      discIdentityPerson: "احتمالاً نام شخص یا خانواده",
+      discIdentityPlace: "احتمالاً مکان",
+      discIdentityAmbiguous: "نوع مورد مبهم است",
+      discIdentityUnknown: "نوع مورد دسته‌بندی نشده",
+      discIdentityBusinessLocation: "مکان تجاری نقشه‌شده؛ اثبات هویت شرکت نیست",
+      discIdentityPlaceOnly: "فقط مکان؛ هویت شرکت نیست",
+      discFlagMissingName: "نام موجود نیست", discFlagMissingCountry: "کشور موجود نیست",
+      discFlagMissingId: "شناسهٔ منبع موجود نیست", discFlagMissingPage: "صفحهٔ شواهد موجود نیست",
+      discFlagRegistrationStatus: "وضعیت ثبت موجود نیست",
+      discFlagEntityStatus: "وضعیت نهاد موجود نیست",
+      discFlagTradeRole: "فعالیت تجاری اثبات نشده",
+      discFlagRegistrationNotIssued: "ثبت LEI صادر نشده است",
+      discFlagEntityNotActive: "وضعیت نهاد فعال نیست",
+      discFlagTypeUnverified: "نوع ویکی‌داده تأیید نشده",
+      discFlagDescriptionMissing: "توضیح موجود نیست",
+      discFlagPossibleNonCompany: "ممکن است شرکت نباشد",
+      discFlagIdentityAmbiguous: "نوع مورد مبهم است",
+      discFlagPlaceNotCompany: "مکان OSM اثبات شرکت نیست",
+      discFlagNonBusinessPlace: "مکان تجاری نیست",
+      discFlagNameNotExact: "نام دقیقاً با جست‌وجو منطبق نیست",
+      discDiscover: "ثبت سرنخ از منبع تأییدشده",
+      discDiscoverHint: "ابتدا کاندید، شواهد، هویت منبع و نتیجهٔ بررسی تکراری‌بودن را بازبینی کنید. شناسهٔ منبع و وب‌سایت یا مکان نمایش‌داده‌شده را وارد کنید؛ میزان اطمینان فقط نشانهٔ تطبیق نام است. سرور پیش از نوشتن دوباره رجیستری مرکزی را بررسی می‌کند.",
+      discDiscKind: "نوع (supplier، buyer)", discDiscCompany: "شرکت",
+      discDiscCountry: "کشور (ISO2)", discDiscCity: "شهر",
+      discDiscCategory: "دسته (اختیاری)", discDiscWebsite: "وب‌سایت",
+      discDiscRegistryIds: "شناسه‌های ثبتی/منبع (با ویرگول)",
+      discDiscSourceId: "شناسهٔ منبع (تأییدشده)",
+      discDiscReviewId: "شناسهٔ بازبینی تأییدشده (پس از تأیید مدیر برای تکراری احتمالی)",
+      discDiscUrl: "نشانی صفحهٔ شواهد (https، روی دامنهٔ منبع)",
+      discDiscEvidence: "شواهد بازبینی‌شده توسط مدیر", discDiscConfidence: "میزان اطمینان (۰–۱۰۰)",
+      discDiscoverRun: "ثبت سرنخ"
     }
   };
   ["en", "fa"].forEach(function (lang) {
@@ -799,7 +1050,10 @@
     return n.toLocaleString(state.lang === "fa" ? "fa-IR" : "en-US");
   }
 
-  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {}, device: "auto" };
+  /* The label waits for the health answer: until then the record source is
+     unknown, and a server-held record must never flash under a sample label. */
+  var state = { lang: "en", view: "dashboard", q: "", data: null, filters: {},
+    device: "auto", sample: false };
   var DEVICEKEY = "irx.device";
   try {
     var savedDevice = localStorage.getItem(DEVICEKEY);
@@ -813,7 +1067,7 @@
     var width = window.innerWidth || 0;
     var actual = state.device === "mobile" || state.device === "laptop"
       ? state.device
-      : (width <= 980 ? "mobile" : "laptop");
+      : (width <= 760 ? "mobile" : "laptop");
     document.documentElement.setAttribute("data-device", actual);
     var box = document.getElementById("devswitch");
     if (!box) return;
@@ -846,6 +1100,45 @@
   function saveData() {
     try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
     queuePush();
+  }
+
+  /* Restoring the sample records is one operation, and the server keeps it: the
+     page asks the server's own reset instead of writing the nine lists over the
+     records the server holds, so a reset that the server refuses on the live
+     database is a sentence on the page and not a quiet rewrite of every list.
+     In the browser's own store there is no server to ask, so it stays local. */
+  function resetData() {
+    if (!SERVER.on) {
+      state.data = irxSeedState();
+      saveData();
+      toast(t("resetDone"));
+      render();
+      return;
+    }
+    /* A push queued half a second ago would send a list this reset is about to
+       replace, so it is dropped before the reset is asked for. */
+    clearTimeout(pushTimer);
+    fetch("/api/reset", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: "{}"
+    }).then(readJSON).then(function (result) {
+      if (!result || !result.ok) {
+        toast(String((result && result.error) || t("notReachable")));
+        return;
+      }
+      state.data = result.data || irxSeedState();
+      /* The server has just written these lists, so they are what the page now
+         holds: nothing is sent back a second time. */
+      LISTS.forEach(function (key) {
+        SERVER.sent[key] = JSON.stringify(state.data[key] || []);
+      });
+      SERVER.storage = String(result.storage || SERVER.storage || "");
+      SERVER.version = Number(result.version) || SERVER.version;
+      try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
+      toast(t("resetDone"));
+      render();
+    }).catch(function () { toast(t("notReachable")); });
   }
   state.data = loadData();
 
@@ -1069,8 +1362,17 @@
     fetch("/api/action", {
       method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ type: "records", list: key, rows: rows })
+      body: JSON.stringify({ type: "records", list: key, rows: rows, at: SERVER.version })
     }).then(function (res) { return res.json(); }).then(function (data) {
+      if (data && data.conflict) {
+        /* Another device changed the records after this page read them: the page
+           reopens on the server's own copy instead of writing its list over the
+           rows that device added. */
+        toast(pick({ fa: "داده در دستگاه دیگری تغییر کرد؛ صفحه دوباره خوانده می‌شود",
+          en: "The data changed on another device; the page reads it again" }));
+        setTimeout(function () { location.reload(); }, 800);
+        return;
+      }
       if (!data || !data.ok) throw new Error((data && data.error) || "save failed");
       SERVER.sent[key] = text;
       SERVER.on = true;
@@ -1149,19 +1451,21 @@
           if (state.view === "settings") render();
           return;
         }
+        /* The server's copy is the one the page shows. A load is not a change, so
+           a list this browser happens to hold more of is not pushed over it:
+           that write would delete the rows the server has. Every list the page
+           holds is the server's own after this, so nothing is sent back. */
         LISTS.forEach(function (key) {
-          var mine = state.data[key] || [];
           var theirs = Array.isArray(doc[key]) ? doc[key] : [];
-          if (mine.length > theirs.length) return;
           state.data[key] = theirs;
           SERVER.sent[key] = JSON.stringify(theirs);
         });
         SERVER.on = true;
-        SERVER.version = data.version || 0;
+        SERVER.storage = String(data.storage || "");
+        SERVER.version = Number(data.version) || 0;
         try { localStorage.setItem(STORE, JSON.stringify(state.data)); } catch (err) {}
         serverNote("");
         if (state.view === "settings") render();
-        queuePush();
         if (!SERVER.watch) {
           SERVER.watch = setInterval(function () {
             fetch("/api/health", { headers: { "Accept": "application/json" } })
@@ -1212,7 +1516,7 @@
   var NAV = [
     ["gCommand", [["dashboard", 0], ["today", 0], ["map", 0], ["aiStatus", 0]]],
     ["gDealPipeline", [["deals", 0]]],
-    ["gBuyer", [["buyers", 0]]],
+    ["gBuyer", [["buyers", 0], ["parties", 0]]],
     ["gSupplier", [["suppliers", 0]]],
     ["gRfq", [["rfqs", 0], ["matching", 0]]],
     ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
@@ -1222,9 +1526,9 @@
     ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
       ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
     ["gRegions", [["users", 2]]],
-    ["gFinance", [["finance", 0], ["exportCost", 0]]],
+    ["gFinance", [["finance", 0], ["collections", 0], ["exportCost", 0]]],
     ["gReports", [["reports", 0], ["audit", 0]]],
-    ["gAI", [["ai", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
+    ["gAI", [["ai", 0], ["discovery", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
       ["aiAutomation", 6], ["knowledge", 0]]],
     ["gSettings", [["settings", 0], ["integrations", 0], ["database", 2],
       ["security", 7], ["aiSettings", 6], ["trash", 0], ["logs", 0]]]
@@ -1263,7 +1567,7 @@
         var phase = item[1];
         var badge = "";
         if (view === "notifications") {
-          var unread = state.data.alerts.filter(function (a) { return !a.done; }).length;
+          var unread = actionBuckets(state.data).alerts.length;
           if (unread) badge = "<span class='nb'>" + num(unread) + "</span>";
         }
         if (view === "tasks") {
@@ -1325,7 +1629,7 @@
       (section && section !== page ? "<span>" + esc(section) + "</span><i>/</i>" : "") +
       "<b>" + esc(page) + "</b></div>" +
       "<div class='title'><h1>" + esc(page) + "</h1>" +
-      (actions || "") + "<span class='sample'>" + esc(t("sample")) + "</span></div>" +
+      (actions || "") + (state.sample ? "<span class='sample'>" + esc(t("sample")) + "</span>" : "") + "</div>" +
       (SEARCHABLE[key] ? moduleSearch(key, t("searchHint")) : "");
   }
 
@@ -1361,9 +1665,12 @@
   }
 
   function dueText(days) {
-    var n = Number(days) || 0;
+    if (days === null || days === undefined || String(days).trim() === "" || !isFinite(Number(days))) {
+      return "<span class='tag'>" + esc(t("unknown")) + "</span>";
+    }
+    var n = Number(days);
     if (n < 0) return "<span class='tag bad'>" + num(Math.abs(n)) + " " + esc(t("days")) + " " + esc(t("overdueDays")) + "</span>";
-    if (n === 0) return "<span class='tag warn'>" + esc(t("today")) + "</span>";
+    if (n === 0) return "<span class='tag warn'>" + esc(t("dueToday")) + "</span>";
     return "<span class='tag'>" + esc(t("inDays")) + " " + num(n) + " " + esc(t("days")) + "</span>";
   }
 
@@ -1532,6 +1839,97 @@
 
   var VIEWS = {};
 
+  function actionRows(rows, fallback) {
+    var seen = Object.create(null);
+    return (Array.isArray(rows) ? rows : []).filter(function (row, index) {
+      if (!row || typeof row !== "object") return false;
+      var key = String(row.id || (fallback ? fallback(row) : "") || "row-" + index);
+      if (seen[key]) return false;
+      seen[key] = true;
+      return true;
+    });
+  }
+
+  function actionRfqKey(value) {
+    return String(value || "").replace(/^REQ-/i, "").toUpperCase();
+  }
+
+  function actionLinkedRfq(item) {
+    var direct = item && (item.rfqId || item.requestId || item.ref);
+    if (direct) return actionRfqKey(direct);
+    var match = String((item && item.title) || "").match(/\bRFQ-[A-Z0-9-]+\b/i);
+    return match ? actionRfqKey(match[0]) : "";
+  }
+
+  function actionBuckets(data) {
+    var d = data || {};
+    function knownNumber(value) {
+      return value !== null && value !== undefined && String(value).trim() !== "" &&
+        isFinite(Number(value));
+    }
+    var activeRfqs = (d.rfqs || []).filter(function (rfq) {
+      var status = String(rfq.status || rfq.stage || "").toLowerCase();
+      return ["closed", "cancelled", "canceled", "lost", "complete", "completed",
+        "archived", "inactive"].indexOf(status) === -1;
+    });
+    var waiting = actionRows(activeRfqs.filter(function (rfq) {
+      return knownNumber(rfq.quotes) && Number(rfq.quotes) === 0;
+    }), function (rfq) { return [rfq.buyer, rfq.product, rfq.qty].join("|"); });
+    var waitingKeys = Object.create(null);
+    waiting.forEach(function (rfq) {
+      var key = actionRfqKey(rfq.id);
+      if (key) waitingKeys[key] = true;
+    });
+    var soon = actionRows(activeRfqs.filter(function (rfq) {
+      var days = Number(rfq.dueInDays);
+      return knownNumber(rfq.dueInDays) && days >= 0 && days <= 3 &&
+        !waitingKeys[actionRfqKey(rfq.id)];
+    }), function (rfq) { return [rfq.buyer, rfq.product, rfq.qty, rfq.dueInDays].join("|"); });
+    var actionableRfqs = Object.create(null);
+    waiting.concat(soon).forEach(function (rfq) {
+      var key = actionRfqKey(rfq.id);
+      if (key) actionableRfqs[key] = true;
+    });
+    var late = actionRows((d.tasks || []).filter(function (task) {
+      return task.status === "open" && knownNumber(task.dueInDays) && Number(task.dueInDays) < 0;
+    }), function (task) { return [task.title, task.owner, task.dueInDays].join("|"); })
+      .filter(function (task) { return !actionableRfqs[actionLinkedRfq(task)]; });
+    var dueToday = actionRows((d.tasks || []).filter(function (task) {
+      return task.status === "open" && knownNumber(task.dueInDays) && Number(task.dueInDays) === 0;
+    }), function (task) { return [task.title, task.owner, task.dueInDays].join("|"); })
+      .filter(function (task) { return !actionableRfqs[actionLinkedRfq(task)]; });
+    var dueSoonTasks = actionRows((d.tasks || []).filter(function (task) {
+      var days = Number(task.dueInDays);
+      return task.status === "open" && knownNumber(task.dueInDays) && days > 0 && days <= 3;
+    }), function (task) { return [task.title, task.owner, task.dueInDays].join("|"); })
+      .filter(function (task) { return !actionableRfqs[actionLinkedRfq(task)]; });
+    var alerts = actionRows((d.alerts || []).filter(function (alert) { return !alert.done; }),
+      function (alert) { return [alert.ref, alert.fa, alert.en].join("|"); })
+      .filter(function (alert) { return !actionableRfqs[actionLinkedRfq(alert)]; });
+    var stale = actionRows((d.buyers || []).filter(function (buyer) {
+      return buyer.stage !== "lead" && Number(buyer.last) > 7 * 1440;
+    }), function (buyer) { return [buyer.company, buyer.email].join("|"); });
+
+    return {
+      waiting: waiting,
+      late: late,
+      dueToday: dueToday,
+      dueSoonTasks: dueSoonTasks,
+      soon: soon,
+      alerts: alerts,
+      stale: stale,
+      summary: [
+        { items: waiting, label: pick({ fa: "درخواست بدون پیشنهاد", en: "requests without a quote" }) },
+        { items: late, label: pick({ fa: "وظیفهٔ عقب‌افتاده", en: "overdue tasks" }) },
+        { items: dueToday, label: pick({ fa: "وظایف سررسید امروز", en: "tasks due today" }) },
+        { items: dueSoonTasks, label: pick({ fa: "وظایف نزدیک به سررسید", en: "tasks due soon" }) },
+        { items: soon, label: pick({ fa: "درخواست نزدیک به سررسید", en: "RFQs due soon" }) },
+        { items: alerts, label: pick({ fa: "هشدار خوانده‌نشده", en: "unread alerts" }) },
+        { items: stale, label: pick({ fa: "خریدار نیازمند پیگیری", en: "buyers to follow up" }) }
+      ]
+    };
+  }
+
   VIEWS.dashboard = function () {
     var d = state.data;
     var buyersActive = d.buyers.filter(function (b) { return b.stage !== "lead"; }).length;
@@ -1596,13 +1994,14 @@
 
     var verifiedBuyers = d.buyers.filter(function (b) { return b.verified; }).length;
     var verifiedSuppliers = d.suppliers.filter(function (s) { return Number(s.level) > 0; }).length;
-    var awaiting = d.rfqs.filter(function (r) { return r.quotes === 0; }).length;
+    var actions = actionBuckets(d);
+    var awaiting = actions.waiting.length;
     var negotiating = d.deals.filter(function (x) { return x.stage === "negotiation"; }).length;
     var realized = d.deals.reduce(function (sum, x) {
       return sum + (x.stage === "closed" ? (Number(x.commission) || 0) : 0);
     }, 0);
-    var late = d.tasks.filter(function (x) { return x.status === "open" && x.dueInDays <= 0; }).length;
-    var unread = d.alerts.filter(function (a) { return !a.done; }).length;
+    var late = actions.late.length;
+    var unread = actions.alerts.length;
     var strip = [
       [t("verified") + " · " + t("buyers"), verifiedBuyers, verifiedBuyers ? "good" : "warn"],
       [t("verified") + " · " + t("suppliers"), verifiedSuppliers, verifiedSuppliers ? "good" : "warn"],
@@ -1619,6 +2018,12 @@
     var closedCount = d.deals.filter(function (x) { return x.stage === "closed"; }).length;
     var openCount = d.deals.length - closedCount;
 
+    /* The summary uses the Action Center's exact, scoped action buckets. */
+    var todoItems = actions.summary.map(function (item) {
+      return { count: item.items.length, label: item.label };
+    }).filter(function (item) { return item.count > 0; });
+    var todoTotal = todoItems.reduce(function (sum, item) { return sum + item.count; }, 0);
+
     return pageHead("dashboard") +
       "<section class='kpis'>" +
       kpi("b1", I_USER, num(buyersActive), t("kpiBuyers")) +
@@ -1627,6 +2032,34 @@
       kpi("b4", I_MAIL, num(d.rfqs.length), t("kpiRfqs")) +
       kpi("b5", I_CHECK, num(dealsOpen), t("kpiDeals")) +
       "</section>" +
+      /* This is a door to the one Action Center, not a second copy of its work. */
+      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) +
+      esc(pick({ fa: "منتظر اقدام شما", en: "Waiting on you" })) +
+      " <span class='tag blue'>" + num(todoTotal) + "</span>" +
+      "<a class='btn mini' href='#/today'>" + esc(pick({ fa: "باز کن", en: "Open" })) +
+      "</a></h2></div>" +
+      (todoItems.length
+        ? "<div class='chips'>" + todoItems.map(function (item) {
+            return "<a class='btn' href='#/today'>" + esc(item.label) +
+              " <b>" + num(item.count) + "</b></a>";
+          }).join("") + "</div>"
+        : "<p class='mut'>" + esc(pick({ fa: "موردی در انتظار اقدام شما نیست",
+            en: "Nothing is waiting on you" })) + "</p>") + "</section>" +
+      /* The four screens that carry the trade chain: one tap from here, so none of
+         them has to be typed into the address bar. */
+      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) +
+      esc(pick({ fa: "هستهٔ تجاری و شبکه", en: "Trade core and the network" })) +
+      "</h2></div><div class='chips'>" +
+      "<a class='btn' href='/irx-trade.html'>" +
+      esc(pick({ fa: "پرونده، پیشنهاد، معامله", en: "Case, offers, deal" })) + "</a>" +
+      "<a class='btn' href='/irx-cost.html'>" +
+      esc(pick({ fa: "هزینه و قیمت", en: "Cost and price" })) + "</a>" +
+      "<a class='btn' href='/irx-reps.html'>" +
+      esc(pick({ fa: "نمایندگان و استعلام خدمات",
+        en: "Representatives and service requests" })) + "</a>" +
+      "<a class='btn' href='/irx-accounts.html'>" +
+      esc(pick({ fa: "حساب‌ها و دسترسی", en: "Accounts and access" })) + "</a>" +
+      "</div></section>" +
       "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) + esc(t("pipeline")) +
       "</h2><a class='btn mini' href='#/reports'>" + esc(t("openPage")) + "</a></div>" +
       "<div class='chips'>" + strip + "</div></section>" +
@@ -1832,12 +2265,20 @@
     var items = sortRows("rfqs", state.data.rfqs.filter(function (r) {
       return (stage === "all" || r.stage === stage) && matches(r, ["product", "qty", "buyer", "dest"]);
     }), { product: function (r) { return r.product || ""; } });
+    function field(value) {
+      return value === null || value === undefined || String(value).trim() === ""
+        ? esc(t("unknown")) : esc(value);
+    }
+    function count(value) {
+      return value !== null && value !== undefined && String(value).trim() !== "" && isFinite(Number(value))
+        ? num(value) : esc(t("unknown"));
+    }
     var rows = items.slice(0, pageSize("rfqs")).map(function (r) {
       return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + hi(r.buyer) + "</small></td>" +
-        "<td>" + hi(r.product) + "</td><td>" + esc(r.qty) + "</td>" +
-        "<td>" + esc(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
-        "<td>" + num(r.matched) + "</td><td>" + num(r.quotes) + "</td>" +
-        "<td>" + stageTag(r.stage) +
+        "<td>" + (r.product ? hi(r.product) : esc(t("unknown"))) + "</td><td>" + field(r.qty) + "</td>" +
+        "<td>" + field(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
+        "<td>" + count(r.matched) + "</td><td>" + count(r.quotes) + "</td>" +
+        "<td>" + (r.stage ? stageTag(r.stage) : "<span class='tag'>" + esc(t("unknown")) + "</span>") +
         " <button class='btn mini' type='button' data-del='rfqs|" +
         state.data.rfqs.indexOf(r) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(8);
@@ -1921,19 +2362,31 @@
       esc(pick({ fa: "فضای کار", en: "Workspace" })) + "</b></div>" +
       "<div class='title'><h1>" +
       esc(pick({ fa: "درخواست و معامله", en: "Request and deal" })) + "</h1>" +
-      "<span class='tag'>" + esc(pick({ fa: "نمایش، بدون پیوند ذخیره‌شده",
-        en: "Display only, no stored link" })) + "</span></div>" +
+      "<span class='tag good'>" + esc(pick({ fa: "پیوند از طریق هستهٔ تجاری",
+        en: "Linked through the trade core" })) + "</span></div>" +
       "<p class='mut'>" + esc(pick({
-        fa: "این دو فضای جداگانه‌اند: هیچ مرحله‌ای از معامله، درخواست را تغییر نمی‌دهد و برعکس. پیوند پایدار میان پروندهٔ درخواست و معامله هنوز در سرور ذخیره نمی‌شود، پس این صفحه هیچ پیوندی نمی‌سازد و فقط هر دو را کنار هم نشان می‌دهد.",
-        en: "These are two separate workspaces: no stage of a deal changes the request, and the request changes no deal. No persistent link between a case and a deal is stored on the server yet, so this page invents none and only shows the two side by side."
+        fa: "این دو فضای جداگانه‌اند: هیچ مرحله‌ای از معامله، درخواست را تغییر نمی‌دهد و برعکس. پیوند پایدار را هستهٔ تجاری می‌سازد: معامله از یک پرونده و پیشنهادِ انتخابیِ مدیر ساخته می‌شود و شناسهٔ پرونده را با خود دارد.",
+        en: "These are two separate workspaces: no stage of a deal changes the request, and the request changes no deal. The stored link is made in the trade core: a deal is made from one case and the offer the owner chose, and it carries the case's own id."
       })) + "</p>" +
+      "<div class='chips' style='margin-bottom:10px'><a class='btn' href='/irx-trade.html'>" +
+      esc(pick({ fa: "ساختن معامله از پرونده", en: "Make a deal from a case" })) + "</a>" +
+      "<a class='btn' href='/irx-reps.html'>" +
+      esc(pick({ fa: "شبکهٔ نمایندگان و استعلام خدمات",
+        en: "The representatives and the service requests" })) + "</a></div>" +
       "<section class='row3'>" + requestPanel + dealPanel + "</section>";
   };
 
   VIEWS.deals = function () {
     var stage = state.filters.deals || "all";
+    /* The twenty stages of shared/p1.js, in the language on screen: the filter,
+       the chips and the rows read one list, and a record saved under an older
+       name is filtered by the step it stands on. */
+    var stageOf = function (deal) {
+      return window.IRX_P1 ? IRX_P1.onRoad(deal.stage) : deal.stage;
+    };
     var items = sortRows("deals", state.data.deals.filter(function (x) {
-      return (stage === "all" || x.stage === stage) && matches(x, ["product", "buyerCompany", "supplierName"]);
+      return (stage === "all" || stageOf(x) === stage) &&
+        matches(x, ["product", "buyerCompany", "supplierName"]);
     }), {
       product: function (x) { return x.product || ""; },
       buyerCompany: function (x) { return x.buyerCompany || ""; }
@@ -1943,17 +2396,31 @@
         "<td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
         "<td>" + hi(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
         "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
-        "<td>" + stageTag(x.stage) +
+        "<td>" + stageTag(stageOf(x)) +
         " <button class='btn mini' type='button' data-del='deals|" +
         state.data.deals.indexOf(x) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(6);
     var total = items.reduce(function (sum, x) { return sum + (Number(x.value) || 0); }, 0);
     var earn = items.reduce(function (sum, x) { return sum + (Number(x.commission) || 0); }, 0);
+    var chips = window.IRX_P1 ? "<div class='chips'>" +
+      "<button class='chip" + (stage === "all" ? " on" : "") +
+      "' data-filter='deals|all'>" + esc(t("all")) + "</button>" +
+      IRX_P1.STAGES.map(function (name) {
+        return "<button class='chip" + (stage === name ? " on" : "") +
+          "' data-filter='deals|" + name + "'>" +
+          esc(IRX_P1.label(name, state.lang === "fa")) + "</button>";
+      }).join("") + "</div>" + sortBar("deals")
+      : chipRow("deals", ["negotiation", "contract", "inspection", "shipping", "closed"]);
 
     return pageHead("deals", addButton("deal", "addDeal")) +
       "<div class='chips'><span class='tag blue'>" + esc(t("value")) + " " + money(total) + "</span>" +
-      "<span class='tag good'>" + esc(t("commission")) + " " + money(earn) + "</span></div>" +
-      chipRow("deals", ["negotiation", "contract", "inspection", "shipping", "closed"]) +
+      "<span class='tag good'>" + esc(t("commission")) + " " + money(earn) + "</span>" +
+      /* The trade core's own page: a deal is made from a case there, with the
+         offer the owner chose, and it is moved on the same twenty stages. */
+      "<a class='btn' href='/irx-trade.html'>" +
+      esc(pick({ fa: "هستهٔ تجاری: پرونده، پیشنهاد و معامله",
+        en: "Trade core: case, offers and the deal" })) + "</a></div>" +
+      chips +
       "<section class='panel'><div class='scroll'><table class='table'><thead><tr>" +
       "<th>" + esc(t("deals")) + "</th><th>" + esc(t("buyer")) + "</th><th>" + esc(t("supplier")) +
       "</th><th>" + esc(t("value")) + "</th><th>" + esc(t("commission")) + "</th><th>" +
@@ -2106,19 +2573,14 @@
   /* ---- Today's Action Center: what needs you before anything else, worked
      out from the records, each with a way into its own page. ---- */
   VIEWS.today = function () {
-    var d = state.data;
-    var waiting = d.rfqs.filter(function (rfq) { return rfq.quotes === 0; });
-    var late = d.tasks.filter(function (task) {
-      return task.status === "open" && task.dueInDays <= 0;
-    });
-    var soon = d.rfqs.filter(function (rfq) {
-      return rfq.dueInDays >= 0 && rfq.dueInDays <= 3;
-    });
-    var alerts = d.alerts.filter(function (alert) { return !alert.done; });
-    var stale = d.buyers.filter(function (buyer) {
-      return Number(buyer.last) > 7 * 1440;
-    });
-    var negotiating = d.deals.filter(function (deal) { return deal.stage === "final_negotiation"; });
+    var actions = actionBuckets(state.data);
+    var waiting = actions.waiting;
+    var late = actions.late;
+    var dueToday = actions.dueToday;
+    var dueSoonTasks = actions.dueSoonTasks;
+    var soon = actions.soon;
+    var alerts = actions.alerts;
+    var stale = actions.stale;
 
     function block(title, items, line, view) {
       return "<section class='panel'><div class='head'><h2>" + esc(title) +
@@ -2133,17 +2595,23 @@
     return pageHead("today") +
       "<p class='mut'>" + esc(t("pGrowthEngine")) + "</p>" +
       block(t("rfqs"), waiting, function (rfq) {
-        return rfq.product + " · " + rfq.qty + " · " + pick(rfq.dest);
+        return [rfq.product, rfq.qty, pick(rfq.dest), rfq.buyer, rfq.id]
+          .filter(function (value) { return value !== null && value !== undefined && String(value).trim() !== ""; })
+          .map(esc).join(" · ");
       }, "rfqs") +
-      block(t("overdue"), late, function (task) { return task.title; }, "tasks") +
+      block(t("overdue"), late, function (task) { return esc(task.title); }, "tasks") +
+      block(pick({ fa: "وظایف سررسید امروز", en: "Tasks due today" }), dueToday,
+        function (task) { return esc(task.title); }, "tasks") +
+      block(pick({ fa: "وظایف نزدیک به سررسید", en: "Tasks due soon" }), dueSoonTasks,
+        function (task) { return esc(task.title); }, "tasks") +
       block(t("due"), soon, function (rfq) {
-        return rfq.id + " · " + num(rfq.dueInDays) + " " + t("days");
+        return esc(rfq.id) + " · " + num(rfq.dueInDays) + " " + esc(t("days"));
       }, "rfqs") +
       block(t("notifications"), alerts, function (alert) {
-        return state.lang === "fa" ? alert.fa : alert.en;
+        return esc(state.lang === "fa" ? alert.fa : alert.en);
       }, "notifications") +
       block(t("buyers"), stale, function (buyer) {
-        return buyer.company + " · " + ageText(buyer.last);
+        return esc(buyer.company) + " · " + esc(ageText(buyer.last));
       }, "buyers");
   };
 
@@ -2338,6 +2806,10 @@
       expected += net;
       if (deal.stage === "closed") realized += net;
     });
+    var dealOptions = state.data.deals.map(function (deal) {
+      return "<option value='" + esc(deal.id) + "'>" + esc(deal.id) +
+        (deal.product ? " — " + esc(deal.product) : "") + "</option>";
+    }).join("");
     return pageHead("finance", "<button class='btn' data-csv='deals'>" +
       esc(t("exportCsv")) + "</button>") +
       "<section class='kpis'>" +
@@ -2348,8 +2820,1307 @@
       "<th>" + esc(t("deals")) + "</th><th>" + esc(t("value")) + "</th>" +
       "<th>" + esc(t("commission")) + "</th><th>" + esc(t("fee")) + "</th>" +
       "<th>" + esc(t("status")) + "</th><th></th></tr></thead><tbody>" +
-      rows + "</tbody></table></div></section>";
+      rows + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "حقیقت کمیسیون", en: "Commission truth" })) + "</h2></div>" +
+      "<div id='financeTruth' class='mut'>" +
+      esc(pick({ fa: "در حال خواندن گزارش…", en: "Reading the report…" })) + "</div></section>" +
+      /* The invoice register (server/invoices.js): read from /api/invoices and
+         changed through the same route. The draft is prefilled from the Commission
+         truth row of the chosen deal; the server decides every rule and who may
+         change it, the page only offers what the invoice's own status allows. */
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "صورتحساب‌های کمیسیون", en: "Commission invoices" })) + "</h2></div>" +
+      "<div id='invoiceList' class='mut'>" +
+      esc(pick({ fa: "در حال خواندن صورتحساب‌ها…", en: "Reading the invoices…" })) + "</div>" +
+      "<form id='invoiceForm'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "معامله", en: "Deal" })) + "</span>" +
+      "<select id='invDeal'>" + dealOptions + "</select></label>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "ارز", en: "Currency" })) + "</span>" +
+      "<input id='invCurrency' maxlength='3' placeholder='USD' /></label>" +
+      "<label class='field'><span>" +
+      esc(pick({ fa: "مبلغ (عدد صحیح، به کم‌ترین یکا)", en: "Amount (integer, minor unit)" })) +
+      "</span><input id='invAmount' inputmode='numeric' /></label></div>" +
+      "<label class='field'><span>" + esc(pick({ fa: "سررسید", en: "Due date" })) + "</span>" +
+      "<input id='invDue' type='date' /></label>" +
+      "<p class='mut' id='invTruth'></p><p class='err' id='invErr'></p>" +
+      "<button class='btn gold wide' type='submit'>" +
+      esc(pick({ fa: "ثبت پیش‌نویس صورتحساب", en: "Draft invoice" })) + "</button>" +
+      "</form></section>" +
+      /* The representative's commission payment: the approved share and the real
+         deposit that settles it, read and recorded through /api/rep-payments. The
+         server decides the state and the right; the page never shows "paid"
+         before the deposit is recorded. */
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "پرداخت کمیسیون نمایندگان", en: "Representative commission payouts" })) +
+      "</h2></div>" +
+      "<div id='payoutList' class='mut'>" +
+      esc(pick({ fa: "در حال خواندن سهم‌ها…", en: "Reading the shares…" })) + "</div>" +
+      "<form id='payoutForm'>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "نماینده", en: "Representative" })) +
+      "</span><input id='payRep' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(pick({ fa: "معامله", en: "Deal" })) +
+      "</span><input id='payDeal' autocomplete='off' /></label></div>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "رویداد وصول", en: "Collected income" })) +
+      "</span><input id='payEvent' autocomplete='off' /></label>" +
+      "<label class='field'><span>" +
+      esc(pick({ fa: "مبلغ (واحد خرد)", en: "Amount (minor unit)" })) +
+      "</span><input id='payAmount' inputmode='numeric' autocomplete='off' /></label></div>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "ارز", en: "Currency" })) +
+      "</span><input id='payCurrency' maxlength='3' placeholder='USD' /></label>" +
+      "<label class='field'><span>" + esc(pick({ fa: "تاریخ واریز", en: "Deposit date" })) +
+      "</span><input id='payDate' type='date' /></label></div>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "روش پرداخت", en: "Method" })) +
+      "</span><select id='payMethod'>" +
+      ["exchange", "remittance", "bank", "other"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      "<label class='field'><span>" +
+      esc(pick({ fa: "نام روش (برای «دیگر»)", en: "Method name (for other)" })) +
+      "</span><input id='payMethodNote' autocomplete='off' /></label></div>" +
+      "<label class='field'><span>" + esc(pick({ fa: "مرجع تراکنش", en: "Transaction reference" })) +
+      "</span><input id='payRef' autocomplete='off' /></label>" +
+      "<label class='field'><span>" +
+      esc(pick({ fa: "تصویر فیش واریز", en: "Receipt image of the deposit" })) +
+      "</span><input id='payReceipt' type='file' accept='image/png,image/jpeg,application/pdf' /></label>" +
+      "<p class='mut'>" + esc(pick({
+        fa: "فقط پس از تسویه کامل معامله و وصول وجه، و پس از واریز واقعی ثبت می‌شود؛ پیش از آن «پرداخت‌شده» نمایش داده نمی‌شود.",
+        en: "Recorded only after the deal is fully settled and the money collected, and after the real deposit; nothing shows paid before it." })) + "</p>" +
+      "<p class='err' id='payErr'></p>" +
+      "<button class='btn gold wide' type='submit'>" +
+      esc(pick({ fa: "ثبت واریز", en: "Record deposit" })) + "</button>" +
+      "</form></section>";
   };
+
+  /* ---- the collection ledger: the server's own record of the money IRX keeps
+     for one deal. This page is a view and a form over /api/collections; it
+     computes nothing itself, shows the answer the server gave, and never holds
+     a copy of the ledger. A contract is a term; only a recorded collection is
+     money; a payable reward is the owner's approval and nobody else's. ---- */
+  var LEDGER = { deal: "", data: null, reward: null, error: "", busy: false };
+
+  function ledgerValue(id) {
+    var node = document.getElementById(id);
+    return node ? String(node.value === undefined ? "" : node.value).trim() : "";
+  }
+
+  function ledgerOut() {
+    if (LEDGER.busy) return "<p class='mut'>" + esc(t("checking")) + "</p>";
+    if (LEDGER.error) return "<p class='err'>" + esc(LEDGER.error) + "</p>";
+    if (!LEDGER.data) {
+      return "<p class='mut'>" + esc(t("ledgerHint")) + "</p>" +
+        "<p class='mut'>" + esc(t("ledgerOwnerOnly")) + "</p>";
+    }
+    if (!LEDGER.data.ledger) return "<p class='mut'>" + esc(t("ledgerNoLedger")) + "</p>";
+    var L = LEDGER.data.ledger;
+    var T = L.totals || {};
+    var rows = (L.events || []).map(function (one) {
+      return "<tr><td>" + esc(one.kind) + "</td><td>" + esc(one.id) + "</td>" +
+        "<td>" + num(one.amount) + " " + esc(L.currency) + "</td>" +
+        "<td>" + esc(one.ref) + "</td><td>" +
+        esc(one.at ? new Date(Number(one.at)).toISOString().slice(0, 10) : "") + "</td></tr>";
+    }).join("");
+    var reward = "";
+    if (LEDGER.reward && LEDGER.reward.ok) {
+      var R = LEDGER.reward;
+      reward = "<section class='panel'><div class='head'><h2>" + esc(t("ledgerReward")) +
+        "</h2><span class='tag " + (R.state === "payable" ? "good" : "warn") + "'>" +
+        esc(String(R.state || "")) + "</span></div>" +
+        "<p class='big'>" + num(R.total) + " " + esc(R.currency || "") + "</p>" +
+        "<p class='mut'>" + esc(t("ledgerTotal")) + " · " + esc(t("ledgerState")) + ": " +
+        esc(String(R.state || "")) + "</p>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("ledgerRep")) +
+        "</th><th>" + esc(t("ledgerSide")) + "</th><th>" + esc(t("ledgerRewards")) +
+        "</th></tr></thead><tbody>" +
+        (R.rewards || []).map(function (one) {
+          return "<tr><td>" + esc(one.repId) + "</td><td>" + esc(one.side) + "</td><td>" +
+            num(one.minor) + "</td></tr>";
+        }).join("") + "</tbody></table></div></section>";
+    }
+    return "<section class='kpis'>" +
+      kpi("b2", I_MAIL, num(T.due) + " " + esc(L.currency), t("ledgerDue")) +
+      kpi("b5", I_CHECK, num(T.collected) + " " + esc(L.currency), t("ledgerCollected")) +
+      kpi("b4", I_FACTORY, num(T.outstanding) + " " + esc(L.currency), t("ledgerOutstanding")) +
+      kpi("b3", I_BOX, num(T.net) + " " + esc(L.currency), t("ledgerNet")) +
+      kpi("b6", I_USER, num(T.refunds) + " / " + num(T.chargebacks),
+        t("ledgerRefunds") + " / " + t("ledgerChargebacks")) +
+      kpi("b1", I_CHECK, esc(String(T.status || "")), t("ledgerStatus")) +
+      "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ledgerEvents")) +
+      "</h2></div>" + (rows ? "<div class='scroll'><table class='table'><thead><tr>" +
+        "<th>" + esc(t("ledgerAction")) + "</th><th>" + esc(t("ledgerEventId")) + "</th>" +
+        "<th>" + esc(t("ledgerAmount")) + "</th><th>" + esc(t("ledgerRef")) + "</th>" +
+        "<th>" + esc(t("due")) + "</th></tr></thead><tbody>" + rows +
+        "</tbody></table></div>" : "<div class='empty'>" + esc(t("emptyTitle")) + "</div>") +
+      "</section>" + reward;
+  }
+
+  VIEWS.collections = function () {
+    var action = "<label class='field'><span>" + esc(t("ledgerAction")) + "</span>" +
+      "<select id='ledgerAction'>" +
+      ["due", "collect", "refund", "chargeback", "reward"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(one) + "</option>";
+      }).join("") + "</select></label>";
+    return pageHead("collections") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("collections")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("ledgerHint")) + "</p>" +
+      "<form id='ledgerForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("ledgerDeal")) + "</span>" +
+      "<input id='ledgerDeal' name='deal' value='" + esc(LEDGER.deal) +
+      "' placeholder='DEAL-000001' autocomplete='off' /></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("ledgerLoad")) + "</button></div></form>" +
+      "<div id='ledgerOut'>" + ledgerOut() + "</div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ledgerPost")) + "</h2></div>" +
+      "<form id='ledgerForm2' class='calcgrid'>" +
+      action +
+      "<label class='field'><span>" + esc(t("ledgerAmount")) + "</span>" +
+      "<input id='ledgerAmount' inputmode='numeric' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(t("ledgerRef")) + "</span>" +
+      "<input id='ledgerRef' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(t("ledgerEventId")) + "</span>" +
+      "<input id='ledgerEventId' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(t("ledgerCurrency")) + "</span>" +
+      "<input id='ledgerCurrency' maxlength='3' placeholder='USD' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(t("ledgerRep")) + "</span>" +
+      "<input id='ledgerRep' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(t("ledgerSide")) + "</span>" +
+      "<select id='ledgerSide'><option value='buyer'>buyer</option>" +
+      "<option value='supplier'>supplier</option><option value='service'>service</option>" +
+      "</select></label>" +
+      "<label class='field'><span>" + esc(t("ledgerApprovedAt")) + "</span>" +
+      "<input id='ledgerApprovedAt' inputmode='numeric' autocomplete='off' /></label>" +
+      "<label class='field'><span>" + esc(t("ledgerApproved")) + "</span>" +
+      "<input id='ledgerApproved' type='checkbox' /></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("ledgerPost")) + "</button></div></form></section>";
+  };
+
+  function ledgerRefresh(deal) {
+    fetch("/api/collections?deal=" + encodeURIComponent(deal),
+      { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        LEDGER.busy = false;
+        if (data && data.ok) { LEDGER.data = data; LEDGER.error = ""; }
+        else LEDGER.error = String((data && data.error) || t("notReachable"));
+        render();
+      }).catch(function () {
+        LEDGER.busy = false;
+        LEDGER.error = t("notReachable");
+        render();
+      });
+  }
+
+  function wireLedger() {
+    var load = document.getElementById("ledgerForm");
+    if (load) load.addEventListener("submit", function (event) {
+      event.preventDefault();
+      LEDGER.deal = ledgerValue("ledgerDeal");
+      if (!LEDGER.deal) return;
+      LEDGER.busy = true;
+      LEDGER.error = "";
+      LEDGER.reward = null;
+      var out = document.getElementById("ledgerOut");
+      if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+      ledgerRefresh(LEDGER.deal);
+    });
+    var post = document.getElementById("ledgerForm2");
+    if (post) post.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var action = ledgerValue("ledgerAction");
+      var deal = LEDGER.deal || ledgerValue("ledgerDeal");
+      if (!deal) {
+        LEDGER.error = t("ledgerDeal");
+        render();
+        return;
+      }
+      LEDGER.deal = deal;
+      var body = { action: action, dealId: deal };
+      var currency = ledgerValue("ledgerCurrency").toUpperCase();
+      if (currency) body.currency = currency;
+      if (action === "due") {
+        body.due = Number(ledgerValue("ledgerAmount"));
+      } else if (action === "reward") {
+        body.attributions = [{ repId: ledgerValue("ledgerRep"), side: ledgerValue("ledgerSide"),
+          approvedAt: Number(ledgerValue("ledgerApprovedAt")) || Date.now(), evidenced: true }];
+        var approved = document.getElementById("ledgerApproved");
+        body.ownerApproved = Boolean(approved && approved.checked);
+      } else {
+        body.id = ledgerValue("ledgerEventId") || ("M-" + Date.now());
+        body.amount = Number(ledgerValue("ledgerAmount"));
+        body.ref = ledgerValue("ledgerRef");
+      }
+      LEDGER.busy = true;
+      LEDGER.error = "";
+      LEDGER.reward = null;
+      var out = document.getElementById("ledgerOut");
+      if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+      fetch("/api/collections", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+        if (!data || !data.ok) {
+          LEDGER.busy = false;
+          LEDGER.error = String((data && (data.error || data.why)) || t("notReachable"));
+          render();
+          return;
+        }
+        if (action === "reward") LEDGER.reward = data;
+        ledgerRefresh(deal);
+      }).catch(function () {
+        LEDGER.busy = false;
+        LEDGER.error = t("notReachable");
+        render();
+      });
+    });
+  }
+
+  /* ---- the buyers and the suppliers: each company one record on the server.
+     The page is a view and a form over /api/parties; whether a contact detail is
+     shown is decided there and not here, and a role that may not see it is told
+     it is withheld. ---- */
+  var PARTIES = { list: null, error: "", busy: false };
+
+  function partyOut() {
+    if (PARTIES.busy) return "<p class='mut'>" + esc(t("checking")) + "</p>";
+    if (PARTIES.error) return "<p class='err'>" + esc(PARTIES.error) + "</p>";
+    if (!PARTIES.list) return "<p class='mut'>" + esc(t("partyHint")) + "</p>";
+    if (!PARTIES.list.length) {
+      return "<div class='empty'><b>" + esc(t("emptyTitle")) + "</b>" +
+        esc(t("partyNoList")) + "</div>";
+    }
+    var rows = PARTIES.list.map(function (p) {
+      var contact = p.contact
+        ? [p.contact.name, p.contact.email, p.contact.phone].filter(Boolean).join(" · ")
+        : t("partyPrivate");
+      var products = (p.products || []).map(function (one) {
+        var kind = one.status === "verified" ? "good" : one.status === "rejected" ? "bad" : "warn";
+        return "<span class='tag " + kind + "'>" + esc(one.name) + " · " +
+          esc(one.status) + "</span>";
+      }).join(" ") || "<span class='tag'>—</span>";
+      var statusKind = p.status === "verified" ? "good"
+        : (p.status === "rejected" || p.status === "suspended") ? "bad" : "warn";
+      return "<section class='panel'><div class='head'><h2>" + esc(p.company) +
+        "</h2><span class='tag " + statusKind + "'>" + esc(p.status) + "</span></div>" +
+        "<p class='mut'>" + esc(p.id) + " · " + esc(p.kind) + " · " + esc(p.country) +
+        (p.city ? " · " + esc(p.city) : "") + "</p>" +
+        "<p class='mut'>" + esc(t("partyContact")) + ": " + esc(contact) + "</p>" +
+        "<p class='mut'>" + esc(t("partyProducts")) + ": " + products + "</p>" +
+        "<p class='mut'>" + esc(t("partyAccounts")) + ": " +
+        esc((p.accounts || []).join(", ") || "—") + " · " + esc(t("deals")) + ": " +
+        esc((p.deals || []).join(", ") || "—") + "</p></section>";
+    }).join("");
+    return "<div class='row3'>" + rows + "</div>";
+  }
+
+  VIEWS.parties = function () {
+    function field(id, label, extra) {
+      return "<label class='field'><span>" + esc(t(label)) + "</span>" +
+        "<input id='" + id + "' autocomplete='off'" + (extra || "") + " /></label>";
+    }
+    return pageHead("parties") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("parties")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("partyHint")) + "</p>" +
+      "<form id='partyLoad' class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("partyLoad")) + "</button></form>" +
+      "<div id='partyOut'>" + partyOut() + "</div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("partyCreate")) + "</h2></div>" +
+      "<form id='partyForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("partyKind")) + "</span>" +
+      "<select id='pKind'><option value='buyer'>buyer</option>" +
+      "<option value='supplier'>supplier</option></select></label>" +
+      field("pCompany", "partyCompany") + field("pCountry", "partyCountry", " maxlength='2'") +
+      field("pCity", "partyCity") + field("pSector", "partySector") +
+      field("pContactName", "partyContactName") + field("pContactEmail", "partyContactEmail") +
+      field("pContactPhone", "partyContactPhone") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("partyCreateButton")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("partyAction")) + "</h2></div>" +
+      "<form id='partyActionForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("partyAct")) + "</span>" +
+      "<select id='pAction'><option value='status'>status</option>" +
+      "<option value='product'>product</option><option value='link'>link</option>" +
+      "</select></label>" +
+      field("pId", "partyId") +
+      "<label class='field'><span>" + esc(t("partyStatus")) + "</span>" +
+      "<select id='pStatus'>" +
+      ["registered", "under_review", "verified", "rejected", "suspended"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      field("pReason", "partyReason") + field("pProduct", "partyProduct") +
+      "<label class='field'><span>" + esc(t("partyProductStatus")) + "</span>" +
+      "<select id='pProductStatus'><option value='pending'>pending</option>" +
+      "<option value='verified'>verified</option><option value='rejected'>rejected</option>" +
+      "</select></label>" +
+      field("pAccount", "partyAccount") + field("pDealId", "partyDealId") +
+      field("pRequestId", "partyRequestId") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("partyPost")) + "</button></div></form></section>";
+  };
+
+  function partyRefresh() {
+    fetch("/api/parties", { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        PARTIES.busy = false;
+        if (data && data.ok) { PARTIES.list = data.parties || []; PARTIES.error = ""; }
+        else PARTIES.error = String((data && data.error) || t("notReachable"));
+        render();
+      }).catch(function () {
+        PARTIES.busy = false;
+        PARTIES.error = t("notReachable");
+        render();
+      });
+  }
+
+  /* ---- the commission invoices: the register in server/invoices.js, read and
+     changed through /api/invoices. The page is a view and a form: the amount is
+     an integer above zero in the minor unit, the draft is prefilled from the
+     Commission truth row of the chosen deal, and an action is offered only where
+     the invoice's own status allows it (a draft is issued, a void is the owner's
+     and never after a payment; the server refuses either way). ---- */
+  var INVOICES = { rows: [], truth: {}, error: "", clicked: false };
+
+  function invoiceTruth(row) {
+    var t = INVOICES.truth[row.dealId] || null;
+    if (!t || !t.commission || t.commission.value === undefined) return "";
+    return "<br><small>" + esc(pick({ fa: "حقیقت کمیسیون", en: "Commission truth" })) + ": " +
+      esc(String(t.commission.value)) + " " + esc(String(t.commission.currency || "")) +
+      " · " + esc(String(t.source || "")) +
+      (t.differs ? " · " + esc(pick({ fa: "با رکورد معامله اختلاف دارد",
+        en: "differs from the deal record" })) : "") + "</small>";
+  }
+
+  function invoiceTable() {
+    var rows = INVOICES.rows || [];
+    if (!rows.length) {
+      return "<p class='mut'>" + esc(pick({ fa: "هنوز صورتحسابی ثبت نشده است.",
+        en: "No invoice yet." })) + "</p>";
+    }
+    var rights = (state.server && state.server.rights) || [];
+    var canWrite = rights.indexOf("cost:write") !== -1;
+    var owner = Boolean(state.server && state.server.role === "owner");
+    var body = rows.map(function (one) {
+      var actions = "";
+      if (canWrite && one.status === "draft") {
+        actions += "<button class='btn' type='button' data-inv-issue='" + esc(one.id) + "'>" +
+          esc(pick({ fa: "صدور", en: "Issue" })) + "</button> ";
+      }
+      if (owner && one.status !== "void" && !(Number(one.paid) > 0)) {
+        actions += "<button class='btn' type='button' data-inv-void='" + esc(one.id) + "'>" +
+          esc(pick({ fa: "ابطال", en: "Void" })) + "</button>";
+      }
+      return "<tr><td><b>" + esc(one.id) + "</b>" + invoiceTruth(one) +
+        (one.dueDate ? "<br><small>" + esc(one.dueDate) + "</small>" : "") +
+        (one.voidReason ? "<br><small>" + esc(one.voidReason) + "</small>" : "") +
+        "</td><td>" + esc(one.dealId) + "</td><td>" + esc(money(one.amount)) + " " +
+        esc(one.currency) + "<br><small>" + esc(pick({ fa: "مانده", en: "balance" })) +
+        ": " + esc(money(one.balance)) + "</small></td><td>" + esc(money(one.paid)) +
+        "</td><td><span class='tag'>" + esc(one.status) + "</span>" +
+        (one.by ? "<br><small>" + esc(one.by) + "</small>" : "") +
+        "</td><td>" + actions + "</td></tr>";
+    }).join("");
+    return "<div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(pick({ fa: "صورتحساب", en: "Invoice" })) + "</th>" +
+      "<th>" + esc(pick({ fa: "معامله", en: "Deal" })) + "</th>" +
+      "<th>" + esc(t("value")) + "</th>" +
+      "<th>" + esc(pick({ fa: "پرداخت‌شده", en: "Paid" })) + "</th>" +
+      "<th>" + esc(t("status")) + "</th><th></th></tr></thead><tbody>" +
+      body + "</tbody></table></div>";
+  }
+
+  function financePaint() {
+    var box = document.getElementById("invoiceList");
+    if (box) box.innerHTML = INVOICES.error
+      ? "<p class='err'>" + esc(INVOICES.error) + "</p>" : invoiceTable();
+    var note = document.getElementById("invTruth");
+    var select = document.getElementById("invDeal");
+    var t = select ? INVOICES.truth[select.value] : null;
+    if (note) note.textContent = t && t.commission
+      ? pick({ fa: "پیش‌پر از حقیقت کمیسیون: ", en: "Prefilled from commission truth: " }) +
+        String(t.commission.value) + " " + String(t.commission.currency || "") +
+        " (" + String(t.source) + ")"
+      : pick({ fa: "برای این معامله حقیقت کمیسیونی نیست؛ مبلغ را خودتان بنویسید.",
+        en: "No commission truth for this deal; write the amount yourself." });
+  }
+
+  function invoiceLoad() {
+    return fetch("/api/invoices", { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        INVOICES.rows = data && data.ok && Array.isArray(data.invoices) ? data.invoices : [];
+        INVOICES.error = data && !data.ok ? String(data.error || "") : "";
+        financePaint();
+      }).catch(function () {
+        INVOICES.rows = [];
+        INVOICES.error = t("notReachable");
+        financePaint();
+      });
+  }
+
+  function invoicePrefill() {
+    var select = document.getElementById("invDeal");
+    var t = select ? INVOICES.truth[select.value] : null;
+    var currency = document.getElementById("invCurrency");
+    var amount = document.getElementById("invAmount");
+    if (t && t.commission && t.commission.value !== undefined) {
+      if (currency) currency.value = String(t.commission.currency || "");
+      var value = Number(String(t.commission.value));
+      if (amount && isFinite(value) && Math.floor(value) === value && value > 0 &&
+          String(amount.value || "").trim() === "") amount.value = String(value);
+    }
+    financePaint();
+  }
+
+  /* ---- the representative's commission payment: the approved share, its four
+     simple states and the real deposit with its receipt, read and recorded
+     through /api/rep-payments. The server decides the state and who may act;
+     the page never shows "paid" before the deposit is recorded. ---- */
+  var PAYOUTS = { shares: [], error: "" };
+
+  function payoutStateLabel(one) {
+    return {
+      waiting_settlement: pick({ fa: "در انتظار تسویه معامله", en: "Waiting for deal settlement" }),
+      eligible: pick({ fa: "واجد شرایط پرداخت", en: "Eligible for payment" }),
+      awaiting_deposit: pick({ fa: "در انتظار واریز شرکت", en: "Awaiting company deposit" }),
+      paid: pick({ fa: "پرداخت‌شده", en: "Paid" })
+    }[one] || String(one || "");
+  }
+
+  function payoutsTable() {
+    var rows = PAYOUTS.shares || [];
+    if (!rows.length) {
+      return "<p class='mut'>" + esc(pick({ fa: "هنوز سهم تأییدشده‌ای برای پرداخت نیست.",
+        en: "No approved share to pay yet." })) + "</p>";
+    }
+    var body = rows.map(function (one) {
+      var pay = one.payment;
+      var share = one.share || {};
+      return "<tr><td><b>" + esc(one.repId) + "</b>" +
+        (one.repName ? "<br><small>" + esc(one.repName) + "</small>" : "") +
+        "</td><td>" + esc(one.dealId) + "<br><small>" + esc(one.eventId) + "</small></td>" +
+        "<td>" + esc(String(share.minor)) + " " + esc(one.currency) +
+        "<br><small>" + esc(String((Number(share.bp) || 0) / 100)) + "% " +
+        esc(String(share.side || "")) + "</small></td>" +
+        "<td><span class='tag" + (one.status === "paid" ? " good" : "") + "'>" +
+        esc(payoutStateLabel(one.status)) + "</span>" +
+        (one.settledAt ? "<br><small>" + esc(one.settledAt) + "</small>" : "") + "</td>" +
+        /* The owner's approval of this reward (RWD-02): the date and the role
+           that approved it, as the approval record itself names them. */
+        "<td>" + (one.approvedAt ? esc(new Date(Number(one.approvedAt)).toISOString().slice(0, 10))
+          : "") + "<br><small>" + esc(one.approvedBy || "") + "</small></td>" +
+        "<td>" + (pay ? esc(String(pay.amount)) + " " + esc(pay.currency) +
+          "<br><small>" + esc(String(pay.paidAt || "")) + " · " + esc(String(pay.method)) +
+          " · " + esc(pay.ref) + "</small>" +
+          "<br><a class='tag good' target='_blank' rel='noopener' href='/api/rep-payments?receipt=" +
+          encodeURIComponent(pay.id) + "'>" +
+          esc(pick({ fa: "فیش", en: "receipt" })) + "</a>"
+          : "<small>" + esc(pick({ fa: "ثبت نشده", en: "not recorded" })) + "</small>") +
+        "</td></tr>";
+    }).join("");
+    return "<div class='scroll'><table class='table'><thead><tr>" +
+      "<th>" + esc(pick({ fa: "نماینده", en: "Representative" })) + "</th>" +
+      "<th>" + esc(pick({ fa: "معامله", en: "Deal" })) + "</th>" +
+      "<th>" + esc(pick({ fa: "سهم", en: "Share" })) + "</th>" +
+      "<th>" + esc(t("status")) + "</th>" +
+      "<th>" + esc(pick({ fa: "تأیید مالک", en: "Owner's approval" })) + "</th>" +
+      "<th>" + esc(pick({ fa: "واریز", en: "Deposit" })) + "</th>" +
+      "</tr></thead><tbody>" + body + "</tbody></table></div>";
+  }
+
+  function payoutsPaint() {
+    var box = document.getElementById("payoutList");
+    if (!box) return;
+    box.innerHTML = PAYOUTS.error
+      ? "<p class='err'>" + esc(PAYOUTS.error) + "</p>" : payoutsTable();
+  }
+
+  function payoutsLoad() {
+    return fetch("/api/rep-payments", { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        PAYOUTS.shares = data && data.ok && Array.isArray(data.shares) ? data.shares : [];
+        PAYOUTS.error = data && !data.ok ? String(data.error || "") : "";
+        payoutsPaint();
+      }).catch(function () {
+        PAYOUTS.shares = [];
+        PAYOUTS.error = t("notReachable");
+        payoutsPaint();
+      });
+  }
+
+  function wirePayouts() {
+    var form = document.getElementById("payoutForm");
+    if (form) form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = document.getElementById("payErr");
+      if (err) err.textContent = "";
+      function value(id) {
+        var node = document.getElementById(id);
+        return node ? String(node.value || "").trim() : "";
+      }
+      var fileInput = document.getElementById("payReceipt");
+      var file = fileInput && fileInput.files ? fileInput.files[0] : null;
+      if (!file) {
+        if (err) err.textContent = pick({ fa: "تصویر فیش واریز لازم است.",
+          en: "The receipt image of the deposit is needed." });
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var raw = String(reader.result || "");
+        var comma = raw.indexOf(",");
+        var payload = { action: "pay", repId: value("payRep"), dealId: value("payDeal"),
+          eventId: value("payEvent"), amount: Number(value("payAmount")),
+          currency: value("payCurrency").toUpperCase(), paidAt: value("payDate"),
+          method: value("payMethod"), methodNote: value("payMethodNote"),
+          ref: value("payRef"),
+          receipt: { fileName: file.name, mime: file.type,
+            data: comma >= 0 ? raw.slice(comma + 1) : "" } };
+        fetch("/api/rep-payments", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify(payload) }).then(readJSON).then(function (data) {
+          if (!data || !data.ok) {
+            if (err) err.textContent = String((data && (data.error || data.why)) || t("notReachable"));
+            return;
+          }
+          form.reset();
+          payoutsLoad();
+        }).catch(function () { if (err) err.textContent = t("notReachable"); });
+      };
+      reader.onerror = function () {
+        if (err) err.textContent = pick({ fa: "فایل خوانده نشد.", en: "The file could not be read." });
+      };
+      reader.readAsDataURL(file);
+    });
+    payoutsLoad();
+  }
+
+  function wireFinance() {
+    var form = document.getElementById("invoiceForm");
+    var select = document.getElementById("invDeal");
+    if (select) select.addEventListener("change", invoicePrefill);
+    if (form) form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = document.getElementById("invErr");
+      if (err) err.textContent = "";
+      var body = { action: "create", dealId: select ? select.value : "",
+        currency: ((document.getElementById("invCurrency") || {}).value || "").toUpperCase(),
+        amount: Number((document.getElementById("invAmount") || {}).value),
+        dueDate: (document.getElementById("invDue") || {}).value || "" };
+      fetch("/api/invoices", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+        if (!data || !data.ok) {
+          if (err) err.textContent = String((data && (data.error || data.why)) || t("notReachable"));
+          return;
+        }
+        if (form) form.reset();
+        invoicePrefill();
+        invoiceLoad();
+      }).catch(function () { if (err) err.textContent = t("notReachable"); });
+    });
+    if (!INVOICES.clicked) {
+      INVOICES.clicked = true;
+      document.addEventListener("click", function (event) {
+        var target = event.target && event.target.closest
+          ? event.target.closest("[data-inv-issue],[data-inv-void]") : null;
+        if (!target) return;
+        var issue = target.getAttribute("data-inv-issue");
+        var gone = target.getAttribute("data-inv-void");
+        var body = issue ? { action: "issue", id: issue }
+          : { action: "void", id: gone,
+            reason: pick({ fa: "ابطال از صفحهٔ مالی", en: "Voided from the finance page" }) };
+        fetch("/api/invoices", { method: "POST",
+          headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+          body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+          if (!data || !data.ok) {
+            INVOICES.error = String((data && (data.error || data.why)) || t("notReachable"));
+            financePaint();
+            return;
+          }
+          INVOICES.error = "";
+          invoiceLoad();
+        }).catch(function () {
+          INVOICES.error = t("notReachable");
+          financePaint();
+        });
+      });
+    }
+    fetch("/api/report", { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        var rows = data && data.ok && Array.isArray(data.commissionTruthRows)
+          ? data.commissionTruthRows : [];
+        INVOICES.truth = {};
+        rows.forEach(function (one) { if (one && one.dealId) INVOICES.truth[one.dealId] = one; });
+        invoicePrefill();
+      }).catch(function () {});
+    invoiceLoad();
+    wirePayouts();
+  }
+
+  function wireParties() {
+    var load = document.getElementById("partyLoad");
+    if (load) load.addEventListener("submit", function (event) {
+      event.preventDefault();
+      PARTIES.busy = true;
+      PARTIES.error = "";
+      var out = document.getElementById("partyOut");
+      if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+      partyRefresh();
+    });
+    var create = document.getElementById("partyForm");
+    if (create) create.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var body = { action: "create", kind: ledgerValue("pKind"),
+        company: ledgerValue("pCompany"), country: ledgerValue("pCountry"),
+        city: ledgerValue("pCity"), sector: ledgerValue("pSector"),
+        contact: { name: ledgerValue("pContactName"), email: ledgerValue("pContactEmail"),
+          phone: ledgerValue("pContactPhone") } };
+      var out = document.getElementById("partyOut");
+      if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+      fetch("/api/parties", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+        if (!data || !data.ok) {
+          PARTIES.error = String((data && data.error) || t("notReachable"));
+          PARTIES.busy = false;
+          render();
+          return;
+        }
+        PARTIES.busy = true;
+        partyRefresh();
+      }).catch(function () {
+        PARTIES.busy = false;
+        PARTIES.error = t("notReachable");
+        render();
+      });
+    });
+    var act = document.getElementById("partyActionForm");
+    if (act) act.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var action = ledgerValue("pAction");
+      var body = { action: action, id: ledgerValue("pId") };
+      if (action === "status") {
+        body.status = ledgerValue("pStatus");
+        body.reason = ledgerValue("pReason");
+      } else if (action === "product") {
+        body.product = ledgerValue("pProduct");
+        body.status = ledgerValue("pProductStatus");
+      } else {
+        body.account = ledgerValue("pAccount");
+        body.dealId = ledgerValue("pDealId");
+        body.requestId = ledgerValue("pRequestId");
+      }
+      var out = document.getElementById("partyOut");
+      if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+      fetch("/api/parties", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+        if (!data || !data.ok) {
+          PARTIES.error = String((data && data.error) || t("notReachable"));
+          PARTIES.busy = false;
+          render();
+          return;
+        }
+        PARTIES.busy = true;
+        partyRefresh();
+      }).catch(function () {
+        PARTIES.busy = false;
+        PARTIES.error = t("notReachable");
+        render();
+      });
+    });
+  }
+
+  /* ---- discovery: the register of discovered companies, the probable
+     duplicates waiting for the manager, the categories, the search scopes and the
+     activities of the representatives. The page reads /api/acquisition and sends
+     the manager's decisions back; the server decides who may read or change and
+     makes no record for a probable duplicate until the manager decides. ---- */
+  var DISC = { leads: null, reviews: null, categories: null, scopes: null,
+    activities: null, sources: null, stats: null, probe: null, probeError: "",
+    error: "", busy: false, posting: false, loading: false, clicked: false };
+
+  function discDay(ms) {
+    return Number(ms) > 0 ? new Date(Number(ms)).toISOString().slice(0, 10) : "—";
+  }
+
+  function discTable(head, rows, none) {
+    if (!rows) return "<div class='empty'>" + esc(none) + "</div>";
+    return "<div class='scroll'><table><thead><tr>" + head + "</tr></thead><tbody>" +
+      rows + "</tbody></table></div>";
+  }
+
+  /* A probe result is a review aid only: source identity, completeness,
+     ambiguity and duplicate state stay visible before any lead is recorded. */
+  function probeOut() {
+    var got = DISC.probe;
+    if (DISC.probeError) return "<p class='err'>" + esc(DISC.probeError) + "</p>";
+    if (!got) return "";
+    var rows = got.candidates || [];
+    var identityKey = { legal_entity: "discIdentityLegal", organization_hint: "discIdentityOrganization",
+      person_or_family_hint: "discIdentityPerson", place_hint: "discIdentityPlace",
+      ambiguous_hint: "discIdentityAmbiguous", unclassified_hint: "discIdentityUnknown",
+      business_location: "discIdentityBusinessLocation", place_only: "discIdentityPlaceOnly" };
+    var flagKey = { missing_name: "discFlagMissingName", missing_country: "discFlagMissingCountry",
+      missing_source_id: "discFlagMissingId", missing_evidence_page: "discFlagMissingPage",
+      registration_status_missing: "discFlagRegistrationStatus", entity_status_missing: "discFlagEntityStatus",
+      trade_role_not_established: "discFlagTradeRole", registration_not_issued: "discFlagRegistrationNotIssued",
+      entity_not_active: "discFlagEntityNotActive", type_unverified: "discFlagTypeUnverified",
+      description_missing: "discFlagDescriptionMissing", possible_non_company: "discFlagPossibleNonCompany",
+      identity_ambiguous: "discFlagIdentityAmbiguous", place_not_company_identity: "discFlagPlaceNotCompany",
+      non_business_place: "discFlagNonBusinessPlace", name_not_exact: "discFlagNameNotExact" };
+    var identityText = function (one) {
+      return t(identityKey[one.identityHint] || "discIdentityUnknown");
+    };
+    var reviewText = function (one) {
+      var labels = [];
+      if (one.incomplete) labels.push(t("discReviewIncomplete"));
+      if (one.ambiguous) labels.push(t("discReviewAmbiguous"));
+      if (!labels.length) labels.push(t("discReviewRequired"));
+      var flags = (one.reviewFlags || []).map(function (flag) {
+        return t(flagKey[flag] || flag);
+      });
+      return "<b>" + esc(labels.join(" · ")) + "</b>" +
+        (flags.length ? "<br><small>" + esc(flags.join(" · ")) + "</small>" : "");
+    };
+    var status = t("discProbeResult") + ": " + (got.result || "") +
+      " · " + t("discProbeSource") + ": " + (got.source && got.source.id || "") +
+      " · " + t("discCandDuplicate") + ": " + (got.duplicateCheck || "—");
+    if (!rows.length) {
+      return "<p class='mut'>" + esc(status) + "</p><p class='mut'>" +
+        esc(t("discProbeNone")) + "</p>" +
+        (got.duplicateCheck === "unavailable" ? "<p class='err'>" +
+          esc(t("discDuplicateUnavailable")) + "</p>" : "");
+    }
+    var html = "<p class='mut'>" + esc(status) + " · " + rows.length + "</p>" +
+      (got.duplicateCheck === "unavailable" ? "<p class='err'>" +
+        esc(t("discDuplicateUnavailable")) + "</p>" : "") +
+      "<div class='scroll'><table><thead><tr><th>" + esc(t("discCandName")) + "</th><th>" +
+      esc(t("discCandCountry")) + "</th><th>" + esc(t("discCandCategory")) + "</th><th>" +
+      esc(t("discCandIdentity")) + "</th><th>" + esc(t("discCandReview")) + "</th><th>" +
+      esc(t("discCandIds")) + "</th><th>" + esc(t("discCandConfidence")) + "</th><th>" +
+      esc(t("discCandDuplicate")) + "</th><th>" + esc(t("discCandPage")) + "</th><th></th></tr></thead><tbody>";
+    rows.forEach(function (one, index) {
+      var ids = (one.registryIds || []).join(", ") || one.lei ||
+        (one.type && one.id ? one.type + "/" + one.id : one.id || "—");
+      html += "<tr><td><b>" + esc(one.name || "—") + "</b></td><td>" +
+        esc(one.country || "—") + "</td><td>" +
+        esc(one.category || one.kind || "—") + "</td><td>" + esc(identityText(one)) + "</td><td>" +
+        reviewText(one) + "</td><td><small>" + esc(ids) + "</small></td><td>" +
+        num(one.confidence) + "%</td><td>" + esc(one.duplicate || "—") +
+        (one.duplicateReasons && one.duplicateReasons.length
+          ? "<br><small>" + esc(one.duplicateReasons.slice(0, 2).join(" · ")) + "</small>" : "") +
+        "</td><td><small>" + esc(one.sourceUrl || "") + "</small></td>" +
+        "<td><button class='btn mini' type='button' data-cand='" + index + "'>" +
+        esc(pick({ fa: "استفاده", en: "Use" })) + "</button></td></tr>";
+    });
+    return html + "</tbody></table></div>";
+  }
+
+  function discOut() {
+    if (DISC.busy) return "<p class='mut'>" + esc(t("checking")) + "</p>";
+    if (DISC.error) return "<p class='err'>" + esc(DISC.error) + "</p>";
+    if (!DISC.leads) return "<p class='mut'>" + esc(t("discHint")) + "</p>";
+    var leadRows = DISC.leads.map(function (one) {
+      var check = (one.validation && one.validation.status) || "unverified";
+      var kind = check === "confirmed" ? "good"
+        : (check === "flagged" || check === "rejected") ? "bad" : "warn";
+      var contact = one.contactPublic ? [one.contactPublic.name, one.contactPublic.email,
+        one.contactPublic.phone].filter(Boolean).join(" · ") : "—";
+      return "<tr><td><b>" + esc(one.company) + "</b><br><small>" + esc(one.id) +
+        "</small></td><td>" + esc(one.kind) + (one.category ? "<br><small>" +
+        esc(one.group || "") + " · " + esc(one.category) + "</small>" : "") +
+        "</td><td>" + esc(one.country) + (one.city ? " · " + esc(one.city) : "") +
+        "</td><td>" + esc(one.source || "") + "<br><small>" + esc(one.sourceUrl || "") +
+        "</small></td><td>" + esc(one.registeredBy || "") + "<br><small>" +
+        esc(contact) + "</small></td><td><span class='tag " + kind + "'>" + esc(check) +
+        "</span><br><small>" + num(one.validation ? one.validation.confidence : 0) +
+        "%</small></td><td>" + esc(one.status) +
+        (one.reviewId ? "<br><small>" + esc(one.reviewId) + "</small>" : "") +
+        "<br><small>" + esc(t("discOrigin")) + ": " +
+        esc(one.origin || (one.sourceId ? "source" : "manual")) +
+        (one.lastCheck ? " · " + esc(t("discLastResult")) + ": " + esc(one.lastCheck.result) +
+          (one.lastCheck.matched === false && one.lastCheck.ok ? " (" + esc(t("discNoMatch")) + ")" : "")
+          : "") +
+        "</small>" + (one.status !== "rejected"
+          ? " <button class='btn mini' type='button' data-lead-fill='" + esc(one.id) + "'>" +
+            esc(pick({ fa: "بررسی", en: "Check" })) + "</button>" : "") +
+        "</td></tr>";
+    }).join("");
+    var reviewRows = DISC.reviews.map(function (one) {
+      var kind = one.status === "approved" ? "good" : one.status === "rejected" ? "bad" : "warn";
+      return "<tr><td><b>" + esc(one.company) + "</b><br><small>" + esc(one.id) +
+        "</small></td><td>" + esc(one.kind) + " · " + esc(one.country) + "</td><td>" +
+        esc((one.reasons || []).join("; ")) + "</td><td><span class='tag " + kind + "'>" +
+        esc(one.status) + "</span></td><td>" + esc(one.decidedBy || "") +
+        (one.registered ? "<br><small>" + esc(one.registered) + "</small>" : "") +
+        (one.status === "pending"
+          ? " <button class='btn mini' type='button' data-review-fill='" + esc(one.id) + "'>" +
+            esc(pick({ fa: "تصمیم", en: "Decide" })) + "</button>" : "") +
+        "</td></tr>";
+    }).join("");
+    var categoryRows = DISC.categories.map(function (one) {
+      return "<tr><td><b>" + esc(one.key) + "</b></td><td>" + esc(one.group) + "</td><td>" +
+        esc(one.en) + "</td><td>" + esc(one.fa) + "</td><td>" +
+        (one.builtin ? "<span class='tag'>built-in</span>" :
+          "<span class='tag good'>" + esc(t("discAdded")) + "</span>") + "</td></tr>";
+    }).join("");
+    var scopeRows = DISC.scopes.map(function (one) {
+      return "<tr><td><b>" + esc(one.name) + "</b></td><td>" +
+        esc((one.countries || []).join(", ") || "—") + "</td><td>" +
+        esc((one.categories || []).join(", ") || "—") + "</td><td>" +
+        (one.active === false ? "—" : "✓") + "</td></tr>";
+    }).join("");
+    var activityRows = DISC.activities.map(function (one) {
+      var kind = one.status === "reviewed" ? "good" : one.status === "rejected" ? "bad" : "warn";
+      return "<tr><td><b>" + esc(one.company) + "</b><br><small>" + esc(one.partyId) +
+        "</small></td><td>" + esc(one.repId || "—") + "</td><td>" + esc(one.note) +
+        "</td><td>" + esc(one.source || "") + "</td><td><span class='tag " + kind + "'>" +
+        esc(one.status) + "</span></td></tr>";
+    }).join("");
+    var sourceRows = (DISC.sources || []).map(function (one) {
+      var kind = one.status === "approved" ? "good"
+        : (one.status === "rejected" || one.status === "paused") ? "bad" : "warn";
+      return "<tr><td><b>" + esc(one.name) + "</b><br><small>" + esc(one.id) + " · " +
+        esc(one.domain) + "</small></td><td>" + esc(one.access) +
+        (one.needsOwnerApproval ? " · <span class='tag warn'>owner</span>" : "") +
+        "</td><td>" + esc((one.countries || []).join(", ") || "—") + "</td><td>" +
+        esc((one.groups || []).join(", ") || "—") + "</td><td><span class='tag " + kind +
+        "'>" + esc(one.status) + "</span>" +
+        (one.builtin ? " <span class='tag'>built-in</span>" : "") +
+        "<br><small>" + esc(t("discLastCheck")) + ": " + esc(discDay(one.lastFetchAt)) +
+        " · " + esc(t("discToday")) + " " + num(one.fetchCount) + " / " + num(one.dailyCap) +
+        (typeof one.dailyLeft === "number"
+          ? " (" + num(one.dailyLeft) + " " + esc(pick({ fa: "باقی‌مانده", en: "left" })) + ")" : "") +
+        (one.lastError ? " · " + esc(one.lastError) : "") + "</small>" +
+        " <button class='btn mini' type='button' data-source-fill='" + esc(one.id) + "'>" +
+        esc(pick({ fa: "استفاده", en: "Use" })) + "</button></td></tr>";
+    }).join("");
+    var pendingCount = (DISC.reviews || []).filter(function (one) {
+      return one.status === "pending";
+    }).length;
+    var approvedCount = (DISC.sources || []).filter(function (one) {
+      return one.status === "approved";
+    }).length;
+    return "<p class='mut'>" + esc(t("discHint")) + "</p>" +
+      "<div class='chips'><span class='tag blue'>" + esc(t("discSources")) + ": " +
+      num((DISC.sources || []).length) + "</span>" +
+      "<span class='tag good'>" + esc(pick({ fa: "تأییدشده", en: "approved" })) + ": " +
+      num(approvedCount) + "</span>" +
+      "<span class='tag warn'>" + esc(pick({ fa: "بازبینی در انتظار", en: "reviews waiting" })) +
+      ": " + num(pendingCount) + "</span></div>" +
+      (DISC.stats ? "<p class='mut'>" + esc(t("discStats")) + " — " +
+        esc(t("discStatsAutomatic")) + ": " + num(DISC.stats.automatic) + " · " +
+        esc(t("discStatsManual")) + ": " + num(DISC.stats.manual) + " · " +
+        esc(t("discStatsUnapproved")) + ": " + num(DISC.stats.fromSourceNotApproved) +
+        "</p>" : "") +
+      "<h3>" + esc(t("discSources")) + "</h3>" +
+      "<p class='mut'>" + esc(t("discSourceHint")) + "</p>" +
+      discTable("<th>" + esc(t("discSourceName")) + "</th><th>" + esc(t("discSourceAccess")) +
+        "</th><th>" + esc(t("discSourceCountries")) + "</th><th>" +
+        esc(t("discSourceGroups")) + "</th><th>" + esc(t("partyStatus")) + "</th>",
+        sourceRows, t("discNoList")) +
+      "<h3>" + esc(t("discLeads")) + "</h3>" +
+      discTable("<th>" + esc(t("partyCompany")) + "</th><th>" + esc(t("partyKind")) +
+        "</th><th>" + esc(t("partyCountry")) + "</th><th>" + esc(t("discSource")) +
+        "</th><th>" + esc(t("partyStatus")) + "</th><th>" + esc(t("discStatus")) +
+        "</th><th>" + esc(t("partyStatus")) + "</th>", leadRows, t("discNoList")) +
+      "<h3>" + esc(t("discReviews")) + "</h3>" +
+      discTable("<th>" + esc(t("partyCompany")) + "</th><th>" + esc(t("partyKind")) +
+        "</th><th>" + esc(t("discReason")) + "</th><th>" + esc(t("partyStatus")) +
+        "</th><th>" + esc(t("discDecision")) + "</th>", reviewRows, t("discNoList")) +
+      "<h3>" + esc(t("discActivities")) + "</h3>" +
+      discTable("<th>" + esc(t("partyCompany")) + "</th><th>rep</th><th>" +
+        esc(t("discNote")) + "</th><th>" + esc(t("discSource")) + "</th><th>" +
+        esc(t("partyStatus")) + "</th>", activityRows, t("discNoList")) +
+      "<h3>" + esc(t("discCategories")) + "</h3>" +
+      discTable("<th>" + esc(t("discCategoryKey")) + "</th><th>" + esc(t("discGroup")) +
+        "</th><th>" + esc(t("discEn")) + "</th><th>" + esc(t("discFa")) +
+        "</th><th></th>", categoryRows, t("discNoList")) +
+      "<h3>" + esc(t("discScopes")) + "</h3>" +
+      discTable("<th>" + esc(t("discScopeName")) + "</th><th>" +
+        esc(t("discScopeCountries")) + "</th><th>" + esc(t("discScopeCategories")) +
+        "</th><th></th>", scopeRows, t("discNoList"));
+  }
+
+  VIEWS.discovery = function () {
+    function field(id, label, extra) {
+      return "<label class='field'><span>" + esc(t(label)) + "</span>" +
+        "<input id='" + id + "' autocomplete='off'" + (extra || "") + " /></label>";
+    }
+    function select(id, label, options) {
+      return "<label class='field'><span>" + esc(t(label)) + "</span><select id='" + id + "'>" +
+        options.map(function (one) {
+          return "<option value='" + one + "'>" + one + "</option>";
+        }).join("") + "</select></label>";
+    }
+    return pageHead("discovery") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discovery")) + "</h2></div>" +
+      "<form id='discLoad' class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discLoad")) + "</button></form>" +
+      "<div id='discOut'>" + discOut() + "</div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discValidate")) + "</h2></div>" +
+      "<form id='discVal' class='calcgrid'>" + field("dvId", "discRecord") +
+      select("dvStatus", "discValidateStatus",
+        ["confirmed", "flagged", "suspected_duplicate", "rejected"]) +
+      field("dvConf", "discConfidence", " type='number' min='0' max='100'") +
+      field("dvNote", "discNote") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discPost")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discAction")) + "</h2></div>" +
+      "<form id='discDecide' class='calcgrid'>" + field("ddId", "discRecord") +
+      select("ddDecision", "discDecision", ["approved", "rejected"]) +
+      field("ddReason", "discReason") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discPost")) + "</button></div></form>" +
+      "<form id='discAct' class='calcgrid'>" + field("daId", "discRecord") +
+      select("daStatus", "discDecision", ["reviewed", "rejected"]) +
+      field("daReason", "discReason") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discActivityReview")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discCategories")) + "</h2></div>" +
+      "<form id='discCat' class='calcgrid'>" + field("dcKey", "discCategoryKey") +
+      select("dcGroup", "discGroup", ["trade", "transport", "service"]) +
+      field("dcEn", "discEn") + field("dcFa", "discFa") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discAddCategory")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discScopes")) + "</h2></div>" +
+      "<form id='discScope' class='calcgrid'>" + field("dsName", "discScopeName") +
+      field("dsCountries", "discScopeCountries") +
+      field("dsCategories", "discScopeCategories") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discAddScope")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discSourceManage")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("discSourceHint")) + "</p>" +
+      "<form id='discSource' class='calcgrid'>" + field("srcKey", "discSourceKey") +
+      field("srcName", "discSourceName") +
+      field("srcDomain", "discSourceDomain") +
+      field("srcCountries", "discSourceCountries") +
+      field("srcGroups", "discSourceGroups") +
+      select("srcAccess", "discSourceAccess",
+        ["free_open", "free_key", "terms_review", "paid"]) +
+      field("srcWhy", "discSourceWhy") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discAddSource")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discSourcePauseResume")) +
+      "</h2></div>" +
+      "<form id='discSourceState' class='calcgrid'>" + field("ssId", "discSourceRef") +
+      select("ssDecision", "discDecision", ["paused", "resumed"]) +
+      field("ssReason", "discReason") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discPost")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discSourceApproveForm")) +
+      "</h2></div>" +
+      "<form id='discSourceApprove' class='calcgrid'>" + field("saId", "discSourceRef") +
+      select("saDecision", "discDecision", ["approved", "rejected"]) +
+      field("saReason", "discReason") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discPost")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discSourceReport")) +
+      "</h2></div>" +
+      "<form id='discSourceReport' class='calcgrid'>" + field("srId", "discSourceRef") +
+      select("srResult", "discFetchResult", ["ok", "failed"]) +
+      field("srCode", "discFetchCode") + field("srNote", "discNote") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discPost")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discRecheck")) + "</h2></div>" +
+      "<form id='discRecheck' class='calcgrid'>" + field("rcId", "discRecord") +
+      field("rcUrl", "discPageUrl") + field("rcNote", "discNote") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discPost")) + "</button></div></form></section>" +
+      (function () {
+        var open = (DISC.sources || []).filter(function (one) {
+          return one && one.access === "free_open" && one.status === "approved";
+        }).map(function (one) { return one.id; });
+        return "<section class='panel'><div class='head'><h2>" + esc(t("discProbe")) +
+          "</h2></div><p class='mut'>" + esc(t("discProbeHint")) + "</p>" +
+          (open.length
+            ? "<form id='discProbe' class='calcgrid'>" +
+              select("prSource", "discProbeSource", open) +
+              field("prName", "discProbeName") +
+              "<div class='actions'><button class='btn gold' type='submit'>" +
+              esc(t("discProbeRun")) + "</button></div></form>"
+            : "<p class='mut'>" + esc(t("discProbeNeedSource")) + "</p>") +
+          "<div id='probeOut'>" + probeOut() + "</div></section>";
+      })() +
+      "<section class='panel'><div class='head'><h2>" + esc(t("discDiscover")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("discDiscoverHint")) + "</p>" +
+      "<form id='discDiscover' class='calcgrid'>" +
+      select("dcKind", "discDiscKind", ["supplier", "buyer"]) +
+      field("dcCompany", "discDiscCompany") + field("dcCountry", "discDiscCountry") +
+      field("dcCity", "discDiscCity") + field("dcCategory", "discDiscCategory") +
+      field("dcWebsite", "discDiscWebsite") + field("dcRegistryIds", "discDiscRegistryIds") +
+      field("dcSource", "discDiscSourceId") + field("dcReview", "discDiscReviewId") +
+      field("dcUrl", "discDiscUrl") +
+      field("dcEvidence", "discDiscEvidence") +
+      field("dcConf", "discDiscConfidence", " type='number' min='0' max='100'") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("discDiscoverRun")) + "</button></div></form></section>";
+  };
+
+  function discRefresh() {
+    if (DISC.loading) return;
+    DISC.loading = true;
+    fetch("/api/acquisition", { headers: { "Accept": "application/json" } })
+      .then(readJSON).then(function (data) {
+        DISC.loading = false;
+        DISC.busy = false;
+        if (data && data.ok) {
+          DISC.leads = data.leads || [];
+          DISC.reviews = data.reviews || [];
+          DISC.categories = data.categories || [];
+          DISC.scopes = data.scopes || [];
+          DISC.activities = data.activities || [];
+          DISC.sources = data.sources || [];
+          DISC.stats = data.stats || null;
+          DISC.error = "";
+        } else {
+          DISC.error = String((data && data.error) || t("notReachable"));
+        }
+        render();
+      }).catch(function () {
+        DISC.loading = false;
+        DISC.busy = false;
+        DISC.error = t("notReachable");
+        render();
+      });
+  }
+
+  function discLock(on) {
+    var ids = ["discLoad", "discVal", "discDecide", "discAct", "discCat", "discScope",
+      "discSource", "discSourceState", "discSourceApprove", "discSourceReport",
+      "discRecheck", "discProbe", "discDiscover"];
+    ids.forEach(function (id) {
+      var form = document.getElementById(id);
+      if (!form) return;
+      var buttons = form.querySelectorAll("button, input[type=submit]");
+      for (var i = 0; i < buttons.length; i += 1) buttons[i].disabled = Boolean(on);
+    });
+  }
+
+  function discPost(body) {
+    if (DISC.posting || DISC.loading) return;
+    DISC.posting = true;
+    DISC.error = "";
+    discLock(true);
+    var out = document.getElementById("discOut");
+    if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+    fetch("/api/acquisition", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+      /* A probable duplicate (202) makes no record, but it opens (or returns)
+         the review waiting for the manager, so the panel reads it again
+         instead of leaving the new review invisible until a page reload. */
+      if (data && (data.ok || data.probable)) {
+        DISC.posting = false;
+        DISC.busy = true;
+        discRefresh();
+        return;
+      }
+      DISC.posting = false;
+      discLock(false);
+      DISC.busy = false;
+      DISC.error = String((data && (data.error || data.why)) || t("notReachable"));
+      render();
+    }).catch(function () {
+      DISC.posting = false;
+      discLock(false);
+      DISC.busy = false;
+      DISC.error = t("notReachable");
+      render();
+    });
+  }
+
+  function wireDiscovery() {
+    if (!DISC.clicked) {
+      DISC.clicked = true;
+      document.addEventListener("click", function (event) {
+        var target = event.target && event.target.closest
+          ? event.target.closest("[data-cand],[data-review-fill],[data-lead-fill],[data-source-fill]")
+          : null;
+        if (!target) return;
+        var set = function (id, value) {
+          var node = document.getElementById(id);
+          if (node) node.value = value === null || value === undefined ? "" : String(value);
+        };
+        var focus = function (id) {
+          var node = document.getElementById(id);
+          if (!node) return;
+          if (node.scrollIntoView) node.scrollIntoView({ block: "center" });
+          node.focus();
+        };
+        if (target.hasAttribute("data-cand")) {
+          var index = Number(target.getAttribute("data-cand"));
+          var one = DISC.probe && DISC.probe.candidates ? DISC.probe.candidates[index] : null;
+          if (!one) return;
+          set("dcCompany", one.name || "");
+          set("dcCountry", one.country || "");
+          set("dcCategory", one.category || one.kind || "");
+          set("dcWebsite", one.website || "");
+          set("dcRegistryIds", (one.registryIds || []).join(", "));
+          set("dcSource", DISC.probe.source ? DISC.probe.source.id : "");
+          set("dcUrl", one.sourceUrl || "");
+          set("dcConf", one.confidence === undefined ? "" : one.confidence);
+          focus("dcEvidence");
+          return;
+        }
+        if (target.hasAttribute("data-review-fill")) {
+          set("ddId", target.getAttribute("data-review-fill"));
+          focus("ddReason");
+          return;
+        }
+        if (target.hasAttribute("data-lead-fill")) {
+          set("rcId", target.getAttribute("data-lead-fill"));
+          focus("rcNote");
+          return;
+        }
+        if (target.hasAttribute("data-source-fill")) {
+          var sourceId = target.getAttribute("data-source-fill");
+          set("saId", sourceId);
+          set("ssId", sourceId);
+          set("srId", sourceId);
+          focus("saReason");
+        }
+      });
+    }
+    var load = document.getElementById("discLoad");
+    if (load) load.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (DISC.loading || DISC.posting) return;
+      DISC.busy = true;
+      DISC.error = "";
+      var out = document.getElementById("discOut");
+      if (out) out.innerHTML = "<p class='mut'>" + esc(t("checking")) + "</p>";
+      discRefresh();
+    });
+    var val = document.getElementById("discVal");
+    if (val) val.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "validate", id: ledgerValue("dvId"),
+        status: ledgerValue("dvStatus"), confidence: Number(ledgerValue("dvConf")) || 0,
+        note: ledgerValue("dvNote") });
+    });
+    var decide = document.getElementById("discDecide");
+    if (decide) decide.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "decide", id: ledgerValue("ddId"),
+        decision: ledgerValue("ddDecision"), reason: ledgerValue("ddReason") });
+    });
+    var act = document.getElementById("discAct");
+    if (act) act.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "activity-review", id: ledgerValue("daId"),
+        status: ledgerValue("daStatus"), reason: ledgerValue("daReason") });
+    });
+    var cat = document.getElementById("discCat");
+    if (cat) cat.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "category", key: ledgerValue("dcKey"),
+        group: ledgerValue("dcGroup"), en: ledgerValue("dcEn"), fa: ledgerValue("dcFa") });
+    });
+    var scope = document.getElementById("discScope");
+    if (scope) scope.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var list = function (id) {
+        return ledgerValue(id).split(",").map(function (one) { return one.trim(); })
+          .filter(Boolean);
+      };
+      discPost({ action: "scope", name: ledgerValue("dsName"),
+        countries: list("dsCountries"), categories: list("dsCategories") });
+    });
+    var src = document.getElementById("discSource");
+    if (src) src.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var list = function (id) {
+        return ledgerValue(id).split(",").map(function (one) { return one.trim(); })
+          .filter(Boolean);
+      };
+      discPost({ action: "source", key: ledgerValue("srcKey"), name: ledgerValue("srcName"),
+        domain: ledgerValue("srcDomain"), countries: list("srcCountries"),
+        groups: list("srcGroups"), access: ledgerValue("srcAccess"),
+        why: ledgerValue("srcWhy") });
+    });
+    var srcState = document.getElementById("discSourceState");
+    if (srcState) srcState.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "source-state", id: ledgerValue("ssId"),
+        decision: ledgerValue("ssDecision"), reason: ledgerValue("ssReason") });
+    });
+    var srcApprove = document.getElementById("discSourceApprove");
+    if (srcApprove) srcApprove.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "source-approve", id: ledgerValue("saId"),
+        decision: ledgerValue("saDecision"), reason: ledgerValue("saReason") });
+    });
+    var srcReport = document.getElementById("discSourceReport");
+    if (srcReport) srcReport.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "source-report", id: ledgerValue("srId"),
+        ok: ledgerValue("srResult") === "ok", code: ledgerValue("srCode"),
+        note: ledgerValue("srNote") });
+    });
+    var recheckForm = document.getElementById("discRecheck");
+    if (recheckForm) recheckForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "recheck", id: ledgerValue("rcId"),
+        sourceUrl: ledgerValue("rcUrl"), note: ledgerValue("rcNote") });
+    });
+    /* The prepared test of a free source: the owner or the manager runs it,
+       the candidates and the duplicate check are shown, and nothing is
+       written (round 33). A refusal (not approved, a signed-out session, a
+       rate limit) is shown as the server answered it. */
+    var probeForm = document.getElementById("discProbe");
+    if (probeForm) probeForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (DISC.posting || DISC.loading) return;
+      DISC.posting = true;
+      discLock(true);
+      DISC.probe = null;
+      DISC.probeError = "";
+      fetch("/api/acquisition", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "probe", sourceId: ledgerValue("prSource"),
+          name: ledgerValue("prName") }) }).then(readJSON).then(function (data) {
+        DISC.posting = false;
+        discLock(false);
+        if (data && data.ok) {
+          DISC.probe = data;
+          DISC.probeError = "";
+        } else {
+          DISC.probe = null;
+          DISC.probeError = String((data && (data.error || data.why)) || t("notReachable"));
+        }
+        render();
+      }).catch(function () {
+        DISC.posting = false;
+        discLock(false);
+        DISC.probe = null;
+        DISC.probeError = t("notReachable");
+        render();
+      });
+    });
+    /* The candidate the manager has seen is recorded only here, with its
+       approved source, the page on its domain and its evidence: the server
+       checks the central registry first and refuses a duplicate (round 33). */
+    var discoverForm = document.getElementById("discDiscover");
+    if (discoverForm) discoverForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      discPost({ action: "discover", kind: ledgerValue("dcKind"),
+        company: ledgerValue("dcCompany"), country: ledgerValue("dcCountry"),
+        city: ledgerValue("dcCity"), category: ledgerValue("dcCategory"),
+        website: ledgerValue("dcWebsite"),
+        registryIds: ledgerValue("dcRegistryIds").split(",").map(function (one) {
+          return one.trim();
+        }).filter(Boolean),
+        sourceId: ledgerValue("dcSource"), sourceUrl: ledgerValue("dcUrl"),
+        reviewId: ledgerValue("dcReview"),
+        evidence: ledgerValue("dcEvidence"),
+        confidence: Number(ledgerValue("dcConf")) || 0 });
+    });
+  }
 
   VIEWS.reports = function () {
     var d = state.data;
@@ -2379,7 +4150,8 @@
       /* The plan itself, read from docs/PLAN-V2.md by the server and shown only
          to the owner: the same file the work follows, not a second copy of it. */
       "<section class='panel'><div class='head'><h2>" +
-      esc(pick({ fa: "نقشهٔ اجرایی", en: "Execution plan" })) + "</h2>" +
+      esc(pick({ fa: "نقشهٔ اجرایی", en: "Execution plan" })) + "</h2></div>" +
+      "<div class='head report-actions'>" +
       "<button class='btn mini' type='button' data-plan='1'>" +
       esc(pick({ fa: "نمایش نقشه", en: "Show the plan" })) + "</button>" +
       "<button class='btn mini' type='button' data-audit='1'>" +
@@ -2394,14 +4166,66 @@
       esc(pick({ fa: "بازبینی مرحلهٔ ۳ و ۴", en: "Stage 3 & 4 review" })) + "</button>" +
       "<button class='btn mini' type='button' data-readiness='1'>" +
       esc(pick({ fa: "گزارش آمادگی بهره‌برداری", en: "Readiness report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-p1c='1'>" +
+      esc(pick({ fa: "گزارش گارد و نشان نمونه", en: "Guard & sample report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-incident='1'>" +
+      esc(pick({ fa: "گزارش اختلال پیش‌نمایش", en: "Preview incident report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-surfaces='1'>" +
+      esc(pick({ fa: "گزارش سطوح انتشار", en: "Publishing surfaces report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-allowlist='1'>" +
+      esc(pick({ fa: "گزارش نهایی Allowlist", en: "Final allowlist report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-tworepo='1'>" +
+      esc(pick({ fa: "طرح دو مخزن", en: "Two-repo design" })) + "</button>" +
+      "<button class='btn mini' type='button' data-validation='1'>" +
+      esc(pick({ fa: "گزارش اعتبارسنجی پیش‌نمایش", en: "Preview validation report" })) + "</button>" +
+      "<button class='btn mini' type='button' data-environment='1'>" +
+      esc(pick({ fa: "گزارش جداسازی محیط‌ها", en: "Environment separation" })) + "</button>" +
+      "<button class='btn mini' type='button' data-auditrun='1'>" +
+      esc(pick({ fa: "گزارش جامع پس از انتشار", en: "Post-run audit" })) + "</button>" +
+      "<button class='btn mini' type='button' data-envreview='1'>" +
+      esc(pick({ fa: "بررسی جداسازی محیط‌ها", en: "Isolation review" })) + "</button>" +
+      "<button class='btn mini' type='button' data-network='1'>" +
+      esc(pick({ fa: "معماری شبکهٔ نمایندگان", en: "Representative network" })) + "</button>" +
+      "<button class='btn mini' type='button' data-serviceintel='1'>" +
+      esc(pick({ fa: "معماری هوش خدمات", en: "Service intelligence" })) + "</button>" +
+      "<button class='btn mini' type='button' data-traffic='1'>" +
+      esc(pick({ fa: "معماری هوش ترافیک", en: "Traffic intelligence" })) + "</button>" +
+      "<button class='btn mini' type='button' data-statusaudit='1'>" +
+      esc(pick({ fa: "گزارش وضعیت کل پروژه", en: "Project status audit" })) + "</button>" +
+      "<button class='btn mini' type='button' data-recovery='1'>" +
+      esc(pick({ fa: "گزارش تثبیت و بازیابی", en: "Recovery audit" })) + "</button>" +
+      "<button class='btn mini' type='button' data-ownership='1'>" +
+      esc(pick({ fa: "گزارش مالکیت مهندسی", en: "Engineering ownership" })) + "</button>" +
+      "<button class='btn mini' type='button' data-features='1'>" +
+      esc(pick({ fa: "دفتر قابلیت‌ها", en: "Feature registry" })) + "</button>" +
+      "<button class='btn mini' type='button' data-evidence='1'>" +
+      esc(pick({ fa: "ماتریس شواهد", en: "Evidence matrix" })) + "</button>" +
+      "<button class='btn mini' type='button' data-launch='1'>" +
+      esc(pick({ fa: "نقشهٔ افتتاح عمومی", en: "Public launch roadmap" })) + "</button>" +
+      "<button class='btn mini' type='button' data-postfix='1'>" +
+      esc(pick({ fa: "گزارش تأیید پس از اصلاح", en: "Post-fix verification" })) + "</button>" +
+      "<button class='btn mini' type='button' data-register='1'>" +
+      esc(pick({ fa: "دفتر اصلی توسعه", en: "Master development register" })) + "</button>" +
+      "<button class='btn mini' type='button' data-operational='1'>" +
+      esc(pick({ fa: "گزارش آماده‌سازی عملیاتی", en: "Operational readiness round" })) + "</button>" +
+      "<button class='btn mini' type='button' data-runresult='1'>" +
+      esc(pick({ fa: "نتیجهٔ اعتبارسنجی اجراشده", en: "Validation result" })) + "</button>" +
+      "<button class='btn mini' type='button' data-techstatus='1'>" +
+      esc(pick({ fa: "وضعیت فنی و آمادگی Production", en: "Technical status & production readiness" })) + "</button>" +
+      "<button class='btn mini' type='button' data-p1final='1'>" +
+      esc(pick({ fa: "گزارش نهایی P1 (مالکیت و جداسازی حساب دوم)",
+        en: "P1 final report (ownership & second-account isolation)" })) + "</button>" +
       "<button class='btn mini' type='button' data-reportcsv='1'>" +
       esc(pick({ fa: "گزارش مدیریتی (CSV)", en: "Management report (CSV)" })) + "</button></div>" +
       "<p class='mut'>" + esc(pick({
-        fa: "از فایل‌های docs/ خوانده می‌شود (PLAN-V2، AUDIT-V3، AUDIT-SECURITY، AUDIT-CYBER، MASTER-GAP، MIGRATION-REVIEW)؛ فقط با نشست مدیر.",
-        en: "Read from the docs/ files (PLAN-V2, AUDIT-V3, AUDIT-SECURITY, AUDIT-CYBER, MASTER-GAP, MIGRATION-REVIEW); only with the owner's session."
+        fa: "از فایل‌های docs/ خوانده می‌شود (PLAN-V2، AUDIT-V3، AUDIT-SECURITY، AUDIT-CYBER، MASTER-GAP، MIGRATION-REVIEW, P1C-REPORT, PREVIEW-INCIDENT-REPORT, PUBLISH-SURFACES, FINAL-ALLOWLIST-AUDIT, VALIDATION-RUN, ENVIRONMENT-SEPARATION, POST-VALIDATION-AUDIT, ENV-ISOLATION-REVIEW, REPRESENTATIVE-NETWORK, SERVICE-INTELLIGENCE-UNIFIED, TRAFFIC-INTELLIGENCE, PROJECT-STATUS-AUDIT, CONTROLLED-RECOVERY-AUDIT, ENGINEERING-OWNERSHIP, VALIDATION-EXECUTION, IRX-FINAL-TECHNICAL-STATUS, OPERATIONAL-VERIFICATION-ROUND, IRX-MASTER-DEVELOPMENT-REGISTER, POST-FIX-OPERATIONAL-VERIFICATION، IRX-MASTER-FEATURE-REGISTRY، IRX-EVIDENCE-MATRIX، IRX-PUBLIC-LAUNCH-ROADMAP)؛ فقط با نشست مدیر.",
+        en: "Read from the docs/ files (PLAN-V2, AUDIT-V3, AUDIT-SECURITY, AUDIT-CYBER, MASTER-GAP, MIGRATION-REVIEW, P1C-REPORT, PREVIEW-INCIDENT-REPORT, PUBLISH-SURFACES, FINAL-ALLOWLIST-AUDIT, VALIDATION-RUN, ENVIRONMENT-SEPARATION, POST-VALIDATION-AUDIT, ENV-ISOLATION-REVIEW, REPRESENTATIVE-NETWORK, SERVICE-INTELLIGENCE-UNIFIED, TRAFFIC-INTELLIGENCE, PROJECT-STATUS-AUDIT, CONTROLLED-RECOVERY-AUDIT, ENGINEERING-OWNERSHIP, VALIDATION-EXECUTION, IRX-FINAL-TECHNICAL-STATUS, OPERATIONAL-VERIFICATION-ROUND, IRX-MASTER-DEVELOPMENT-REGISTER, POST-FIX-OPERATIONAL-VERIFICATION, IRX-MASTER-FEATURE-REGISTRY, IRX-EVIDENCE-MATRIX, IRX-PUBLIC-LAUNCH-ROADMAP); only with the owner's session."
       })) + "</p>" +
-      "<pre id='planText' style='white-space:pre-wrap;font-size:.72rem;line-height:1.6;" +
-      "color:#c3d1e2;margin:0'></pre></section>";
+      /* The reports are English markdown read into a Persian page: the block is
+         left-to-right and left-aligned, so a table's pipes and its words are not
+         drawn in reverse. */
+      "<pre id='planText' dir='ltr' style='white-space:pre-wrap;text-align:left;" +
+      "font-size:.82rem;line-height:1.65;color:#eef3fa;margin:0'></pre></section>";
   };
 
   VIEWS.audit = function () {
@@ -2989,6 +4813,47 @@
     toast(t("saved"));
   }
 
+  /* Whether the figures on the page are the sample seed, or records the server
+     really holds. The badge says it in both languages, and it is shown for the
+     seed only: a record the server stores must never sit under a sample label.
+     The answer comes from the server's own health report, never from a guess. */
+  function paintSample() {
+    var badge = document.getElementById("sampleBadge");
+    if (badge) {
+      badge.textContent = t("sampleBadge");
+      badge.title = t("sampleBadgeNote");
+      badge.className = "tag " + (state.sample ? "warn" : "good");
+      badge.hidden = !state.sample;
+    }
+    var title = document.querySelector(".title");
+    var titleBadge = title && title.querySelector(".sample");
+    if (state.sample && title && !titleBadge) {
+      titleBadge = document.createElement("span");
+      titleBadge.className = "sample";
+      titleBadge.textContent = t("sample");
+      title.appendChild(titleBadge);
+    }
+    if (titleBadge) titleBadge.hidden = !state.sample;
+    var note = document.getElementById("note");
+    if (note) note.textContent = state.sample
+      ? t("sample") + " · " + t("phase") + " 1"
+      : t("storageServer");
+  }
+
+  function readSample() {
+    fetch("/api/health", { headers: { "Accept": "application/json" } })
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        /* The label is shown for the seed only. `memory` is the seed; `postgres`
+           is records the server holds; an answer we could not read is unknown.
+           A real record must never sit under a sample label, so the label is
+           shown only for `memory` and hidden in the other two. */
+        state.sample = Boolean(data && data.storage === "memory");
+        paintSample();
+      })
+      .catch(function () { state.sample = false; paintSample(); });
+  }
+
   function checkHealth() {
     var tags = document.querySelectorAll("#healthState");
     Array.prototype.forEach.call(tags, function (tag) { tag.textContent = t("checking"); });
@@ -3059,19 +4924,26 @@
   var KEY_LABEL = { email: "emailText", last: "lastContact" };
   function keyLabel(key) { return t(KEY_LABEL[key] || key); }
 
-  /* The road a deal walks: the twenty stages in order, the one it stands on,
-     and the steps behind it, so a deal's progress is read, not assumed. */
-  var LEGACY_STAGE = {
-    lead: "new_lead", verified: "buyer_qualification", quoted: "offer_submitted",
-    negotiation: "initial_negotiation", deal: "final_negotiation", matching: "supplier_sourcing",
-    contract: "contract", inspection: "inspection", shipping: "shipment", closed: "completed"
-  };
-
+  /* The road a deal walks: the twenty stages of shared/p1.js in order, the one it
+     stands on, and the step after it, so a deal's progress is read, not assumed.
+     The name an older record carries is the engine's to translate, so this page
+     keeps no list of stages of its own. */
   function dealStage(deal) {
     if (!window.IRX_P1) return { at: -1, next: "" };
-    var at = IRX_P1.STAGES.indexOf(deal && deal.stage);
-    if (at < 0) at = IRX_P1.STAGES.indexOf(LEGACY_STAGE[deal && deal.stage] || "");
-    return { at: at, next: at >= 0 && at + 1 < IRX_P1.STAGES.length ? IRX_P1.STAGES[at + 1] : "" };
+    var at = IRX_P1.STAGES.indexOf(IRX_P1.onRoad(deal && deal.stage));
+    return { at: at,
+      next: at >= 0 && at + 1 < IRX_P1.STAGES.length ? IRX_P1.STAGES[at + 1] : "" };
+  }
+
+  /* A deal's move is the server's rule when the records are on the server: the
+     page sends the change and reads the answer back, so one step is written by
+     one rule. Without a server the page walks the same rule locally. */
+  function postAction(payload) {
+    return fetch("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify(payload)
+    }).then(readJSON);
   }
 
   function openDeal(index) {
@@ -3098,9 +4970,13 @@
       "<div class='field'><span>" + esc(t("buyer")) + "</span><div>" + esc(deal.buyerCompany || "") + "</div></div>" +
       "<div class='field'><span>" + esc(t("supplier")) + "</span><div>" + esc(deal.supplierName || "") + "</div></div>" +
       "<div class='field'><span>" + esc(t("value")) + "</span><div>" + money(deal.value) + "</div></div>" +
-      "<div class='field'><span>" + esc(t("stage")) + "</span><div>" + stageTag(deal.stage) + "</div></div>" +
+      "<div class='field'><span>" + esc(t("stage")) + "</span><div>" +
+      stageTag((window.IRX_P1 && IRX_P1.onRoad(deal.stage)) || deal.stage) + "</div></div>" +
       (road ? "<ul class='road'>" + road + "</ul>" : "") +
       (walk ? "<ul class='road'>" + walk + "</ul>" : "") +
+      "<div class='field'><span>" + esc(pick({ fa: "دلیل از دست رفتن", en: "Reason if lost" })) + "</span>" +
+      "<input id='lostReason' type='text' maxlength='300' placeholder='" +
+      esc(pick({ fa: "دلیل را بنویسید", en: "write the reason" })) + "' /></div>" +
       "<div class='actions'>" +
       (now.next ? "<button type='button' class='btn gold' data-next='" + esc(index) + "'>" +
         esc(pick({ fa: "مرحلهٔ بعد", en: "Next stage" })) + ": " +
@@ -3207,9 +5083,11 @@
     }
     if (kind === "deal") {
       var value = Number(v.value) || 0;
+      /* A new record starts on the first step of the road, not halfway along
+         it: the deal has walked none of its twenty stages yet. */
       d.deals.unshift({ id: nextId("DEAL", d.deals), product: v.product,
         buyerCompany: v.buyerCompany, supplierName: v.supplierName, value: value,
-        commission: Math.round(value * 0.03), fee: 0, stage: "negotiation" });
+        commission: Math.round(value * 0.03), fee: 0, stage: "new_lead", status: "" });
       log("Deal for " + v.product + " created", "معامله برای " + v.product + " ایجاد شد");
     }
     saveData();
@@ -3581,9 +5459,9 @@
       "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
       "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button>";
     document.getElementById("q").placeholder = t("searchHint");
-    document.getElementById("note").textContent = t("sample") + " · " + t("phase") + " 1";
+    paintSample();
 
-    var unread = state.data.alerts.filter(function (alert) { return !alert.done; }).length;
+    var unread = actionBuckets(state.data).alerts.length;
     var badge = document.getElementById("bellN");
     badge.textContent = num(unread);
     badge.style.display = unread ? "block" : "none";
@@ -3603,6 +5481,45 @@
       });
       calcCost();
     }
+    if (view === "collections") wireLedger();
+    if (view === "finance") {
+      var truthBox = document.getElementById("financeTruth");
+      if (truthBox) {
+        fetch("/api/report", { headers: { "Accept": "application/json" } })
+          .then(readJSON).then(function (data) {
+            var box = document.getElementById("financeTruth");
+            if (!box) return;
+            var t = data && data.ok ? data.commissionTruth : null;
+            if (!t) {
+              box.textContent = pick({ fa: "برای این نقش در دسترس نیست",
+                en: "Not available for this role" });
+              return;
+            }
+            var label = { fa: "معامله", en: "Deals" };
+            box.innerHTML =
+              "<p><b>" + num(t.deals) + "</b> " + esc(pick(label)) + " · " +
+              esc(pick({ fa: "از فایل هزینه", en: "from the cost file" })) + ": <b>" +
+              num(t.fromCostFile) + "</b> · " +
+              esc(pick({ fa: "از رکورد معامله", en: "from the deal record" })) + ": <b>" +
+              num(t.fromDealRecord) + "</b> · " +
+              esc(pick({ fa: "بدون منبع", en: "none" })) + ": <b>" + num(t.none) + "</b></p>" +
+              "<p>" + esc(pick({ fa: "جمع فایل هزینه", en: "Cost-file total" })) + ": <b>" +
+              num(t.costFileTotal) + "</b> · " +
+              esc(pick({ fa: "جمع رکورد معامله", en: "Deal-record total" })) + ": <b>" +
+              num(t.dealRecordTotal) + "</b></p>" +
+              "<p>" + esc(pick({ fa: "منبع", en: "Source" })) + ": <b>" + esc(String(t.source)) +
+              "</b> · " + esc(pick({ fa: "اختلاف", en: "Conflicts" })) + ": <b>" +
+              num(t.conflicts) + "</b></p>";
+          }).catch(function () {
+            var box = document.getElementById("financeTruth");
+            if (box) box.textContent = pick({ fa: "گزارش در دسترس نیست",
+              en: "The report is not reachable" });
+          });
+      }
+      wireFinance();
+    }
+    if (view === "parties") wireParties();
+    if (view === "discovery") wireDiscovery();
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {
@@ -3748,7 +5665,7 @@
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-readiness],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
+      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -3795,9 +5712,45 @@
     if (target.hasAttribute("data-plan") || target.hasAttribute("data-audit") ||
         target.hasAttribute("data-security") || target.hasAttribute("data-cyber") ||
         target.hasAttribute("data-gap") || target.hasAttribute("data-migration") ||
-        target.hasAttribute("data-readiness")) {
+        target.hasAttribute("data-readiness") || target.hasAttribute("data-p1c") ||
+        target.hasAttribute("data-incident") || target.hasAttribute("data-surfaces") ||
+        target.hasAttribute("data-allowlist") || target.hasAttribute("data-tworepo") ||
+        target.hasAttribute("data-validation") || target.hasAttribute("data-environment") ||
+        target.hasAttribute("data-auditrun") || target.hasAttribute("data-envreview") ||
+        target.hasAttribute("data-network") || target.hasAttribute("data-serviceintel") ||
+        target.hasAttribute("data-traffic") || target.hasAttribute("data-statusaudit") ||
+        target.hasAttribute("data-recovery") || target.hasAttribute("data-ownership") ||
+        target.hasAttribute("data-runresult") || target.hasAttribute("data-techstatus") ||
+        target.hasAttribute("data-p1final") ||
+        target.hasAttribute("data-operational") || target.hasAttribute("data-register") ||
+        target.hasAttribute("data-features") || target.hasAttribute("data-evidence") ||
+        target.hasAttribute("data-launch") || target.hasAttribute("data-postfix")) {
       var planBox = document.getElementById("planText");
       var which = target.hasAttribute("data-readiness") ? "/api/readiness"
+        : target.hasAttribute("data-p1c") ? "/api/p1c"
+        : target.hasAttribute("data-p1final") ? "/api/p1-final"
+        : target.hasAttribute("data-incident") ? "/api/incident"
+        : target.hasAttribute("data-surfaces") ? "/api/surfaces"
+        : target.hasAttribute("data-allowlist") ? "/api/allowlist"
+        : target.hasAttribute("data-tworepo") ? "/api/two-repo"
+        : target.hasAttribute("data-validation") ? "/api/validation"
+        : target.hasAttribute("data-environment") ? "/api/environment"
+        : target.hasAttribute("data-auditrun") ? "/api/audit-run"
+        : target.hasAttribute("data-envreview") ? "/api/env-review"
+        : target.hasAttribute("data-network") ? "/api/network"
+        : target.hasAttribute("data-serviceintel") ? "/api/service-intel"
+        : target.hasAttribute("data-traffic") ? "/api/traffic"
+        : target.hasAttribute("data-statusaudit") ? "/api/status-audit"
+        : target.hasAttribute("data-recovery") ? "/api/recovery"
+        : target.hasAttribute("data-ownership") ? "/api/ownership"
+        : target.hasAttribute("data-runresult") ? "/api/run-result"
+        : target.hasAttribute("data-operational") ? "/api/operational-round"
+        : target.hasAttribute("data-register") ? "/api/master-register"
+        : target.hasAttribute("data-features") ? "/api/features"
+        : target.hasAttribute("data-evidence") ? "/api/evidence"
+        : target.hasAttribute("data-launch") ? "/api/launch-roadmap"
+        : target.hasAttribute("data-postfix") ? "/api/post-fix"
+        : target.hasAttribute("data-techstatus") ? "/api/tech-status"
         : target.hasAttribute("data-migration") ? "/api/migration"
         : target.hasAttribute("data-gap") ? "/api/gap"
         : target.hasAttribute("data-cyber") ? "/api/cyber"
@@ -3955,35 +5908,64 @@
       var at = Number(target.getAttribute("data-next"));
       var walker = state.data.deals[at];
       var step = walker ? dealStage(walker).next : "";
-      if (step) {
-        var stepName = window.IRX_P1 ? IRX_P1.label(step, state.lang === "fa") : step;
-        if (window.IRX_P1) IRX_P1.move(walker, step, "");
-        else {
-          walker.history = walker.history || [];
-          walker.history.unshift({ at: Date.now(), from: walker.stage, to: step, note: "" });
-          walker.stage = step;
-        }
-        log("Deal " + walker.id + " moved to " + step, "معامله " + walker.id + " به " + stepName + " رفت");
-        saveData();
-        render();
-        openDeal(String(at));
-        toast(stepName);
+      if (!walker || !step) return;
+      var stepName = window.IRX_P1 ? IRX_P1.label(step, state.lang === "fa") : step;
+      /* The records are the server's, so the server makes the move: the same
+         rule, written where the record is, with its audit line. */
+      if (SERVER.on) {
+        postAction({ type: "deal-advance", id: walker.id,
+          note: pick({ fa: "از مرکز فرمان", en: "from the command center" }) })
+          .then(function (data) {
+            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            openRecords();
+            toast(stepName);
+          })
+          .catch(function () { toast(t("notReachable")); });
+        return;
       }
+      var moved = window.IRX_P1 ? IRX_P1.advance(walker, "") : { ok: false };
+      if (!moved.ok) {
+        if (moved.error) toast(moved.error);
+        return;
+      }
+      log("Deal " + walker.id + " moved to " + step, "معامله " + walker.id + " به " + stepName + " رفت");
+      saveData();
+      render();
+      openDeal(String(at));
+      toast(stepName);
       return;
     }
     if (target.hasAttribute("data-lost")) {
       var away = Number(target.getAttribute("data-lost"));
       var gone = state.data.deals[away];
-      if (gone) {
-        var reason = window.prompt ? window.prompt(pick({ fa: "دلیل از دست رفتن؟", en: "Why was it lost?" }), "") : "";
-        if (window.IRX_P1) IRX_P1.lost(gone, reason || "");
-        else gone.stage = "lost";
-        log("Deal " + gone.id + " lost", "معامله " + gone.id + " از دست رفت");
-        saveData();
-        render();
-        openDeal(String(away));
-        toast(t("saved"));
+      if (!gone) return;
+      var reasonField = document.getElementById("lostReason");
+      var reason = reasonField ? reasonField.value.trim() : "";
+      if (!reason) {
+        if (reasonField) reasonField.focus();
+        toast(pick({ fa: "دلیل را در کادر بنویسید", en: "write the reason in the box" }));
+        return;
       }
+      if (SERVER.on) {
+        postAction({ type: "deal-lost", id: gone.id, reason: reason })
+          .then(function (data) {
+            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            openRecords();
+            toast(t("saved"));
+          })
+          .catch(function () { toast(t("notReachable")); });
+        return;
+      }
+      var lost = window.IRX_P1 ? IRX_P1.lose(gone, reason) : { ok: false };
+      if (!lost.ok) {
+        if (lost.error) toast(lost.error);
+        return;
+      }
+      log("Deal " + gone.id + " lost", "معامله " + gone.id + " از دست رفت");
+      saveData();
+      render();
+      openDeal(String(away));
+      toast(t("saved"));
       return;
     }
     if (target.hasAttribute("data-msg")) {
@@ -4161,12 +6143,7 @@
       return;
     }
     if (target.hasAttribute("data-reset")) {
-      if (window.confirm(t("resetAsk"))) {
-        state.data = irxSeedState();
-        saveData();
-        toast(t("resetDone"));
-        render();
-      }
+      if (window.confirm(t("resetAsk"))) resetData();
       return;
     }
     if (target.hasAttribute("data-ask")) { ask(t(target.getAttribute("data-ask"))); return; }
@@ -4228,6 +6205,7 @@
   }
 
   function boot() {
+    readSample();
     document.getElementById("burger").addEventListener("click", function () {
       document.body.classList.toggle("nav-open");
     });

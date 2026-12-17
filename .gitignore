@@ -14,4 +14,7 @@ backups/
 irx-backup-*.json
 *.backup.json
 
+# The publish output is built from the allowlist, never committed.
+_site/
+
 .DS_Store

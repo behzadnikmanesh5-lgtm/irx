@@ -21,6 +21,13 @@
     background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; font-size:.85rem; }
   .state { margin-top:10px; font-size:.78rem; color:var(--muted); }
   a { color:var(--gold2); }
+  h2 { margin:20px 0 4px; font-size:.95rem; color:var(--gold2); }
+  .muted { margin:0 0 8px; font-size:.75rem; color:var(--muted); line-height:1.5; }
+  ul { margin:10px 0 0; padding:0; list-style:none; }
+  li { padding:7px 9px; margin-bottom:6px; border:1px solid var(--line); border-radius:9px;
+    font-size:.74rem; line-height:1.5; color:var(--muted); }
+  li b { color:var(--text); font-weight:600; }
+  li i { color:var(--gold2); font-style:normal; }
 </style>
 </head>
 <body>
@@ -31,7 +38,32 @@
   <input id="url" type="password" autocomplete="off" placeholder="postgresql://…" />
   <button id="save" type="button">Save</button>
   <p class="state" id="state">—</p>
+  <p class="state" id="parts">—</p>
   <p id="signin"><a href="/irx-command.html">Sign in first</a> if this says so.</p>
+  <p class="muted"><a href="/irx-accounts.html">Accounts and sessions</a> —
+     who may sign in, with which role, and who is signed in now.
+     <a href="/irx-reps.html">Representatives and service requests</a> — the network,
+     its report and the requests whose messages a person approves.</p>
+
+  <h2>Migrations</h2>
+  <p class="muted">001 to 003 create the tables; 004 (<b>deals.road</b>,
+     <b>offers.cost</b>) and 005 (<b>owner_id</b>) add columns and wait for their own
+     key, <b>IRX_MIGRATE_COLUMNS=1</b>. <i>applied</i> means the run proved it on
+     this database; <i>held</i> means the key is not set; <i>failed</i> carries why.</p>
+  <p class="state" id="migrations">—</p>
+
+  <h2>Outbox</h2>
+  <p class="muted">Every message the server means to deliver is a row here, written in
+     the same transaction as the message. A row waits, is sent once, or is given up on
+     after five attempts — and nothing a channel never received is marked sent.</p>
+  <p class="state" id="outbox">—</p>
+  <button id="relay" type="button">Try delivery now</button>
+  <button id="testRow" type="button">Queue an internal test row</button>
+  <p class="muted">The test row stays inside IRX: the <b>internal</b> channel is never
+     handed to a person, so it proves that a queued message survives a restart without
+     sending anything.</p>
+  <ul id="rows"></ul>
+
 </div>
 <script>
 var state = document.getElementById("state");
@@ -43,8 +75,51 @@ fetch("/api/health", { headers: { "Accept": "application/json" } })
   .then(function (res) { return res.json(); })
   .then(function (data) {
     text(data.storage === "postgres" ? "Connected." : "Not connected yet (" + data.storage + ").");
+    parts(data);
   })
   .catch(function () { text("The server was not reached; is the preview open?"); });
+
+/* What the database really holds, not only whether a connection is there: the
+   trade tables 001 and 002, the two columns 004 adds, the person column of 005,
+   and whether the outbox is a row rather than a list in this process. */
+function parts(data) {
+  var box = document.getElementById("parts");
+  if (!data || data.storage !== "postgres") {
+    box.textContent = "The records are in this process only, so a restart loses " +
+      "them (storage: " + ((data && data.storage) || "unknown") + ").";
+    return;
+  }
+  box.textContent = [
+    "the trade tables: " + (data.trade ? "here" : "missing"),
+    "004 (deals.road, offers.cost): " + (data.road && data.cost ? "here" : "not applied"),
+    "005 (owner_id): " + (data.owner ? "here" : "not applied"),
+    "outbox: " + (data.outbox && data.outbox.durable
+      ? "a row in the database" : "in this process only")
+  ].join(" · ");
+}
+
+/* The record of the last migration run, as the tool wrote it: `applied` was
+   proved on this database, `held` waits for its own key, `failed` carries why.
+   It names no host and no string, so the owner's session is enough to read it. */
+fetch("/api/migration-status", { headers: { "Accept": "application/json" } })
+  .then(function (res) { return res.json(); })
+  .then(function (data) {
+    var box = document.getElementById("migrations");
+    if (!data || !data.ok) {
+      box.textContent = (data && data.error) || "The record could not be read.";
+      return;
+    }
+    var lines = Object.keys(data).filter(function (key) {
+      return key.indexOf("irx:migration:") === 0 && /:status$/.test(key);
+    }).sort().map(function (key) {
+      return key.replace("irx:migration:", "").replace(":status", "") + ": " + String(data[key]);
+    });
+    box.textContent = lines.length ? lines.join(" · ")
+      : "No migration has run on this database yet.";
+  })
+  .catch(function () {
+    document.getElementById("migrations").textContent = "The server was not reached.";
+  });
 
 document.getElementById("save").addEventListener("click", function () {
   var field = document.getElementById("url");
@@ -65,6 +140,86 @@ document.getElementById("save").addEventListener("click", function () {
     field.value = "";
     text("Connected. " + data.buyers + " buyers, " + data.suppliers + " suppliers.");
   }).catch(function () { text("The server was not reached."); });
+});
+
+/* ---- the outbox: what is waiting, and what became of it ---- */
+var box = document.getElementById("outbox");
+var list = document.getElementById("rows");
+
+function show(data) {
+  if (!data || !data.ok) {
+    box.textContent = (data && data.error) || "The outbox could not be read; sign in first.";
+    return;
+  }
+  var stats = data.stats || {};
+  box.textContent = (stats.queued || 0) + " waiting, " + (stats.sent || 0) + " sent, " +
+    (stats.dead || 0) + " given up on" +
+    (data.durable ? " — kept in the database" : " — this process only, so not durable yet") +
+    ((data.channels && data.channels.telegram)
+      ? " — Telegram is configured" : " — no channel is configured, so nothing can be delivered yet");
+  list.textContent = "";
+  (data.rows || []).slice(0, 10).forEach(function (row) {
+    var item = document.createElement("li");
+    var head = document.createElement("b");
+    head.textContent = row.channel + " · " + (row.to || "no recipient") + " · " + row.status +
+      (row.attempts ? " · " + row.attempts + " tries" : "");
+    var body = document.createElement("div");
+    body.textContent = String(row.body || "").slice(0, 120);
+    item.appendChild(head);
+    item.appendChild(body);
+    if (row.lastError) {
+      var why = document.createElement("div");
+      why.textContent = row.lastError;
+      item.appendChild(why);
+    }
+    list.appendChild(item);
+  });
+}
+
+function loadBox() {
+  fetch("/api/outbox", { headers: { "Accept": "application/json" } })
+    .then(function (res) { return res.json(); })
+    .then(show)
+    .catch(function () { box.textContent = "The server was not reached."; });
+}
+
+loadBox();
+
+document.getElementById("relay").addEventListener("click", function () {
+  box.textContent = "Trying…";
+  fetch("/api/outbox/relay", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+    body: "{}"
+  }).then(function (res) { return res.json(); }).then(function (data) {
+    if (!data || !data.ok) {
+      box.textContent = (data && data.error) || "The relay did not run.";
+      return;
+    }
+    box.textContent = data.sent + " sent, " + data.failed + " failed, " +
+      data.waiting + " waiting.";
+    loadBox();
+  }).catch(function () { box.textContent = "The server was not reached."; });
+});
+
+/* One test row, named as a test: it is queued on the internal channel, which is
+   never handed to anyone, so the row can be proved to survive a restart without
+   sending a message to a person. It is refused without the owner's session. */
+document.getElementById("testRow").addEventListener("click", function () {
+  box.textContent = "Queueing…";
+  fetch("/api/outbox", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+    body: JSON.stringify({ action: "test" })
+  }).then(function (res) { return res.json(); }).then(function (data) {
+    if (!data || !data.ok) {
+      box.textContent = (data && data.error) || "The test row was not queued.";
+      if (data && data.why) box.textContent += " — " + data.why;
+      return;
+    }
+    box.textContent = "Queued " + data.outbox + " (never delivered).";
+    loadBox();
+  }).catch(function () { box.textContent = "The server was not reached."; });
 });
 </script>
 </body>

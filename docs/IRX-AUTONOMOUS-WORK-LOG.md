@@ -1,0 +1,584 @@
+# IRX — AUTONOMOUS WORK LOG
+
+Owner directive: secure revenue-ready pilot, autonomous execution. This file records what
+was changed in this round, with the evidence level of each item. It does not replace
+`docs/IRX-MASTER-BUSINESS-TECHNICAL-GAP-REGISTER.md` (the audit of record); it logs the
+work done since that audit.
+
+**None of the changes below was executed.** No server was started, no test was run, no build
+was performed, no migration or database was touched, nothing was committed, pushed or
+deployed. Every item is **Code Inspected**: it was written by reading the code and the tests
+that guard it. A build and one run of the ten suites are still owed before any of it is called
+verified.
+
+**Correction of the previous entry's count.** The previous answer said "6 files changed". The
+real list of the previous round is **seven code/test files** — four tracked and modified
+(`server/index.js`, `server/store.js`, `tools/selftest.js`, `tools/http-test.js`) and three
+untracked and modified (`server/costs.js`, `server/reps.js`, `server/services.js`) — plus two
+documents (`docs/IRX-AUTONOMOUS-WORK-LOG.md` new, `docs/IRX-MASTER-BUSINESS-TECHNICAL-GAP-REGISTER.md`
+annotated). `git diff` shows only the tracked four; the other three do not appear in a diff
+because they are untracked.
+
+## 0. Round 2 — the live process with no database, closed for every change
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 8 | D3-17 (P0) | A live process (`IRX_ENV=production`) with no database accepts **no change**: every mutating entry point of the store returns `{ ok:false, status:503, storage:true, error:"IRX_ENV is production and there is no database: no change is accepted…" }` and leaves the document as it was. One wrapper, `guarded()`, is applied at the module's own export table, so no route can forget it. | `server/store.js` (`storageRefusal()`, `guarded()`, `module.exports`) | Code inspected; guard: `productionNoDbTest()` |
+| 9 | D3-17 (P0) | A live process with no database still **reads** the sample records (the owner signs in and the page says `storage: memory`, `pool: false`), so the state is visible and visibly not durable. Sessions may still be opened in this process; no business record is written. | `server/store.js` (same guard; `sessionStart`, `accountSignin` and the reads are not wrapped) | Code inspected; guards: `productionNoDbTest()` |
+| 10 | D3-17 (P0, test) | New HTTP guard, `productionNoDbTest()`: a production process with no `DATABASE_URL`. Asserts the health answer says memory and no pool; the owner reads the sample state; eight writes (`/api/action` twice, `/api/message`, `/api/rates`, `/api/cost`, `/api/reps`, `/api/services`, `/api/public/rfq`) each answer **503**, `ok:false`, `storage:true` and name "no database"; the seed reset answers **403 closed**; and no refused change moved the document version. | `tools/http-test.js` (new function; called after `productionCutTest()`) | Test written, **not run** |
+| 11 | D3-17 (P0) | Two routes that mapped every refusal to 400 now answer **503** when the refusal is a storage refusal: `/api/public/rfq` and `/api/message`. | `server/index.js` (the two `sendJSON` refusal lines) | Code inspected |
+| 12 | — (test) | The HTTP suite's main run is now a **preview** with no database of its own: memory is written only in a non-production process. The live-process rule ("the seed reset is refused with 403 and closed") moved out of `main()` into `productionNoDbTest()`. | `tools/http-test.js` (`main()` `IRX_ENV`; the removed live-reset block) | Code inspected; **not run** |
+
+What the second guard proves, and what it does not: it proves the refusals at the HTTP edge for
+the writes that exist. It does not prove database durability — no database is opened by any of
+these tests, and that stays blocked on the owner (OA-2, OA-3).
+
+## 0.1 Revenue core, first slice — the reward engine as rules
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 13 | D6-01, D6-02, D6-06 (new) | The reward engine, as pure rules: 15% buyer and 15% supplier of the net collected commission; the combined cap of 25% on the total, whether one representative introduced both sides or two introduced one each; the service band 10–15% of the divisible net service income at the rate IRX recorded; the basis net of tax, refunds, chargebacks and pass-through; three separate states (estimated, confirmed, payable) with `payable` only when collected and owner-approved; 180-day attribution protection from the approval date; the same collected income rewarded once. Integer minor units, basis points, rounding down once, remainder given out one minor unit at a time. | `server/rewards.js` (new) | Code inspected; 15 assertions in `tools/selftest.js`, **not run** |
+| 14 | D6-01 (new, test) | The assertions: 15% each side; cap 25% for two and for one; net of deductions; deduction above collection refused; estimated vs confirmed vs payable; day 180 inside and day 181 outside; a repeated income id is not rewarded twice; a service rate inside and outside the band; an introduction without evidence refused; an odd capped total adds up to the cent. | `tools/selftest.js` (end of file, before the failure summary) | Written, **not run** |
+
+Not yet connected: the engine is not wired to a stored collection record, because no collection
+ledger exists (step B) and no payment has ever been received. **No money, no payment, no
+payout.** The engine computes what IRX would pay from a collection the owner records.
+
+## 0.2 Revenue core, second slice — the collection ledger and its reward
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 15 | D8-01 (new) | The collection ledger: one record per deal in `meta` (`irx:collect:<dealId>`), the same shape as the cost file. The commission due is a **term** (owner/finance/manager) and never money: `collected` stays zero until a collection event is recorded. A collection event names its own id, date, receipt reference, contract version and the account that recorded it; tax and pass-through are kept apart from the net; a refund or a chargeback is its own event and can never take away more than was collected and kept; the settle state is computed (uncollected, partial, settled). The same event id twice is refused (duplicate), never counted twice. | `server/collections.js` (new) | Code inspected; 13 assertions in `tools/selftest.js`, **not run** |
+| 16 | D6-01, D8-01 | The reward engine is joined to the ledger: `collections.incomeOf` hands the reward only the money actually collected (with refunds and chargebacks), and `store.collectionReward` checks every attribution against the representative registry (unknown, suspended or inactive is refused) before `rewards.reward`. | `server/store.js` (`collectionRead`, `collectionDue`, `collectionEvent`, `collectionReward`) | Code inspected; assertions in `tools/selftest.js` |
+| 17 | D8-01 | The route `/api/collections`: `GET ?deal=` (cost:read) and `POST` with `action` due / collect / refund / chargeback / reward (cost:write, owner session + second factor when set). A duplicate event is 409; nothing is paid. | `server/index.js`, `server/rbac.js` (`ROUTES` two rows) | Code inspected; **no HTTP guard written yet** |
+
+Not yet done: **buyer and supplier accounts**, the **Document Center**, the owner dashboard
+panel for the ledger, and the synthetic end-to-end trade. The ledger has no UI and no HTTP
+assertion yet; it is a module, a route and pure assertions.
+
+## 0.3 BUILD VERIFIED — the Docker build ran and passed
+
+`publish_preview` built the `Dockerfile` and every `RUN` step passed:
+`tools/pages.js`, `tools/selftest.js`, `tools/secret-scan.js`, `tools/site-test.js`,
+`tools/publish-site.js --check`, `tools/migration-check.js`, `tools/matrix-count.js`,
+`tools/env-check.js`, `tools/http-test.js`, `tools/offline-test.js`,
+`tools/store-test.js`, `tools/outbox-test.js`. The preview link answered
+`https://bazaar-export-8a2u--preview.freemilk.app`. **Build Verified**; still **not**
+Runtime Verified (no page was opened and no database was touched by this round).
+
+Defects the build found and that were fixed (each is a real run, not an inspection):
+
+| # | Defect found by the build | Fix | File |
+|---|---|---|---|
+| 18 | `selftest`: "the same request twice is the case already here" failed — the duplicate check required all 22 terms to match, while the new request stated only three | Compare only the terms the new request actually states; product and qty are always stated | `server/request.js` (`findDuplicate`) |
+| 19 | `http-test`: in a live process with no database the public form took a request (200); now refused 503 | `productionOpenTest` updated to the closed rule | `tools/http-test.js` |
+| 20 | `http-test`: a collection without tax/pass-through was refused ("integers, 0 or more") | A deduction not stated is zero | `server/collections.js` (`event`) |
+| 21 | `http-test`: concurrent public submissions hit 429 because refused malformed requests used up the allowance | Limit counts only accepted requests (`overLimit` / `countHit`) | `server/index.js` |
+| 22 | `http-test`: `sellerInvite` was not defined in `scopeTest`, so four scope assertions failed 401 | The owner's invitation of the seller was added (email `sina@example.com`, role `sales`) | `tools/http-test.js` |
+
+## 1. Code changes, round 1
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 1 | D3-17 (P0) | A live process no longer falls back to memory when the database it was given cannot be reached: `store.init()` now throws in `IRX_ENV=production` with the reason, ends the pool, and serves or writes nothing afterwards. A preview keeps its documented fallback and never touches the live database. | `server/store.js` (`init()`, catch block) | Code inspected. Guard: `tools/http-test.js` `productionCutTest()` |
+| 2 | D3-17 (P0) | A live process with no `DATABASE_URL` at all now logs plainly that what it keeps lives in this process only and is lost on restart (no longer silent). | `server/store.js` (`init()`) | Code inspected |
+| 3 | D2-01 (P1) | `reads()` is closed to a caller the server cannot name: a write key alone no longer opens the records for reading, a blocked environment hands out no record, and a live process serves its records to its own session or the read key only. The open default now needs no environment word, no password and no key at all. | `server/index.js` (`reads()`) | Code inspected |
+| 4 | D2-02 (P1) | `roleOf()` answers no role in a blocked **or live** environment when nothing is configured (no password, no keys), so the owner pages and every record route are refused instead of being handed to an anonymous caller as `owner`. A signed-in account keeps its own role — the blocked-environment owner session asserted by `blockedResetTest` still works. | `server/index.js` (`roleOf()`) | Code inspected |
+| 5 | D3-03 (P1) | The process-local copies of cost files, representatives and service requests are no longer read once and kept for ever: with a database each is read through on every call (the reading `rateList()` already did). Without a database the process map remains the only copy, as before. | `server/costs.js` (`load(dealId)`), `server/reps.js` (`load()`), `server/services.js` (`load()`) | Code inspected |
+| 6 | D8-02 (P2, TESTGAP) | A named assertion for the commission-once arithmetic of the final offer: cost 97 850.00, commission 1 920.00, build 99 770.00, price 100 000.00, margin 230.00 — the commission is separated from the verified costs and added exactly once. | `tools/selftest.js` (`costs` block, after "the final offer is made with its version…") | Assertion written, **not run** |
+| 7 | D3-17 (P0, test) | A new HTTP guard, `productionCutTest()`: starts one process as `IRX_ENV=production` against a closed port on `127.0.0.1` (no outside host), and asserts it never answers `/api/health`, stops, exits non-zero, names the database in the reason, and never prints "falling back to memory". | `tools/http-test.js` (new function; called from `main()` after `productionOpenTest()`) | Test written, **not run** |
+
+Nothing was removed, rewritten wholesale or simplified. No existing assertion was changed to
+make a change pass: the one behaviour that could conflict with existing assertions
+(`reads()` / `roleOf()` in production and blocked environments) was checked against
+`productionOpenTest` and `blockedResetTest`, which use a password or no identity and keep
+answering as they did.
+
+## 2. Confirmed correct by reading — no change needed
+
+| Behaviour | Where | Reading |
+|---|---|---|
+| Whole-document read maps query results in query order | `server/db.js` `readResultSets()`: `rfqs` is result 3, `messages` result 4, matching the order of the 15 queries in `read()` | Correct. The guard for it is still missing (see §3). |
+| Commission is added once in the final offer | `server/costing.js` `finalOffer()`: `costsMinor = verified − commission`, both converted separately, then `marginOf(price, costs, commission)` | Correct; now asserted (row 6 above) |
+| Margin is read from the saved final-offer snapshot, never recomputed at today's rates | `server/costs.js` `withMargin()`: reads `file.versions` by version, requires `calculationVersion === 2`, re-balances cost + commission against the snapshot's price, reports *unknown* for a legacy offer | Correct |
+| Replacing the commission keeps earlier terms as removed history | `server/costs.js` `commission()`: earlier commission lines become `removed` with their reason, never deleted | Correct; but the term has no effective date (D6-08, still open) |
+| Associated row scope on every record read that exists | `server/scope.js` + `server/index.js`: `/api/state`, `/api/report`, `/api/messages`, `/api/reps`, `/api/services`, `/api/quote-compare` | Correct and fail-closed; the five missing assertions are still owed |
+
+## 3. What was not done, and why
+
+| Item | Reason | Owner action |
+|---|---|---|
+| Commit of the tree (D13-01, P0) | Committing is the owner's act and is not done autonomously | OA-1 |
+| Migration 005 / any DDL, schema change, reset, restore | Needs the owner's separate explicit approval; none was requested or run | OA-4, OA-2 |
+| Second real account, isolation proof | Needs an invitation and an account the owner controls | OA-5 |
+| Run of the build or of the ten suites | No shell is available in this session; nothing was executed | Build on the owner's side |
+| Production without `DATABASE_URL` refusing writes | The build's own HTTP suite runs a live process with no database and asserts writes into memory (`"storage":"memory"`, live reset refused 403). Flipping that would break the build's test and cannot be verified from here | Owner decision: supply `DATABASE_URL` in production, or approve rewriting that suite |
+| Document Center (upload, storage) | Needs a storage destination and an owner decision; nothing external was configured | OA-9 |
+| Collection record / reward engine (15/15/25) | Needs the owner's confirmed commercial rules and a payment model; a blank model would be money without a basis | OA-13 |
+| `/api/backup` and restore proof | `BACKUP_SIGNING_KEY` and a separate dev database are not set; no backup can be produced or restored | OA-3, OA-2 |
+| Mobile layout of the owner pages | Needs measurement on a real phone viewport; not measurable from here | Build/browser check |
+| Five missing assertions of the last round (result mapping, quote denial, margin snapshot, retained commission history, commission once) | One of the five is now written (commission once). The other four need careful reading of the assertions around them in the 3 100-line suite before adding | Engineering, next round |
+
+## 4. Next actions, in order
+
+1. Run the ten build suites (`selftest`, `store-test`, `outbox-test`, `migration-check`,
+   `env-check`, `publish-site --check`, `site-test`, `secret-scan`, `matrix-count`, and
+   `http-test` with a clean environment). This round's changes are unverified until then.
+2. If green, commit the tree on a branch (owner).
+3. Write the remaining four assertions of the last round.
+4. Set `BACKUP_SIGNING_KEY` and a separate development database; prove one signed backup
+   and one restore into the separate database (owner + engineering).
+5. Open the buyer account and the supplier account (the first real product work).
+6. Then the collection record and the reward engine.
+
+## 5. Round 4 — the revenue core joined, the Document Center, and the build run again
+
+Every item below is **Build Verified**: `publish_preview` built the `Dockerfile` after these
+changes and every `RUN` step passed — `pages.js`, `selftest.js`, `secret-scan.js`, `site-test.js`,
+`publish-site.js --check`, `migration-check.js`, `matrix-count.js`, `env-check.js`, `http-test.js`,
+`offline-test.js`, `store-test.js`, `outbox-test.js`. No page was opened and no database was
+touched, so **Runtime Verified** is still owed; migrations 001–005 were not run.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 23 | ACC-01, B1/B2 (partial) | An invitation may name the party it acts for (`partyId`), the account view carries it, and the session record keeps it. `parties.link` attaches an account, a request and a deal to a party, refusing a duplicate. Route `/api/parties` gains `action:"link"`. A supplier party account invited with role `supplier`, `supplierId` = the party's id and `partyId` = the party's id is scoped by `server/scope.js`; a buyer party account invited with role `sales` and `partyId` sees only rows stamped with its own account id. | `server/accounts.js`, `server/parties.js`, `server/store.js`, `server/index.js`, `server/index.js` session | Build Verified (selftest + http-test) |
+| 24 | E1–E5 (partial) | **Document Center, first slice**: `server/documents.js` — a private file attached to a deal or a party, MIME allow-list (PDF, PNG, JPEG, text), 256 KB hard cap, the caller's name reduced to a bare name, sha256 + byte count, version chain (`replaces`; the old version is kept marked `superseded`), `verify`/`reject` by owner, manager or compliance with the reason, `validUntil` expiry computed, bytes kept with the record in the `meta` table as base64 (no external service). Route `/api/documents`: GET list metadata or `?raw=<id>` as an attachment with `no-store`; POST `create` (`doc:write`) or `verify` (`doc:verify`), the owner's session, CSRF header and the second factor where set. New permissions `doc:read`, `doc:write`, `doc:verify` in `server/rbac.js`; `supplier` role rights unchanged (still 4). | `server/documents.js` (new), `server/rbac.js`, `server/store.js`, `server/index.js` | Build Verified (selftest + http-test) |
+| 25 | F1, F3, PLT-05 | **Command Center**: two server-backed pages with their own dictionary words in English and Persian — *Collection Ledger* (under Finance) and *Buyer & Supplier Accounts* (under Buyer): load, record, and verify through the server; KPIs in a two-column phone grid, forms in `.calcgrid`, every table inside `.scroll`, so no horizontal scrolling is asked of the page. The ledger page computes nothing itself and holds the server's answer, not a copy. | `irx-command.html` | Build Verified (page checks); browser/mobile measurement still owed |
+| 26 | A10 | The four assertions still missing after the last round are written, each named: `readResultSets` maps `rfqs` at index 3 and `messages` at index 4; `scope.canCompareQuotes` is true only with `records:all`; the margin stays the saved offer's snapshot (230.00) after the commission is replaced (2% → 5%, 4800.00) while the earlier line stays `removed`; the raw document only from `file()`, a superseded version not re-verified, a role without `doc:write` refused; a party link and its duplicate; and the **synthetic trade chain** (buyer company, supplier company, verified product, representative approved and active, commission term, a 2500 collection, 15% = 375 confirmed until the owner approves, then payable, and never rewarded twice). | `tools/selftest.js` | Build Verified (ran in the build) |
+| 27 | B1/B2, E2–E3 (HTTP) | The HTTP guard grows: a supplier party registered, a link, a document uploaded with its bytes absent from the JSON, the list, the raw attachment with `no-store`, a role without `doc:read` refused 403, the owner verifying. | `tools/http-test.js` | Build Verified (ran in the build) |
+
+What was **not** done, and why: no migration or DDL was run (not approved); nothing was committed,
+pushed, deployed or published to production; production was not touched; no secret was changed;
+no message or payment was made. The Document Center holds small papers in the database, not a
+scan library, and there is no antivirus scan; the owner's storage decision (OA-9) is still open.
+The buyer's own sign-in page, the request engine's path field and the supplier's own dashboard
+are not built yet. The backups and the restore proof remain blocked on OA-2 and OA-3.
+
+## 6. Round 5 — the buyer's own request, the four trade paths, and the owner's reward approval
+
+All **Build Verified** by `publish_preview` (the Docker build; `selftest` and `http-test` ran and
+passed inside it). No page opened, no database touched, no migration run, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 28 | TRD-02, B4 | **The four trade paths**: `request.create` takes `path` and refuses any word that is not `domestic`, `export`, `import` or `service`; a request with none stays none. `ensureCase` carries the path from the RFQ, the public form refuses an unknown path, and the request's stored JSON payload keeps it through the database mapping (the note payload is the whole record). | `server/request.js`, `server/actions.js` | Build Verified |
+| 29 | B1, B10 | **The buyer's own request**: `store.requestOpen` opens a case through the one case engine for the signed-in account (needs `records:write` and an account id), stamps `ownerId` with that account id so `server/scope.js` shows it to nobody else, accepts the deal's terms (product, qty, unit, quality, packing, specs, currency, origin/destination, incoterm, delivery window, due date, ready/transit days, target price, budget, payment terms, documents, message), and links the named party to the request through `parties.link` (a party that does not exist is refused before the case is opened). Route `/api/requests`: GET is `scope.visible` over `requests` for the caller (`records:own`), POST is `records:write` + the owner's session. `parties.find` added. | `server/store.js`, `server/index.js`, `server/rbac.js`, `server/parties.js` | Build Verified |
+| 30 | D7 | **The owner's reward approval is now a record**: `collections.approveReward` writes one record per collected income (`irx:reward-ok:<deal>:<event>`), role `owner` only, refuses a second approval of the same income, refuses a contract with no collected money, computes through `server/rewards.js` (the one engine) and writes the exact shares into the record. `store.collectionApprove` checks every attribution against the representative registry first. Route `/api/collections` gains `action:"reward-approve"` (cost:write, owner only, the second factor where set); `collectionRead` returns the deal's approvals. Nothing is paid. | `server/collections.js`, `server/store.js`, `server/index.js` | Build Verified |
+| 31 | A10, tests | Assertions: a trade path is one of the four and a bad word is refused; `parties.find` by id and unknown null; the approval by a non-owner refused, the owner's approval one record with total 375 and its share, a duplicate refused, a contract with no collection refused, `approvalsOf` reads it back; over HTTP a buyer account opens its own request with `path:"export"`, a bad path is 400, the account reads exactly its own row, the owner reads it, and a session is required; a reward approval without attributions is 400 and a sales account gets 403. | `tools/selftest.js`, `tools/http-test.js` | Build Verified (ran in the build) |
+
+Still not done: no runtime verification against the preview database; no second real account; no
+backup key or development database; the buyer/supplier sign-in pages, the supplier's own dashboard,
+document-to-cost verification linkage and the AI/acquisition/search work remain. The registry now
+holds 68 capabilities (66 + the buyer request and the reward approval).
+
+## 7. Round 6 — ownership in the payload, real documents behind verified costs, and CI
+
+All **Build Verified** by `publish_preview` (the Docker build; `selftest` and `http-test` ran and
+passed inside it). No page opened, no database touched, no migration run, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 32 | ACC-05, ACC-06, A5 | **Ownership survives without migration 005 for requests**: `requestNote` no longer strips `ownerId` from the JSON payload, and `requestFromRow` reads `source.owner_id \|\| payload.ownerId \|\| ""`. A database without the `owner_id` column now keeps the owner of a request in the note payload, so a scoped account still reads its own case after a restart; where the column exists it stays authoritative. The same payload route for tasks, messages, contacts and deals needs a stored payload column, which is the open OA-4 question. | `server/db.js` | Build Verified (new assertion: the owner survives in the payload when the column is absent) |
+| 33 | DOC-01, E5 | **A verified cost resolves a real document**: `costs.verifyLine` now loads the named `documentId` from the Document Center and refuses it when it is not a document, when it belongs to another deal, when it is `rejected` or `superseded`, and when the verifier is the one who uploaded it. A fabricated id (`DOC-NOT-REAL`) verifies nothing. `costs.js` requires `documents.js`; no cycle. | `server/costs.js` | Build Verified (selftest and http-test create real documents for the deal, then verify against them; the fabricated id is asserted refused) |
+| 34 | A11 | **CI workflow**: `.github/workflows/ci.yml` runs on push to `main` and on pull requests — pages build, selftest, secret scan, site test, publish allowlist, migration check, matrix count, environment inventory, store rules, outbox rules, the HTTP suite in a preview process with no database, and the offline scenario. It becomes active on the first push (OA-1). | `.github/workflows/ci.yml` (new) | Written; not run (needs a push) |
+
+Still not done: no runtime verification against the preview database; no second real account; no
+backup key or development database; ownership payload only for requests (not yet tasks, messages,
+contacts, deals); buyer/supplier sign-in pages, supplier dashboard, AI/acquisition, matching,
+meetings, translation, logistics, support, marketing and browser-measured mobile layout remain.
+Registry now holds **71 capabilities** (68 + ownership payload, document-verified cost, CI).
+
+## 8. Round 7 — the buyer/supplier portal and the party on the session
+
+**Build Verified** by `publish_preview` after one real failure the build found and that was fixed
+(see row 38). No page opened in a browser, no database touched, no migration, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 35 | PRT-03 (new) | **Buyer & Supplier Portal page**: sign-in with address, password and (when set) the authenticator code through `/api/auth/login`, sign-out, a two-language (English / فارسی, LTR / RTL) mobile-first page that reads only the server's scoped answers — `/api/auth/me`, `/api/requests` (the account's own rows), `/api/state` (the scoped document: a supplier sees its own offers), and opens a request through `/api/requests` when the role carries `records:write`. KPIs in a two-column grid, every table in a `.scroll` wrap, no horizontal page scroll. Served at `/irx-portal.html` to a visitor without the owner's session; every record behind it is gated by the server, not the page. | `irx-portal.html` (new) | Build Verified (selftest page check, http-test page served) |
+| 36 | ACC-01, PRT-02 | **The session carries the party**: `accounts.sessionStart` keeps `partyId`, `auth.session` returns it from the session record (never from the cookie), and `/api/auth/me` tells the signed-in account the party it acts for. | `server/accounts.js`, `server/auth.js`, `server/index.js` | Build Verified (selftest, http-test) |
+| 37 | tests | Assertions: a session keeps the party the account acts for; the portal page links the sign-in, the requests, the state and the me routes; over HTTP the portal page answers 200 to a visitor, and the signed-in account's `/api/auth/me` carries `partyId`. | `tools/selftest.js`, `tools/http-test.js` | Build Verified |
+| 38 | defect found by the build | The first build failed at `selftest`: `Cannot use 'in' operator to search for 'salt' in null` at line 2304. Cause: the new portal test called `accounts.forget()` inside an async block, while an earlier async block (the accounts tests) was awaiting and then read the records the call had cleared — the suite's async blocks interleave. Fix: the portal test no longer clears the accounts map; it starts one session and reads it. The build then passed. | `tools/selftest.js` | Build Verified after fix |
+
+Still not done: no runtime verification against the preview database; no second real account; no
+backup key or development database; ownership payload for requests only; AI/acquisition, matching,
+meetings, live translation, logistics beacon, support centre, marketing/SEO, supplier self-service
+pages beyond the portal, and browser-measured mobile layout remain. Registry now holds
+**72 capabilities** (71 + the portal page).
+
+## 9. Round 8 — the matching engine and the acquisition register
+
+**Build Verified** by `publish_preview` (Docker build; `selftest` and `http-test` ran and passed
+inside it). No page opened, no database touched, no migration, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 39 | MCH-01 | **The matching engine**: `server/matching.js` — rules only. A supplier is a candidate when its product matches the request (word overlap, one name containing the other, or at least half the smaller word set); a non-matching product, a rejected or suspended company and a non-supplier are never candidates. Score out of 100 with written reasons: product 50, verified product 15, verified company 15, destination country 10, a second matching product 5, a recorded capacity 5. It returns a ranking and never chooses a supplier. `store.matchRequest` gathers the candidates from the party registry without private contact details; route `GET /api/matching?request=` is `records:all` only (the internal reading is not a buyer's or supplier's to call). | `server/matching.js` (new), `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (selftest ranking/reasons/no-choice; http-test ranks the verified supplier for the buyer's request and refuses a scoped account) |
+| 40 | ACQ-01 | **The acquisition register**: `server/acquisition.js` — one lead per record in `meta` (`irx:acq:<id>`) with kind (buyer/supplier), company, country, product, **source (required)**, source URL, evidence, note. Statuses `discovered → reviewed → promoted / rejected`; a rejected lead needs its reason; a discovery is never called verified. `store.acqPromote` turns a reviewed lead into a party record through `server/parties.js` (starts `registered`, no verification, products ahead of it) and the lead keeps its history and the new party's id. Routes `GET/POST /api/acquisition`: list `party:read`, discover/review/reject `records:write`, promote `party:write`. | `server/acquisition.js` (new), `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (selftest lifecycle; http-test discover → review → promote creates a `SUP-` party and the lead reads back `promoted` with the party id) |
+
+How they help trade acquisition and revenue: a lead carries its source and evidence, a person
+reviews it, and only then does a company exist as a party; the matching engine reads verified
+supplier products against a buyer's request and names its reasons, leaving the choice on the
+quote comparison — no public data or model output is ever presented as a verified supplier.
+
+Still not done: AI model calls and their usage ledger, the supplier/buyer sign-in pages beyond the
+portal, meetings, live translation, logistics beacon, support centre, marketing/SEO, ownership
+payload for four lists, browser-measured mobile layout, runtime verification. Registry now holds
+**74 capabilities** (72 + matching engine + acquisition register).
+
+## 10. Round 9 — the matching engine reads more of the deal, and the AI usage ledger
+
+**Build Verified** by `publish_preview` (Docker build; `selftest` and `http-test` ran and passed
+inside it). No page opened, no database touched, no migration, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 41 | MCH-01 | **The matching engine reads the whole offer, not only the product name**: the score out of 100 now counts product 40, verified product 10, verified company 10, destination country 10, a capacity that covers the requested quantity 10 (a capacity recorded without covering it 5), a requested incoterm the supplier offers 5, a requested payment term the supplier accepts 5, every document the request names held by the supplier 5, an offered price within the request's target 5, a second matching product 5. Quantities and capacities are read by their number ("20 tons" is 20); currencies must agree before a price is compared; every point carries its own written reason. Still a ranking, never a choice. | `server/matching.js` | Build Verified (selftest: scores 90 / 75 / 50 for the three candidates and each reason; http-test unchanged and passing) |
+| 42 | AI-02 (new) | **The AI usage ledger and its ceiling, as rules**: `server/aiusage.js` — cost in micro-USD (tokens × price per thousand × 1000, integer), one row per call with model, task, actor, tokens and cost (a row without model or cost is refused), the rows of a period, the period's total, and `allowed()` which **fails closed**: with no budget set no call is allowed; a call that would pass the period ceiling is refused with what is spent and what is left. Nothing calls a model here; the gateway (`server/ai.js`) is the one to write into it. | `server/aiusage.js` (new) | Build Verified (8 selftest assertions); wiring to the gateway call is still owed |
+
+How they help: the matching engine now separates two verified suppliers by the terms a deal really
+turns on (quantity covered, delivery and payment terms, documents, price against target), which is
+what a buyer's comparison needs; the AI ledger gives the owner the ceiling that keeps a model key
+from spending without limit before any model is ever switched on.
+
+Still not done: the AI gateway does not yet write the ledger (pending the assistant route), no
+model call, the supplier page beyond the portal, meetings, live translation, logistics, support
+centre, marketing/SEO, ownership payload for four lists, browser-measured mobile layout, runtime
+verification. Registry now holds **75 capabilities** (74 + the AI usage ledger).
+
+## 11. Round 10 — the AI ledger joins the real gateway, with a ceiling that fails closed
+
+**Build Verified** by `publish_preview` (Docker build; `selftest` and `http-test` ran and passed
+inside it). No page opened, no database touched, no migration, no model call (no key is set, so
+nothing was sent anywhere), nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 43 | AI-02, AI-03 (new) | **The gateway is governed**: `assistant.chat(text, history, hooks)` asks `allowed` before the model is called — when it says no, no call is made and the reason is thrown — and gives a successful answer to `record` so its cost is written down. `/api/assistant` builds both hooks from the store: with a model key set, `store.aiBudget` (the ledger rows against `IRX_AI_BUDGET_USD` for the day, 6000 micros estimated per call) decides; with no key set nothing is called and the prepared answer stands. `store.aiRecord` writes one row per call (model, task, actor, tokens in+out, cost in micro-USD) into `meta` under `irx:aiuse:<id>` with an audit line in the same write; `store.aiUsage` returns today's total, the ceiling and whether a call is allowed. `GET /api/ai-usage` (`cost:read`). Unset or zero `IRX_AI_BUDGET_USD` refuses every call (fail-closed). | `server/assistant.js`, `server/store.js`, `server/index.js`, `server/rbac.js`, `docs/ENV-INVENTORY.md` | Build Verified (selftest: refused call throws naming the budget and the ceiling, no call counted; allowed call with no key returns the prepared answer and records nothing; http-test: `/api/ai-usage` 401 without a session, owner reads `budgetMicros:0`, `allowed:false`, and `/api/assistant` still answers 200 with the prepared templates) |
+
+How it helps the business and the risk: a model key can no longer be spent without the owner's
+daily ceiling, every paid answer leaves a cost row and an audit line, and with no key or no budget
+the assistant falls back to its prepared answer instead of calling anything.
+
+Still not done: no model call was made (OA-14 key); acquisition-to-request linkage one click deep;
+supplier page beyond the portal; meetings, live translation, logistics, support centre,
+marketing/SEO; ownership payload for four lists; browser-measured mobile layout; runtime
+verification. Registry now holds **76 capabilities** (75 + AI-03).
+
+## 12. Round 11 — ZERO-COST: acquisition lead promoted straight into its request
+
+Policy in force: **zero cost** — no paid service, key, credit or model call; nothing was bought,
+configured or spent. `publish_preview` builds the free preview only. No commit, no migration, no
+database.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 44 | ACQ-01, ACQ-02 (new) | **A promoted lead links to the request it was discovered for**: `store.acqPromote` accepts `requestId`; the request is checked in the case list **before** the party is created (an unknown id answers 404 and makes no party), the party is made through `server/parties.js` as before, and the new party is linked to the case through `parties.link` — so a discovered buyer becomes a registered company attached to its request, with its own verification still ahead and no verified label carried. | `server/store.js` | Build Verified (http-test: an unknown request leaves no party — 404; a promoted buyer lead answers 200 with the case id and `kind:"buyer"` on the returned party) |
+
+How it helps: the chain *discovery → human review → party record → request* now closes in one act,
+which is the first real integration of the acquisition register into the trade flow.
+
+Still not done (zero-cost or owner-gated): supplier page beyond the portal, meetings and live
+translation (free substitutes to design), logistics/Cargo Beacon, support centre, marketing/SEO,
+ownership payload for four lists, single commission source, browser-measured layout, runtime
+verification, real model call (OA-14, and a budget in `IRX_AI_BUDGET_USD`). Registry now holds
+**77 capabilities** (76 + ACQ-02).
+
+## 13. Round 12 — the logistics register and the cargo beacon, with simulated kept apart
+
+Zero-cost continues: nothing bought, no key, no model call, no database, no commit. **Build Verified**
+by `publish_preview` (Docker build; `selftest` and `http-test` ran and passed inside it).
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 45 | LOG-03 (new) | **Shipment record and cargo beacon**: `server/logistics.js` — one record per shipment of a deal in `meta` (`irx:ship:<id>`): mode (sea/air/road/rail), origin, destination, carrier, tracking reference, status, events. The chain is `booked → in_transit → customs → delivered` and moves one step at a time; `delayed` and `cancelled` are side states that need their reason; delivered or cancelled is final. **Every event must state `simulated: true/false`** — an event with no label is refused — and the view counts simulated and recorded events apart with `onlySimulated` when every event is simulated. Routes `GET/POST /api/logistics` (`service:read` / `service:write`, owner session for a change). `logisticList`, `logisticCreate` (guarded), `logisticEvent` (guarded) in the store. | `server/logistics.js` (new), `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (selftest: deal required, label required, no step jump, supplier refused, recorded counted apart, delayed needs reason, delivered final; http-test: booking labelled simulated, unlabelled event 400, recorded in_transit counted apart, list by deal, 401 without session) |
+
+How it helps: a shipment is attached to its deal and every event is either a labelled simulation or
+a recorded fact — never the two shown as one — which is the honesty the pilot needs before any real
+tracker is connected.
+
+Still not done (all zero-cost-compatible): supplier page beyond the portal, ownership payload for
+tasks/messages/contacts/deals, single commission source, meetings with a free substitute, live
+translation, support centre, marketing/SEO, browser-measured mobile layout, runtime verification.
+Registry now holds **78 capabilities** (77 + LOG-03).
+
+## 14. Round 13 — the support centre, scoped to its owner
+
+Zero-cost continues; **Build Verified** by `publish_preview` (Docker build; `selftest` and
+`http-test` passed inside it). No page opened, no database, no migration, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 46 | SUP-01 (new) | **Support tickets**: `server/tickets.js` — one record per ticket in `meta` (`irx:ticket:<id>`): subject, kind (support/complaint/dispute), priority, optional deal, status `open → answered → closed`, the thread of messages and the closing reason. Any role that may write a message opens a ticket and answers; closing is a role that may write records, with its reason written down; a closed ticket takes no reply and is not closed twice. **A role without `records:all` reads and answers only the tickets it opened** (another account's ticket is not listed and a reply to it is 403). Routes `GET/POST /api/tickets`; store wrappers `ticketList`, `ticketCreate`/`ticketReply`/`ticketClose` (guarded). | `server/tickets.js` (new), `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (selftest: subject and body needed, supplier opens, owner answers, own-only list, another account refused 403, close needs reason, closed takes no reply; http-test: a signed-in account opens its ticket, reads it, close without reason 400, 401 without session) |
+
+Still not done: supplier page beyond the portal, ownership payload for tasks/messages/contacts/deals,
+single commission source, meetings with a free substitute, live translation, marketing/SEO,
+browser-measured mobile layout, runtime verification. Registry now holds **79 capabilities**. Zero-cost
+policy in force.
+
+## 15. Round 14 — the portal carries the support tickets (supplier use)
+
+**Build Verified** by `publish_preview`. Zero-cost; no page opened, no database, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 47 | PRT-03, SUP-01 | The portal (`irx-portal.html`) now reads `/api/tickets` for the signed-in account and shows its own tickets with their thread; a role that may write a message opens a ticket and replies through the same page, and a closed ticket offers no reply button. Both languages (en/fa) carry the new words; the ticket reply button and forms are inside the existing mobile-first layout. A supplier account (message:read/write) can therefore use the portal for its tickets, and the server scopes the list to its own rows. | `irx-portal.html`, `tools/selftest.js` (page check now includes `/api/tickets`) | Build Verified |
+
+## 16. Round 15 — one commission truth of a deal
+
+Zero-cost; **Build Verified** by `publish_preview` (Docker build; `selftest` and `http-test` passed).
+No page opened, no database, no migration, nothing committed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 48 | FIN-04 (new) | **One commission truth**: `store.commissionTruth` reads the deal's cost file through the one cost reader; when the file has a verified commission line, that is the source (`"source":"cost-file"`, its value and currency); otherwise the deal record's own commission is returned and **named as the fallback** (`"source":"deal-record"` or `"none"`), with both values present so a reader can see whether they agree. Route `GET /api/commission?deal=` is `cost:read` only. Nothing is computed or written by it. | `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (http-test: a deal id is required (400), the truth names its source and the deal, a sales account is refused 403) |
+| 49 | FIN-04 | **`/api/report` now reads the commission truth**: every deal in the report carries its truth row — `source`, the cost-file commission, the deal record's own number and `differs` when the two exist and disagree; a role without `cost:read` receives no truth row (the call is refused and skipped, not leaked). Nothing is replaced silently. | `server/index.js` | Build Verified (http-test: the report answers 200 with `commissionTruth` and `differs`) |
+
+## 17. Round 23 — P1 closed: the second account on the real database
+
+Zero-cost; **Build Verified** by `publish_preview` (Docker build, `selftest` and `http-test` passed)
+and **Runtime + Database Verified** on the preview build against `DATABASE_URL_DEV`
+(`8f145d2f58`). No migration, no DDL, no commit, no paid call. The owner allowed the test
+account's sign-in in the chat browser (OD-13); the account signed out and the browser holds no
+session.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 50 | BUY-01, D2-08 | **The buyer of a case an account opens is its name, not its account id**: `requests.buyer_id` points at `buyers(id)`, so writing the account id there made Postgres refuse every case an account opened ("a link to a record that is not there", 23503) while the memory copy kept it. `requestOpen` now writes `buyerId` only for a real `buyers` row (an unknown id is 404), keeps the account in `ownerId`, and takes the buyer name from the buyer row or the session (`by`). | `server/store.js`, `tools/http-test.js` (two assertions), `tools/selftest.js` (unchanged) | Runtime Verified on Postgres: `REQ-ACCT-1` (owner) and `REQ-ACCT-2/3/4` (test account) persisted with `buyerId:""` |
+| 51 | P1 durable ownership | **A buyer-side offer's owner is kept in the payload**: `offers` has no `owner_id` column, so after a restart the account saw none of its own offers. `writeOwner(client, "offers", offer)` writes `irx:own:offers:<id>` in the same transaction, the offer mapper reads `owners["offers:<id>"]`, and `writeOwner` touches the column only on the five tables that have it (asking an offer for `owner_id` would stop the whole write). | `server/db.js`, `server/scope.js`, `tools/selftest.js` (static assertions) | Runtime Verified: `OFF-000005` read back with its owner after a restart; `http-test` D2-18 flow passes |
+| 52 | P1 delete/restore | **The basket is scoped to the person of the trashed copy**: `scope.mine` reads `row.record.ownerId` for `trash` (`OWNER.trash = "ownerId"`), so a scoped account reads the basket for what it deleted and restores only that; another account's item and a legacy item with no owner are refused. | `server/scope.js`, `tools/selftest.js`, `tools/http-test.js` | Build Verified (selftest: own basket one row, legacy not read; http-test: A restores its own contact, B cannot restore A's message, a legacy item is refused); Runtime Verified on Postgres: `TR-1797378370250` / `TR-1797378387430` restored by the test account, a repeated restore 403 |
+| 53 | P1 isolation | **Isolation with an independent account on Postgres**: the test account `USR-MXPBEGMT-38F2` (`p1.test@irx.trade`, `sales`, no second factor) read only its own rows from `/api/state`, `/api/messages`, `/api/requests`, `/api/report`; 22 changes on the owner's and legacy rows were 403; its own creates carried its account id; D2-18 (case → buyer-side offer → deal) advanced and lost; after four restarts every row read back with its owner. | `server/scope.js`, `server/accounts.js` (no change) | Runtime + Database Verified (§1 of `docs/IRX-HANDOVER.md`) |
+
+## 18. Round 24 — the representative's commission payment (OD-14) and P2
+
+Zero-cost; **Build Verified** by `publish_preview` (`selftest` and `http-test` passed). No
+migration, no DDL, no commit, no paid call. Extra development stopped; the policy is matched
+to the finance module that already exists and P2 is continued inside its real scope.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 54 | PAY-01 (new) | **The representative's commission payment**: `payments.list` reads the owner's approved shares (`collections.allApprovals`) with the ledger's settlement, the day it became settled (from the ledger events) and the recorded deposit; `payments.record` writes one immutable payment in `meta` (`irx:pay:<id>`) with the receipt image inside the record, linked to rep, deal and the collected income, with its audit line `rep.payment`; `payments.receipt` hands the bytes to its own representative and the company roles that read money. Only the owner or a finance role records; refused before full settlement, without the owner's approval, for any amount but the approved share, without a real receipt, on the same share twice or the same receipt twice. No change, delete or automatic payment path exists. | `server/payments.js`, `server/collections.js` (`allApprovals`), `server/store.js`, `server/index.js` (`/api/rep-payments`) | Build Verified (selftest: four states, settlement day, the gate's text, no change/delete export; http-test: waiting_settlement → refused early 409 → awaiting_deposit → wrong amount 400 → owner records with receipt 200 → paid, receipt attachment for the rep only, 403 for another rep and a trade account, 409 twice, 401 without session) |
+| 55 | PAY-01 | **The two pages**: the Finance view lists the shares with the four simple states and records the real deposit (amount, currency, date, method, transaction reference, receipt file read by `FileReader`); the representative's own page (`irx-reps.html`) shows its share, state, the day the conditions were met, the paid amount/date/method and the receipt image link. The server decides every state; the page shows nothing as paid before the record exists. | `irx-command.html`, `irx-reps.html` | Build Verified (selftest text assertions); browser measurement owed (the owner signs in again) |
+
+
+## 19. Rounds 25–28 — P2 completed (OD-15), P3, P4, P5, P6 and P7's runtime check
+
+Zero-cost; **Build Verified** by `publish_preview` on each round (`selftest`, `http-test`,
+`site-test` and the other suites of the Docker build ran and passed). No migration, no DDL,
+no commit, no paid call. Browser and multi-user checks of the owner screens stay in the
+deferred list; they are not claimed.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 56 | OD-15 | **The service reward path**: `rewards.reward` for a service income no longer computes a share from `serviceRateBp`; the 10–15 % is returned as `suggested` (`minBp` 1000, `maxBp` 1500) and shown only; the agreed amount (`agreedMinor` on the record or the body) is required, else `{ok:false, negotiable:true}`, and the owner's approval hands it to `approveReward`; the real payment follows OD-14. | `server/rewards.js`, `server/collections.js`, `tools/selftest.js`, `tools/http-test.js` | Build Verified (`selftest`, `http-test`) |
+| 57 | R-01, PRT-01, PRT-02, PRT-03 | **P3 — supplier page**: `irx-supplier.html` (sign-in, own offers from the scoped `/api/state` with specs/quality/packing/incoterm/validity, its own shipments, documents only where `doc:read` exists — a supplier has none, so withheld; sign out). `server/logistics.js` scopes shipments for a supplier account by its `supplierId` through the deal's supplier (an unlinked account is refused), reads all for `service:read`, and lets a supplier record an event of its own shipment only; `create` stays `service:write`. Supplier role keeps its 4 rights. | `server/logistics.js`, `server/index.js`, `server/store.js`, `irx-supplier.html`, `tools/selftest.js`, `tools/http-test.js` | Build Verified (`selftest`, `http-test`: own offer only, `scoped:true` shipments, unlinked 403, create 403, unknown event 404); browser and real-database restart checks deferred |
+| 58 | R-07, MTG-01..03 | **P4 — meetings**: `server/meetings.js` (`meta` `irx:meet:<id>`): up to 50 participants (10 supported), read by the company roles with `records:all`/`records:write` and by another account only where a participant row names it and links to the case; invitations and answers, joining and leaving, reminders, agenda and minutes, cancellation with its reason, proposed UTC slots where each zone's local hour is 08:00–18:59, and the free fa↔en glossary translation (`method:"glossary"`, not a full automatic translation). Route `/api/meetings`, page `irx-meetings.html`. | `server/meetings.js`, `server/store.js`, `server/index.js`, `irx-meetings.html`, `tools/selftest.js`, `tools/http-test.js` | Build Verified (`selftest`, `http-test`: 11 participants, remind 10, other account 403/empty, no `@example.com`, propose, translate, cancel needs reason, second cancel 409); browser, multi-user and restart checks deferred |
+| 59 | R-10, R-12 | **P5 — market, country and product pages in both languages**: `content.js` carries the Persian of every product and the services, the four trade paths and the countries; `tools/pages.js` writes a page for every market (a catalogue category) and every country (Iran, the origin market — every product with `origin:"IR"`), the catalogues, the markets and countries indexes, the sitemap and robots, in English (LTR) and Persian (RTL, under `fa/`): unique title and description, self canonical, three hreflang links and switch link, `og:locale` and alternate, one `h1`, JSON-LD; robots bars the portal, the meeting room and the supplier page; no price, no supplier or buyer record on any page. `tools/site-test.js` checks them all (links, metadata, sitemap, robots, languages, duplicates, prices); `tools/site-files.js` names the new built folders. | `tools/pages.js`, `content.js`, `tools/site-test.js`, `tools/site-files.js`, `Dockerfile` | Build Verified; `site-test` ran in the build against the written pages (42 pages in two languages, 43 urls in the sitemap) |
+| 60 | R-11 | **P6 — mobile measurement of the public pages, in a real browser at phone width** (preview build): home, `/products/`, `/markets/`, `/countries/`, `/products/saffron-negin-grade-1.html`, `/markets/saffron.html`, `/countries/iran.html`, `/fa/products/`, `/fa/markets/saffron.html`, `/fa/countries/iran.html`: `scrollWidth = innerWidth`, the product-card grid is one column (≤ 2), no console error, a card opens its product page, the language switch round-trips, Persian pages `lang="fa" dir="rtl"`. Two defects found and one fixed: the generated pages' menu did not wrap (six links off the right edge, 128 px at 394 px) — a wrapping flex menu in the pages' CSS, verified at 430 px (nav 20–387 inside the screen); the home menu's "Contact us" pill was dark on dark (`#12181f` on `#081729`) — `styles.css` names `.masthead-nav .masthead-cta`, verified `#f6f3ec` on `#081729` (≈ 16.3:1). Owner screens not measured (owner's sign-in). | `tools/pages.js`, `styles.css`, `docs/IRX-HANDOVER.md` | Browser measurement on the preview: generated pages pass; home menu pill fixed and re-measured |
+| 61 | P7 runtime | **Runtime, read-only, on the preview build**: `/api/health` answers the running server — `storage:"postgres"`, `version:27`, `dev:"8f145d2f58"`, `trade/road/cost/owner:true`, `ownerIndexes 5/5`, `outbox.durable:true`; `/api/state`, `/api/system` and `/api/meetings` without a session answer 401 with their errors; `/markets/saffron.html` is served 200 with its title. The two-account proof is the round-23 record (row 53). | `docs/IRX-HANDOVER.md` | Runtime read on the preview; the two-account proof of the newer modules and the owner screens not claimed |
+
+What these rounds did not claim: the browser measurement and runtime proof of the owner
+screens (they need the owner's sign-in), the two-account runtime proof of the newer modules
+(payments, supplier page, meetings), and the home page's language link, `dir` attribute and
+footer wording (the owner's content decision).
+
+
+## 20. Round 29 — the home page fixed, P6 measured, P7 run with the test account
+
+Zero-cost; **Build Verified** by `publish_preview` (Docker build: `pages.js`, `selftest`,
+`site-test`, `http-test` and the other suites ran and passed). No migration, no DDL, no
+commit, no paid call, no owner password. The test account `USR-MXPBEGMT-38F2`
+(`p1.test@irx.trade`, `sales`) was signed in on the preview for the P7 test and signed out;
+the browser holds no session.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 62 | R-10, R-12 | **Home page fixed**: `<html lang="en" dir="ltr">`, `og:locale` en_US; the catalogue paragraph and the footer say "Price on request" (no "indicative", no numeric price); the footer carries the visible link `فارسی — کاتالوگ` → `/fa/products/` with `lang="fa" hreflang="fa"`. `site-test` checks the home page's direction, the Persian link, the wording and that no product price is on it. | `index.html`, `tools/site-test.js` | Build Verified (`site-test`); **Browser Verified**: 430 px and 1280 px, `scrollWidth = innerWidth`, link opens `/fa/products/` (`lang="fa" dir="rtl"`, title `کاتالوگ — IRX`), no console error |
+| 63 | OD-16 (new) | **AI Discovery directive recorded, not started**: global identification of buyers, producers, suppliers and all transport services (air, sea, rail, logistics, specialised trade services); no AI capability complete without implementation and a real test; zero-cost holds. Real state: **not started** — no data source, no key, no call. | `docs/IRX-OWNER-DECISIONS.md`, `docs/IRX-MASTER-REQUIREMENTS-AND-EXECUTION.md` (R-23), handover | Recorded only; nothing claimed |
+| 64 | OD-17 (new), R-24 | **No duplicate registration; no representative commission for a record registered by AI or the manager**: `parties.create` and `acquisition.discover` refuse a repeat of the same kind and name (409 `duplicate:true`); `rewards.reward` refuses `registeredBy: "ai"` or `"manager"` and an attribution repeated for the same representative and side; `collections.approveReward` keeps `registeredBy` in the approval record (meta, one transaction). | `server/rewards.js`, `server/collections.js`, `server/acquisition.js`, `server/parties.js`, `tools/selftest.js` (7 assertions), `tools/http-test.js` (2 assertions) | Build Verified; Runtime (test account, real DB): party repeat 409, lead repeat 409; module refusals proved in `selftest` |
+| 65 | P4, P3 | **Meetings page fixed and `[hidden]` buttons hidden**: `irx-meetings.html` had one parenthesis too many at the card's return (`: ""));`), so its script died at parse time and a signed-out visitor saw a blank page with "Sign out"; fixed to `: "");`. `.btn` (`display:inline-flex`) overrode `[hidden]` on the meetings, supplier and portal pages: `.btn[hidden] { display:none; }` added. `selftest` now compiles every inline script of every `irx*.html` and checks the three pages name the rule. | `irx-meetings.html`, `irx-supplier.html`, `irx-portal.html`, `tools/selftest.js` | Build Verified (`selftest`); **Browser Verified**: the meetings page renders its sign-in form, Sign out 0×0, 430 = 430, 1280 = 1280, no console error; portal Sign out 0×0; the supplier page's rule is asserted in the build and a re-measure after the fix is owed |
+| 66 | R-11, P6 | **Owner pages measured at the sign-in gate** (430 px and 1280 px, no session): `/irx-command.html` (401 owner sign-in page, `lang="fa" dir="rtl"`, password only), `/irx-supplier.html` (own sign-in form, email+password+code), `/irx-meetings.html` (own sign-in form), `/irx-portal.html` (own sign-in form), `/irx.html` (401 owner sign-in page): no horizontal scroll, no business record shown, no console error. | `docs/IRX-HANDOVER.md` §3 item 9, §6 | Browser measurement on the preview; the panels behind the sign-in are not measured (need the owner's sign-in) |
+| 67 | P7 | **Runtime test with the test account and Persistence after Restart**: sign-in `sales` `USR-MXPBEGMT-38F2` (real DB `postgres`); `/api/state` scoped (requests 3, offers 1, deals 2 — "Gulf Foods" absent, contacts 1, tasks 1), `/api/system` and `/api/audit` 403; meeting `MTG-MXQ6ND27-7DA5` created (it is a participant), party `BUY-MXQ6NE4U-6A4E` created (repeat 409), lead `LEAD-MXQ6NF4O-E4F2` discovered and reviewed (repeat 409), contact `C-000004` created and trashed (`TR-1797428734560`); `deal-advance` on `DEAL-000009` 403 (`records:own`); after a `publish_preview` restart the same rows were read back and `contact-back` with the basket id restored the contact (contacts 2, trash 0). `/api/rep-payments` GET answered 200 with a refusal in the body — fixed to send the module's status; re-measured 403 (`records:own`). Sign out 200. The owner side of the two-account proof is prepared in handover §6 and not run; round 23 stays history (row 53). | `server/index.js`, `docs/IRX-HANDOVER.md` §3 item 10, §6 | Runtime + Database on the preview (test account side); Persistence after Restart Verified |
+
+Not claimed: every panel behind the owner's sign-in (P6/P2/P3/P4), the owner side of the
+two-account P7 proof, any AI Discovery work (OD-16, not started), and the home page's
+unidentified "Script error." console line seen in one desktop run.
+
+
+## 21. Round 30 — OD-18: the intelligent global discovery engine and the central registry
+
+Zero-cost; **Build Verified** by `publish_preview` (`selftest` and `http-test` ran and
+passed; the Docker build's other suites too). No migration, no DDL, no commit, no paid call,
+no external fetch. The test account `USR-MXPBEGMT-38F2` (`sales`) was signed in on the
+preview for the runtime test and signed out afterwards.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 68 | OD-18 (new), R-25..R-29 | **Directive recorded, real state named**: one central intelligent discovery engine (global; every country), open taxonomy (trade actors, transport and logistics, specialised trade services), the three duplicate states (definite refused, probable → manager review, new unverified), representative activity (never an attribution), validation and confidence, source and discovery time, manager panel, access and audit; the real collection from public sources is **not started** (no data source, no key, zero-cost, OD-16). | `docs/IRX-OWNER-DECISIONS.md`, `docs/IRX-MASTER-REQUIREMENTS-AND-EXECUTION.md`, `docs/IRX-HANDOVER.md` | Recorded only; nothing beyond the engine is claimed |
+| 69 | R-25, R-26, R-28 | **The central registry check and the discovery register**: new `server/registry.js` (normalised name, aliases, domain, registry ids, public email/phone, country/area, products/services, known relationships; classify definite/probable/new; mayAttribute). `acquisition.js`: record fields (category, group, aliases, website, registryIds, contactPublic, routes, countriesCovered, capacity, channels, registeredBy, validation, sourceHistory, lastCheckedAt), `check`, `validate`, `categoriesMerged`/`category`, `scopeList`/`scope`, `activity`/`activityReview`, `submitReview` (one pending review per company), `reviewDecide`, claims; own prefixes (`irx:leadreview:`, `irx:leadcat:`, `irx:leadscope:`, `irx:leadact:`, `irx:leadclaim:`). `db.claimMeta` (`insert ... on conflict do nothing`). `parties.js`: fields, duplicate classification (refused 409 / review 202 / approved `reviewId` / `fromLead`), `check`, `every`. `rewards.js`: attribution `partyId` checked against the registry (`registeredBy` ai/manager refused). `collections.approveReward` reads the company from `parties.find` and hands the registry. `store.js`, `server/index.js` routes (check, validate, decide, category, scope, activity, activity-review; 202 for a probable duplicate; list answers its own status; `contactPublic` for owner/manager only). | `server/registry.js`, `server/acquisition.js`, `server/parties.js`, `server/rewards.js`, `server/collections.js`, `server/db.js`, `server/store.js`, `server/index.js` | Build Verified (selftest 20 assertions, http-test 15 assertions) |
+| 70 | R-27 | **Manager panel**: `irx-command.html` `VIEWS.discovery` (group gAI): the discovery register, the probable duplicates (manager review), the activities, the categories and the scopes of `/api/acquisition`; forms for validate (confirmed, flagged, suspected_duplicate, rejected, confidence, note), decide (approved/rejected with reason), activity-review, category (key, group, en, fa) and scope (name, countries, categories). | `irx-command.html` | Build Verified (`selftest` compiles the inline script and reads the view); browser behind the owner's sign-in not opened |
+| 71 | R-26, R-28 | **Tests**: selftest (name key, legal form, Arabic/Persian letters, "undefined" is no name, word order, domain, definite/probable/new, relationships, mayAttribute, check, probable 202 + no party, review decide + approve registers once, unverified discovery with category/source/confidence, validation and flag note, second source in history, category refused to a rep and added by the manager (built-in not rewritten), scope and unknown category, activity never an attribution and reviewed once, no activity without a rep, two simultaneous `parties.create` → one record, two simultaneous `discover` → one lead, the panel text). http-test (party duplicate 409, lead duplicate 409, AI-registered company refused a commission 400, company not in the registry 404, check probable, probable 202, used review 404, category/scope/activity/validate over HTTP). | `tools/selftest.js`, `tools/http-test.js` | Build Verified |
+| 72 | R-26, R-28 | **Runtime + Database (test account, preview, `postgres`)**: discover `LEAD-MXQD1NAY-BE7F` (AE, `forwarder`/transport, confidence 70, `registeredBy` "representative", `unverified`, sourceHistory 1, `contactPublic` null); same domain another name → **409** "the same website domain"; same name another country (DE) → **202** `REVIEW-MXQD9NIF-91A1`, repeat → **202** the same review (one pending review); check → probable; `parties.create` "P7 Runtime Buyer Co" DE → **202** `REVIEW-MXQD9P8L-B95A`; decide, category, scope, validate, activity-review and activity by `sales` → **403**; the list carried no `REVIEW-` id inside `leads` — **a prefix bug found at runtime**: `irx:acq:%` read the reviews and categories as leads (the other records now have their own prefixes; an old row is never read as a lead); `LEAD-MXQD1NAY-BE7F` and the earlier P7 rows read back after a restart (**Persistence after Restart**). | `server/acquisition.js`, `server/db.js` | Runtime + Database on the preview; the owner-triggered manager actions (decide, category, scope, validate, activity-review, record an activity) and the real collection from public sources (OD-16) not run |
+
+Not claimed: the real collection from public sources (no source, no key, zero-cost; owner's
+approved source needed), the owner-triggered manager actions, the manager panel behind the
+owner's sign-in (not opened in a browser), and the two pending test reviews made before the
+prefix fix (they stay orphaned rows in the dev database; test records only).
+
+## 22. Round 31 — OD-19: the register of discovery sources
+
+Zero-cost; **Build Verified** by `publish_preview` (`selftest` and `http-test` ran and
+passed in the Docker build). No migration, no DDL, no commit, no paid call, no network
+fetch, no collection from any source. The test account `USR-MXPBEGMT-38F2` (`sales`) was
+signed in on the preview for the runtime test and signed out afterwards; the browser
+holds no session. The accepted round-30 registry, engine, tests, runtime and restart
+evidence is kept and not redone.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 73 | OD-19 (new), R-30 | **Directive recorded and the source register built**: `registry.SOURCES` (30 built-ins: `free_open` 3, `free_key` 2, `terms_review` 23, `paid` 2; trade 22, transport 11, service 3; 27 need the owner's approval, each with its domain, countries, licence and `why`); `acquisition.js` keeps the register under `irx:leadsource:`: `sourcesList`, `sourceSave` (owner/manager; built-in never rewritten; not open data → `why`), `sourceApprove` (owner only; duplicate 409), `sourceState` (paused/resumed; resumes to its prior state), `sourceReport` (day, code, error; status unchanged), `recheck` (last check; page in `sourceHistory`), `stale` (old leads and fetched sources; nothing changed). | `server/registry.js`, `server/acquisition.js`, `server/store.js`, `server/index.js` | Build Verified (selftest: 28 new assertions; http-test: 13 new assertions) |
+| 74 | R-31, R-26 | **Controlled discovery path**: `discover` with a `sourceId` needs an approved source (404 unknown; 403 `source:approved` for proposed/rejected/paused), the page URL on the source's domain or a subdomain (400), and the evidence; the record keeps `sourceId` and its page in `sourceHistory`. `GET /api/acquisition?sources=1`; POST `source`, `source-state`, `source-approve`, `source-report`, `recheck`, `stale` with their gates. | `server/acquisition.js`, `server/index.js`, `server/store.js` | Build Verified; runtime (test account side) row 77 |
+| 75 | R-30, R-27 | **Discovery panel**: `irx-command.html` `VIEWS.discovery` shows the sources table (access, countries, groups, status, `owner` mark, last fetch, error) and the forms `discSource`, `discSourceState`, `discSourceApprove`, `discSourceReport`, `discRecheck`; en/fa keys added. | `irx-command.html` | Build Verified (`selftest` compiles the inline script and reads the panel); browser behind the owner's sign-in not opened |
+| 76 | R-30, R-31 | **Tests**: selftest (sources integrity, three groups, `*` and ISO2 countries, `free_open` no approval / others `why`, read and save rights, built-in not rewritten, save rules, approval by owner only and once, rejection reason, discover refused before approval / unknown source / wrong domain / missing page / missing evidence, subdomain, record carries `sourceId` and page, pause blocks collection and resumes to approved, fetch report and error, stale list, recheck and its rules, supplier refused); http-test (owner reads sources, scoped read-only, save/approve/pause/report/recheck/stale/list over HTTP, domain refusal 400, approved-source discovery 200). | `tools/selftest.js`, `tools/http-test.js` | Build Verified |
+| 77 | R-30, R-31 | **Runtime + Database (test account, preview, `postgres`)**: `?sources=1` 200 (30 sources: proposed 30, openData 3, needsOwnerApproval 27; gleif/wikidata/overpass open, google/bing paid); list 30 sources; `source`, `source-approve`, `source-state`, `source-report` by `sales` → **403**; `discover` with proposed `wikidata` → **403** `source:approved`; `discover` with a free-text source → `LEAD-MXQF0JY3-3CA0` (OM, unverified, confidence 60, `sourceId:""`), repeat → **409**; `recheck` → 200 (`lastCheckedAt` 1797442769351, page in `sourceHistory`, history "rechecked"); `recheck` with unapproved source → 403; `stale` (future now) → 4 leads incl. the new one, no fetched source; `stale` now → 0; after a `publish_preview` restart the lead and the 30 proposed sources read back (**Persistence after Restart**); signed out 200. | `server/index.js`, `server/acquisition.js` | Runtime + Database on the preview; Persistence after Restart Verified |
+
+Not claimed: the owner-session acts (approving or rejecting a source, adding a source,
+reporting a fetch, the approved-source discovery in the browser, the panel at 430 / 1280),
+the real collection from the public sources (R-29, not started, zero-cost), and the
+owner-side items already left in handover §6.
+
+## 23. Round 32 — OD-20: origin separation, the real recheck and the prepared free sources
+
+Zero-cost; **Build Verified** by `publish_preview` (`selftest` and `http-test` ran and
+passed in the Docker build). No migration, no DDL, no commit, no paid call, no mass
+collection, no bounding-box sweep, no collection from any source. The test account
+`USR-MXPBEGMT-38F2` (`sales`) was signed in on the preview for the runtime test and
+signed out afterwards; the browser holds no session. The accepted source register, the
+central registry, P5 and the earlier decisions are kept.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 78 | OD-20 (new), R-32 | **Manual entry against source discovery**: `registry.REGISTERED_BY` gains `manual`, `ORIGINS` is `source, manual`, and `mayAttribute` refuses a manual record; `rewards.reward` refuses a manual record or company (no representative commission). `acquisition.discover`: the origin is the server's answer — `source` needs a registered approved source, a https page on its domain, the evidence and the source's own name (another name is refused); `manual` needs its origin, its evidence and its registrant, is registered by `manual` whatever the body claims, and a body claiming the other origin is refused. `statsOf`/`statistics` (and `stats` in the list and `?sources=1`): `automatic` counts only records whose origin is `source` and whose source is approved now; manual and not-approved records are counted apart. | `server/registry.js`, `server/rewards.js`, `server/acquisition.js`, `server/store.js`, `server/index.js` | Build Verified (selftest, http-test); runtime row 82 |
+| 79 | R-33 | **Real recheck**: `server/sourcefetch.js` (new) — controlled fetch (https, the source's domain or a subdomain, standard port, no sign-in in the URL, timeout 8 s, 200 KB cap read in chunks, at most 3 redirects each re-checked and refused off the domain, an allow-list of content types, 2 s minimum interval per source kept in `lastAutomaticAt`), page inspection (folded words, `matched`, `matchedBy`, sha256 `hash`) and the three fixed query templates (`probeUrl`). `acquisition.recheck` is now a real fetch for the owner or the manager only and an approved `free_open` source: `lastCheck`/`checks`, results `fetched`/`same`/`changed`/`not_found`/`invalid`/`gone`/`blocked`/`timeout`/`unavailable`, the fetch reported on the source, `lastCheckedAt` and `sourceHash` moved only when content was really fetched and inspected, `validation` and `status` never changed, the first source/page/evidence kept (`sourceHistoryPush`). | `server/sourcefetch.js`, `server/acquisition.js` | Build Verified (selftest with a stand-in transport and a test clock: every result and every refusal; http-test: the refusal and the real network failure path) |
+| 80 | R-34 | **Prepared free sources**: `docs/IRX-DISCOVERY-SOURCES.md` (new) — GLEIF, Wikidata and Overpass examined for use, limits, licence, quality, categories, countries, extractable fields and limitations; the limited controlled test (`probe`: owner or manager, approved `free_open` source, fixed template with the cleaned name, five candidates at most, nothing written, audited `lead.source.probe`). | `docs/IRX-DISCOVERY-SOURCES.md`, `server/sourcefetch.js`, `server/acquisition.js`, `server/store.js`, `server/index.js` | Build Verified (selftest with a stand-in transport) |
+| 81 | R-27, R-32 | **Discovery panel**: `irx-command.html` shows the origin and the last content check of a record and the discovery statistics line; en/fa keys added. | `irx-command.html` | Build Verified (`selftest` compiles the inline script and reads the view); browser behind the owner's sign-in not opened |
+| 82 | R-32, R-33 | **Runtime + Database (test account, preview, `postgres`)**: the list 5 leads all `origin: manual` (4 older, no `sourceId`), `stats`: total 5, automatic 0, manual 5, byOrigin manual 5 / source 0; `?sources=1` 30 proposed (openData 3, needsOwnerApproval 27) with the same stats; manual discover without evidence → **400**; manual discover claiming `origin: "source"` → **400**; `discover` with the proposed `wikidata` → **403** `source:approved`; manual discover with `registeredBy: "ai"` forged → **200** `LEAD-MXQGHMFZ-57A6` (OM, `origin: "manual"`, `registeredBy: "manual"`, `registrant: "P1 Test Account"`, `sourceId: ""`, `unverified` 55, `sourceHistory` 1); `recheck` and `probe` by `sales` → **403** `party:write`; after a `publish_preview` restart the lead (origin, source, evidence, validation), the stats 5 manual and the 30 proposed sources read back (**Persistence after Restart**); signed out 200. | `server/acquisition.js`, `server/index.js` | Runtime + Database on the preview; Persistence after Restart Verified |
+| 83 | P7, R-11 | **Two-account run of the newer modules (test account side) and the page measurements re-measured**: `/api/state` scoped (requests 3, offers 1, deals 2, contacts 2, tasks 1; 10 lists withheld); owner's `DEAL-000009`/`TASK-000007` → **403** `records:own`; `/api/audit`, `/api/system`, `/api/collections`, `/api/invoices`, `/api/rep-payments` and every round-32 act → 403 with its permission; `/api/acquisition`, `?sources=1`, `/api/parties`, `/api/tickets`, `/api/logistics` (`scoped:false`), `/api/meetings` 200; meeting `MTG-MXQKWFH6-AAF5` created and another id 404; party `SUP-MXQKWG66-B812` created, repeat 409; manual lead read back after a restart. Pages: `/irx-supplier.html` (sign-in card, Sign out 0×0, 430 = 430 and 1280 = 1280, fa RTL and en LTR correct, the `.btn[hidden]` fix re-measured), `/irx-meetings.html` and `/irx-portal.html` (own sign-in form after the script runs, no overflow), `/irx-command.html` and `/irx.html` (401 owner sign-in, fa/RTL, one password field). | `docs/IRX-HANDOVER.md` §3 items 9 and 15 | Runtime + Database + Browser measurement; the panels behind a sign-in and the owner side of the two-account pair stay owed |
+
+| 84 | R-32, R-26 | **The promotion of a lead is checked**: `parties.create` with `fromLead` — the lead must exist (404), name the same company (400), not be promoted already, and its own `registeredBy` is kept (a body cannot give a manual or AI record a representative's origin); the promotion holds its own claim (`irx:leadpromote:<lead>`, `PROMOTE_PREFIX`), so one lead becomes one party record when two promotions arrive together and the company's name claim is not taken. Runtime: a promotion of another company → 400, an unknown lead → 404, a manual lead with `registeredBy: "ai"` → 200 `SUP-MXQLITEK-2F56` with `registeredBy: "manual"`, a repeat → 409, a second manual lead → `SUP-MXQLPRU6-AA90`; read back after a restart. | `server/parties.js`, `server/store.js`, `tools/selftest.js` | Build Verified (selftest: promotion of another company, unknown lead, the lead's own origin, two simultaneous promotions → one record); Runtime + Database on the preview |
+
+Not claimed: the real `recheck` fetch and `probe` against a live source (no source is
+approved by the owner on the preview; the fetch paths are covered in the build with a
+stand-in transport and a test clock, and the HTTP failure path in http-test), approving
+or rejecting a source, adding, pausing or resuming one and the Discovery panel at
+430 / 1280 in the browser, the owner side of P6/P7, the finance and reward paths end to
+end with the owner's session, and the real collection from the public sources (R-29, not
+started, zero-cost).
+
+## 24. Round 33 — OD-21: the guard of the fetch, the alternative source and the prepared first test
+
+Zero-cost; **Build Verified** by `publish_preview` (`selftest` and `http-test` ran and
+passed in the Docker build; a deliberate failing check was used once to prove the build
+runs `tools/selftest.js`, then taken out). No migration, no DDL, no commit, no paid call,
+no mass collection, no query repeated against Overpass. The test account
+`USR-MXPBEGMT-38F2` (`sales`) was signed in on the preview for the runtime reads and
+refusals and signed out afterwards (the register's `started` value stayed the process of
+round 32 — the runtime reads of round 33 wrote nothing, so no restart proof was needed
+for them). P5, the central registry and the accepted OD-19/OD-20 parts are kept.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 85 | R-35 | **Security of the source fetch**: `isPrivateAddress` / `hostAllowed` (IPv4 and IPv6 private, loopback, link-local, metadata and reserved ranges; `localhost`, `metadata.*`, `*.internal`, `*.local`, single-label hosts; an IP literal checked), `guardHost` (every DNS answer checked; a mixed answer refused whole; `dns_failed`), `pinnedTransport` (an https request whose `lookup` returns the checked address only — SNI and certificate verification stay for the host name; `redirect: "manual"`), every redirect target checked in full (scheme, port, sign-in, domain, host, address; `redirect_off_domain`, `bad_url`, `insecure`, `private_address` before the second request), the day's ceiling (`LIMITS.maxPerDay` 12; `daily_cap`; `fetchDay`/`fetchCount` in the source state), `safeError` (only a fixed code and sentence; no message, token or path). | `server/sourcefetch.js`, `server/acquisition.js` | Build Verified (`selftest`: 18 addresses and 10 hosts, guarded DNS, mixed answer, private and mixed answers refused before any request, four redirect targets, a redirect to a private name, a followed redirect, the leaking error, the day's ceiling, `pinnedTransport` refused, the register's `dailyCap`/`dailyLeft`) |
+| 86 | R-36 | **Source health and the free alternative**: `nominatim` added to `registry.SOURCES` (31 built-ins; `free_open`; ODbL; trade, transport, service; note the alternative when Overpass is at capacity); `probeUrl("nominatim", …)` and `extractNominatim` (category:type, city, country, website, the OSM element page); `viewSource` carries `fetchCount`, `fetchDay`, `dailyCap`, `dailyLeft`; the Discovery panel's sources table shows today's count. `docs/IRX-DISCOVERY-SOURCES.md` §4.1, §12 (health table: access, rate, recent errors; GLEIF 13 LEI records read by hand; Wikidata two items; Overpass 502 at capacity twice; Nominatim two industrial landuse areas, not companies). | `server/registry.js`, `server/sourcefetch.js`, `server/acquisition.js`, `irx-command.html`, `docs/IRX-DISCOVERY-SOURCES.md` | Build Verified (`selftest`: the Nominatim query, its probe and its candidates, the second probe 429, the register view); Runtime (31 sources, nominatim view: `free_open`, three groups, ODbL, `dailyCap` 12, `dailyLeft` 12, `fetchCount` 0, `proposed`) |
+| 87 | R-37 | **The prepared first real discovery test**: GLEIF's prepared query reads the public LEI record (`lei-records?filter[entity.legalName]`; country, city, legal form, registeredAs, status); `confidenceOf` (a hint, 0–100); `probe` shows each candidate with country, category or kind, page, source, confidence and the central registry's duplicate check (`definite`/`probable`/`new`) before anything is written; the Discovery panel has "Prepared test of a free source" (candidates table) and "Record a lead from an approved source" (discover). Selftest: the rehearsal `probe` → `discover` → duplicate → AI-registered company refused → statistics; candidate fields and duplicate check; the register view. | `server/sourcefetch.js`, `server/acquisition.js`, `irx-command.html`, `docs/IRX-DISCOVERY-SOURCES.md` §10–§11 | Build Verified (`selftest`: `first-discovery-rehearsal`, `candidate-fields`, the panel's actions `probe` and `discover`); the real test on the preview is prepared for the owner (handover §6 item 7, rows 3–4) |
+| 88 | R-38 | **The owner's actions list**: handover §6 item 7 — eight actions, each with its page, path, prerequisite and expected result. | `docs/IRX-HANDOVER.md` §6 | Documentation; the actions themselves were not run (owner session) |
+| 89 | R-35, R-36 | **Runtime reads (test account, preview, `postgres`)**: `GET /api/acquisition?sources=1` 200 with 31 sources; nominatim (`free_open`, groups trade/transport/service, ODbL, `dailyCap` 12, `dailyLeft` 12, `fetchCount` 0, `proposed`); overpass `proposed`, `errorCount` 0; gleif `proposed`, `okCount` 0, `fetchCount` 0; stats total 6, manual 6, automatic 0 (unchanged after the two POSTs — a refused request writes nothing); `probe` by `sales` → **403** `party:write`; `recheck` by `sales` → **403** `party:write`; signed out 200. | `server/sourcefetch.js`, `server/registry.js`, `server/acquisition.js` | Runtime + Database on the preview (reads and refusals only; no write, so no new restart proof) |
+
+Not claimed (Deferred, needs the owner's session — handover §6 item 7): approving or
+rejecting a source, adding one (if needed), running the prepared test and the first real
+`discover` against a live source, deciding a real candidate, the browser measurement of
+the Discovery panel at 430 / 1280, the two-account owner side (Finance, Supplier,
+Meetings, Portal, Command Center), the finance and reward paths with the owner's session,
+and the real collection from the public sources (R-29, not started, zero-cost).
+
+## 25. Round 34 — resume: review, synthetic tests, atomic reservation and evidence
+
+Zero-cost; **Build Verified** by `publish_preview` (the Dockerfile RUN checks completed,
+including `tools/selftest.js`, `tools/http-test.js`, site test, allowlist, migration
+check, matrix count, environment inventory, offline scenario, store and outbox rules).
+No migration, DDL, commit, push, merge, deployment, secret change, paid call, external
+communication, source activation, real fetch or company registration. P5 stays closed;
+OD-18 through OD-21 accepted decisions were not rewritten. The test account was not
+signed in in this round; no owner session was available.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 90 | R-35, R-36, R-37, R-38 | **Review fixes**: the source page URL is checked as written before sanitization (sign-in is refused, not cleaned); `pinnedTransport` no longer buffers past the 200 KB cap and returns the stream for bounded `readBody`; DNS resolution and body timeout return `timeout`; IPv4-translated IPv6 forms are checked; `safeUrl` only shows http/https; `activity` stores a sanitized `sourceUrl` (undefined `sourcePage` fixed); the Discovery form carries `dcReview`/approved-review id and a probable duplicate `202` refreshes the panel; Overpass places without an office/shop/company tag are `place_only`. | `server/sourcefetch.js`, `server/acquisition.js`, `irx-command.html` | Code Inspected; Build Verified (`selftest`, `http-test`) |
+| 91 | R-35, R-36 | **Atomic per-source fetch reservation with no migration**: a hold in `meta` (`db.claimMeta` with an expiry), strict source state read after the hold, day count and `lastAutomaticAt` written before the request, exact-value conditional release in `finally`; `dailyReserved` skips the second cap check; `429 daily_cap` makes no request and no error; `429 in_flight` stops a second request/instance. A crash before fetch loses one day slot conservatively, never over quota. | `server/acquisition.js`, `server/sourcefetch.js` | Build Verified (`selftest` synthetic `meta` pool: 12 allowed, 13th cap, restart persistence, interval persistence, second-instance `in_flight`, no lost count) |
+| 92 | R-35, R-37 | **Synthetic coverage**: public/private IPv6 translated forms, URL sanitization, DNS timeout, streamed body cap/destroy, body timeout, malformed answer, GLEIF/Wikidata/Overpass/Nominatim identity and duplicate flags, incomplete status, sign-in source URL over HTTP, and the `activity` path over HTTP. | `tools/selftest.js`, `tools/http-test.js` | Build Verified (Docker RUN `node tools/selftest.js` and `node tools/http-test.js` completed) |
+| 93 | R-33, R-35, R-36, R-37 | **Runtime + Browser (safe checks only)**: preview `/api/health` 200 (`storage:"postgres"`, `version:31`, `owner:true`, `pool:true`); signed-out `/api/acquisition?sources=1` 401 `sign in first`; `/irx-command.html` at 430×932 loaded the owner sign-in gate (`IRX — sign in`). No source approval, no real fetch, no write. The Discovery panel remains behind the owner session. | preview `https://bazaar-export-8a2u--preview.freemilk.app` | Runtime Verified (safe reads); Browser Verified (sign-in gate only); Persistence after Restart **not run on real Postgres** (synthetic `meta` pool only) |
+
+**Still open and not claimed in round 34:** owner approval of exactly one free source
+(recommended first trial: GLEIF), one bounded probe (at most five candidates), manager
+candidate/incomplete/ambiguous review and decision, the approved-review registration path
+in the owner session, the Discovery panel at 430/1280 px in the browser, two-account
+isolation and ID-access checks, finance/reward test-data paths, real Postgres restart
+persistence, DNS-rebinding resistance in the actual production runtime, end-to-end
+fail-closed proof on real database read failures, and any real source collection or
+company registration. The next owner action is unchanged: sign in, approve one free
+source, and run one prepared probe. That does not authorize mass or continuous
+collection.
+
+
+
+## 26. Round 34 continuation — review fixes, synthetic tests and build evidence
+
+Zero-cost; **Build Verified** by `publish_preview` (the Dockerfile RUN checks
+completed, including `tools/selftest.js`, `tools/http-test.js`, site test,
+allowlist, migration check, matrix count, environment inventory, offline
+scenario, store rules and outbox rules). No source activation, GLEIF trial, real
+fetch, company registration, external communication, paid call, migration, DDL,
+deployment, secret change, deletion, commit, push or merge. P5 stays closed;
+OD-18 through OD-21 kept. Earlier Round 34 runtime/browser evidence remains
+historical and is not claimed for this continuation.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 94 | R-30, R-31, R-35, R-37 | **Review fixes**: changing an approved custom source's `domain` or `access` returns it to `proposed` and clears its approval while keeping the day count/interval; one approved manager review is claimed once (`irx:leadreviewuse:<id>`) for a lead or a party so two concurrent requests with different countries cannot both register; failed writes release claims; `mediaType` is bounded ASCII; `body`/`status` getters are guarded; `pinnedTransport` accepts an injected request for the synthetic pin proof; synthetic tests use the test resolver instead of real DNS. | `server/acquisition.js`, `server/parties.js`, `server/sourcefetch.js`, `tools/selftest.js` | Code Inspected; Build Verified (`publish_preview` Dockerfile RUN steps) |
+| 95 | R-35, R-37 | **New synthetic coverage**: source-edit approval loss, concurrent recheck `in_flight` with one request/count, one approved review in a two-request race for lead and party, pinned lookup returns the checked address with the original TLS host name, fail-closed transport/DNS/timeout/body/status/content-type errors without internal text, and scoped-account `probe` refusal. | `tools/selftest.js`, `tools/http-test.js` | Test Verified (the Docker build's `node tools/selftest.js` and `node tools/http-test.js` completed) |
+| 96 | R-33, R-37, R-38 | **Status of this continuation**: no runtime or browser check was run; no real Postgres restart was run; the owner-session Discovery panel at 430/1280 px, two-account/ID-access checks, finance/reward paths and a bounded real GLEIF trial remain open. | `docs/IRX-DISCOVERY-SOURCES.md`, `docs/IRX-MASTER-REQUIREMENTS-AND-EXECUTION.md`, `docs/IRX-HANDOVER.md`, `docs/IRX-AUTONOMOUS-WORK-LOG.md` | Documentation only; owner action unchanged |
+
+
+
+## 27. Round 34 continuation 2 — lifecycle locks and safe runtime reads
+
+Zero-cost; **Build Verified** by `publish_preview` (the Dockerfile RUN checks
+completed, including `node tools/selftest.js` and `node tools/http-test.js`).
+No source activation, real fetch, company registration, external contact, paid
+call, migration, secret change, deployment, deletion or Git operation. Previous
+Round 34 runtime/browser claims remain historical and are not extended here.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 97 | R-26, R-27, R-35, R-37 | **Review lifecycle locks**: timed `irx:leadreviewopen:<hash>` and `irx:leadreviewlock:<id>` locks serialize opening, deciding and marking a review; `reviewDecide` reloads under the lock; `markReviewUsed` refuses a rejected/used review; callers handle in-flight/storage responses; `ipv6Blocked` fails closed on malformed input; pinned transport timeout covers the response body. | `server/acquisition.js`, `server/sourcefetch.js`, `server/parties.js`, `tools/selftest.js` | Code Inspected; Build Verified (`publish_preview` Dockerfile RUN steps) |
+| 98 | R-35, R-37 | **Synthetic coverage added**: simultaneous probable discoveries open one pending review; simultaneous decisions decide once; a rejected review stays rejected; database read failures stop discovery, registration, probe and source-list reads with no memory answer. | `tools/selftest.js` | Test Verified (Docker build `node tools/selftest.js` completed) |
+| 99 | R-33, R-35, R-37 | **Safe runtime reads on preview**: `/api/health` 200 (`storage:"postgres"`, `version:31`, `auth:true`, `pool:true`, `owner:true`, `ownerIndexes 5/5`); signed-out `GET /api/acquisition?sources=1` 401; signed-out POST acquisition/parties/reset 401 with no write. **Browser**: `/irx-command.html` 430/1280 only sign-in gate, `scrollWidth` equals viewport, no horizontal overflow; Discovery panel not opened. **Persistence**: real Postgres restart not run (no owner/test session). | preview `https://bazaar-export-8a2u--preview.freemilk.app` | Runtime Verified (safe reads); Browser Verified (sign-in gate only); Persistence Not Verified; Security runtime proofs Not Verified |
+
+**Still open / Owner Required:** owner session for the Discovery panel at 430 and
+1280 px; owner approval of one free source (first trial: GLEIF); one bounded
+probe returning at most five candidates; manager review and decision; two-account
+and ID-access checks; finance/reward test-data paths; real Postgres restart
+persistence; real production DNS-rebinding, network-timeout and DB-disruption
+proofs; and any real source collection or registration. P5 remains closed.
+
+
+
+## 28. Round 35 — Discovery panel workflow and GLEIF readiness
+
+Zero-cost; no source activation, real fetch, real company registration, paid
+call, external message, migration, secret change, deployment or Git operation.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 100 | R-27, R-30, R-36, R-37 | **Discovery panel UX**: summary chips (sources/approved/pending reviews), quota left, candidate "Use" prefill of the lead form, quick Review "Decide", Lead "Check" and Source "Use" buttons, and a posting lock that disables forms during a request to stop duplicate taps. | `irx-command.html` | Code Inspected; Build Verified (`publish_preview` Dockerfile RUN steps); Browser panel behind owner session Not Verified |
+| 101 | R-34, R-36 | **GLEIF shape readiness**: `extractGleif` reads array-shaped `relationships["lei-records"].data` as well as the object shape and keeps the five-candidate limit; synthetic test added. | `server/sourcefetch.js`, `tools/selftest.js` | Code Inspected; Build Verified; Test Verified (synthetic) |

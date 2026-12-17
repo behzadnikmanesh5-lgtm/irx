@@ -1,0 +1,494 @@
+/* IRX — the buyers and the suppliers: one company each, their verification, and
+   what they are linked to. It is the one central registry of companies
+   (OD-18): a discovered lead is promoted into it, a representative registers
+   into it, and every candidate is compared with it before a record is made.
+
+   Where it lives: one JSON record per company in the `meta` table under
+   `irx:party:<id>`, written whole with its audit line in one transaction, the
+   same shape the representative registry uses.
+
+   What is enforced here, not in a page:
+   - a company is `buyer` or `supplier` (`kind`), and a party is not a second
+     copy of an account: an account names the party it acts for (`partyId`), and
+     a party lists the accounts and the cases that are its own;
+   - one company is registered once (`server/registry.js`): a definite duplicate
+     is refused with 409, a probable duplicate goes to the manager's review
+     (202) and no record, attribution or commission is made until the manager
+     approves; a review the manager approved (`reviewId`) registers it, and a
+     claim of `meta` stops two simultaneous registrations from making two
+     records;
+   - who registered the company is kept (`registeredBy`: ai, manager,
+     representative, owner, trade): a company AI or the manager registered earns
+     no representative's introduction commission;
+   - the company's verification and each product's verification are separate: a
+     verified company carries no verified product, and a product is verified one
+     at a time;
+   - the contact details are private: they are shown to the owner, the manager
+     and compliance, and no other role receives them in any answer;
+   - every act is written to the audit trail with the record. */
+
+const crypto = require("crypto");
+const db = require("./db.js");
+const registry = require("./registry.js");
+const acquisition = require("./acquisition.js");
+
+const PREFIX = "irx:party:";
+/* The claim of one promoted lead: a lead is turned into one party record, also
+   when two promotions of it arrive at the same moment. It is not the company
+   claim, so promoting a lead never takes the claim of the company's name. */
+const PROMOTE_PREFIX = "irx:leadpromote:";
+const KINDS = ["buyer", "supplier"];
+const STATUSES = ["registered", "under_review", "verified", "rejected", "suspended"];
+const PRIVATE_ROLES = ["owner", "manager", "compliance"];
+
+let pool = null;
+const parties = new Map();
+const claims = new Set();
+
+function mode() {
+  return pool ? "postgres" : "memory";
+}
+
+function nowMs() {
+  return Date.now();
+}
+
+function text(value, max) {
+  return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 160);
+}
+
+function strings(value, max, limit) {
+  const list = Array.isArray(value) ? value : (text(value, 400) ? [value] : []);
+  return list.map(function (one) { return text(one, max || 120); }).filter(Boolean)
+    .slice(0, limit || 40);
+}
+
+function idOf(kind) {
+  return (kind === "buyer" ? "BUY" : "SUP") + "-" +
+    nowMs().toString(36).toUpperCase() + "-" +
+    crypto.randomBytes(2).toString("hex").toUpperCase();
+}
+
+async function attach(connection) {
+  pool = connection || null;
+  parties.clear();
+  claims.clear();
+}
+
+async function load(strict) {
+  if (!pool) return;
+  try {
+    const rows = await db.readMeta(pool, PREFIX);
+    const next = new Map();
+    rows.forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (record && record.id) next.set(record.id, record);
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+    parties.clear();
+    next.forEach(function (record, id) { parties.set(id, record); });
+  } catch (err) {
+    console.error("[irx] the parties could not be read:", err.message);
+    if (strict) throw err;
+  }
+}
+
+async function save(record, audit) {
+  parties.set(record.id, record);
+  if (pool) await db.writeMetaAudited(pool, PREFIX + record.id, JSON.stringify(record), audit);
+  return audit;
+}
+
+/* One key claimed once, in memory or in the `meta` table of the database:
+   the primary key is the lock two requests and two instances share. */
+async function takeClaim(key) {
+  if (!key) return { ok: false, error: "the claim has no key" };
+  if (!pool) {
+    if (claims.has(key)) return { ok: false, duplicate: true, key: key };
+    claims.add(key);
+    return { ok: true, key: key, store: null };
+  }
+  try {
+    const taken = await db.claimMeta(pool, key, mode());
+    if (!taken) return { ok: false, duplicate: true, key: key };
+    return { ok: true, key: key, store: pool };
+  } catch (err) {
+    console.error("[irx] the claim could not be kept:", err.message);
+    return { ok: false, storage: true, status: 500,
+      error: "the registry claim could not be kept" };
+  }
+}
+
+async function dropClaim(hold) {
+  if (!hold || hold.ok !== true || !hold.key) return;
+  if (!hold.store) { claims.delete(hold.key); return; }
+  try {
+    await db.deleteMeta(hold.store, hold.key);
+  } catch (err) {
+    console.error("[irx] the claim could not be released:", err.message);
+  }
+}
+
+function entry(action, record, extra) {
+  return Object.assign({ action: action, recordTable: "parties",
+    recordId: record.id, source: "party" }, extra || {});
+}
+
+/* The public face of a company: the contact details only for the roles that may
+   see them. A role that may not is told they are withheld, never given an empty
+   string that reads like "we have no contact". */
+function view(record, who) {
+  if (!record) return null;
+  const priv = PRIVATE_ROLES.indexOf(text(who && who.role, 20)) !== -1;
+  const out = { id: record.id, kind: record.kind, company: record.company,
+    officialName: record.officialName || record.company,
+    aliases: (record.aliases || []).slice(0, 20),
+    website: record.website || "",
+    domain: registry.domainOf(record.website || ""),
+    registryIds: registry.idsOf(record),
+    registeredBy: record.registeredBy || "",
+    relatedTo: (record.relatedTo || []).slice(0, 20),
+    group: record.group || "", category: record.category || "",
+    subcategory: record.subcategory || "",
+    country: record.country, city: record.city, sector: record.sector,
+    status: record.status, products: record.products.map(function (one) {
+      return Object.assign({}, one);
+    }), accounts: record.accounts.slice(), requests: record.requests.slice(),
+    deals: (record.deals || []).slice(),
+    created: record.created, updated: record.updated,
+    history: (record.history || []).slice(0, 20) };
+  if (priv) out.contact = Object.assign({}, record.contact);
+  else out.contact = null;
+  return out;
+}
+
+async function list(who) {
+  await load();
+  const all = Array.from(parties.values());
+  return { ok: true, storage: mode(), parties: all.map(function (one) {
+    return view(one, who);
+  }) };
+}
+
+/* Raw records for the central registry check (server/registry.js), without a
+   view: every field is compared, including the private contact. */
+async function every() {
+  await load(true);
+  return Array.from(parties.values());
+}
+
+/* One company is registered once. A candidate is compared with the whole
+   central registry — the parties and the discovered leads — and the answer is
+   `definite` (refused 409), `probable` (the manager's review, 202) or `new`. A
+   review the manager approved registers the company; a lead being promoted
+   (`fromLead`) is not compared with itself and keeps the lead's claim. */
+async function create(input, who) {
+  await load(true);
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || {};
+  const kind = text(body.kind, 20);
+  if (KINDS.indexOf(kind) === -1) return { ok: false, error: "a party is a buyer or a supplier" };
+  const company = text(body.company, 160);
+  if (company.length < 2) return { ok: false, error: "the company name is required" };
+  const country = text(body.country, 2).toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) return { ok: false, error: "a country is two letters: IR, AE, TR…" };
+  const at = nowMs();
+  const by = text(body.by, 80) || text(actor.id, 80) || "owner";
+  const actorRole = text(actor.role, 20);
+  const byRole = actorRole === "owner" ? "owner" : (actorRole === "manager" ? "manager"
+    : (actorRole === "trade" ? "trade" : (actorRole === "sales" ? "representative" : "unknown")));
+  let registeredBy = text(body.registeredBy, 40).toLowerCase();
+  if (!registeredBy) registeredBy = byRole;
+  if (registry.REGISTERED_BY.indexOf(registeredBy) === -1) registeredBy = "unknown";
+
+  const candidate = { kind: kind, company: company, officialName: text(body.officialName, 160),
+    aliases: strings(body.aliases, 120, 20), country: country, city: text(body.city, 80),
+    website: text(body.website || body.domain, 300),
+    registryIds: strings(body.registryIds, 80, 20),
+    contact: body.contact && typeof body.contact === "object" ? body.contact : {},
+    sector: text(body.sector, 80) || text(body.area, 80),
+    category: text(body.category, 60), products: strings(body.products, 120, 40),
+    services: strings(body.services, 120, 40), relatedTo: strings(body.relatedTo, 120, 20) };
+
+  const fromLead = text(body.fromLead || body.leadId, 80);
+  const reviewId = text(body.reviewId, 80);
+  /* A company promoted from a discovered lead (OD-19, round 32): the lead must
+     be the same company, it must not already be promoted, and who registered it
+     is the lead's own answer. `fromLead` alone can therefore not take a record
+     out of the duplicate check — a company another lead already holds, or one
+     AI, the manager or a manual entry registered, keeps that origin. */
+  let lead = null;
+  if (fromLead) {
+    lead = await acquisition.load(fromLead);
+    if (!lead) return { ok: false, status: 404, error: "unknown lead: " + fromLead };
+    if (registry.normalName(lead.company) !== registry.normalName(company)) {
+      return { ok: false, error: "the lead " + fromLead + " names another company (" +
+        lead.company + ")" };
+    }
+    if (lead.status === "promoted") {
+      return { ok: false, duplicate: true,
+        error: "this lead was already promoted (" + lead.partyId + ")" };
+    }
+    if (lead.status === "rejected") return { ok: false, error: "a rejected lead is not promoted" };
+    const leadOrigin = text(lead.registeredBy, 40).toLowerCase();
+    if (registry.REGISTERED_BY.indexOf(leadOrigin) !== -1) registeredBy = leadOrigin;
+  }
+  let approved = null;
+  if (reviewId) {
+    approved = await acquisition.partyReview(reviewId, company);
+    if (!approved) {
+      return { ok: false, status: 404,
+        error: "no approved review waits for this company: " + reviewId };
+    }
+  } else {
+    const leads = (await acquisition.every(true)).filter(function (one) {
+      return one && one.id !== fromLead;
+    });
+    const found = registry.classify(candidate, { parties: Array.from(parties.values()),
+      leads: leads });
+    if (found.state === "definite") {
+      const first = found.matched[0] || {};
+      return { ok: false, duplicate: true, state: "definite", reasons: found.reasons,
+        matched: found.matched,
+        error: "this " + kind + " company is already in the central registry (" +
+          (first.id || "a record") + "): " + (found.reasons[0] || "") };
+    }
+    if (found.state === "probable") {
+      const opened = await acquisition.submitReview("party", candidate, found, by, actor);
+      if (!opened.review) {
+        if (opened.storage) {
+          return { ok: false, storage: true, status: 500,
+            error: opened.error || "the probable review could not be read" };
+        }
+        return { ok: false, probable: true, inFlight: true, state: "probable", status: 202,
+          reasons: found.reasons, matched: found.matched, review: null,
+          audit: opened.audit || [], error: opened.error ||
+            "another probable review of this company is being opened: no second review is made" };
+      }
+      return { ok: false, probable: true, state: "probable", status: 202,
+        reasons: found.reasons, matched: found.matched, review: opened.review,
+        audit: opened.audit,
+        error: "this " + kind + " company may already be in the central registry: the " +
+          "manager reviews it (" + opened.review.id + "); no attribution or commission " +
+          "is made until then" };
+    }
+  }
+
+  /* One approved manager's review registers one company only: the claim closes
+     the race between two requests that name the same review with different
+     countries (the company claim below would not meet). It is kept after the
+     record is written. */
+  let reviewHold = null;
+  if (approved) {
+    reviewHold = await takeClaim(acquisition.REVIEW_USE_PREFIX + approved.id);
+    if (!reviewHold.ok) {
+      if (reviewHold.storage) return reviewHold;
+      return { ok: false, duplicate: true, status: 409,
+        error: "this approved review has already been used for a registration" };
+    }
+  }
+
+  /* The claim: one company is registered once, also by two requests at the same
+     moment. A promoted lead holds its own claim (`irx:leadpromote:<lead>`), kept
+     once: a second registration of the same lead is refused, and the lead's own
+     claim is not taken twice. */
+  const claimKey = fromLead ? PROMOTE_PREFIX + fromLead : acquisition.CLAIM_PREFIX +
+    registry.claimOf(candidate);
+  const claim = fromLead ? claimKey : registry.claimOf(candidate);
+  let claimHold = null;
+  const releaseHolds = async function () {
+    await dropClaim(claimHold);
+    await dropClaim(reviewHold);
+  };
+  if (claim) {
+    claimHold = await takeClaim(claimKey);
+    if (!claimHold.ok) {
+      if (claimHold.storage) {
+        await dropClaim(reviewHold);
+        return { ok: false, storage: true, status: 500,
+          error: "the registry claim could not be kept" };
+      }
+      if (fromLead) {
+        await releaseHolds();
+        return { ok: false, duplicate: true,
+          error: "this lead is already being promoted to a party record: no second record is made" };
+      }
+      const again = registry.classify(candidate, { parties: Array.from(parties.values()),
+        leads: await acquisition.every(true) });
+      if (again.state === "definite") {
+        const first = again.matched[0] || {};
+        await releaseHolds();
+        return { ok: false, duplicate: true, state: "definite", reasons: again.reasons,
+          matched: again.matched,
+          error: "this " + kind + " company is already in the central registry (" +
+            (first.id || "a record") + "): " + (again.reasons[0] || "") };
+      }
+      await releaseHolds();
+      return { ok: false, duplicate: true, inFlight: true, state: "probable",
+        error: "another registration of this company is in progress: no second record is made" };
+    }
+  }
+
+  const id = idOf(kind);
+  const record = { id: id, kind: kind, company: company,
+    officialName: candidate.officialName || company, aliases: candidate.aliases,
+    website: candidate.website, registryIds: candidate.registryIds,
+    registeredBy: registeredBy, relatedTo: candidate.relatedTo,
+    group: text(body.group, 20).toLowerCase(), category: candidate.category,
+    subcategory: text(body.subcategory, 80), country: country,
+    city: text(body.city, 80), sector: text(body.sector, 80), status: "registered",
+    contact: { name: text(body.contact && body.contact.name, 120),
+      email: text(body.contact && body.contact.email, 160).toLowerCase(),
+      phone: text(body.contact && body.contact.phone, 40) },
+    products: [], accounts: [], requests: [], deals: [], created: at, updated: at,
+    history: [{ at: at, by: by, to: "registered",
+      note: "the company was registered" }] };
+  const audit = [entry("party.create", record, { after: { kind: kind, company: company,
+    country: country, registeredBy: registeredBy }, note: company })];
+  try {
+    await save(record, audit);
+  } catch (err) {
+    await releaseHolds();
+    throw err;
+  }
+  if (approved) await acquisition.markReviewUsed(approved.id, id, by);
+  return { ok: true, party: view(record, actor), storage: mode(), audit: audit,
+    review: approved ? acquisition.viewReview(approved) : null };
+}
+
+async function move(input, who) {
+  await load();
+  const body = input && typeof input === "object" ? input : {};
+  const record = parties.get(text(body.id, 80)) || null;
+  if (!record) return { ok: false, status: 404, error: "unknown party" };
+  const status = text(body.status, 20);
+  if (STATUSES.indexOf(status) === -1) {
+    return { ok: false, error: "the status is one of: " + STATUSES.join(", ") };
+  }
+  const note = text(body.reason, 200);
+  if (["rejected", "suspended"].indexOf(status) !== -1 && !note) {
+    return { ok: false, error: "a " + status + " company needs its reason" };
+  }
+  const before = record.status;
+  record.status = status;
+  record.updated = nowMs();
+  record.history.unshift({ at: record.updated, by: text(who && who.id, 80) || "owner",
+    from: before, to: status, note: note });
+  const audit = [entry("party.status", record, { before: { status: before },
+    after: { status: status }, note: note })];
+  await save(record, audit);
+  return { ok: true, party: view(record, who), storage: mode(), audit: audit };
+}
+
+/* One product of a company, verified on its own: a verified company carries no
+   verified product. The owner's or the manager's act. */
+async function product(input, who) {
+  await load();
+  const body = input && typeof input === "object" ? input : {};
+  const record = parties.get(text(body.id, 80)) || null;
+  if (!record) return { ok: false, status: 404, error: "unknown party" };
+  if (["rejected", "suspended"].indexOf(record.status) !== -1) {
+    return { ok: false, error: "a company that is " + record.status + " is given no product" };
+  }
+  const name = text(body.product, 120);
+  if (!name) return { ok: false, error: "name the product" };
+  const status = text(body.status, 20) || "pending";
+  if (["pending", "verified", "rejected"].indexOf(status) === -1) {
+    return { ok: false, error: "a product is pending, verified or rejected" };
+  }
+  const found = record.products.filter(function (one) {
+    return one.name.toLowerCase() === name.toLowerCase();
+  })[0];
+  const at = nowMs();
+  if (found) {
+    if (found.status === status) {
+      return { ok: false, duplicate: true, error: "this product is already " + status };
+    }
+    found.status = status;
+  } else {
+    record.products.unshift({ id: "PRD-" + nowMs().toString(36).toUpperCase() + "-" +
+      crypto.randomBytes(2).toString("hex").toUpperCase(), name: name, status: status, at: at });
+    record.products = record.products.slice(0, 200);
+  }
+  record.updated = at;
+  record.history.unshift({ at: at, by: text(who && who.id, 80) || "owner",
+    to: record.status, note: "the product " + name + " is " + status });
+  const audit = [entry("party.product", record, { after: { product: name, status: status } })];
+  await save(record, audit);
+  return { ok: true, party: view(record, who), storage: mode(), audit: audit };
+}
+
+/* One party by its own id, read through when a database exists. Used by the
+   request route to prove the party a request is opened for exists before it is
+   linked, and by any caller that needs the whole record without a view. */
+async function find(id) {
+  await load();
+  return parties.get(text(id, 80)) || null;
+}
+
+/* A party is linked to the account that acts for it, and to the requests and the
+   deals that are its own. A link is a fact of the record, not a permission: what
+   an account may read is still decided by server/scope.js. The same account twice
+   is refused, never silently repeated. */
+async function link(input, who) {
+  await load();
+  const body = input && typeof input === "object" ? input : {};
+  const record = parties.get(text(body.id, 80)) || null;
+  if (!record) return { ok: false, status: 404, error: "unknown party" };
+  const account = text(body.account, 80);
+  const requestId = text(body.requestId, 80);
+  const dealId = text(body.dealId, 80);
+  if (!account && !requestId && !dealId) {
+    return { ok: false, error: "name an account, a request or a deal to link" };
+  }
+  if (account && record.accounts.indexOf(account) !== -1) {
+    return { ok: false, duplicate: true, error: "this account is already linked to the party" };
+  }
+  if (requestId && record.requests.indexOf(requestId) !== -1) {
+    return { ok: false, duplicate: true, error: "this request is already linked to the party" };
+  }
+  record.deals = Array.isArray(record.deals) ? record.deals : [];
+  if (dealId && record.deals.indexOf(dealId) !== -1) {
+    return { ok: false, duplicate: true, error: "this deal is already linked to the party" };
+  }
+  const at = nowMs();
+  const note = [];
+  if (account) { record.accounts.push(account); note.push("account " + account); }
+  if (requestId) { record.requests.push(requestId); note.push("request " + requestId); }
+  if (dealId) { record.deals.push(dealId); note.push("deal " + dealId); }
+  record.accounts = record.accounts.slice(0, 50);
+  record.requests = record.requests.slice(0, 200);
+  record.deals = record.deals.slice(0, 200);
+  record.updated = at;
+  record.history.unshift({ at: at, by: text(who && who.id, 80) || "owner",
+    to: record.status, note: "linked: " + note.join(", ") });
+  const audit = [entry("party.link", record, { after: { accounts: record.accounts.slice(),
+    requests: record.requests.slice(), deals: record.deals.slice() }, note: note.join(", ") })];
+  await save(record, audit);
+  return { ok: true, party: view(record, who), storage: mode(), audit: audit };
+}
+
+/* Before a company is registered: what the central registry says about it —
+   `definite`, `probable` or `new` — without writing anything. The same
+   comparison `create` makes, so the check and the act cannot disagree. */
+async function check(input, who) {
+  await load(true);
+  const body = input && typeof input === "object" ? input : {};
+  const found = registry.classify({ company: body.company || body.officialName,
+    officialName: body.officialName, aliases: body.aliases, country: body.country,
+    city: body.city, website: body.website || body.domain, registryIds: body.registryIds,
+    sector: body.sector || body.area, category: body.category, products: body.products,
+    services: body.services, contact: body.contact, relatedTo: body.relatedTo },
+  { parties: Array.from(parties.values()), leads: await acquisition.every(true) });
+  return Object.assign({ ok: true, storage: mode() }, found);
+}
+
+function forget() {
+  parties.clear();
+  claims.clear();
+}
+
+module.exports = { PREFIX: PREFIX, KINDS: KINDS, STATUSES: STATUSES, PRIVATE_ROLES: PRIVATE_ROLES,
+  mode: mode, attach: attach, load: load, every: every, view: view, list: list, create: create,
+  move: move, product: product, link: link, find: find, check: check, forget: forget };

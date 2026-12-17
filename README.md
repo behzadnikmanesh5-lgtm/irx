@@ -26,11 +26,28 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 | `/` | Public catalogue and the RFQ form |
 | `/irx.html` | The command dashboard |
 | `/irx-command.html` | The Command Center app (Phase 1) |
+| `/irx-trade.html` | The trade core: the case, its offers, the reverse auction and the audit trail (owner's session) |
+| `/irx-accounts.html` | Accounts: who may sign in, their role, their second factor and their sessions (owner's session) |
+| `/irx-cost.html` | The central calculator: a deal's cost lines, its verified and estimated totals, the commission, a scenario and the final offer (owner's session; margin only for a role that may see it) |
+| `/irx-invite.html?token=…` | The invited person's page: choose a password, prove an authenticator, activate the account (open: the token is the proof) |
 | `/api/health` | Liveness and storage mode |
 | `/api/state` | The whole IRX document |
 | `/api/system` | Service status and what each service needs |
+| `/api/audit` | The audit trail, newest first (owner's session, read only) |
+| `/api/outbox` | What the server has said and what became of it (owner's session) |
+| `/api/outbox/relay` | Tries the deliveries that are due, and writes down what each channel answered |
+| `/api/accounts` | The accounts, and the owner's acts on them: invite, role, suspend, remove, password, second factor |
+| `/api/accounts/accept` | An invited person accepts the invitation with its token (open, single-use, 72 h) |
+| `/api/accounts/sessions` | Who is signed in where (owner and manager: the company; someone else: their own) |
+| `/api/accounts/revoke` | Ends one session, or every session of one account, at once |
+| `/api/cost` | One deal's cost file: lines, verification, commission, the final offer and a scenario (GET reads, POST changes) |
+| `/api/rates` | The currency rates a conversion reads, with their source, kind, moment and expiry |
+| `/api/reps` | The independent representatives: the owner creates one, walks its status, gives it customers and missions and sets its commission; a representative reads its own record only |
+| `/api/reps-summary` | The management report: the network and the service requests counted from the records of the caller, and what could not be placed named with its reason |
+| `/api/services` | The service requests: opened, sent for approval, approved by another person, queued through the outbox, answered, compared and awarded |
+| `/api/reps-report` | The management report as the document itself (owner's session and `x-irx-csrf`) |
 | `/api/action` | One command-center action |
-| `/api/reset` | Restore the seed data |
+| `/api/reset` | Restore the seed data (preview only: closed on a live process, 403) |
 | `/api/public/rfq` | Public RFQ form intake (rate limited) |
 | `/api/public/supplier` | A supplier registers a product (rate limited) |
 | `/api/public/showcase` | The approved products, with no supplier in them |
@@ -69,6 +86,36 @@ Set these in the app's API keys, never in a file:
 - `OWNER_NAME` — the name the session carries (default Behzad Nikmanesh).
 - `SESSION_SECRET` — optional extra secret for the cookie's signature; change the
   password to end every session at once.
+- `SESSION_HOURS` — how long a session lasts: 720 by default (thirty days), and
+  never more than that. A session carries the role it acts with and whether a
+  second factor was given, and both are inside the signature.
+- `OWNER_MFA_SECRET` — the second factor: a base32 secret from an authenticator
+  app, or the one `node server/mfa.js enrol` prints. With it, a password alone is
+  not a sign-in and the sign-in page asks for the six-digit code; the acts that
+  cannot be undone (a full backup, a restore, the database string, the seed
+  reset) also need a session that was signed with a code. Unset, nothing changes.
+  A code is refused a second time in the same thirty seconds; that memory is in
+  the process, so a restart does not remember a used code (the window is the code's
+  own lifetime). Lost phone: replace the key and enrol again — which ends every
+  session.
+- `IRX_READ_KEY` — a second key, sent as `x-irx-read-key`, for someone who may
+  read and not write: an auditor, a partner reading the numbers. It is the
+  `auditor` role of `server/rbac.js`, which also holds the rights of the eight
+  roles. Two of them are reachable today (owner, auditor); the other six wait for
+  an account per person.
+- `OWNER_EMAIL` — the address of the owner's own account record (default
+  `owner@irx.trade`). The owner is an account like everyone else: one record, one
+  role, one session, one audit line, seeded once at start-up from the key cards.
+- **Accounts** — one per person, made from an invitation (`/irx-accounts.html`): the
+  owner never chooses another person's password. A password is at least twelve
+  characters and is kept only as a scrypt hash with a salt of its own. The roles that
+  may hand out an account, replace records, move money or sign off compliance
+  (`owner`, `manager`, `finance`, `compliance`) cannot be used until that person has
+  proved an authenticator. Ten wrong passwords lock an account for fifteen minutes
+  whatever address they come from. Ending a session (`/api/accounts/revoke`) ends the
+  access on that session's very next request, and the session list is written down, so
+  a restart with a database keeps everyone signed in and a restart without one ends
+  every session — `/api/health` says `storage: memory` when that is the case.
 - `ANTHROPIC_API_KEY` — Claude for the dashboard's assistant; it is asked before
   ChatGPT, so this key alone is enough (console.anthropic.com/settings/keys).
 - `TRIPO_API_KEY` (or `MESHY_API_KEY`) — the 3D design app: a key from Tripo
@@ -112,8 +159,104 @@ The dashboard shows which of these the server can actually see, under
   in the script at the foot of `irx-board.html`. Without WebGL, or without that
   map, the photograph `images/earth-globe.jpg` shows in its place.
 - Seed data for the dashboard and the API: `irx-data.js`, read by both.
+- The trade core's tables: `docs/migrations/001-row-storage.sql` (the case, its
+  offers, the audit trail, the roles) and `002-auction.sql` (the reverse auction,
+  its participants and its bids). They are the only definition of those tables: the
+  server creates none of them, and a database without them keeps the trade core in
+  memory and says so on `/irx-trade.html`. Running them is a controlled step of
+  the owner's, on a dev database only:
+
+  ```
+  IRX_ENV=preview  IRX_MIGRATE=1  DATABASE_URL_DEV=…   (in the app's API keys)
+  node tools/migrate.js        # explicit maintenance command; only after owner approval
+  ```
+
+  `tools/migrate.js` refuses unless the environment is `preview`, the string is
+  `DATABASE_URL_DEV`, the database's fingerprint matches
+  `IRX_DEV_DB_FINGERPRINT`, and `BACKUP_SIGNING_KEY` is set; it records each
+  file's state (`applied`/`failed`/`held`) and never runs one twice.
+- The deal's road and an offer's cost lines: `docs/migrations/004-deal-road.sql`
+  adds `deals.road` (the side status, the reason a lost deal keeps, and the sealed
+  history) and `offers.cost` (freight, insurance, packing, handling and documents
+  beside the price). It is **queued, and held**: `tools/migrate.js` knows the
+  file, and applies it only with `IRX_MIGRATE_COLUMNS=1` — a second key of the
+  owner's, so a run he turned on for the tables never adds a column he did not ask
+  for. `005-row-owner.sql` (`owner_id` on messages, contacts, tasks, requests and
+  deals) is held by the same key. Until they run the stage is still written, and
+  `/api/health` answers `"road":false`, `"cost":false` and `"owner":false` so no
+  page claims the rest survives a restart.
+- The deal's twenty stages, in one place: `shared/p1.js` (`STAGES`, `onRoad`,
+  `advance`, `lose`, `seal`). The server (`server/actions.js`), the command
+  center and `/irx-trade.html` use that one list; a record saved under an older
+  name (`closed`, `shipping`, `negotiation`, …) opens on the step that name
+  means.
+- Comparing the offers on a case: `server/quote.js` (`compare`, `totalCost`,
+  `comparable`), read by `/api/quote-compare?request=REQ-…` and shown on
+  `/irx-trade.html`. It reads only, needs the owner's session, and chooses
+  nobody: `choice` is always empty, because the decision is the owner's.
+- **The money of a deal: `server/costing.js` and `server/costs.js`.** The engine
+  holds the currency table (~75 ISO codes with their decimals), the amounts as
+  integers of the currency's minor unit (never a float), the rates with their
+  source, kind, moment and expiry, the conversion by a direct rate or through one
+  middle currency with the whole path recorded, the line bases (fixed, per unit,
+  per weight, per volume, per day, per hour, a percentage of the goods, per km),
+  the three price states (estimated, verified, final offer), the allocation of a
+  periodic cost whose shares add up to the whole, and the scenario that changes no
+  official number. A cost that the delivery term in the price already covers (a
+  freight line inside CIF) is shown as included and never added twice, and a line
+  that cannot be converted leaves the total **without a number** and names what is
+  missing. The deal's file is one record in `meta` (`irx:cost:<dealId>`), written
+  with its audit line in one transaction, so it survives a restart today without a
+  migration; the rates are `irx:rate:<id>` in the same table. Rights: `cost:read`,
+  `cost:write`, `cost:verify`, `cost:final`, `margin:read`, `rate:read`,
+  `rate:write` — a seller reads no cost, a trade operator writes a line but
+  verifies none and sees no margin, the commission is the owner's own act, and the
+  line's author is never its verifier.
+- **Record-level access: `server/scope.js`.** A role's right says what it may do in a
+  module, not which rows it may see. Two rights decide the rows — `records:all` and
+  `records:own` — and one table says, for each list of the document, the field that
+  names the person a row belongs to (`offers`, `auction_bids` and
+  `auction_participants` carry their `supplierId`; the others carry nobody yet).
+  `/api/state` and `/api/report` are built from the scoped document; a list whose
+  rows carry no person is **refused** to a role without `records:all`, with the field
+  and the reason, rather than shown whole (a leak) or empty (a lie); a role that may
+  read no list is refused rather than given an empty company. `/api/action` checks
+  `checkChange` before a change: a role without `records:all` may change only a row
+  it owns, and only an action the scope table knows. An account has a `supplierId`
+  (the one it was invited for), the session carries it, and the cookie never does.
+  A supplier reads its own offers and never another supplier's. The owner's screens
+  also take `page:owner` from the one table, on the server and not only in a link.
+- The person a row belongs to: `docs/migrations/005-row-owner.sql` (proposed, **not
+  queued**) adds `owner_id` to `messages`, `contacts`, `tasks`, `requests` and
+  `deals`. `server/db.js` writes it only where the column is there, in the same
+  transaction as the row, and reads it once at start-up; `/api/health` answers
+  `"owner":false` until then, because the stamp is then in the document only and a
+  restart loses it — the row is still safe (read by no scoped role), just not
+  durable.
+- **The representatives' network: `server/reps.js`.** One independent representative
+  per person, country and region — no teams, no sub-representatives. A status walks
+  one road (`registered → under_review → approved → active`, then `suspended` or
+  `inactive` with its reason), and only an active representative is given a customer
+  or a mission; a customer belongs to one representative, and taking one away needs
+  its reason and keeps the history. The commission is the owner's own term. The record
+  is one JSON value in `meta` (`irx:rep:<repId>`), written with its audit line in
+  one transaction. Rights: `rep:read` / `rep:write` — the owner and the manager read
+  the network, a representative reads its own record only (the session's `repId`, never
+  one in the request), and a suspended or ended representative reads nothing of it.
+  There is no panel page for it yet.
 - Action rules: `server/actions.js` — one branch per action.
-- Tables: `server/db.js` (`SCHEMA`), written inside one transaction per change.
+- The outbox, and the one rule that makes a restart safe: `server/outbox.js` holds
+  the rules (one event one row, a wait that grows, five tries then `dead`, sent
+  once) and `server/db.js` writes each row into the `outbox` table **in the same
+  transaction as the message it carries**. It is switched on where the migration
+  has made the table; `/api/health` answers `outbox.durable:false` where it has
+  not, and then the queue is only in the process. `irx-db.html` shows it and has
+  a **Try delivery now** button; the server also works it every minute once a
+  channel is configured, and it never marks a message sent that no channel
+  received.
+- Tables: `server/db.js` (`SCHEMA`), one transaction per change: each row is
+  written as an upsert on its own id, with a `rev` that moves forward on every
+  write, and only the rows the change no longer holds are deleted.
 
 See `REPORT.md` for what is built, what remains and what needs access.
 The proposal of the next steps, with cost, dependencies and a test for each:
@@ -121,15 +264,19 @@ The proposal of the next steps, with cost, dependencies and a test for each:
 
 ## Publish: Netlify (the static site)
 
-`netlify.toml` is ready: publish directory `.`, and `/server/*`, `Dockerfile`
-and `package.json` answer 404, so the API code is not part of the public site.
+`netlify.toml` is ready: the site is built into `_site/` from an allowlist
+(`node tools/publish-site.js`), so only the site's own files are uploaded. A file
+that is not in that list — `docs/`, `tools/`, `server/`, `.github/`, the
+Dockerfile — is never in `_site`, whatever its URL would be. The 404 rules in the
+file are a second layer, not the first.
 
 1. https://app.netlify.com/start → **Sign up with GitHub**.
 2. **Add new site → Import an existing project → GitHub** →
    `behzadnikmanesh5-lgtm/irx`.
-3. Build command: empty. Publish directory: `.`. Branch: `main`.
+3. Build command: `node tools/publish-site.js`. Publish directory: `_site`.
+   Branch: `main`.
 4. Deploy; the site is at `https://<name>.netlify.app`, the dashboard at
-   `.../irx.html`.
+   `.../irx-command.html`.
 
 Every push to `main` redeploys, so editing `content.js` and pushing is the
 whole workflow. Netlify serves files only: the API and the database stay on
@@ -137,12 +284,16 @@ Cloud Run through the `Dockerfile`.
 
 ## Publish: GitHub Pages (if its settings are available)
 
-Pages serves the same files, from the branch:
+Pages serves the same allowlist: `.github/workflows/pages.yml` runs
+`node tools/publish-site.js` and uploads `_site`, so the product pages, the
+sitemap, `robots.txt`, the photos and the 3D library are all published, and no
+document is.
 
-1. Open `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
-2. **Build and deployment → Source: Deploy from a branch**, branch `main`,
-   folder `/ (root)`, then **Save**.
-3. `https://behzadnikmanesh5-lgtm.github.io/irx/`, dashboard `.../irx.html`.
+1. `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
+2. **Build and deployment → Source: GitHub Actions**, then push to `main` (or run
+   the workflow by hand).
+3. `https://behzadnikmanesh5-lgtm.github.io/irx/`, dashboard
+   `.../irx-command.html`.
 
 Use one address as the site's own and point your domain there, not both: two
 copies of the same pages split search results.

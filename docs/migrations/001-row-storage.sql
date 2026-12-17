@@ -19,6 +19,13 @@ begin;
 -- 1. Row storage on every table that holds records: the three columns the app
 --    reads but does not yet have. rev is the optimistic lock, updated_ms is the
 --    last write, deleted_at is the soft delete (null = alive).
+--
+--    The list is the sixteen tables server/db.js makes at start-up. `backups` is
+--    deliberately not in it: that table is made by a restore itself
+--    (server/backup.js), so on a database where no restore has run it does not
+--    exist, and `alter table backups` would abort this whole transaction with
+--    "relation backups does not exist". It holds snapshots, not records, and no
+--    code reads rev, updated_ms or deleted_at from it.
 -- ---------------------------------------------------------------------------
 do $$
 declare t text;
@@ -26,7 +33,7 @@ begin
   foreach t in array array[
     'units','buyers','suppliers','rfqs','deals','tasks','alerts','products',
     'channels','messages','contacts','suppliers_intake','trash','seq',
-    'meta','activity','backups'
+    'meta','activity'
   ] loop
     execute format('alter table %I add column if not exists rev integer not null default 1', t);
     execute format('alter table %I add column if not exists updated_ms bigint not null default 0', t);
@@ -47,6 +54,12 @@ create index if not exists buyers_updated on buyers (updated_ms);
 -- A contact is one record per address, and a supplier file is one per product
 -- and country for the same way back: two rows with the same key are refused by
 -- the database itself, not only by the page.
+--
+-- The address book holds a name and a title today and no email column, so the
+-- index below would abort the whole transaction with "column email does not
+-- exist". The column is added first, empty for the rows that are there: nothing
+-- is backfilled, and a row without an address stays a row without one.
+alter table contacts add column if not exists email text;
 create unique index if not exists contacts_email_once
   on contacts (lower(email)) where email is not null and deleted_at is null;
 

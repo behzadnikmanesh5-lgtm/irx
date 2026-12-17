@@ -1,0 +1,263 @@
+/* IRX — who may do what, in one table, checked in the server and not in a page.
+
+   The eight roles are the ones the proposed migration 001 already writes into its
+   `roles` table, with the same names: owner, manager, trade, sales, supplier,
+   compliance, finance, auditor. The permissions are the server's own routes, so a
+   permission that is not a route cannot be granted by mistake.
+
+   What is true today, and what is not:
+   - two identities reach this table: the owner's session (role `owner`) and the
+     read key `IRX_READ_KEY` (role `auditor`, reads only). Both are enforced on the
+     server: a read the role may not have is refused with 403, and its name is
+     printed, so the page can say which right is missing;
+   - the other six roles have their rights written down and are NOT reachable yet:
+     reaching them needs an account per person and a password per account, which is
+     the next stage. A matrix with no account behind it is a plan, not a control,
+     and this file does not pretend otherwise.
+
+   The rules of the table:
+   - `*` is the owner only, and the owner is every permission;
+   - a role that is not in the table has nothing, rather than everything;
+   - a permission that is not in PERMISSIONS fails the test in tools/selftest.js,
+     so a route cannot be granted a right that no longer exists. */
+
+const PERMISSIONS = [
+  "page:owner",       // the owner's screens: they write, so an auditor does not open them
+  "state:read",       // /api/state — the whole document
+  "records:write",    // /api/action — a change to a record
+  "report:read",      // /api/report
+  "audit:read",       // /api/audit
+  "docs:read",        // the reports in docs/ through their /api routes
+  "intake:read",      // /api/intake — supplier files, with their private fields
+  "message:read",     // /api/messages
+  "message:write",    // /api/message
+  "system:read",      // /api/system, /api/net
+  "backup:read",      // /api/backup, /api/backup/status
+  "backup:write",     // /api/backup/selftest
+  "restore:write",    // /api/restore — replaces a database's records
+  "migration:read",   // /api/migration-status
+  /* Turning the controlled migration on is not a role's right: it is the key card
+     `IRX_MIGRATE` (with IRX_ENV=preview and the approved fingerprint), which no
+     role can grant itself, so it is not in this table. */
+  "outbox:read",      // /api/outbox
+  "outbox:relay",     // /api/outbox/relay — tries to deliver what is waiting
+  "quote:read",       // /api/quote-compare
+  "reset:write",      // /api/reset — the seed reset
+  "account:write",    // an account, a password, the database string
+  "account:read",     // who has access, and which sessions are open
+  "cost:read",        // the cost file of a deal, and its totals
+  "cost:write",       // a cost line, and the commission
+  "cost:verify",      // a cost line confirmed against its document
+  "cost:final",       // the final commercial offer of a deal
+  "margin:read",      // what the offer brings above the cost
+  "rate:read",        // the currency rates
+  "rate:write",       // a rate record
+  "records:all",      // every row of every list, whatever person it belongs to
+  "records:own",      // only the rows whose supplier is the one this account is for
+  "rep:read",         // the representatives: one's own record, or all of the network
+  "rep:write",        // creating one, its status, its assignments and its commission
+  "service:read",     // the service requests: one's own, or the company's
+  "service:write",    // opening a request, and asking for its approval
+  "service:approve",  // approving a request before anything is sent
+  "service:award",    // choosing a provider's answer, with its reason
+  "party:read",        // /api/parties — the buyer and supplier companies
+  "party:write",       // creating one, its status, and verifying one product
+  "doc:read",          // /api/documents — the Document Center metadata and its raw file
+  "doc:write",         // attaching a document and uploading a new version
+  "doc:verify",        // marking a document verified or rejected, with its reason
+  "assistant:use"     // /api/assistant, /api/translate — the owner's model key
+];
+
+const ROLES = {
+  /* The owner of the install: everything, and the only role that may replace
+     records, restore a database or hand out an account. */
+  owner: { fa: "مدیر", en: "Owner", permissions: "*" },
+
+  /* The operations head: everything the work needs, but not the three acts that
+     are the owner's own — a restore, turning the migration on, an account. */
+  manager: { fa: "مدیر عملیات", en: "Manager", permissions: [
+    "page:owner", "state:read", "records:write", "report:read", "audit:read",
+    "docs:read", "intake:read", "message:read", "message:write", "system:read",
+    "backup:read", "backup:write", "migration:read", "outbox:read", "outbox:relay",
+    "quote:read", "assistant:use", "account:read", "records:all",
+    "cost:read", "cost:write", "cost:verify", "cost:final", "margin:read",
+    "rate:read", "rate:write", "rep:read", "rep:write", "party:read", "party:write",
+    "doc:read", "doc:write", "doc:verify",
+    "service:read", "service:write", "service:approve", "service:award"
+  ] },
+
+  /* Trade operations: the case, the offers, the auction, the deal, and the cost
+     lines a deal needs. It writes a cost but does not verify it (the one who wrote
+     a line is not the one who confirms it), and it never sees the margin. */
+  trade: { fa: "عملیات تجاری", en: "Trade operations", permissions: [
+    "page:owner", "state:read", "records:write", "report:read", "docs:read",
+    "intake:read", "message:read", "message:write", "outbox:read", "quote:read",
+    "cost:read", "cost:write", "rate:read", "records:all",
+    "service:read", "service:write", "party:read", "doc:read", "doc:write"
+  ] },
+
+  /* Sales: the buyer, the conversation, the report — and one representative's own
+     record, customers and missions when the account was invited for that repId. It is
+     given no other representative's record, whatever id it sends. */
+  sales: { fa: "فروش و ارتباط با خریدار", en: "Sales", permissions: [
+    "page:owner", "state:read", "records:write", "report:read", "docs:read",
+    "message:read", "message:write", "quote:read", "records:own", "rep:read",
+    "service:read", "service:write", "party:read", "party:write"
+  ] },
+
+  /* A supplier's own account: correspondence, and only its own offers — the rows
+     whose supplier is the one this account was invited for. It may ask for the
+     document (`state:read`); the scope decides which rows it is given. */
+  supplier: { fa: "ارتباط با تأمین‌کننده", en: "Supplier relations", permissions: [
+    "state:read", "message:read", "message:write", "records:own"
+  ] },
+
+  /* Compliance: reads the trail and the files, changes nothing — a compliance
+     officer who can edit the record he audits is not a control. */
+  compliance: { fa: "انطباق و ریسک", en: "Compliance", permissions: [
+    "state:read", "audit:read", "report:read", "docs:read", "intake:read",
+    "backup:read", "quote:read", "outbox:read", "account:read",
+    "cost:read", "rate:read", "records:all", "party:read", "doc:read", "doc:verify"
+  ] },
+
+  /* Finance: the cost file, its verification and the final offer, the commission
+     and the rates — and the margin, because it reconciles it. No restore, no
+     account, no reset. It reads every row: the money of a deal is the company's. */
+  finance: { fa: "مالی و کمیسیون", en: "Finance", permissions: [
+    "page:owner", "state:read", "records:write", "report:read", "audit:read",
+    "docs:read", "quote:read", "outbox:read", "backup:read",
+    "cost:read", "cost:write", "cost:verify", "cost:final", "margin:read",
+    "rate:read", "rate:write", "records:all", "service:read", "party:read", "doc:read"
+  ] },
+
+  /* The auditor: everything readable, nothing writable, and never the owner's
+     screens — those pages write on load. It reads every row and every margin,
+     because reconciling the numbers is the audit. */
+  auditor: { fa: "بازرس فقط‌خواندنی", en: "Auditor", permissions: [
+    "state:read", "report:read", "audit:read", "docs:read", "intake:read",
+    "message:read", "system:read", "backup:read", "migration:read", "outbox:read",
+    "quote:read", "cost:read", "margin:read", "rate:read", "records:all",
+    "service:read", "party:read", "doc:read"
+  ] }
+};
+
+const NAMES = Object.keys(ROLES);
+
+/* The one answer to "may this role do this", so a route cannot check it its own
+   way and a test can read the same answer. An unknown role, an unknown
+   permission and an empty role all answer no. */
+function allows(role, permission) {
+  if (!role || !permission) return false;
+  if (PERMISSIONS.indexOf(permission) === -1) return false;
+  const found = ROLES[role];
+  if (!found) return false;
+  if (found.permissions === "*") return true;
+  return found.permissions.indexOf(permission) !== -1;
+}
+
+function rights(role) {
+  const found = ROLES[role];
+  if (!found) return [];
+  return found.permissions === "*" ? PERMISSIONS.slice() : found.permissions.slice();
+}
+
+function label(role, fa) {
+  const found = ROLES[role];
+  if (!found) return "";
+  return fa ? found.fa : found.en;
+}
+
+/* Which roles may not sign in with a password alone, once they have an account of
+   their own. The test is what the role can reach: a role that may hand out an
+   account, replace records, turn on the migration, read or move money, or sign off
+   compliance can take the whole company with one stolen password, so its account is
+   not activated until its owner has proved an authenticator. The other roles may
+   sign in with one factor and enrol a second one later. */
+const SECOND_FACTOR = ["owner", "manager", "finance", "compliance"];
+
+function needsSecondFactor(role) {
+  return SECOND_FACTOR.indexOf(String(role || "")) !== -1;
+}
+
+/* The permission a route stands for, or "" when the route is answered by its own
+   guard (the public form, the sign-in, the health line). One table, so a new route
+   has to be given a right on purpose instead of being open by accident. */
+const ROUTES = [
+  ["POST", "/api/action", "records:write"],
+  ["POST", "/api/message", "message:write"],
+  ["POST", "/api/reset", "reset:write"],
+  ["POST", "/api/restore", "restore:write"],
+  ["POST", "/api/backup/selftest", "backup:write"],
+  ["GET", "/api/backup/selftest", "backup:write"],
+  ["GET", "/api/backup", "backup:read"],
+  ["GET", "/api/backup/status", "backup:read"],
+  ["GET", "/api/outbox", "outbox:read"],
+  ["POST", "/api/outbox/relay", "outbox:relay"],
+  ["GET", "/api/state", "state:read"],
+  ["GET", "/api/system", "system:read"],
+  ["GET", "/api/net", "system:read"],
+  ["GET", "/api/messages", "message:read"],
+  ["GET", "/api/report", "report:read"],
+  ["GET", "/api/audit", "audit:read"],
+  ["GET", "/api/intake", "intake:read"],
+  ["GET", "/api/quote-compare", "quote:read"],
+  ["GET", "/api/migration-status", "migration:read"],
+  ["POST", "/api/setup/database", "account:write"],
+  ["GET", "/api/accounts", "account:read"],
+  ["POST", "/api/accounts", "account:write"],
+  ["PATCH", "/api/accounts", "account:write"],
+  ["DELETE", "/api/accounts", "account:write"],
+  ["GET", "/api/accounts/sessions", "account:read"],
+  ["POST", "/api/accounts/revoke", "account:write"],
+  ["GET", "/api/cost", "cost:read"],
+  ["POST", "/api/cost", "cost:write"],
+  ["GET", "/api/collections", "cost:read"],
+  ["POST", "/api/collections", "cost:write"],
+  ["GET", "/api/parties", "party:read"],
+  ["POST", "/api/parties", "party:write"],
+  ["GET", "/api/requests", "records:own"],
+  ["POST", "/api/requests", "records:write"],
+  ["GET", "/api/matching", "records:all"],
+  ["GET", "/api/acquisition", "party:read"],
+  ["POST", "/api/acquisition", "records:write"],
+  ["GET", "/api/ai-usage", "cost:read"],
+  ["GET", "/api/logistics", "service:read"],
+  ["POST", "/api/logistics", "service:write"],
+  ["GET", "/api/tickets", "message:read"],
+  ["POST", "/api/tickets", "message:write"],
+  ["GET", "/api/commission", "cost:read"],
+  ["GET", "/api/invoices", "cost:read"],
+  ["POST", "/api/invoices", "cost:write"],
+  ["GET", "/api/documents", "doc:read"],
+  ["POST", "/api/documents", "doc:write"],
+  ["GET", "/api/rates", "rate:read"],
+  ["POST", "/api/rates", "rate:write"],
+  ["GET", "/api/reps", "rep:read"],
+  ["POST", "/api/reps", "rep:write"],
+  ["GET", "/api/services", "service:read"],
+  ["POST", "/api/services", "service:write"],
+  ["POST", "/api/assistant", "assistant:use"],
+  ["POST", "/api/translate", "assistant:use"]
+];
+
+function permissionFor(method, pathname) {
+  const verb = String(method || "GET").toUpperCase();
+  const way = verb === "HEAD" ? "GET" : verb;
+  for (let i = 0; i < ROUTES.length; i += 1) {
+    if (ROUTES[i][0] === way && ROUTES[i][1] === pathname) return ROUTES[i][2];
+  }
+  return "";
+}
+
+module.exports = {
+  PERMISSIONS: PERMISSIONS,
+  ROLES: ROLES,
+  NAMES: NAMES,
+  allows: allows,
+  rights: rights,
+  label: label,
+  needsSecondFactor: needsSecondFactor,
+  SECOND_FACTOR: SECOND_FACTOR,
+  permissionFor: permissionFor,
+  ROUTES: ROUTES
+};

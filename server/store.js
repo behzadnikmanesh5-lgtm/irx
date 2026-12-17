@@ -4,9 +4,29 @@
 
 const { irxSeedState } = require("../irx-data.js");
 const { applyAction, submitRFQ } = require("./actions.js");
+const scope = require("./scope.js");
 const showcase = require("./showcase.js");
 const telegram = require("./telegram.js");
 const translate = require("./translate.js");
+const outbox = require("./outbox.js");
+const accounts = require("./accounts.js");
+const costs = require("./costs.js");
+const reps = require("./reps.js");
+const services = require("./services.js");
+const collections = require("./collections.js");
+const parties = require("./parties.js");
+const documents = require("./documents.js");
+const rewards = require("./rewards.js");
+const requestEngine = require("./request.js");
+const matching = require("./matching.js");
+const acquisition = require("./acquisition.js");
+const logistics = require("./logistics.js");
+const tickets = require("./tickets.js");
+const invoices = require("./invoices.js");
+const payments = require("./payments.js");
+const meetings = require("./meetings.js");
+const usage = require("./aiusage.js");
+const rbac = require("./rbac.js");
 const db = require("./db.js");
 
 let mode = "memory";
@@ -14,8 +34,29 @@ let doc = null;
 let version = 1;
 let pool = null;
 let reason = "";
+/* Two counters for the health page: how many changes were kept (in the memory
+   copy or in the database) and how many really reached the database. */
+let writes = 0;
+let saves = 0;
 /* A connection string entered in the app itself, once, for this process. */
 let override = "";
+/* The version this process last saw in the database, and whether the copy in
+   memory is still the database's own. */
+let stored = 1;
+let fresh = true;
+/* Writes go one after another. `generation` moves on every failed write, so a
+   change asked for before that failure is refused, never saved from a stale copy. */
+let queue = Promise.resolve();
+let generation = 0;
+/* State mutation and persistence form one in-process operation. Without this
+   queue, simultaneous requests can stage changes on top of each other's copies. */
+let mutationQueue = Promise.resolve();
+
+function serializeWrite(work) {
+  const run = mutationQueue.then(work);
+  mutationQueue = run.catch(function () {});
+  return run;
+}
 
 /* Why the connection failed, in one word, so it can be shown safely without
    exposing a host, a user or a driver's message. */
@@ -55,11 +96,60 @@ function normalise(raw) {
   return value;
 }
 
+/* Which environment this process is, and only two words are accepted: exactly
+   `production` and exactly `preview`. A different spelling, a capital letter, a
+   space, a word such as `dev` or no word at all is INVALID — and an invalid
+   environment is blocked: no pool, no backup, no migration, no seed and no write,
+   so a wrong value can never fall back to the live database. */
+const ENVIRONMENTS = ["production", "preview"];
+
+function environment() {
+  const raw = process.env.IRX_ENV;
+  const exact = typeof raw === "string" && ENVIRONMENTS.indexOf(raw) !== -1;
+  /* A host that carries a development string as well as the word `production` is
+     contradictory: the word says this is the live process, the second string says
+     it belongs to a development database. Neither can be trusted to win, so it is
+     blocked, and the live database is not chosen by a wrong word. A preview host
+     that carries the live string is not contradicted here: a preview reads only
+     its development string, and never the live one. */
+  const contradicted = exact && raw === "production" &&
+    String(process.env.DATABASE_URL_DEV || "").trim() !== "";
+  const valid = exact && !contradicted;
+  return {
+    mode: exact ? raw : "invalid",
+    valid: valid,
+    production: valid && raw === "production",
+    sandboxed: exact && raw === "preview",
+    blocked: !valid,
+    contradicted: contradicted
+  };
+}
+
 function databaseUrl() {
+  const env = environment();
+  if (env.blocked) return "";
+  if (env.sandboxed) return normalise(process.env.DATABASE_URL_DEV || "");
   return normalise(override || process.env.DATABASE_URL || "");
 }
 
 async function init() {
+  const env = environment();
+
+  /* An invalid environment is blocked: nothing is opened, and the reason says so.
+     A preview without its own database stays in memory: the live database is not a
+     fallback for a test. */
+  if (env.blocked) {
+    mode = "blocked";
+    reason = env.contradicted
+      ? "IRX_ENV is production but DATABASE_URL_DEV is also set: the host is contradictory, so nothing is opened"
+      : "IRX_ENV is " + (process.env.IRX_ENV === undefined ? "not set" :
+        JSON.stringify(String(process.env.IRX_ENV)).slice(0, 40)) +
+        ": only production and preview are accepted, so nothing is opened";
+  } else if (env.sandboxed && !databaseUrl()) {
+    mode = "memory";
+    reason = "IRX_ENV is preview and DATABASE_URL_DEV is not set: the live database is never used here";
+  }
+
   const url = databaseUrl();
 
   if (url) {
@@ -73,14 +163,64 @@ async function init() {
 
       await db.ensure(pool);
 
+      /* The identity records are read from the same database before the process
+         serves: a restart keeps every account and every open session, so a deploy
+         does not sign the whole company out. */
+      await accounts.attach(pool);
+
+      /* The cost files and the rates are read on demand from the same database, so
+         a number that was verified is still there after a restart. */
+      await costs.attach(pool);
+
+      /* The representatives are read on demand from the same database too: the
+         registry of people a restart must not forget. */
+      await reps.attach(pool);
+
+      /* The service requests are read on demand as well: a request whose message
+         was approved is still there after a restart. */
+      await services.attach(pool);
+
+      /* The collection ledger and the reward engine read through the same
+         database: the one record of money IRX actually keeps. */
+      await collections.attach(pool);
+      await parties.attach(pool);
+      await documents.attach(pool);
+      await acquisition.attach(pool);
+      await logistics.attach(pool);
+      await tickets.attach(pool);
+      await invoices.attach(pool);
+      await payments.attach(pool);
+      await meetings.attach(pool);
+
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
       }
 
       doc = await db.read(pool);
       version = await db.readVersion(pool);
+      stored = version;
+      fresh = true;
       mode = "postgres";
     } catch (err) {
+      /* A live process never puts its records in a memory copy in place of the
+         database it was given: a change accepted there is lost on the next
+         restart, and the page that made it was told it succeeded. A cut live
+         database stops this process with its reason, and nothing is served or
+         written after it. A preview keeps its documented fallback and never
+         touches the live database. */
+      if (env.production) {
+        if (pool) {
+          try {
+            await pool.end();
+          } catch (closeErr) {
+            /* nothing else to do */
+          }
+        }
+        pool = null;
+        throw new Error("IRX_ENV is production and the database is not reachable: " +
+          "no record is served or written from memory (" +
+          String((err && err.message) || err).slice(0, 160) + ")");
+      }
       console.error("[irx] database unavailable, falling back to memory:", err.message);
       if (pool) {
         try {
@@ -95,10 +235,34 @@ async function init() {
     }
   }
 
+  /* A live process with no database configured still answers, and says plainly
+     that what it keeps lives in this process only: nothing is silent about the
+     restart that loses it. */
+  if (!url && env.production) {
+    console.warn("[irx] IRX_ENV is production and DATABASE_URL is not set: " +
+      "the records are kept in this process only and every change is lost on restart");
+  }
+
   if (!doc) {
     doc = irxSeedState();
     version = 1;
   }
+
+  /* No database: the identity records live in this process, and the health line and
+     the accounts page say so instead of letting a restart be the surprise. */
+  if (!pool) await accounts.attach(null);
+  if (!pool) await costs.attach(null);
+  if (!pool) await reps.attach(null);
+  if (!pool) await services.attach(null);
+  if (!pool) await collections.attach(null);
+  if (!pool) await parties.attach(null);
+  if (!pool) await documents.attach(null);
+  if (!pool) await acquisition.attach(null);
+  if (!pool) await logistics.attach(null);
+  if (!pool) await tickets.attach(null);
+  if (!pool) await invoices.attach(null);
+  if (!pool) await payments.attach(null);
+  if (!pool) await meetings.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -108,21 +272,59 @@ async function init() {
 async function reload() {
   if (!pool) return;
   try {
-    doc = await db.read(pool);
+    const next = await db.read(pool);
+    const nextVersion = await db.readVersion(pool);
+    /* The copy and the generation change in one step, with no await between them:
+       any change made on the old copy carries the old generation and is refused
+       when its turn comes, so it cannot be saved on top of the database's data. */
+    doc = next;
+    version = nextVersion;
+    stored = nextVersion;
+    fresh = true;
+    generation += 1;
   } catch (err) {
+    /* The copy in this process is no longer known to match the database, so
+       writes are refused until a reload works, rather than saving a change made
+       on a stale copy. */
+    fresh = false;
+    generation += 1;
     console.error("[irx] reload failed:", err.message);
   }
 }
 
-async function persist(full) {
+async function persist(full, target, audit) {
   if (!pool) return;
 
+  const from = stored;
   const client = await pool.connect();
   try {
     await client.query("begin");
-    await db.write(client, doc, Boolean(full));
-    await db.writeVersion(client, version);
+    /* The version row moves from the number this process last saw to the new one,
+       and only if it still holds that number. The row lock lasts until this
+       transaction ends, so two writers cannot both pass the check: a second
+       writer on a stale copy is refused and reloads, instead of overwriting. */
+    const moved = await client.query(
+      "update meta set value = $2 where key = 'version' and value = $1",
+      [String(from), String(target)]
+    );
+    if (moved.rowCount === 0) {
+      const known = await client.query("select 1 from meta where key = 'version'");
+      if (known.rowCount) {
+        const clash = new Error("version conflict");
+        clash.conflict = true;
+        throw clash;
+      }
+      await db.writeVersion(client, target);
+    }
+    /* The change, the records it wrote and the audit notes that say who wrote
+       them are one transaction: a note without its record, or a record without
+       its note, is not possible. */
+    await db.write(client, doc, Boolean(full), audit);
     await client.query("commit");
+    stored = target;
+    /* A number the owner can read, so "no write reached the database" is a
+       fact on the page instead of an inference from the code. */
+    writes += 1;
   } catch (err) {
     await client.query("rollback");
     throw err;
@@ -131,20 +333,100 @@ async function persist(full) {
   }
 }
 
-async function commit(full) {
+function stale() {
+  const err = new Error("the data changed in another session");
+  err.conflict = true;
+  return err;
+}
+
+/* Every write goes through one queue, in the order it was asked for. A failed
+   write reloads the document from the database; every write asked for before
+   that reload is refused, because its change sat on the copy that was replaced. */
+function persistQueued(full, target, audit) {
+  const asked = generation;
+  const run = queue.then(async function () {
+    /* A refused write must not leave its change in the copy: the copy is put back
+       to the database's own state, so the next write cannot save what was refused. */
+    if (pool && !fresh) {
+      await reload();
+      throw new Error("the database copy could not be reloaded");
+    }
+    if (asked !== generation) {
+      await reload();
+      throw stale();
+    }
+    try {
+      await persist(full, target, audit);
+    } catch (err) {
+      await reload();
+      throw err;
+    }
+  });
+  queue = run.catch(function () {});
+  return run;
+}
+
+/* Why a write was refused, in one word: the database's own error code says which
+   kind of fault it is, and the page shows the word so a failure can be named
+   without a record, a statement or a value reaching the screen. */
+function whyWrite(err) {
+  const code = String((err && err.code) || "");
+  if (code === "42703") return "a missing column";
+  if (code === "42P01") return "a missing table";
+  if (code === "23503") return "a link to a record that is not there";
+  if (code === "23505" || code === "23514") return "a value the table refuses";
+  if (code === "22P02" || code === "22003") return "a value of the wrong kind";
+  if (code === "40001" || code === "40P01") return "another writer holds the row";
+  if (!code) return "the connection";
+  return "code " + code;
+}
+
+async function commit(full, audit) {
+  /* A blocked process keeps nothing, not even in memory: its answer must not look
+     like a saved change, so the write is refused before the document is touched. */
+  if (environment().blocked) {
+    return { ok: false, storage: true, error: "IRX_ENV is not production or preview: nothing is saved" };
+  }
   version += 1;
   try {
-    await persist(full);
+    await persistQueued(full, version, audit);
+    saves += 1;
     return { ok: true };
   } catch (err) {
-    console.error("[irx] write failed:", err.message);
-    await reload();
-    return { ok: false, error: "database write failed" };
+    console.error("[irx] write failed:", (err && err.code) || "", err.message);
+    /* A conflict is a change made on a stale copy: the client retries it on the
+       reloaded data. A storage failure is the server's; the change is not kept. */
+    return err.conflict
+      ? { ok: false, conflict: true, error: "the data changed in another session; the copy was reloaded, try the change again" }
+      : { ok: false, storage: true, error: "database write failed", why: whyWrite(err) };
   }
 }
 
 function snapshot() {
-  return { storage: mode, version: version, data: doc, reason: reason };
+  /* `writes` counts what really reached the database, `saves` every change kept
+     in the copy in memory, and `pool` says whether a connection exists at all:
+     three numbers a reader can check, and no host, no string and no record.
+     `trade` says whether the trade core's own tables are there: a database
+     without the migration keeps the case, the offers and the bids in this
+     process only, and the page must not claim otherwise. */
+  return { storage: mode, version: version, data: doc, reason: reason,
+    writes: writes, saves: saves, pool: Boolean(pool),
+    trade: Boolean(pool) && db.tradeReady(),
+    /* Whether the deal's road and an offer's cost lines have their own columns:
+       without them the stage is still kept, and the rest of the road lives in
+       this process only, which the page must be able to say. */
+    road: Boolean(pool) && db.tradeColumns().dealRoad,
+    cost: Boolean(pool) && db.tradeColumns().offerCost,
+    /* The person a row belongs to: without the proposed 005 column the stamp lives
+       in this process, and a restart loses it, which the page must be able to say. */
+    owner: Boolean(pool) && db.ownerReady(),
+    /* How many of the five indexes 005 creates are really there, out of five: a
+       number a page can check, and no index name. */
+    indexes: Boolean(pool) ? db.ownerIndexes() : 0,
+    /* The outbox: whether its rows really reach a table (a restart keeps them), and
+       how many are waiting, sent or given up on. A number the owner can read. */
+    outbox: Object.assign({ durable: Boolean(pool) && db.tradeReady() },
+      outbox.stats((doc && doc.outbox) || [])) };
 }
 
 /* A request that arrives twice - a double tap, a retried fetch on a slow link -
@@ -178,45 +460,205 @@ function remember(key, result) {
   }
 }
 
-async function act(action) {
-  const requestId = String((action && action.requestId) || "");
-  const first = earlier(requestId);
-  if (first) {
-    /* The same request again: the answer of the first, and nothing written. */
-    return { ok: true, id: first.id, version: version, data: doc, repeated: true };
+/* A change is made on a copy of the document, and the copy becomes the live
+   document only when the database (or, in memory mode, the commit) accepts it. A
+   refused change therefore leaves no trace, in memory mode as well as on Postgres,
+   and the next successful write cannot save it by accident. */
+function copyOf(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+async function changeWith(mutate) {
+  const next = copyOf(doc);
+  const result = mutate(next);
+  if (!result.ok) return { result: result };
+  /* A change that writes a row the trade core keeps — the case, its offers, an
+     auction and its bids, an outbox row or the audit line that says who made it
+     — needs the tables the migration makes. A database without them keeps none
+     of that, so the change is refused here, before it is committed, instead of
+     being answered as saved while only this process holds it. A change with no
+     such row (a buyer, a contact, a unit) needs none of those tables. */
+  if (pool && !db.tradeReady() && Array.isArray(result.audit) && result.audit.length) {
+    return { result: { ok: false, storage: true, why: "a missing table",
+      error: "the trade tables are not in this database yet (the migration has not " +
+        "run): nothing is saved" } };
   }
-  const result = applyAction(doc, action);
-  if (!result.ok) return result;
+  const previous = doc;
+  const previousVersion = version;
+  doc = next;
+  /* The notes the change asked to be kept go with it into the same transaction:
+     a record and the line that says who wrote it are kept or lost together. */
+  const saved = await commit(false, result.audit);
+  if (!saved.ok) {
+    /* Keep the last known document if storage failed and the reload could not
+       confirm a newer one. Never expose an uncommitted staged copy. */
+    if (!pool || !fresh) {
+      doc = previous;
+      version = previousVersion;
+    }
+    return { result: saved, failed: true };
+  }
+  if (Array.isArray(result.audit) && result.audit.length) remember_audit(result.audit);
+  return { result: result, saved: saved };
+}
 
-  const saved = await commit(false);
-  if (!saved.ok) return saved;
+/* The audit trail in this process, for a server without a database: the same
+   lines the table would hold, kept in order and bounded, so the owner's screen
+   answers the same way in either mode. On Postgres the table is the record and
+   this list is not used for reading. */
+const trail = [];
+const TRAIL_MAX = 200;
 
-  remember(requestId, { id: result.id || null });
-  return { ok: true, id: result.id || null, version: version, data: doc };
+function remember_audit(entries) {
+  entries.forEach(function (entry) {
+    trail.unshift({
+      id: 0, at: new Date().toISOString(), actor: entry.actor || "owner",
+      role: entry.role || "owner", action: entry.action || "change",
+      source: entry.source || "api", table: entry.recordTable || "",
+      recordId: entry.recordId || "", requestId: entry.requestId || "",
+      result: entry.result || "ok", note: entry.note || ""
+    });
+  });
+  while (trail.length > TRAIL_MAX) trail.pop();
+}
+
+/* The last notes of the audit trail: from the table when there is one, from this
+   process's own list otherwise. It only reads. */
+async function auditTrail(limit) {
+  const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  if (pool) {
+    const rows = await db.readAudit(pool, n);
+    if (rows.length) return { ok: true, storage: "postgres", trail: rows };
+    /* An empty table on a database without the migration is not a lost history:
+       say where the trail really is. */
+    return { ok: true, storage: db.tradeReady() ? "postgres" : "memory", trail: [] };
+  }
+  return { ok: true, storage: mode, trail: trail.slice(0, n) };
+}
+
+async function act(action) {
+  return serializeWrite(async function () {
+    const actor = action && action.person;
+    if (actor) {
+      const allowed = scope.checkChange(actor, action, doc);
+      if (!allowed.ok) return allowed;
+    }
+    /* The key of a repeat is `requestId` and nothing else: it names the request
+       that is repeated, not the record the change is about. A change about a case
+       says which case in `rfqId` / `requestTableId`, so the second offer on one
+       case is a second offer and not a repeat of the first. */
+    const requestId = String((action && action.requestId) || "");
+    const first = earlier(requestId);
+    if (first) {
+      /* The same request again: the answer of the first, and nothing written. */
+      return { ok: true, id: first.id, version: version, data: doc, repeated: true };
+    }
+    /* A message the command center took before a restart: the memory of repeats
+       is gone with the process, and the outbox row the first send queued is what
+       still says the message was made. The answer is the first one's and nothing
+       is written a second time, so one request stays one message and one row. */
+    if (action && action.type === "message-create" && requestId) {
+      const key = ("REQ:" + requestId).slice(0, 64);
+      const twin = (Array.isArray(doc.outbox) ? doc.outbox : []).filter(function (row) {
+        return row && row.idempotencyKey === key &&
+          row.status !== "failed" && row.status !== "dead";
+      })[0];
+      if (twin) {
+        remember(requestId, { id: twin.messageId });
+        return { ok: true, id: twin.messageId, version: version, data: doc,
+          repeated: true, answer: { ok: true, id: twin.messageId, repeated: true,
+            sent: twin.status === "sent", at: twin.at, outbox: twin.id, queued: false } };
+      }
+    }
+    /* A list written from a page that read an older version is refused: another
+       device changed the document after that page read it, and its list would
+       delete the rows the other device added. A page that sends no version is
+       unchanged, and the refusal is a conflict the page answers by reading
+       again. */
+    const readAt = Number(action && action.at);
+    if (action && action.type === "records" && readAt > 0 && readAt !== version) {
+      return { ok: false, conflict: true,
+        error: "the data changed in another window; read it again" };
+    }
+    const change = await changeWith(function (draft) {
+      if (actor) {
+        const allowed = scope.checkChange(actor, action, draft);
+        if (!allowed.ok) return allowed;
+      }
+      const out = applyAction(draft, action);
+      /* The row this change made is stamped with the person who made it: one place,
+         so no action can create a row nobody owns and a supplier or a seller can
+         read its own. */
+      if (out.ok) scope.stampChange(actor, draft, action, out);
+      return out;
+    });
+    if (!change.saved) return change.result;
+
+    remember(requestId, { id: change.result.id || null });
+    /* The answer of the change is kept whole under `answer`, beside the version
+       of the document: a page reads what the rule said (the status of an
+       auction, the version of a bid) without a second route to ask for it. */
+    return { ok: true, id: change.result.id || null, version: version,
+      answer: change.result, data: doc };
+  });
 }
 
 async function intake(payload) {
-  const result = submitRFQ(doc, payload);
-  if (!result.ok) return result;
+  return serializeWrite(async function () {
+    const change = await changeWith(function (draft) {
+      return submitRFQ(draft, payload);
+    });
+    if (!change.saved) return change.result;
 
-  const saved = await commit(false);
-  if (!saved.ok) return saved;
-
-  return { ok: true, id: result.id, version: version };
+    return Object.assign({ ok: true, id: change.result.id, version: version },
+      change.result.caseId ? { caseId: change.result.caseId } : {},
+      change.result.repeated ? { repeated: true,
+        duplicateReason: change.result.duplicateReason || "" } : {});
+  });
 }
 
+
 async function reset() {
-  doc = irxSeedState();
-  await commit(true);
-  return snapshot();
+  return serializeWrite(async function () {
+    /* A live process never replaces its records with the sample ones: seeding is
+       a setup step, and here the whole database would be replaced, so the route
+       that calls this is closed before anything is staged. A preview and a
+       blocked process are unchanged. */
+    if (environment().production) {
+      return Object.assign({}, snapshot(), {
+        ok: false, closed: true,
+        error: "IRX_ENV is production: the seed reset is closed on the live database"
+      });
+    }
+    if (environment().blocked) {
+      return Object.assign({}, snapshot(), {
+        ok: false, storage: true, error: "IRX_ENV is not production or preview: nothing is saved"
+      });
+    }
+    const previous = doc;
+    const previousVersion = version;
+    doc = irxSeedState();
+    /* The seed is the records; the outbox is the record of what was said, and a
+       reset does not unsay it. It is carried over rather than dropped, so no message
+       that is still waiting is lost by restoring the sample data. */
+    if (Array.isArray(previous.outbox) && previous.outbox.length) {
+      doc.outbox = previous.outbox;
+    }
+    const saved = await commit(true);
+    if (!saved.ok && (!pool || !fresh)) {
+      doc = previous;
+      version = previousVersion;
+    }
+    return Object.assign({}, snapshot(), saved);
+  });
 }
 
 /* The supplier's own file number, counted in the document like every other
    record's number, so two devices cannot hand out the same one after a reload. */
-function nextNumber(kind) {
-  if (!doc.seq) doc.seq = {};
-  doc.seq[kind] = (doc.seq[kind] || 0) + 1;
-  return doc.seq[kind];
+function nextNumber(draft, kind) {
+  if (!draft.seq) draft.seq = {};
+  draft.seq[kind] = (draft.seq[kind] || 0) + 1;
+  return draft.seq[kind];
 }
 
 /* A supplier registers a product in a short form. A product and a country of
@@ -227,95 +669,147 @@ function nextNumber(kind) {
 async function registerSupplier(payload) {
   const result = showcase.registration(payload);
   if (!result.ok) return result;
-  const record = result.record;
-  if (!Array.isArray(doc.intake)) doc.intake = [];
-  const twin = showcase.duplicate(doc.intake, record);
-  if (twin) {
-    return { ok: false, duplicate: true, error: "this product is already in a supplier file",
-      code: twin.code || "" };
-  }
-  record.id = "SUP-INT-" + Date.now();
-  record.code = "IRX-SUP-" + String(nextNumber("supplierFile")).padStart(6, "0");
-  record.at = Date.now();
-  doc.intake.unshift(record);
-  doc.intake = doc.intake.slice(0, 500);
+  return serializeWrite(async function () {
+    const change = await changeWith(function (draft) {
+      const record = result.record;
+      if (!Array.isArray(draft.intake)) draft.intake = [];
+      const twin = showcase.duplicate(draft.intake, record);
+      if (twin) {
+        return { ok: false, duplicate: true, error: "this product is already in a supplier file",
+          code: twin.code || "" };
+      }
+      record.id = "SUP-INT-" + Date.now();
+      record.code = "IRX-SUP-" + String(nextNumber(draft, "supplierFile")).padStart(6, "0");
+      record.at = Date.now();
+      draft.intake.unshift(record);
+      draft.intake = draft.intake.slice(0, 500);
+      return { ok: true, record: record };
+    });
+    if (!change.saved) return change.result;
+    const record = change.result.record;
 
-  const saved = await commit(false);
-  if (!saved.ok) return saved;
-
-  return { ok: true, code: record.code, product: record.product, country: record.country,
-    status: record.status };
+    return { ok: true, code: record.code, product: record.product, country: record.country,
+      status: record.status };
+  });
 }
+
 
 async function send(payload) {
   const body = payload || {};
-  /* The same send twice - a double tap on a slow link - is one message. */
-  const requestId = String(body.requestId || "");
-  const first = earlier(requestId);
-  if (first) return Object.assign({}, first, { repeated: true });
-
-  if (!Array.isArray(doc.messages)) doc.messages = [];
-  const message = {
-    id: "MSG-" + Date.now(),
-    dir: "out",
-    at: Date.now(),
-    fa: String(body.fa || "").slice(0, 4000),
-    en: String(body.en || "").slice(0, 4000),
-    buyer: String(body.buyer || "").slice(0, 160),
-    read: true
-  };
-
-  doc.messages.unshift(message);
-  doc.messages = doc.messages.slice(0, 80);
-
-  let sent = false;
-  if (body.chat && telegram.configured()) {
-    try {
-      await telegram.send(body.chat, message.en || message.fa);
-      sent = true;
-    } catch (err) {
-      console.error("[irx] telegram send failed:", err.message);
-    }
+  if (environment().blocked) {
+    return { ok: false, storage: true, error: "IRX_ENV is not production or preview: nothing is saved" };
   }
+  return serializeWrite(async function () {
+    /* A message is a row of the outbox and of the audit trail — both are tables
+       the migration makes: a database that has not had it keeps neither, and a
+       message written without them would be kept here while the page was told it
+       was saved. The send is refused before it is staged. */
+    if (pool && !db.tradeReady()) {
+      return { ok: false, storage: true, why: "a missing table",
+        error: "the trade tables are not in this database yet (the migration has " +
+          "not run): the message, its outbox row and its audit line are not saved" };
+    }
+    /* The same send twice - a double tap on a slow link - is one message. */
+    const requestId = String(body.requestId || "");
+    const first = earlier(requestId);
+    if (first) return Object.assign({}, first, { repeated: true });
 
-  const saved = await commit(false);
-  if (!saved.ok) return saved;
+    /* The memory of repeats is gone after a restart, but the outbox rows are read
+       back from the database: a request that already has its row is found there, so
+       a retried send after a restart is still one message and one row. */
+    const requestKey = requestId ? ("REQ:" + requestId).slice(0, 64) : "";
+    if (requestKey) {
+      const twin = (Array.isArray(doc.outbox) ? doc.outbox : []).filter(function (row) {
+        return row.idempotencyKey === requestKey && row.status !== "failed" && row.status !== "dead";
+      })[0];
+      if (twin) {
+        return { ok: true, repeated: true, id: twin.messageId, sent: twin.status === "sent",
+          at: twin.at, outbox: twin.id, queued: false };
+      }
+    }
 
-  const answer = { ok: true, id: message.id, sent: sent, at: message.at };
-  remember(requestId, answer);
-  return answer;
+    /* The message, its outbox row (when a recipient is given) and the audit line
+       are one change, made by the same rule as the command center's message: the
+       draft is kept only when the one commit writes all of them. The route's own
+       channel is the one the message is queued for; a command that names no
+       channel keeps its row for the internal one. */
+    const change = await changeWith(function (next) {
+      return applyAction(next, Object.assign({}, body, {
+        type: "message-create",
+        channel: body.channel || "telegram"
+      }));
+    });
+    if (!change.saved) return change.result;
+
+    /* Delivery is the outbox's, never this function's: a message handed to the
+       channel here while its row stayed `queued` would be handed over a second time
+       by the relay. The route asks the relay to try this one row at once, so the
+       row says what became of it. */
+    const sent = false;
+    const made = change.result;
+    const answer = { ok: true, id: made.id, sent: sent, at: made.at,
+      /* The delivery's own row, so the page can say whether the message is waiting
+         for a channel or was handed over in this request. */
+      outbox: made.outbox || "",
+      queued: Boolean(made.queued) };
+    remember(requestId, answer);
+    return answer;
+  });
 }
 
 async function incoming(payload) {
-  if (!Array.isArray(doc.messages)) doc.messages = [];
   const body = payload || {};
   const text = String(body.text || "").slice(0, 4000);
   if (!text) return { ok: false, error: "empty message" };
+  if (environment().blocked) {
+    return { ok: false, storage: true, error: "IRX_ENV is not production or preview: nothing is saved" };
+  }
 
   const en = await translate.toEnglish(text);
-  const message = {
-    id: "MSG-" + Date.now(),
-    dir: "in",
-    at: body.at || Date.now(),
-    fa: text,
-    en: en,
-    buyer: String(body.name || "").slice(0, 160),
-    read: false
-  };
+  return serializeWrite(async function () {
+    const previous = doc;
+    const previousVersion = version;
+    const next = copyOf(doc);
+    if (!Array.isArray(next.messages)) next.messages = [];
+    const message = {
+      id: "MSG-" + Date.now(),
+      dir: "in",
+      at: body.at || Date.now(),
+      fa: text,
+      en: en,
+      buyer: String(body.name || "").slice(0, 160),
+      read: false
+    };
 
-  doc.messages.unshift(message);
-  doc.messages = doc.messages.slice(0, 80);
+    next.messages.unshift(message);
+    next.messages = next.messages.slice(0, 80);
+    doc = next;
 
-  const saved = await commit(false);
-  if (!saved.ok) return saved;
+    const saved = await commit(false);
+    if (!saved.ok) {
+      if (!pool || !fresh) {
+        doc = previous;
+        version = previousVersion;
+      }
+      return saved;
+    }
 
-  return { ok: true, id: message.id, en: en };
+    return { ok: true, id: message.id, en: en };
+  });
 }
 
 /* A connection string the owner types in the app's own screen, so it never has to
    be pasted into a key. It is tried at once; only a working one is kept, and it
    is never written to a file or logged. */
 async function connectWith(raw) {
+  /* A sandbox or a blocked environment never takes a string typed on the screen:
+     a preview must not be pointed at the live database by anyone, and a blocked
+     one opens nothing at all. Its own database is set in the environment. */
+  const env = environment();
+  if (env.sandboxed || env.blocked) {
+    return { ok: false, error: "IRX_ENV is " + env.mode +
+      ": the database is set for this environment, not typed here" };
+  }
   const cleaned = normalise(raw);
   if (!cleaned || !/^postgres(ql)?:\/\//i.test(cleaned)) {
     return { ok: false, error: "the string must start with postgresql:// (a host alone is made into one)" };
@@ -340,14 +834,1230 @@ async function connectWith(raw) {
   };
 }
 
+/* ---- the outbox: what is waiting to be delivered, and what became of it ----
+   The rows are read from the document, which the database fills on a reload and
+   this process fills without one. Delivery itself is the caller's, because only the
+   server knows which channel a key card has switched on; this file writes down the
+   outcome, in its own transaction, beside the audit line that says so. */
+function outboxRows() {
+  return doc && Array.isArray(doc.outbox) ? doc.outbox : [];
+}
+
+function outboxState(limit) {
+  const rows = outboxRows();
+  const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  return {
+    ok: true,
+    storage: mode,
+    durable: Boolean(pool) && db.tradeReady(),
+    channels: { telegram: telegram.configured() },
+    stats: outbox.stats(rows),
+    rows: rows.slice(0, n).map(function (row) {
+      return {
+        id: row.id, at: row.at, channel: row.channel, to: row.to,
+        status: row.status, attempts: Number(row.attempts || 0),
+        lastError: row.lastError || "", nextTryAt: Number(row.nextTryAt || 0),
+        sentAt: Number(row.sentAt || 0), requestId: row.requestId || "",
+        messageId: row.messageId || "", body: String(row.body || "").slice(0, 200)
+      };
+    })
+  };
+}
+
+/* What may be tried now: the same rule the page reads, from the one engine. */
+function outboxDueAt(now, limit) {
+  return outbox.due(outboxRows(), now, limit);
+}
+
+async function outboxMarked(id, outcome) {
+  return serializeWrite(async function () {
+    const change = await changeWith(function (draft) {
+      const row = outbox.find(draft.outbox || [], id);
+      if (!row) return { ok: false, error: "unknown outbox row" };
+      const at = Date.now();
+      const done = outcome && outcome.ok
+        ? outbox.sent(row, at, outcome.reference)
+        : outbox.failed(row, at, (outcome && outcome.error) || "the channel refused it");
+      if (!done.ok) return done;
+      return { ok: true, id: row.id, status: row.status, attempts: row.attempts,
+        audit: [{ action: outcome && outcome.ok ? "outbox.sent" : "outbox.failed",
+          recordTable: "outbox", recordId: row.id, requestId: row.requestId || "",
+          result: outcome && outcome.ok ? "ok" : "failed",
+          note: String((outcome && outcome.error) || "").slice(0, 200) }] };
+    });
+    if (!change.saved) return change.result;
+    return { ok: true, id: change.result.id, status: change.result.status,
+      attempts: change.result.attempts, storage: mode };
+  });
+}
+
+/* ---- the identity records: accounts and sessions ----
+   Every rule is server/accounts.js; this file only carries calls to it and writes
+   the audit line of what an account did, so the page, the route and the record
+   cannot disagree about who may sign in. ---- */
+function accountList() {
+  return accounts.list();
+}
+
+/* The owner seeded once from the key cards: one record, and one audit line that says
+   so. A second start finds the record and writes nothing. */
+async function seedOwner() {
+  const made = await accounts.seedOwner();
+  if (made.created) {
+    await auditLines([{ action: "account.seed", recordTable: "accounts",
+      recordId: made.account.id, after: { role: "owner", email: made.account.email },
+      note: "the owner's account was made from the key cards at start-up" }], "install");
+  }
+  return made;
+}
+
+function accountFind(id) {
+  return accounts.find(id);
+}
+
+async function accountInvite(input) {
+  const made = await accounts.create(input, "owner");
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+async function accountAccept(input) {
+  const made = await accounts.accept(input);
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+async function accountSignin(input) {
+  const checked = await accounts.signin(input);
+  if (!checked.ok) return checked;
+  /* A session is written down, and the record it acts with is in it, so a restart
+     that keeps the session keeps the role: the cookie is a key, not the record. */
+  const opened = await accounts.sessionStart({
+    uid: checked.account.id,
+    role: checked.account.role,
+    supplierId: checked.account.supplierId,
+    partyId: checked.account.partyId,
+    repId: checked.account.repId,
+    address: (input && input.address) || ""
+  });
+  return { ok: true, account: accounts.view(checked.account), role: checked.account.role,
+    mfa: Boolean(checked.account.mfaSecret), session: opened.id,
+    hours: accounts.sessionHours(), storage: mode };
+}
+
+async function accountRole(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await accounts.setRole(body.id, body.role, "owner");
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+async function accountActive(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await accounts.setActive(body.id, body.active, "owner");
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+async function accountRemove(id) {
+  const made = await accounts.remove(id, "owner");
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+async function accountPassword(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await accounts.changePassword(body.id, body.current, body.next);
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+async function accountMfaStart(id) {
+  const made = await accounts.enrol(id);
+  return Object.assign({}, made, { storage: mode });
+}
+
+async function accountMfaConfirm(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await accounts.confirmEnrol(body.id, body.secret, body.code);
+  return Object.assign({}, made, { storage: mode }, made.audit
+    ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+/* The audit line of an account change goes into the same trail as a change to a
+   record: on a database through the table, in this process otherwise. */
+async function auditLines(entries, source) {
+  const lines = (Array.isArray(entries) ? entries : []).map(function (entry) {
+    return Object.assign({ actor: "owner", role: "owner", source: source,
+      result: "ok" }, entry);
+  });
+  if (pool) {
+    try {
+      await db.appendAudit(pool, lines);
+    } catch (err) {
+      /* A trail that could not be written must not undo the change that already
+         happened; it is kept here and the failure is logged, not hidden. */
+      console.error("[irx] account audit line was not written:", err.message);
+      remember_audit(lines);
+    }
+    return lines;
+  }
+  remember_audit(lines);
+  return lines;
+}
+
+function sessionList(uid) {
+  return uid ? accounts.sessionsOf(uid) : accounts.allSessions();
+}
+
+/* The session record a cookie points at, or null when it was ended. This is the one
+   question every guard asks, so ending a session ends it everywhere at once. */
+function sessionLive(id) {
+  return accounts.live(id);
+}
+
+async function sessionEnd(id) {
+  return accounts.sessionEnd(id);
+}
+
+/* The owner's own sign-in also opens a session record, so "end every session" ends
+   the owner's too and a lost phone is one button for everybody. */
+async function ownerSessionStart(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return accounts.sessionStart({ uid: body.uid || "USR-OWNER",
+    role: body.role || "owner", address: body.address || "" });
+}
+
+async function sessionRevokeAll(uid) {
+  return accounts.revokeAll(uid);
+}
+
+/* ---- the money of a deal: its cost file, its lines, its commission, its final
+   offer and the currency rates. Every rule is server/costing.js and the file's own
+   order is server/costs.js; this file hands them the deal from the document, and
+   keeps the audit line in the process when there is no database. ---- */
+
+/* The deal with the terms its case carries, so a cost file knows the product, the
+   quantity, the unit and the value it is built on. */
+function dealFor(dealId) {
+  const wanted = String(dealId || "").trim();
+  if (!wanted) return null;
+  const deal = (doc && doc.deals || []).filter(function (one) {
+    return one.id === wanted;
+  })[0];
+  if (!deal) return null;
+  const request = deal.requestId
+    ? (doc.requests || []).filter(function (one) { return one.id === deal.requestId; })[0]
+    : null;
+  return Object.assign({}, deal, {
+    qty: request ? request.qty : "",
+    unit: request ? request.unit : "",
+    caseCode: request ? request.code : ""
+  });
+}
+
+/* A change that was kept with its own audit line in the database needs no second
+   write here; without a database the line is kept in this process. */
+function costDone(out) {
+  if (out && Array.isArray(out.audit) && !pool) {
+    remember_audit(out.audit.map(function (entry) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, entry);
+    }));
+  }
+  return out;
+}
+
+async function costRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.read({ deal: deal, viewer: body.viewer,
+    at: body.at, rates: body.rates }));
+}
+
+async function costOpen(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.open({ deal: deal, viewer: body.viewer,
+    baseCurrency: body.baseCurrency, by: body.by }));
+}
+
+async function costLine(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.addLine({ deal: deal, viewer: body.viewer, line: body.line,
+    baseCurrency: body.baseCurrency, by: body.by, at: body.at, rates: body.rates }));
+}
+
+async function costVerify(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.verifyLine({ deal: deal, viewer: body.viewer,
+    lineId: body.lineId, documentId: body.documentId, source: body.source, by: body.by,
+    at: body.at, rates: body.rates }));
+}
+
+async function costMove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.moveLine({ deal: deal, viewer: body.viewer,
+    lineId: body.lineId, status: body.status, reason: body.reason, by: body.by }));
+}
+
+async function costCommission(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.commission({ deal: deal, viewer: body.viewer,
+    mode: body.mode, value: body.value, currency: body.currency, note: body.note,
+    baseCurrency: body.baseCurrency, by: body.by, rates: body.rates }));
+}
+
+async function costFinal(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costDone(await costs.finalPrice({ deal: deal, viewer: body.viewer,
+    currency: body.currency, incoterm: body.incoterm, validUntil: body.validUntil,
+    price: body.price, at: body.at, rates: body.rates }));
+}
+
+async function costScenario(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  return costs.scenario({ deal: deal, viewer: body.viewer, changes: body.changes,
+    at: body.at, rates: body.rates });
+}
+
+async function rateList() {
+  return { ok: true, storage: costs.mode(), at: Date.now(),
+    kinds: require("./costing.js").RATE_KINDS, rates: await costs.rateList() };
+}
+
+async function rateAdd(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return costDone(await costs.rateAdd(body, body.viewer));
+}
+
+async function rateExpire(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return costDone(await costs.rateExpire(body.id, body.viewer));
+}
+
+/* ---- the representatives: one person per country and region, the customers and
+   missions the owner gives them, their commission and their record. Every rule is
+   server/reps.js; this file hands it the person the session acts with and keeps the
+   audit line in the process when there is no database. ---- */
+function repDone(made) {
+  if (made && Array.isArray(made.audit) && !pool) {
+    remember_audit(made.audit.map(function (entry) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, entry);
+    }));
+  }
+  return made;
+}
+
+async function repList(input) {
+  return repDone(await reps.list(input));
+}
+
+async function repCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return repDone(await reps.create(body, body.by));
+}
+
+async function repMove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return repDone(await reps.move(body, body.by));
+}
+
+async function repAssign(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return repDone(await reps.assign(body, body.by));
+}
+
+async function repUnassign(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return repDone(await reps.unassign(body, body.by));
+}
+
+async function repCommission(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return repDone(await reps.commission(body, body.by));
+}
+
+async function repPerformance(input) {
+  return reps.performance(input);
+}
+
+/* ---- the service requests: a quote asked of a provider, approved by a person,
+   queued through the outbox, and answered. `queue` is the one sender this file is
+   given: the store's own `send`, which writes the message and its outbox row in one
+   transaction; without it nothing is queued. ---- */
+async function serviceDone(made) {
+  if (made && Array.isArray(made.audit) && !pool) {
+    remember_audit(made.audit.map(function (entry) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, entry);
+    }));
+  }
+  return made;
+}
+
+async function serviceList(input) {
+  return services.list(input);
+}
+
+async function serviceCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return serviceDone(await services.create(body, body.person || body));
+}
+
+async function serviceStep(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const person = body.person || body;
+  return serviceDone(await services.step(body, person, senderFor(person)));
+}
+
+async function serviceCompare(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return services.compare(body, body.person || body);
+}
+
+/* The award of a service request becomes one line of the deal's cost file, as an
+   estimated cost linked to the request. The request must be one this person may read,
+   and the line is written by the one cost writer, not by this file. */
+async function costFromService(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const deal = dealFor(body.dealId);
+  if (!deal) return { ok: false, status: 404, error: "unknown deal" };
+  const request = await services.find(body.serviceId);
+  if (!request) return { ok: false, status: 404, error: "unknown service request" };
+  if (!services.mine(body.person || {}, request)) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "another representative's request is not yours" };
+  }
+  const made = services.costLine(request, body.person || {});
+  if (!made.ok) return made;
+  return costDone(await costs.addLine({ deal: deal, viewer: body.viewer,
+    line: made.line, by: body.by, at: body.at, rates: body.rates }));
+}
+
+/* The message of an approved request goes into the outbox through the one send path,
+   with its own idempotency key: a second queue of the same request is one message. */
+function senderFor(person) {
+  return async function (record) {
+    /* A request with no provider named has nobody to deliver it to: it is not a
+       send that could be claimed, so it is refused rather than queued for nobody. */
+    if (!record.providers.length) {
+      return { ok: false, error: "no provider is named on this request: nothing can be sent" };
+    }
+    const sent = await send({
+      fa: services.compose(record),
+      en: services.compose(record),
+      buyer: "",
+      requestId: record.requestId || "",
+      requestKey: "service-" + record.id,
+      channel: record.channel,
+      to: record.providers.join(", "),
+      person: person
+    });
+    if (!sent.ok) return { ok: false, error: sent.error || "the message was not queued" };
+    return { ok: true, id: sent.id };
+  };
+}
+
+/* ---- a buyer's own request: a case opened by the signed-in account, stamped with
+   that account's id so server/scope.js shows it to nobody else and linked to the
+   party it was opened for when one is named. Every rule of the case itself is
+   server/request.js; the path is one of the four trade paths or none. ---- */
+async function requestOpen(input) {
+  return serializeWrite(async function () {
+    const body = input && typeof input === "object" ? input : {};
+    const who = body.who || {};
+    if (!rbac.allows(who.role, "records:write")) {
+      return { ok: false, status: 403, permission: "records:write",
+        error: "this role may not open a request" };
+    }
+    if (!who.id) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "a request is opened by a signed-in account, not by an anonymous caller" };
+    }
+    const partyId = String(body.partyId || "").trim();
+    if (partyId) {
+      const party = await parties.find(partyId);
+      if (!party) return { ok: false, status: 404, error: "unknown party: " + partyId };
+    }
+    const namedBuyer = String(body.buyerId || "").trim();
+    const change = await changeWith(function (draft) {
+      if (!Array.isArray(draft.requests)) draft.requests = [];
+      /* `buyer_id` in the requests table points at a row of `buyers`: an account id
+         is not a buyer row, and an account id written there made the database
+         refuse every case an account opened ("a link to a record that is not
+         there") while the copy in memory kept it. The account is the owner of the
+         row (`ownerId`, the owner index and `owner_role`), and `buyerId` is only a
+         buyer company that really exists; the buyer name the page shows falls back
+         to the name the session acts with, so no case opens with an empty buyer. */
+      const buyerRow = namedBuyer && Array.isArray(draft.buyers)
+        ? draft.buyers.filter(function (one) { return one && one.id === namedBuyer; })[0] || null
+        : null;
+      if (namedBuyer && !buyerRow) {
+        return { ok: false, status: 404, error: "unknown buyer: " + namedBuyer };
+      }
+      const seq = (draft.seq && Number(draft.seq.req) > 0
+        ? Number(draft.seq.req) : draft.requests.length) + 1;
+      const made = requestEngine.create({
+        id: "REQ-ACCT-" + seq,
+        buyerId: buyerRow ? buyerRow.id : "",
+        buyer: buyerRow ? String(buyerRow.company || "") : String(body.buyer || body.by || ""),
+        product: body.product,
+        qty: body.qty,
+        unit: body.unit,
+        quality: body.quality,
+        packing: body.packing,
+        specs: body.specs,
+        currency: body.currency,
+        originCountry: body.originCountry,
+        destCountry: body.destCountry,
+        port: body.port,
+        incoterm: body.incoterm,
+        deliveryPlace: body.deliveryPlace,
+        deliveryWindow: body.deliveryWindow,
+        dueDate: body.dueDate,
+        readyDays: body.readyDays,
+        transitDays: body.transitDays,
+        targetPrice: body.targetPrice,
+        budget: body.budget,
+        paymentTerms: body.paymentTerms,
+        documents: body.documents,
+        buyerMessage: body.buyerMessage || body.message || "",
+        path: body.path,
+        source: "account",
+        owner: String(who.id || "account"),
+        ownerRole: who.role
+      }, seq, Date.now());
+      if (!made.ok) return { ok: false, status: 400, error: made.error };
+      made.record.ownerId = String(who.id || "");
+      if (partyId) made.record.partyId = partyId;
+      if (!draft.seq) draft.seq = {};
+      draft.seq.req = seq;
+      draft.requests.unshift(made.record);
+      draft.requests = draft.requests.slice(0, 500);
+      return { ok: true, id: made.record.id, request: made.record,
+        audit: [{ action: "request.open", recordTable: "requests",
+          recordId: made.record.id, actor: String(who.id || ""), role: who.role,
+          after: { product: made.record.product, qty: made.record.qty,
+            path: made.record.path || "", partyId: partyId },
+          note: "a request was opened by the account" }] };
+    });
+    if (!change.saved) return change.result;
+    if (partyId) await parties.link({ id: partyId, requestId: change.result.id,
+      who: who }, who);
+    return { ok: true, id: change.result.id, request: change.result.request,
+      version: version, storage: mode };
+  });
+}
+
+/* ---- matching: which verified suppliers could serve one request, with the reasons.
+   The engine (server/matching.js) is rules only; this file gathers the candidates
+   from the buyer/supplier registry and the request from the case. It returns a
+   ranking and never chooses: the decision is a person's, on the quote comparison. ---- */
+async function matchRequest(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the matching engine is the company's own reading of its records" };
+  }
+  const requestId = String(body.requestId || "").trim();
+  let request = body.request && typeof body.request === "object" ? body.request : null;
+  if (!request && requestId) {
+    const rows = doc && Array.isArray(doc.requests) ? doc.requests : [];
+    request = rows.filter(function (one) { return one && one.id === requestId; })[0] || null;
+  }
+  if (!request) {
+    return { ok: false, status: 404,
+      error: requestId ? "unknown request: " + requestId : "name the request or give its terms" };
+  }
+  /* The registry is read without the private contact details: the match needs the
+     company, the country and the products, and nothing a buyer wrote privately. */
+  const all = await parties.list({ role: "system" });
+  const candidates = matching.rank(request, (all && all.parties) || []);
+  return { ok: true, storage: mode,
+    request: { id: request.id, product: request.product, qty: request.qty,
+      destCountry: request.destCountry || request.destination || "" },
+    candidates: candidates, note: "a reading of the records, never a choice" };
+}
+
+/* ---- the acquisition register: discovered, reviewed, promoted or rejected ---- */
+async function acqList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.list(body);
+}
+
+async function acqDiscover(input) {
+  const body = input && typeof input === "object" ? input : {};
+  /* The whole central registry is handed: the discovered leads and the
+     companies (server/parties.js), so a candidate is compared with both. */
+  return acquisition.discover(body, body.who || {}, await parties.every());
+}
+
+async function acqMove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.move(body, body.who || {});
+}
+
+/* What the central registry says about one candidate, without a write. */
+async function acqCheck(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.check(body, body.who || {}, await parties.every());
+}
+
+async function acqValidate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.validate(body, body.who || {});
+}
+
+async function acqCategoryList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.categoryList({ who: body.who || {} });
+}
+
+async function acqCategory(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.category(body, body.who || {});
+}
+
+async function acqScopeList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.scopeList({ who: body.who || {} });
+}
+
+async function acqScope(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.scope(body, body.who || {});
+}
+
+/* ---- the discovery sources (OD-19): the proposed sources of the register,
+   the owner's approval, the fetch reports and the old records ---- */
+async function acqSourcesList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.sourcesList({ who: body.who || {} });
+}
+
+async function acqSourceSave(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.sourceSave(body, body.who || {});
+}
+
+async function acqSourceState(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.sourceState(body, body.who || {});
+}
+
+async function acqSourceApprove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.sourceApprove(body, body.who || {});
+}
+
+async function acqSourceReport(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.sourceReport(body, body.who || {});
+}
+
+async function acqRecheck(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.recheck(body, body.who || {});
+}
+
+/* A prepared, limited test of one free source (OD-19, round 32): one query
+   of gleif, wikidata or overpass, under the same control as `recheck`; the
+   module allows it to the owner or the manager and to an approved open
+   source only, and it writes no record. */
+async function acqProbe(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.probe(body, body.who || {});
+}
+
+async function acqStale(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.stale({ who: body.who || {}, days: body.days, now: body.now });
+}
+
+/* An activity about a company already in the registry: the company is read here
+   (server/parties.js) and an unknown id makes no activity. */
+async function acqActivity(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const party = await parties.find(body.partyId);
+  if (!party) {
+    return { ok: false, status: 404, error: "unknown company: " + String(body.partyId || "") };
+  }
+  return acquisition.activity(body, body.who || {}, party);
+}
+
+async function acqActivityReview(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.activityReview(body, body.who || {});
+}
+
+async function acqReviewDecide(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return acquisition.reviewDecide(body, body.who || {});
+}
+
+/* A promoted lead becomes a party record through server/parties.js: it starts at
+   `registered` with no verification of its own, its products ahead of it, and the
+   lead keeps its history and the new party's id. */
+async function acqPromote(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "party:write")) {
+    return { ok: false, status: 403, permission: "party:write",
+      error: "promoting a lead makes a party record" };
+  }
+  const lead = await acquisition.load(body.id);
+  if (!lead) return { ok: false, status: 404, error: "unknown lead" };
+  if (lead.status === "promoted") {
+    return { ok: false, duplicate: true,
+      error: "this lead was already promoted (" + lead.partyId + ")" };
+  }
+  if (lead.status === "rejected") return { ok: false, error: "a rejected lead is not promoted" };
+  /* A request named with the promotion must exist before the party is made: a
+     promoted lead is linked to the case it was discovered for, and an unknown id
+     leaves nothing behind. */
+  const requestId = String(body.requestId || "").trim();
+  if (requestId) {
+    const rows = doc && Array.isArray(doc.requests) ? doc.requests : [];
+    const found = rows.filter(function (one) { return one && one.id === requestId; })[0];
+    if (!found) return { ok: false, status: 404, error: "unknown request: " + requestId };
+  }
+  const made = await parties.create({ kind: lead.kind, company: lead.company,
+    officialName: lead.officialName || lead.company, aliases: lead.aliases || [],
+    website: lead.website || "", registryIds: lead.registryIds || [],
+    registeredBy: lead.registeredBy || "", relatedTo: lead.relatedTo || [],
+    group: lead.group || "", category: lead.category || "",
+    subcategory: lead.subcategory || "", country: lead.country, city: lead.city,
+    sector: lead.product, fromLead: lead.id, contact: {} }, who);
+  if (!made.ok) return made;
+  const marked = await acquisition.promoted({ id: lead.id, by: body.by || who.id },
+    made.party.id);
+  let party = made.party;
+  if (requestId) {
+    const linked = await parties.link({ id: made.party.id, requestId: requestId,
+      who: who }, who);
+    if (linked.ok) party = linked.party;
+  }
+  return { ok: true, lead: marked.lead, party: party, requestId: requestId,
+    storage: mode };
+}
+
+/* ---- the logistics register and cargo beacon: one shipment of one deal, its
+   events, and a label on every event that says simulated or recorded ---- */
+async function logisticList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return logistics.list(Object.assign({}, body, { deals: (doc && doc.deals) || [] }));
+}
+
+async function logisticCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return logistics.create(body, body.who || {});
+}
+
+async function logisticEvent(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return logistics.event(body, body.who || {});
+}
+
+/* ---- the one commission truth of a deal: the verified commission line in the cost
+   file is the source when the file exists; otherwise the deal record's own commission
+   is reported as the fallback, named as such, so a report never mixes the two
+   silently. Nothing is computed or written here. ---- */
+async function commissionTruth(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const viewer = body.viewer || {};
+  const dealId = String(body.dealId || "").trim();
+  if (!dealId) return { ok: false, error: "name the deal: ?deal=DEAL-…" };
+  if (!rbac.allows(viewer.role, "cost:read")) {
+    return { ok: false, status: 403, permission: "cost:read",
+      error: "this role may not cost:read" };
+  }
+  const rows = doc && Array.isArray(doc.deals) ? doc.deals : [];
+  const deal = rows.filter(function (one) { return one && one.id === dealId; })[0] || null;
+  const dealCommission = deal && deal.commission !== undefined && deal.commission !== null
+    ? deal.commission : null;
+  try {
+    const read = await costs.read({ deal: { id: dealId, product: deal ? deal.product : "",
+      value: deal ? deal.value : 0 }, viewer: viewer });
+    if (read && read.ok && read.totals && read.totals.commission &&
+        read.totals.commission.value !== undefined) {
+      return { ok: true, dealId: dealId, source: "cost-file",
+        commission: { value: String(read.totals.commission.value),
+          currency: read.totals.commission.currency ||
+            (read.file && read.file.baseCurrency) || "" },
+        dealCommission: dealCommission, storage: mode };
+    }
+  } catch (err) {
+    console.error("[irx] the commission truth could not read the cost file:", err.message);
+  }
+  return { ok: true, dealId: dealId,
+    source: dealCommission === null ? "none" : "deal-record",
+    commission: dealCommission === null ? null
+      : { value: String(dealCommission), currency: "" },
+    dealCommission: dealCommission, storage: mode };
+}
+
+/* ---- the support centre: one ticket of one person, its thread and its closing ---- */
+async function ticketList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return tickets.list(body);
+}
+
+async function ticketCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return tickets.create(body, body.who || {});
+}
+
+async function ticketReply(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return tickets.reply(body, body.who || {});
+}
+
+async function ticketClose(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return tickets.close(body, body.who || {});
+}
+
+/* ---- the invoice register: the commission IRX invoices for a deal, its payments
+   (each naming its collection-ledger event) and its void ---- */
+async function invoiceList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.list(body);
+}
+
+async function invoiceCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.create(body, body.who || {});
+}
+
+async function invoiceIssue(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.issue(body, body.who || {});
+}
+
+async function invoicePay(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.pay(body, body.who || {});
+}
+
+async function invoiceVoid(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.voidInvoice(body, body.who || {});
+}
+
+/* ---- the AI usage ledger and its ceiling ----
+   Every model call is written down with its cost in micro-USD, and no call is made
+   without a ceiling the owner set (`IRX_AI_BUDGET_USD` for the day). The rules are
+   server/aiusage.js; rows live in `meta` under `irx:aiuse:<id>` with an audit line
+   in the same write, and in this process when no database is attached. An unset or
+   zero ceiling refuses every call: fail-closed, not "no limit". */
+let aiRows = [];
+
+function aiBudgetMicros() {
+  const raw = String(process.env.IRX_AI_BUDGET_USD || "").trim();
+  const usd = Number(raw);
+  if (!raw || !isFinite(usd) || usd <= 0) return 0;
+  return Math.round(usd * 1000000);
+}
+
+async function aiRead() {
+  if (!pool) return aiRows.slice();
+  try {
+    const rows = await db.readMeta(pool, "irx:aiuse:");
+    const out = [];
+    rows.forEach(function (row) {
+      try {
+        const one = JSON.parse(row.value);
+        if (one && one.id) out.push(one);
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+    out.sort(function (left, right) { return Number(right.at || 0) - Number(left.at || 0); });
+    aiRows = out.slice(0, 500);
+    return aiRows;
+  } catch (err) {
+    console.error("[irx] the AI usage could not be read:", err.message);
+    return aiRows.slice();
+  }
+}
+
+async function aiBudget(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const rows = await aiRead();
+  const budgetMicros = aiBudgetMicros();
+  const at = Number(body.at) || Date.now();
+  const verdict = usage.allowed(rows, { budgetMicros: budgetMicros, at: at,
+    estimateMicros: Number(body.estimateMicros) || 0,
+    periodMs: Number(body.periodMs) || usage.DAY });
+  return Object.assign({}, verdict, { budgetMicros: budgetMicros,
+    storage: mode, at: at });
+}
+
+async function aiRecord(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const result = body.result && typeof body.result === "object" ? body.result : {};
+  const at = Date.now();
+  const made = usage.row({ model: result.model, task: body.task || "assistant",
+    actor: body.actor || "owner",
+    tokens: (Number(result.tokensIn) || 0) + (Number(result.tokensOut) || 0),
+    usdMicros: Math.round((Number(result.usd) || 0) * 1000000),
+    note: String(result.provider || "") }, at);
+  if (!made.ok) return made;
+  aiRows.unshift(made.row);
+  aiRows = aiRows.slice(0, 500);
+  if (pool) {
+    try {
+      await db.writeMetaAudited(pool, "irx:aiuse:" + made.row.id, JSON.stringify(made.row),
+        [{ action: "ai.call", recordTable: "ai_usage", recordId: made.row.id,
+          actor: made.row.actor, role: "owner",
+          after: { model: made.row.model, tokens: made.row.tokens,
+            usdMicros: made.row.usdMicros }, note: made.row.task }]);
+    } catch (err) {
+      console.error("[irx] the AI usage row could not be saved:", err.message);
+    }
+  }
+  return { ok: true, row: made.row, storage: mode };
+}
+
+async function aiUsage() {
+  const rows = await aiRead();
+  const at = Date.now();
+  const budgetMicros = aiBudgetMicros();
+  const today = usage.totals(usage.since(rows, at, usage.DAY));
+  const verdict = usage.allowed(rows, { budgetMicros: budgetMicros, at: at });
+  return { ok: true, storage: mode, budgetMicros: budgetMicros, today: today,
+    allowed: Boolean(verdict.ok), why: verdict.ok ? "" : verdict.why,
+    rows: rows.slice(0, 100) };
+}
+
+/* ---- the collection ledger and the reward it makes payable ----
+   The ledger is server/collections.js and the reward is server/rewards.js, the
+   owner's policy. This file joins them to the deal and to the registry, and
+   keeps nothing of its own: no second total lives here. */
+
+async function collectionRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const dealId = String(body.dealId || "").trim();
+  if (!dealId) return { ok: false, error: "name the deal: ?deal=DEAL-…" };
+  const record = await collections.load(dealId);
+  return { ok: true, dealId: dealId, storage: collections.mode(),
+    ledger: collections.view(record),
+    approvals: await collections.approvalsOf(dealId) };
+}
+
+async function collectionDue(input) {
+  return collections.due(input);
+}
+
+async function collectionEvent(input) {
+  return collections.event(input);
+}
+
+/* The reward of a deal's collected money: the income is the ledger's own, and
+   every attribution must name a representative this registry holds and that may
+   act. Nothing is paid here; the answer says estimated, confirmed or payable. */
+async function collectionReward(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const dealId = String(body.dealId || "").trim();
+  if (!dealId) return { ok: false, error: "name the deal: dealId" };
+  const record = await collections.load(dealId);
+  if (!record) return { ok: false, status: 404, error: "this deal has no collection ledger yet" };
+  const income = collections.incomeOf(record, body.eventId);
+  if (!income.ok) return { ok: false, error: income.why };
+  await reps.load();
+  const list = Array.isArray(body.attributions) ? body.attributions : [];
+  for (const one of list) {
+    const found = reps.find(one && one.repId);
+    if (!found) {
+      return { ok: false, error: "unknown representative: " + String((one && one.repId) || "") };
+    }
+    if (["suspended", "inactive"].indexOf(found.status) !== -1) {
+      return { ok: false,
+        error: "a representative that is " + found.status + " earns no reward" };
+    }
+  }
+  const out = rewards.reward({ income: income.income, attributions: list,
+    serviceRateBp: body.serviceRateBp, ownerApproved: body.ownerApproved === true,
+    seen: Array.isArray(body.seen) ? body.seen : [] });
+  return Object.assign({ dealId: dealId, income: income.income.id }, out);
+}
+
+/* The owner's approval of a collected income's reward. Every attribution is
+   checked against the registry as in the computation; the one record the owner
+   writes is server/collections.js (`approveReward`, role `owner` only). No payment
+   is recorded here: the approval names the exact numbers the owner approved. */
+async function collectionApprove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  await reps.load();
+  const list = Array.isArray(body.attributions) ? body.attributions : [];
+  for (const one of list) {
+    const found = reps.find(one && one.repId);
+    if (!found) {
+      return { ok: false, error: "unknown representative: " + String((one && one.repId) || "") };
+    }
+    if (["suspended", "inactive"].indexOf(found.status) !== -1) {
+      return { ok: false,
+        error: "a representative that is " + found.status + " earns no reward" };
+    }
+  }
+  return collections.approveReward(body);
+}
+
+/* ---- the representative's commission payment: what is owed and the real deposit
+   that settles it (server/payments.js). A representative reads its own rows and
+   receipt; only the owner or a finance role records a payment, after it happened.
+   Nothing here pays or transfers money. ---- */
+
+async function repPaymentsList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return payments.list({ who: body.who || {}, repId: body.repId, dealId: body.dealId });
+}
+
+async function repPaymentRecord(input) {
+  return payments.record(input);
+}
+
+async function repPaymentReceipt(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return payments.receipt({ id: body.id, who: body.who || {} });
+}
+
+/* ---- meetings: the online room of a case or a deal, its schedule in each
+   participant's time zone, the invitations and the free translation substitute
+   (server/meetings.js). No private contact detail is kept in a meeting. ---- */
+
+async function meetingList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return body.id ? meetings.read({ id: body.id, who: body.who || {} })
+    : meetings.list({ who: body.who || {} });
+}
+
+async function meetingCreate(input) {
+  return meetings.create(input);
+}
+
+async function meetingAct(input) {
+  return meetings.act(input);
+}
+
+async function meetingPropose(input) {
+  return meetings.propose(input);
+}
+
+async function meetingTranslate(input) {
+  return meetings.translate(input);
+}
+
+/* ---- the buyers and the suppliers: one company each, its verification and the
+   verification of each of its products apart. The registry is server/parties.js
+   and this file only hands it the caller's role, so a page never decides who may
+   see the private contact details. ---- */
+
+async function partyList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.list(body.who || body);
+}
+
+async function partyCheck(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.check(body, body.who || {});
+}
+
+async function partyCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.create(body, body.who || {});
+}
+
+async function partyMove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.move(body, body.who || {});
+}
+
+async function partyProduct(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.product(body, body.who || {});
+}
+
+async function partyLink(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.link(body, body.who || {});
+}
+
+/* ---- the Document Center: a private file attached to a deal or a party. Every
+   rule (the allow-list, the size cap, the version chain, the verifiers) is in
+   server/documents.js; this file only hands the caller's role to it. ---- */
+
+async function documentList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return documents.list(body);
+}
+
+async function documentCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return documents.create(body);
+}
+
+async function documentVerify(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return documents.verify(body);
+}
+
+async function documentFile(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return documents.file(body);
+}
+
+/* A live process with no database accepts no change: a change kept in this
+   process only is lost on the next restart, and the page that made it would have
+   been told it succeeded. The refusal is 503, names the reason, and leaves the
+   document as it was. A session may still be opened in this process so the owner
+   can read the sample records (the answer says `storage: memory`), but nothing of
+   the company's is written. A preview with no database of its own is the one place
+   a memory copy is written, and it never touches the live database. */
+function storageRefusal() {
+  if (!environment().production || pool) return null;
+  return { ok: false, status: 503, storage: true,
+    error: "IRX_ENV is production and there is no database: no change is accepted, " +
+      "because nothing written here would survive a restart" };
+}
+
+function guarded(fn) {
+  return async function () {
+    const refusal = storageRefusal();
+    if (refusal) return refusal;
+    return fn.apply(null, arguments);
+  };
+}
+
 module.exports = {
   init: init,
-  act: act,
-  intake: intake,
-  registerSupplier: registerSupplier,
-  send: send,
-  incoming: incoming,
+  environment: environment,
+  targetUrl: databaseUrl,
+  mode: function () { return mode; },
+  act: guarded(act),
+  intake: guarded(intake),
+  requestOpen: guarded(requestOpen),
+  registerSupplier: guarded(registerSupplier),
+  send: guarded(send),
+  incoming: guarded(incoming),
   reset: reset,
   snapshot: snapshot,
+  auditTrail: auditTrail,
+  outboxState: outboxState,
+  outboxDueAt: outboxDueAt,
+  outboxMarked: guarded(outboxMarked),
+  accountList: accountList,
+  seedOwner: guarded(seedOwner),
+  accountFind: accountFind,
+  accountInvite: guarded(accountInvite),
+  accountAccept: guarded(accountAccept),
+  accountSignin: accountSignin,
+  accountRole: guarded(accountRole),
+  accountActive: guarded(accountActive),
+  accountRemove: guarded(accountRemove),
+  accountPassword: guarded(accountPassword),
+  accountMfaStart: guarded(accountMfaStart),
+  accountMfaConfirm: guarded(accountMfaConfirm),
+  sessionList: sessionList,
+  sessionLive: sessionLive,
+  costRead: costRead,
+  costOpen: guarded(costOpen),
+  costLine: guarded(costLine),
+  costVerify: guarded(costVerify),
+  costMove: guarded(costMove),
+  costCommission: guarded(costCommission),
+  costFinal: guarded(costFinal),
+  costScenario: costScenario,
+  rateList: rateList,
+  rateAdd: guarded(rateAdd),
+  rateExpire: guarded(rateExpire),
+  repList: repList,
+  repCreate: guarded(repCreate),
+  repMove: guarded(repMove),
+  repAssign: guarded(repAssign),
+  repUnassign: guarded(repUnassign),
+  repCommission: guarded(repCommission),
+  repPerformance: repPerformance,
+  serviceList: serviceList,
+  serviceCreate: guarded(serviceCreate),
+  serviceStep: guarded(serviceStep),
+  serviceCompare: serviceCompare,
+  costFromService: guarded(costFromService),
+  collectionRead: collectionRead,
+  collectionDue: guarded(collectionDue),
+  collectionEvent: guarded(collectionEvent),
+  collectionReward: collectionReward,
+  collectionApprove: guarded(collectionApprove),
+  repPaymentsList: repPaymentsList,
+  repPaymentRecord: guarded(repPaymentRecord),
+  repPaymentReceipt: repPaymentReceipt,
+  meetingList: meetingList,
+  meetingCreate: guarded(meetingCreate),
+  meetingAct: guarded(meetingAct),
+  meetingPropose: meetingPropose,
+  meetingTranslate: meetingTranslate,
+  partyList: partyList,
+  partyCheck: partyCheck,
+  partyCreate: guarded(partyCreate),
+  partyMove: guarded(partyMove),
+  partyProduct: guarded(partyProduct),
+  partyLink: guarded(partyLink),
+  documentList: documentList,
+  documentCreate: guarded(documentCreate),
+  documentVerify: guarded(documentVerify),
+  documentFile: documentFile,
+  matchRequest: matchRequest,
+  acqList: acqList,
+  acqDiscover: guarded(acqDiscover),
+  acqMove: guarded(acqMove),
+  acqPromote: guarded(acqPromote),
+  acqCheck: acqCheck,
+  acqValidate: guarded(acqValidate),
+  acqCategoryList: acqCategoryList,
+  acqCategory: guarded(acqCategory),
+  acqScopeList: acqScopeList,
+  acqScope: guarded(acqScope),
+  acqSourcesList: acqSourcesList,
+  acqSourceSave: guarded(acqSourceSave),
+  acqSourceState: guarded(acqSourceState),
+  acqSourceApprove: guarded(acqSourceApprove),
+  acqSourceReport: guarded(acqSourceReport),
+  acqRecheck: guarded(acqRecheck),
+  acqProbe: guarded(acqProbe),
+  acqStale: acqStale,
+  acqActivity: guarded(acqActivity),
+  acqActivityReview: guarded(acqActivityReview),
+  acqReviewDecide: guarded(acqReviewDecide),
+  aiBudget: aiBudget,
+  aiRecord: aiRecord,
+  aiUsage: aiUsage,
+  logisticList: logisticList,
+  logisticCreate: guarded(logisticCreate),
+  logisticEvent: guarded(logisticEvent),
+  ticketList: ticketList,
+  ticketCreate: guarded(ticketCreate),
+  ticketReply: guarded(ticketReply),
+  ticketClose: guarded(ticketClose),
+  commissionTruth: commissionTruth,
+  invoiceList: invoiceList,
+  invoiceCreate: guarded(invoiceCreate),
+  invoiceIssue: guarded(invoiceIssue),
+  invoicePay: guarded(invoicePay),
+  invoiceVoid: guarded(invoiceVoid),
+  sessionEnd: guarded(sessionEnd),
+  sessionRevokeAll: guarded(sessionRevokeAll),
+  sessionStart: ownerSessionStart,
   connectWith: connectWith
 };

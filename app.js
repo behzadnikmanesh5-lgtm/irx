@@ -111,7 +111,7 @@ function photoFor(product) {
 function productVisual(product) {
   const photo = photoFor(product);
   if (photo) {
-    return `<div class="card-img"><img src="${escapeHTML(photo)}" alt="${escapeHTML(product.name)}" loading="lazy" /></div>`;
+    return `<div class="card-img"><img src="${escapeHTML(photo)}" alt="${escapeHTML(product.name)}" loading="lazy" decoding="async" /></div>`;
   }
   const colors = Array.isArray(product.colors) && product.colors.length >= 2 ? product.colors : ["#c8b8a0", "#8a7458"];
   const art = has(product.category) ? ` art-${escapeHTML(product.category)}` : "";

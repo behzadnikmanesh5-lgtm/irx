@@ -10,10 +10,16 @@ const translate = require("./translate.js");
 const assistant = require("./assistant.js");
 const risk = require("./risk.js");
 const auth = require("./auth.js");
+const scope = require("./scope.js");
+const rbac = require("./rbac.js");
 
 const PORT = Number(process.env.PORT || 8080);
+const STARTED_AT = new Date().toISOString();
 const ROOT = path.resolve(__dirname, "..");
 const WRITE_KEY = process.env.IRX_API_KEY || "";
+/* A second key, for someone who may read and not write: an auditor, a partner, a
+   lawyer who is sent the numbers. It is never accepted where a change is made. */
+const READ_KEY = process.env.IRX_READ_KEY || "";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -35,12 +41,13 @@ const TYPES = {
 /* The reports, the tools and the project's own notes stay off the public site:
    the site needs `content.js` and the pages, not its plans and secrets. */
 const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile", "/.git/",
-  "/docs/", "/tools/", "/REPORT.md", "/README.md", "/CREDITS.md", "/netlify.toml"];
+  "/.github/", "/docs/", "/tools/", "/REPORT.md", "/README.md", "/CREDITS.md", "/netlify.toml"];
 
 /* The owner's own screens. They are refused to a visitor without the session,
    served by the server and not only by the page's own script: hiding a link is
    not access control. The sign-in page below stays open, or nobody could sign in. */
-const OWNER_PAGES = ["/irx.html", "/irx-board.html", "/irx-command.html", "/irx-db.html"];
+const OWNER_PAGES = ["/irx.html", "/irx-board.html", "/irx-command.html", "/irx-trade.html", "/irx-db.html",
+  "/irx-accounts.html", "/irx-cost.html", "/irx-reps.html"];
 
 /* A policy written for what these pages really use: their own files, their own
    inline scripts and styles, their own images. Nothing is loaded from another
@@ -94,34 +101,165 @@ function signInPage() {
     "</style></head><body><main><h1>IRX</h1>" +
     "<p>ورود مدیر / Owner sign-in</p>" +
     "<form id=\"f\"><input id=\"p\" type=\"password\" autocomplete=\"current-password\" " +
-    "placeholder=\"رمز مدیر / password\" /><button type=\"submit\">ورود / Sign in</button></form>" +
+    "placeholder=\"رمز مدیر / password\" />" +
+    /* The second factor is asked for only when the owner has turned it on, so the
+       page never offers a field the server would ignore. */
+    (auth.mfa() ? "<input id=\"c\" inputmode=\"numeric\" autocomplete=\"one-time-code\" " +
+      "placeholder=\"کد ۶ رقمی / 6-digit code\" />" : "") +
+    "<button type=\"submit\">ورود / Sign in</button></form>" +
     "<div id=\"note\"></div></main><script>" +
     "document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();" +
     "var n=document.getElementById('note');n.textContent='…';" +
     "fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
-    "body:JSON.stringify({password:document.getElementById('p').value})})" +
+    "body:JSON.stringify({password:document.getElementById('p').value,code:(document.getElementById('c')||{value:''}).value})})" +
     ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})" +
     ".then(function(x){if(x.ok){location.reload();}else{n.textContent=(x.d&&x.d.error)||'sign-in failed';}})" +
     ".catch(function(){n.textContent='not reachable';});});" +
     "</script></body></html>";
 }
 
-/* Open mode (no password set) stays as it is, so nothing that works today stops
-   working; with a password, a record and a message need the session. */
+/* Every question a guard asks is answered by table rules; two of them are written
+   here because they speak HTTP and not a record: the owner's own cookie, and the one
+   a page link carries. */
+
+/* The one answer for "is this caller signed in": the session signature and, when the
+   cookie points at a session record, that the record is still open. A lost phone is
+   ended from /api/accounts/revoke, and the very next request is refused — a session
+   list nobody enforces is a note, not a control. */
 function signedIn(req) {
   return !auth.enabled() || Boolean(auth.session(req));
 }
 
-/* One small limiter for the public form: 10 requests per address per hour. */
+/* An account's session carries its own password and its own code; the cookie is the
+   same signed shape as the owner's, with the session record inside it. */
+function accountCookie(req, checked) {
+  return auth.cookieHeader(req, { role: checked.role, mfa: checked.mfa,
+    sid: checked.session, user: checked.account.name });
+}
+
+/* A read: the owner's session, the read key, or the open server as it was. A page
+   request carries the cookie and no change header, which is why a read is not the
+   test a write is. A live process with no identity at all is closed to reads of
+   records too, as it is closed to writes: the one rule, not two. */
+function reads(req) {
+  if (auth.readKey(req, READ_KEY)) return true;
+  if (auth.session(req)) return true;
+  const env = store.environment();
+  /* A process that has any identity is closed to a caller it cannot name: a write
+     key alone is not an open server for reading, a blocked environment hands out
+     no record, and a live process serves its records to its own session only. */
+  if (env.blocked || env.production) return false;
+  if (auth.enabled() || WRITE_KEY || READ_KEY) return false;
+  return true;
+}
+
+/* The role the request acts with: the session's own, `auditor` for the read key,
+   `owner` for the write key and in open mode, and nothing for a caller the server
+   cannot name. server/rbac.js answers what that role may do. */
+function roleOf(req) {
+  const env = store.environment();
+  /* A blocked or live environment with nothing configured has no identity to act
+     with: it is not an open owner's server, so it answers no role and nothing is
+     allowed. A signed-in account keeps its own role. */
+  if ((env.blocked || env.production) && !auth.enabled() && !WRITE_KEY && !READ_KEY) return "";
+  return auth.roleOf(req, WRITE_KEY, READ_KEY);
+}
+
+/* One gate, named by the right it needs. A refusal is 403 and names the permission,
+   so a page can say which right is missing instead of "forbidden". */
+function refuses(req, res, permission) {
+  if (rbac.allows(roleOf(req), permission)) return false;
+  sendJSON(res, 403, { ok: false, permission: permission,
+    error: "this role may not " + permission });
+  return true;
+}
+
+/* The acts that cannot be undone ask for the second factor when one is set: a
+   backup handed out whole, a restore, the database string, the seed reset. */
+function needsCode(req, res) {
+  if (auth.strong(req)) return false;
+  sendJSON(res, 403, { ok: false, mfa: true,
+    error: "this act needs your authenticator code: sign in again with it" });
+  return true;
+}
+
+/* The relay: the rows that are due are tried on the channel their own row names,
+   one at a time, and each answer is written down in its own transaction. A channel
+   that is not configured is not an attempt: the row keeps its place and its count,
+   and the reason is said instead of a delivery that never happened. */
+let relayBusy = false;
+
+async function relayOutbox(limit) {
+  /* One relay at a time in this process: the timer and a tap on "try now" must not
+     both pick the same row before the first has written its answer, which would hand
+     one message to the channel twice. */
+  if (relayBusy) return { ok: true, busy: true, due: 0, sent: 0, failed: 0, waiting: 0, results: [] };
+  relayBusy = true;
+  try {
+    return await relayRows(limit);
+  } finally {
+    relayBusy = false;
+  }
+}
+
+async function relayRows(limit) {
+  const rows = store.outboxDueAt(Date.now(), limit);
+  const out = { ok: true, due: rows.length, sent: 0, failed: 0, waiting: 0, results: [] };
+  for (const row of rows) {
+    if (row.channel === "telegram" && telegram.configured() && row.to) {
+      try {
+        await telegram.send(row.to, row.body);
+        const marked = await store.outboxMarked(row.id, { ok: true });
+        out.sent += 1;
+        out.results.push({ id: row.id, status: marked.status || "sent" });
+      } catch (err) {
+        const marked = await store.outboxMarked(row.id, { ok: false,
+          error: String((err && err.message) || "telegram refused it").slice(0, 200) });
+        out.failed += 1;
+        out.results.push({ id: row.id, status: marked.status || "failed" });
+      }
+      continue;
+    }
+    out.waiting += 1;
+    out.results.push({ id: row.id, status: row.status,
+      waiting: row.channel === "telegram"
+        ? "TELEGRAM_BOT_TOKEN is not set: the message waits for a channel"
+        : "no sender is configured for " + row.channel });
+  }
+  return out;
+}
+
+/* One small limiter for the public form: 10 accepted requests per address per
+   hour. A request refused for what it says — no address, or a weapon — is not
+   counted: it did not use up the allowance of a real buyer. */
 const hits = new Map();
 const HOUR = 60 * 60 * 1000;
 
-function limited(address) {
+function recentHits(address) {
   const now = Date.now();
   const list = (hits.get(address) || []).filter(function (at) {
     return now - at < HOUR;
   });
-  list.push(now);
+  hits.set(address, list);
+  return list;
+}
+
+/* Is the allowance of this address used up? Nothing is counted here. */
+function overLimit(address) {
+  return recentHits(address).length >= 10;
+}
+
+/* One accepted request, counted. */
+function countHit(address) {
+  const list = recentHits(address);
+  list.push(Date.now());
+  hits.set(address, list);
+  if (hits.size > 2000) hits.clear();
+}
+
+function limited(address) {
+  const list = recentHits(address);
+  list.push(Date.now());
   hits.set(address, list);
   if (hits.size > 2000) hits.clear();
   return list.length > 10;
@@ -183,7 +321,14 @@ function readBody(req, max) {
    must come from this page's own fetch, never from another site. */
 function authorized(req) {
   if (!auth.canEdit(req, WRITE_KEY)) return false;
-  return auth.sameOrigin(req);
+  if (!auth.sameOrigin(req)) return false;
+  /* A live process with no identity set is closed for writing: with neither the
+     owner's password nor a write key, anyone who can reach the page could
+     otherwise rewrite every record. A preview, a blocked process, and a process
+     with a password or a key are unchanged; reading is not touched here. */
+  const env = store.environment();
+  if (env.production && !auth.enabled() && !WRITE_KEY) return false;
+  return true;
 }
 
 /* The client's address: the last hop of the forwarded chain is the one our own
@@ -380,6 +525,15 @@ async function serveStatic(req, res, pathname) {
     return;
   }
 
+  /* The owner's screens are not only the owner's: the right table says which role
+     may open them, so a seller without `page:owner` is refused the page itself and
+     not only its link. */
+  if (OWNER_PAGES.indexOf(clean) !== -1 && !rbac.allows(roleOf(req), "page:owner")) {
+    res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+    res.end("Forbidden: this role may not open this page");
+    return;
+  }
+
   const file = path.join(ROOT, clean);
   if (path.relative(ROOT, file).startsWith("..")) {
     res.writeHead(403);
@@ -409,22 +563,51 @@ async function serveStatic(req, res, pathname) {
   });
 }
 
+/* The fingerprint of the development database the owner approved before a
+   migration: a short hash of its host and its database, so the health page can
+   show which database it is without a host, a user or a password. */
+function devFingerprint() {
+  const raw = String(process.env.DATABASE_URL_DEV || "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname || "";
+    const database = (parsed.pathname || "").replace(/^\//, "");
+    if (!host || !database) return "";
+    return require("crypto").createHash("sha256")
+      .update(host + "/" + database).digest("hex").slice(0, 10);
+  } catch (err) {
+    return "";
+  }
+}
+
 async function handler(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const pathname = url.pathname;
   securityHeaders(res);
+  /* A signed cookie whose session this process has not loaded yet (a restart, a
+     second instance) is looked up once, so the owner is not signed out by a Run. */
+  const cookieSid = auth.sidOf(req);
+  if (cookieSid) await require("./accounts.js").refresh(cookieSid);
 
   /* ---- a read-only diagnosis of the network: does this container resolve
      names at all, and does the database's host resolve? No secret is shown:
      the host is shortened, and only an error code comes back. It is the owner's
      own diagnostic, because the masked host is still a map of the install. ---- */
   if (pathname === "/api/net") {
-    if (!authorized(req)) {
+    if (!reads(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (refuses(req, res, "system:read")) return;
     const dns = require("dns").promises;
-    const raw = String(process.env.DATABASE_URL || "").trim();
+    /* The diagnosis reads the connection this process would really use, which is
+       the same choice the store makes: the development one in a preview, the live
+       one in production, and nothing in a blocked environment. A preview never
+       shows the live host. */
+    const environment = store.environment();
+    const raw = environment.blocked ? ""
+      : String((environment.sandboxed ? process.env.DATABASE_URL_DEV : process.env.DATABASE_URL) || "").trim();
     /* Quotes, a stray space or the variable's own name in front are taken off
        first, since that is the common paste mistake, and the shape is then
        judged on what is left. */
@@ -478,11 +661,47 @@ async function handler(req, res) {
 
   if (pathname === "/api/health") {
     const snap = store.snapshot();
+    const env = store.environment();
     sendJSON(res, 200, {
       ok: true,
       storage: snap.storage,
       version: snap.version,
-      auth: auth.enabled()
+      auth: auth.enabled(),
+      /* Which environment this process says it is, and whether it is blocked or a
+         sandbox. A word and two booleans: no host, no database, no string. */
+      env: env.mode,
+      /* When this process started: a restart test reads it before and after a
+         redeploy, and a changed value is the proof that the process was replaced. */
+      started: STARTED_AT,
+      sandboxed: env.sandboxed,
+      blocked: env.blocked,
+      /* Which development database this process would migrate: a short
+         fingerprint of it, for the owner to check and approve once. */
+      dev: devFingerprint(),
+      /* How many changes were kept, how many really reached the database, and
+         whether a connection exists: three numbers, no host and no record. */
+      writes: snap.writes,
+      saves: snap.saves,
+      pool: snap.pool,
+      /* Whether the trade core's own tables are there: a database without the
+         migration keeps the case, the offers and the bids in this process only,
+         and the page must be able to say so. */
+      trade: Boolean(snap.trade),
+      /* The same for the deal's road and an offer's cost lines: without the
+         proposed 004 the stage is still kept, and the rest of the road is in
+         this process only. */
+      road: Boolean(snap.road),
+      cost: Boolean(snap.cost),
+      /* Whether the person a row belongs to has its own column (the proposed 005),
+         and how many of the five indexes that file creates are there. */
+      owner: Boolean(snap.owner),
+      ownerIndexes: { present: Number(snap.indexes || 0), expected: 5 },
+      /* The outbox in one line: whether its rows reach a table, and what is waiting
+         in it. Numbers and a flag, no message and no recipient. */
+      outbox: { durable: Boolean(snap.outbox && snap.outbox.durable),
+        queued: (snap.outbox && snap.outbox.queued) || 0,
+        sent: (snap.outbox && snap.outbox.sent) || 0,
+        dead: (snap.outbox && snap.outbox.dead) || 0 }
     });
     return;
   }
@@ -491,10 +710,11 @@ async function handler(req, res) {
      a visitor does not need it, and an anonymous caller reading it is a map of
      the stack. The dashboard asks for it with the owner's session. */
   if (pathname === "/api/system") {
-    if (!authorized(req)) {
+    if (!reads(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (refuses(req, res, "system:read")) return;
     const snap = store.snapshot();
     sendJSON(res, 200, {
       ok: true,
@@ -509,15 +729,41 @@ async function handler(req, res) {
   /* ---- the owner's sign-in: the password is checked here, the cookie is
      signed, and every attempt is written down. ---- */
   if (pathname === "/api/auth/me") {
+    /* A read, and only a read: the record is handed out, never changed, so a
+       method that is not GET is refused with the one it may use. This is the one
+       route a visitor may call, because it is where a page learns whether it is
+       signed in at all; it carries no record for a caller the server cannot name. */
+    if (req.method !== "GET") {
+      res.setHeader("allow", "GET");
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
     const who = auth.session(req);
+    /* The last sign-in attempts are the owner's own record: each one carries the
+       address it came from, so a caller who is not signed in is told only how many
+       there are, never who signed in from where. A session cookie is a pointer to a
+       session record, so what it carries is read from the record and never from the
+       cookie itself: ending a session in server/accounts.js ends it at once. */
+    const opened = who && store.sessionLive(who.sid);
+    const role = opened ? opened.role : "";
     sendJSON(res, 200, {
       ok: true,
       configured: auth.enabled(),
-      signedIn: Boolean(who),
+      signedIn: Boolean(who && opened),
       open: !auth.enabled() && !WRITE_KEY,
       user: who ? who.user : "",
-      mfa: false,
-      recent: auth.audit()
+      /* What the session acts with, and what the server asks of it: the role, the
+         second factor, and how long a session lasts. A page that shows the sign-out
+         beside the role reads all three from here rather than guessing. */
+      role: role,
+      rights: opened ? rbac.rights(role) : [],
+      partyId: who ? String(who.partyId || "") : "",
+      mfa: auth.mfa(),
+      sessionHours: auth.hours(),
+      storage: store.mode(),
+      readKey: Boolean(READ_KEY),
+      recent: who ? auth.audit() : [],
+      recentCount: auth.audit().length
     });
     return;
   }
@@ -536,13 +782,181 @@ async function handler(req, res) {
       sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
       return;
     }
-    const result = auth.login(body && body.password, address);
-    if (!result.ok) {
-      sendJSON(res, result.status || 401, { ok: false, error: result.error });
+
+    /* An account's own sign-in, when the caller names one. It is the same gate as
+       the owner's: the password, then the account's own code when it has one, and
+       the session carries the role of that account and not the owner's. */
+    if (body && body.email) {
+      const checked = await store.accountSignin({ email: body.email,
+        password: body.password, code: body.code, address: address });
+      if (!checked.ok) {
+        auth.note("account sign-in refused", address);
+        sendJSON(res, checked.status || 401, { ok: false, mfa: Boolean(checked.mfa),
+          error: checked.error });
+        return;
+      }
+      res.setHeader("set-cookie", accountCookie(req, checked));
+      auth.note("account signed in", address);
+      sendJSON(res, 200, { ok: true, account: checked.account, user: checked.account.name,
+        role: checked.role, mfa: checked.mfa, hours: checked.hours, storage: checked.storage });
       return;
     }
-    res.setHeader("set-cookie", auth.cookieHeader(req));
-    sendJSON(res, 200, { ok: true, user: result.user, mfa: false });
+
+    const result = auth.login(body && body.password, address, body && body.code);
+    if (!result.ok) {
+      sendJSON(res, result.status || 401, { ok: false, mfa: Boolean(result.mfa),
+        error: result.error });
+      return;
+    }
+    const opened = await store.sessionStart({ uid: "USR-OWNER", role: result.role,
+      address: address });
+    res.setHeader("set-cookie", auth.cookieHeader(req, { role: result.role,
+      mfa: result.mfa, sid: opened.id }));
+    sendJSON(res, 200, { ok: true, user: result.user, role: result.role, mfa: result.mfa,
+      hours: auth.hours(), session: opened.id });
+    return;
+  }
+
+  /* ---- the accounts: who they are, which role, and what they may do ---- */
+
+  if (pathname === "/api/accounts") {
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "account:read")) return;
+    try {
+      if (req.method === "GET") {
+        sendJSON(res, 200, { ok: true, storage: store.mode(), roles: rbac.NAMES,
+          secondFactor: rbac.SECOND_FACTOR, accounts: await store.accountList() });
+        return;
+      }
+      /* A change to an account is the owner's own act: no role may give itself a
+         role, and the second factor is asked for where one is set. */
+      if (!authorized(req) || roleOf(req) !== "owner") {
+        sendJSON(res, 403, { ok: false, permission: "account:write",
+          error: "only the owner manages accounts" });
+        return;
+      }
+      if (needsCode(req, res)) return;
+      let body = null;
+      try {
+        const raw = await readBody(req);
+        body = raw ? JSON.parse(raw) : null;
+      } catch (err) {
+        sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+        return;
+      }
+      const action = String((body && body.action) || "");
+      let made = null;
+      if (action === "invite") made = await store.accountInvite(body);
+      else if (action === "role") made = await store.accountRole(body);
+      else if (action === "active") made = await store.accountActive(body);
+      else if (action === "remove") made = await store.accountRemove(body.id);
+      else if (action === "password") made = await store.accountPassword(body);
+      else if (action === "mfa-start") made = await store.accountMfaStart(body.id);
+      else if (action === "mfa-confirm") made = await store.accountMfaConfirm(body);
+      else {
+        sendJSON(res, 400, { ok: false,
+          error: "action must be invite, role, active, remove, password, mfa-start or mfa-confirm" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : 400), made);
+    } catch (err) {
+      console.error("[irx] account change failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the account could not be changed" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/accounts/accept") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    /* An invitation is a token in a link, not a session: this is the one account
+       route that is open, and the token is what proves the right to use it. */
+    if (limited(String(clientAddress(req)))) {
+      sendJSON(res, 429, { ok: false, error: "too many attempts, try again in an hour" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.accountAccept(body);
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] invitation failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the invitation could not be accepted" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/accounts/sessions") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "account:read")) return;
+    const role = roleOf(req);
+    const asked = String(url.searchParams.get("account") || "").trim();
+    /* A person reads their own sessions; only the owner and a manager read
+       everyone's, because "who is signed in where" is a map of the company. */
+    if (asked && role !== "owner" && role !== "manager") {
+      const mine = auth.session(req);
+      if (!mine || mine.user !== asked) {
+        sendJSON(res, 403, { ok: false, permission: "account:read",
+          error: "another person's sessions are not yours to read" });
+        return;
+      }
+    }
+    sendJSON(res, 200, { ok: true, storage: store.mode(),
+      sessions: store.sessionList(asked || (role === "owner" ? "" : "")) });
+    return;
+  }
+
+  if (pathname === "/api/accounts/revoke") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "account:write")) return;
+    if (needsCode(req, res)) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    /* Ending one session or every session of one account is how a lost phone stops
+       being a key. It takes effect in this process at once. */
+    if (body && body.id && !body.uid) {
+      sendJSON(res, 200, Object.assign({ ok: true }, await store.sessionEnd(body.id)));
+      return;
+    }
+    if (body && body.uid) {
+      const made = await store.sessionRevokeAll(String(body.uid));
+      auth.note("session ended by the owner", clientAddress(req));
+      sendJSON(res, 200, Object.assign({ ok: true, storage: store.mode() }, made));
+      return;
+    }
+    sendJSON(res, 400, { ok: false, error: "name a session (id) or an account (uid)" });
     return;
   }
 
@@ -551,6 +965,11 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
+    /* Signing out ends the session record as well as clearing the cookie: a list of
+       open sessions that still shows the ones that signed out is not a record of who
+       is signed in. */
+    const who = auth.session(req);
+    if (who && who.sid) await store.sessionEnd(who.sid);
     auth.note("signed out", clientAddress(req));
     res.setHeader("set-cookie", auth.clearHeader(req));
     sendJSON(res, 200, { ok: true });
@@ -569,6 +988,8 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
+    if (refuses(req, res, "account:write")) return;
+    if (needsCode(req, res)) return;
     let body = null;
     try {
       const raw = await readBody(req);
@@ -604,16 +1025,1225 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- comparing the offers on one case: the rule is server/quote.js's, and this
+     route only hands it the case and the offers that hang on it. It reads, it
+     needs the owner's session, and it chooses nobody: `choice` stays empty,
+     because the decision is the owner's. A price in another currency, an offer
+     whose date has passed or a quantity smaller than the case's is named as the
+     reason it is out, never quietly dropped. ---- */
+  if (pathname === "/api/quote-compare") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "quote:read")) return;
+    const quoteActor = personOf(req);
+    if (!scope.canCompareQuotes(quoteActor)) {
+      sendJSON(res, 403, { ok: false, permission: "records:all",
+        error: "quote comparison needs a verified buyer-to-case scope; this account is not linked to one" });
+      return;
+    }
+    const askedFor = String(url.searchParams.get("request") || "").trim();
+    if (!askedFor) {
+      sendJSON(res, 400, { ok: false, error: "name the case: ?request=REQ-…" });
+      return;
+    }
+    const quote = require("./quote.js");
+    const snap = store.snapshot();
+    const data = (snap && snap.data) || {};
+    const id = askedFor.indexOf("REQ-") === 0 ? askedFor : "REQ-" + askedFor;
+    const found = (data.requests || []).filter(function (one) { return one.id === id; })[0];
+    if (!found) {
+      sendJSON(res, 404, { ok: false, error: "unknown case" });
+      return;
+    }
+    const offers = (data.offers || []).filter(function (one) {
+      return one.requestId === id && one.status !== "withdrawn";
+    });
+    /* The basis the buyer compares on is the case's own terms. The currency is
+       the one the owner names, or the single currency every offer is quoted in:
+       two currencies and no recorded rate is not a basis guessed here. */
+    const currencies = [];
+    offers.forEach(function (one) {
+      const code = String(one.currency || "").trim().toUpperCase();
+      if (code && currencies.indexOf(code) === -1) currencies.push(code);
+    });
+    const named = String(url.searchParams.get("currency") || "").trim().toUpperCase();
+    const currency = named || (currencies.length === 1 ? currencies[0] : "");
+    /* The quantity the case means: "500 kg" is five hundred, and a quantity with
+       no number in it stays text and is named missing by the readiness rule. */
+    const amount = Number(String(found.qty || "").replace(/[^0-9.\-]/g, ""));
+    const basis = { currency: currency, unit: found.unit || "",
+      incoterm: found.incoterm || "", destCountry: found.destCountry || "",
+      qty: isFinite(amount) && amount > 0 ? amount : found.qty || "",
+      product: found.product || "" };
+    if (!currency) {
+      sendJSON(res, 200, { ok: true, case: found.id, code: found.code || found.id,
+        compared: false, currencies: currencies, basis: basis, offers: [], missing: ["currency"],
+        error: "the currency to compare in is not set: " +
+          (currencies.length ? "the offers are in " + currencies.join(", ")
+            : "no offer carries a currency") + "; name it with ?currency=" });
+      return;
+    }
+    /* A case that does not yet say its own terms is not a basis: the readiness
+       rule names every part it is missing, so the owner reads what to fill in
+       instead of a comparison of two prices on two different bases. */
+    const ready = quote.readiness(Object.assign({}, found, {
+      currency: currency, qty: basis.qty }));
+    if (!ready.ok) {
+      sendJSON(res, 200, { ok: true, case: found.id, code: found.code || found.id,
+        compared: false, currencies: currencies, basis: basis, offers: [],
+        missing: ready.missing,
+        error: "the case does not say: " + ready.missing.join(", ") +
+          "; no two offers can be compared until it does" });
+      return;
+    }
+    const quotes = offers.map(function (one) {
+      const cost = one.cost && typeof one.cost === "object" ? one.cost : {};
+      const until = one.validUntil ? Date.parse(one.validUntil) : 0;
+      return { id: one.id, supplierId: one.supplierId || "", price: one.price,
+        currency: one.currency, unit: one.unit, qty: one.qty, incoterm: one.incoterm,
+        /* The packing description and the list of documents are compared as
+           what they are; their cost is the separate line the engine adds. */
+        packing: one.packing, quality: one.quality, paymentTerms: one.paymentTerms,
+        destCountry: basis.destCountry, validUntil: isFinite(until) ? until : 0,
+        freight: cost.freight, insurance: cost.insurance,
+        packingCost: cost.packingCost, handling: cost.handling,
+        documentsCost: cost.documentsCost,
+        documents: String(one.documents || "").split(",").map(function (line) {
+          return line.trim();
+        }).filter(Boolean) };
+    });
+    /* No exchange rate is recorded for these currencies, so a conversion is
+       refused by the engine and named as a missing price: nothing is converted
+       at a rate nobody wrote down. */
+    const compared = quote.compare(quotes, basis, [], Date.now());
+    sendJSON(res, 200, { ok: true, case: found.id, code: found.code || found.id,
+      compared: true, basis: compared.basis, cheapest: compared.cheapest,
+      offers: compared.offers, choice: null,
+      stored: { cost: Boolean(snap && snap.cost) } });
+    return;
+  }
+
+  /* ---- the money of one deal, and the rates it is converted with ---- */
+
+  /* The role the caller acts with, and whether it may see the margin: the cost
+     file answers what that role may read, and the margin is dropped here rather
+     than in a page. */
+  function viewerOf(request) {
+    const role = roleOf(request);
+    return { role: role, margin: rbac.allows(role, "margin:read") };
+  }
+
+  function actorName(request) {
+    const who = auth.session(request);
+    return who && who.user ? who.user : roleOf(request);
+  }
+
+  if (pathname === "/api/cost") {
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in first" });
+        return;
+      }
+      if (refuses(req, res, "cost:read")) return;
+      const dealId = String(url.searchParams.get("deal") || "").trim();
+      if (!dealId) {
+        sendJSON(res, 400, { ok: false, error: "name the deal: ?deal=DEAL-…" });
+        return;
+      }
+      try {
+        const out = await store.costRead({ dealId: dealId, viewer: viewerOf(req),
+          at: Number(url.searchParams.get("at")) || Date.now() });
+        sendJSON(res, out.ok ? 200 : (out.status || 400), out);
+      } catch (err) {
+        console.error("[irx] the cost file could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the cost file could not be read",
+          why: String((err && err.message) || "").slice(0, 160) });
+      }
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "cost:write")) return;
+    if (needsCode(req, res)) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "");
+    const shared = Object.assign({}, body, { viewer: viewerOf(req),
+      by: actorName(req), person: personOf(req),
+      dealId: String((body && body.dealId) || "") });
+    try {
+      let made = null;
+      if (action === "open") made = await store.costOpen(shared);
+      else if (action === "line-add") made = await store.costLine(shared);
+      else if (action === "line-verify") {
+        if (refuses(req, res, "cost:verify")) return;
+        made = await store.costVerify(shared);
+      } else if (action === "line-reject" || action === "line-remove") {
+        made = await store.costMove(Object.assign({}, shared, {
+          status: action === "line-reject" ? "rejected" : "removed" }));
+      } else if (action === "commission") made = await store.costCommission(shared);
+      else if (action === "final") {
+        if (refuses(req, res, "cost:final")) return;
+        made = await store.costFinal(shared);
+      } else if (action === "scenario") made = await store.costScenario(shared);
+      else if (action === "service-line") {
+        /* The award of a service request is one estimated line of the deal's cost
+           file: the answer is not a verified cost, and the line names the request. */
+        made = await store.costFromService(Object.assign({}, shared, {
+          serviceId: String((body && body.serviceId) || "") }));
+      } else {
+        sendJSON(res, 400, { ok: false, error: "action must be open, line-add, " +
+          "line-verify, line-reject, line-remove, commission, final or scenario" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the cost file could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the cost file could not be changed",
+        why: String((err && err.message) || "").slice(0, 160) });
+    }
+    return;
+  }
+
+  /* ---- the collection ledger: the money IRX keeps for a deal. The ledger is
+     server/collections.js and the reward is server/rewards.js (the owner's
+     policy). A contract (`due`) is a term and never money; only a collection
+     event is money received. Nothing is paid here.
+
+     The ledger is the company's money and not a seller's own book: only a role
+     that reads every row (`records:all`) reaches it, so a scoped account cannot
+     read another's ledger by naming its deal id, and cannot change the deal id
+     to reach a case it may not see. Every change is the owner's session with the
+     change header, the right `cost:write`, and the second factor where the role
+     needs one; only the owner approves a payable reward. ---- */
+  if (pathname === "/api/collections") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    /* A role that may not read every row is refused the ledger whole: a scoped
+       account naming another deal would otherwise read the money of a case that
+       is not its own. */
+    if (!rbac.allows(roleOf(req), "records:all")) {
+      sendJSON(res, 403, { ok: false, permission: "records:all",
+        error: "the collection ledger is the company's money: this role may not read it" });
+      return;
+    }
+    if (req.method === "GET") {
+      if (refuses(req, res, "cost:read")) return;
+      const dealId = String(url.searchParams.get("deal") || "").trim();
+      if (!dealId) {
+        sendJSON(res, 400, { ok: false, error: "name the deal: ?deal=DEAL-…" });
+        return;
+      }
+      try {
+        sendJSON(res, 200, await store.collectionRead({ dealId: dealId }));
+      } catch (err) {
+        console.error("[irx] the collection ledger could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the collection ledger could not be read" });
+      }
+      return;
+    }
+    /* A change is the owner's session with the change header (CSRF), the right
+       and the second factor where the role needs one. */
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "cost:write")) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "");
+    if (["due", "collect", "refund", "chargeback", "reward", "reward-approve"]
+      .indexOf(action) === -1) {
+      sendJSON(res, 400, { ok: false,
+        error: "action must be due, collect, refund, chargeback, reward or reward-approve" });
+      return;
+    }
+    /* Every money action asks for the authenticator code where the role needs
+       one; computing the reward asks for no change and is not one of them. */
+    if (action !== "reward" && needsCode(req, res)) return;
+    /* The owner's approval is the owner's: finance may record the money and
+       may not approve the reward it makes payable. */
+    if (action === "reward" && body && body.ownerApproved === true &&
+        roleOf(req) !== "owner") {
+      sendJSON(res, 403, { ok: false, permission: "cost:final",
+        error: "a payable reward is approved by the owner, not by this role" });
+      return;
+    }
+    if (action === "reward-approve" && roleOf(req) !== "owner") {
+      sendJSON(res, 403, { ok: false, permission: "cost:final",
+        error: "a payable reward is approved by the owner, not by this role" });
+      return;
+    }
+    const shared = Object.assign({}, body, { who: { id: actorName(req),
+      role: roleOf(req) }, by: actorName(req) });
+    try {
+      let made = null;
+      if (action === "due") made = await store.collectionDue(shared);
+      else if (action === "collect") made = await store.collectionEvent(
+        Object.assign({}, shared, { kind: "collection" }));
+      else if (action === "refund") made = await store.collectionEvent(
+        Object.assign({}, shared, { kind: "refund" }));
+      else if (action === "chargeback") made = await store.collectionEvent(
+        Object.assign({}, shared, { kind: "chargeback" }));
+      else if (action === "reward-approve") made = await store.collectionApprove(shared);
+      else made = await store.collectionReward(shared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the collection ledger could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the collection ledger could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the meeting room: a meeting of a case or a deal, its schedule in each
+     participant's own time zone, the invitations and their answers, the minutes and
+     the free phrase glossary as the translation substitute (server/meetings.js).
+     The module decides who reads or changes a meeting: the company roles that read
+     every row read and manage every meeting; any other account only a meeting its
+     own account id is a participant of. ---- */
+  if (pathname === "/api/meetings") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const meetWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const asked = String(url.searchParams.get("id") || "").trim();
+        const listed = await store.meetingList({ id: asked, who: meetWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the meetings could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the meetings could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    let meetBody = null;
+    try {
+      const rawMeet = await readBody(req);
+      meetBody = rawMeet ? JSON.parse(rawMeet) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const meetAction = String((meetBody && meetBody.action) || "");
+    const meetShared = Object.assign({}, meetBody, { who: meetWho, by: actorName(req) });
+    try {
+      let made = null;
+      if (meetAction === "create") made = await store.meetingCreate(meetShared);
+      else if (meetAction === "propose") made = await store.meetingPropose(meetShared);
+      else if (meetAction === "translate") made = await store.meetingTranslate(meetShared);
+      else made = await store.meetingAct(meetShared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the meeting could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the meeting could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the representative's commission payment: what a representative is owed
+     and the real deposit that settles it (server/payments.js). A representative
+     reads its own rows and its own receipt; the company roles that read money
+     read everybody's; only the owner or a finance role records a deposit, and
+     only after it happened. Nothing here pays or transfers money. ---- */
+  if (pathname === "/api/rep-payments") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const payWho = personOf(req);
+    if (req.method === "GET") {
+      const rawReceipt = String(url.searchParams.get("receipt") || "").trim();
+      if (rawReceipt) {
+        try {
+          const got = await store.repPaymentReceipt({ id: rawReceipt, who: payWho });
+          if (!got.ok) {
+            sendJSON(res, got.status || 404, { ok: false, error: got.error });
+            return;
+          }
+          const buffer = Buffer.from(String(got.data || ""), "base64");
+          res.writeHead(200, {
+            "content-type": got.mime,
+            "content-length": buffer.length,
+            "content-disposition": "attachment; filename=\"" +
+              String(got.name || "receipt").replace(/["\\\r\n]/g, "_") + "\"",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff"
+          });
+          res.end(buffer);
+          return;
+        } catch (err) {
+          console.error("[irx] the payment receipt could not be read:", err.message);
+          sendJSON(res, 500, { ok: false, error: "the payment receipt could not be read" });
+          return;
+        }
+      }
+      try {
+        /* A refused read answers with its own status, as the meeting room and
+           the shipment register do: a 200 with `ok:false` hides the refusal. */
+        const listed = await store.repPaymentsList({ who: payWho,
+          repId: String(url.searchParams.get("rep") || "").trim(),
+          dealId: String(url.searchParams.get("deal") || "").trim() });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the commission payments could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the commission payments could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "cost:write")) return;
+    if (needsCode(req, res)) return;
+    let payBody = null;
+    try {
+      const rawPay = await readBody(req, 500000);
+      payBody = rawPay ? JSON.parse(rawPay) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    if (String((payBody && payBody.action) || "") !== "pay") {
+      sendJSON(res, 400, { ok: false, error: "action must be pay" });
+      return;
+    }
+    const payShared = Object.assign({}, payBody, { who: { id: actorName(req),
+      role: roleOf(req) }, by: actorName(req) });
+    try {
+      const made = await store.repPaymentRecord(payShared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the payment could not be recorded:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the payment could not be recorded" });
+    }
+    return;
+  }
+
+  /* ---- the buyers and the suppliers: one company each. The private contact
+     details reach only the owner, the manager and compliance; every other role is
+     told they are withheld. A company's verification and each of its products are
+     verified separately. ---- */
+  if (pathname === "/api/parties") {
+    const who = { id: actorName(req), role: roleOf(req) };
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in first" });
+        return;
+      }
+      if (refuses(req, res, "party:read")) return;
+      try {
+        sendJSON(res, 200, await store.partyList({ who: who }));
+      } catch (err) {
+        console.error("[irx] the parties could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the parties could not be read" });
+      }
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "party:write")) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "");
+    const shared = Object.assign({}, body, { who: who });
+    try {
+      let made = null;
+      if (action === "create") made = await store.partyCreate(shared);
+      else if (action === "status") made = await store.partyMove(shared);
+      else if (action === "product") made = await store.partyProduct(shared);
+      else if (action === "link") made = await store.partyLink(shared);
+      else if (action === "check") made = await store.partyCheck(shared);
+      else {
+        sendJSON(res, 400, { ok: false, error: "action must be create, status, product, link or check" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the party could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the party could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- a buyer's own request: opened by the signed-in account, stamped with that
+     account's id (so server/scope.js shows it to nobody else), linked to the party
+     it was opened for when one is named. GET answers the rows this person may read
+     only — a role without records:all is refused rather than shown the book. ---- */
+  if (pathname === "/api/requests") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (req.method === "GET") {
+      if (refuses(req, res, "records:own")) return;
+      try {
+        const snap = store.snapshot();
+        const rows = snap && snap.data && Array.isArray(snap.data.requests)
+          ? snap.data.requests : [];
+        const mine = scope.visible(personOf(req), "requests", rows);
+        if (!mine.ok) {
+          sendJSON(res, 403, mine);
+          return;
+        }
+        sendJSON(res, 200, { ok: true, storage: snap.storage, requests: mine.rows });
+      } catch (err) {
+        console.error("[irx] the requests could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the requests could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "records:write")) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "create");
+    if (action !== "create") {
+      sendJSON(res, 400, { ok: false, error: "action must be create" });
+      return;
+    }
+    const person = personOf(req);
+    const shared = Object.assign({}, body, {
+      who: { id: person.id, role: person.role, supplierId: person.supplierId,
+        repId: person.repId },
+      by: actorName(req)
+    });
+    try {
+      const made = await store.requestOpen(shared);
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the request could not be opened:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the request could not be opened" });
+    }
+    return;
+  }
+
+  /* ---- the matching engine: which verified suppliers could serve one request,
+     with the reasons. Only a role that reads every row reaches it (the internal
+     decision logic is not a buyer's or a supplier's to call); it returns a ranking
+     and never chooses a supplier. ---- */
+  if (pathname === "/api/matching") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    try {
+      sendJSON(res, 200, await store.matchRequest({
+        requestId: String(url.searchParams.get("request") || "").trim(),
+        who: { id: actorName(req), role: roleOf(req) }
+      }));
+    } catch (err) {
+      console.error("[irx] the matching could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the matching could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the acquisition register: a buyer, a supplier or an opportunity found in
+     a permitted public source, with its evidence, and a person's review. A lead is
+     discovered, reviewed, promoted (into a party record, its own verification still
+     ahead) or rejected with a reason; nothing discovered is ever called verified. ---- */
+  if (pathname === "/api/acquisition") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const acqWho = { id: actorName(req), role: roleOf(req),
+      repId: String((auth.session(req) || {}).repId || "") };
+    if (req.method === "GET") {
+      if (refuses(req, res, "party:read")) return;
+      try {
+        /* The register of the discovery sources alone, when asked for it:
+           every proposed source, its access and whether it needs the owner's
+           approval; a role that may not read it is refused by the module. */
+        if (url.searchParams.get("sources")) {
+          const sourceRows = await store.acqSourcesList({ who: acqWho });
+          sendJSON(res, sourceRows.ok ? 200 : (sourceRows.status || 403), sourceRows);
+          return;
+        }
+        /* The module decides: a role that may not read the register is refused
+           with its own status, as every other read is. */
+        const listed = await store.acqList({ who: acqWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the leads could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the leads could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    let acqBody = null;
+    try {
+      const raw = await readBody(req);
+      acqBody = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const acqAction = String((acqBody && acqBody.action) || "");
+    if (acqAction === "promote" ||
+        ["validate", "decide", "category", "scope", "activity-review",
+         "source", "source-state", "source-approve", "source-report",
+         "recheck", "probe"].indexOf(acqAction) !== -1) {
+      if (refuses(req, res, "party:write")) return;
+    } else if (["discover", "review", "reject", "activity"]
+        .indexOf(acqAction) !== -1) {
+      if (refuses(req, res, "records:write")) return;
+    } else if (acqAction === "check" || acqAction === "stale") {
+      if (refuses(req, res, "party:read")) return;
+    } else {
+      sendJSON(res, 400, { ok: false, error: "action must be discover, review, reject, promote, " +
+        "check, validate, decide, category, scope, activity, activity-review, source, " +
+        "source-state, source-approve, source-report, recheck, probe or stale" });
+      return;
+    }
+    const acqShared = Object.assign({}, acqBody, { who: acqWho, by: actorName(req) });
+    try {
+      let made = null;
+      if (acqAction === "discover") made = await store.acqDiscover(acqShared);
+      else if (acqAction === "promote") made = await store.acqPromote(acqShared);
+      else if (acqAction === "check") made = await store.acqCheck(acqShared);
+      else if (acqAction === "validate") made = await store.acqValidate(acqShared);
+      else if (acqAction === "decide") made = await store.acqReviewDecide(acqShared);
+      else if (acqAction === "category") made = await store.acqCategory(acqShared);
+      else if (acqAction === "scope") made = await store.acqScope(acqShared);
+      else if (acqAction === "activity") made = await store.acqActivity(acqShared);
+      else if (acqAction === "activity-review") made = await store.acqActivityReview(acqShared);
+      else if (acqAction === "source") made = await store.acqSourceSave(acqShared);
+      else if (acqAction === "source-state") made = await store.acqSourceState(acqShared);
+      else if (acqAction === "source-approve") made = await store.acqSourceApprove(acqShared);
+      else if (acqAction === "source-report") made = await store.acqSourceReport(acqShared);
+      else if (acqAction === "recheck") made = await store.acqRecheck(acqShared);
+      else if (acqAction === "probe") made = await store.acqProbe(acqShared);
+      else if (acqAction === "stale") made = await store.acqStale(acqShared);
+      else made = await store.acqMove(Object.assign({}, acqShared,
+        { status: acqAction === "review" ? "reviewed" : "rejected" }));
+      /* A probable duplicate (202) waits for the manager's review; a refused
+         duplicate (409) makes no record. */
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the lead could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the lead could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the logistics register and cargo beacon: one shipment of one deal, its
+     events, and on every event whether it is simulated or recorded (an event with
+     no such label is refused). The forward chain is booked → in_transit → customs
+     → delivered; delayed and cancelled need their reason, and delivered or
+     cancelled is final. ---- */
+  if (pathname === "/api/logistics") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const shipActor = personOf(req);
+    const shipWho = { id: actorName(req), role: roleOf(req),
+      supplierId: shipActor.supplierId };
+    if (req.method === "GET") {
+      /* The module decides who reads the register: a role with service:read reads
+         it whole, a supplier account reads the shipments of its deals only. */
+      try {
+        const listed = await store.logisticList({
+          dealId: String(url.searchParams.get("deal") || "").trim(), who: shipWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the shipments could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the shipments could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    /* The module decides: the company's role writes through service:write, and a
+       supplier account records an event of its own shipment only. */
+    let shipBody = null;
+    try {
+      const raw = await readBody(req);
+      shipBody = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const shipAction = String((shipBody && shipBody.action) || "");
+    if (["create", "event"].indexOf(shipAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be create or event" });
+      return;
+    }
+    const shipShared = Object.assign({}, shipBody, { who: shipWho, by: actorName(req),
+      deals: (((store.snapshot() || {}).data) || {}).deals || [] });
+    try {
+      const made = shipAction === "create"
+        ? await store.logisticCreate(shipShared)
+        : await store.logisticEvent(shipShared);
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the shipment could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the shipment could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the one commission truth of a deal: the verified commission line of the
+     cost file is the source when the file exists; otherwise the deal record's own
+     commission is named as the fallback, never mixed silently. ---- */
+  if (pathname === "/api/commission") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "cost:read")) return;
+    const deal = String(url.searchParams.get("deal") || "").trim();
+    if (!deal) {
+      sendJSON(res, 400, { ok: false, error: "name the deal: ?deal=DEAL-…" });
+      return;
+    }
+    try {
+      sendJSON(res, 200, await store.commissionTruth({ dealId: deal,
+        viewer: viewerOf(req) }));
+    } catch (err) {
+      console.error("[irx] the commission truth could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the commission truth could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the invoice register: the commission IRX invoices for a deal, its payments
+     (each naming the collection-ledger event it came from) and its void. A payment
+     id twice is refused, payments never exceed the invoice, a paid invoice is not
+     voided, and voiding is the owner's act with its reason. ---- */
+  if (pathname === "/api/invoices") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const invWho = { id: actorName(req), role: roleOf(req) };
+    if (req.method === "GET") {
+      if (refuses(req, res, "cost:read")) return;
+      try {
+        sendJSON(res, 200, await store.invoiceList({
+          dealId: String(url.searchParams.get("deal") || "").trim(), who: invWho }));
+      } catch (err) {
+        console.error("[irx] the invoices could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the invoices could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "cost:write")) return;
+    let invBody = null;
+    try {
+      const raw = await readBody(req);
+      invBody = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const invAction = String((invBody && invBody.action) || "");
+    if (["create", "issue", "pay", "void"].indexOf(invAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be create, issue, pay or void" });
+      return;
+    }
+    const invShared = Object.assign({}, invBody, { who: invWho, by: actorName(req) });
+    try {
+      let made = null;
+      if (invAction === "create") made = await store.invoiceCreate(invShared);
+      else if (invAction === "issue") made = await store.invoiceIssue(invShared);
+      else if (invAction === "pay") made = await store.invoicePay(invShared);
+      else made = await store.invoiceVoid(invShared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the invoice could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the invoice could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the support centre: one ticket of one person, its thread, and its
+     closing with a reason. A role without `records:all` reads and answers only
+     its own tickets. ---- */
+  if (pathname === "/api/tickets") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const ticketWho = { id: actorName(req), role: roleOf(req) };
+    if (req.method === "GET") {
+      if (refuses(req, res, "message:read")) return;
+      try {
+        sendJSON(res, 200, await store.ticketList({ who: ticketWho }));
+      } catch (err) {
+        console.error("[irx] the tickets could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the tickets could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "message:write")) return;
+    let ticketBody = null;
+    try {
+      const raw = await readBody(req);
+      ticketBody = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const ticketAction = String((ticketBody && ticketBody.action) || "");
+    if (["create", "reply", "close"].indexOf(ticketAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be create, reply or close" });
+      return;
+    }
+    const ticketShared = Object.assign({}, ticketBody, { who: ticketWho,
+      by: actorName(req) });
+    try {
+      const made = ticketAction === "create" ? await store.ticketCreate(ticketShared)
+        : ticketAction === "reply" ? await store.ticketReply(ticketShared)
+          : await store.ticketClose(ticketShared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the ticket could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the ticket could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the Document Center: a private file attached to a deal or a company. The
+     bytes are kept with the record in the meta table (no external storage), under
+     an allow-listed type and a hard size cap. The raw file is handed out only to a
+     role that may read documents, as an attachment with no-store, never as a field
+     of a list. A document is verified by the owner, the manager or compliance. ---- */
+  if (pathname === "/api/documents") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const docWho = { id: actorName(req), role: roleOf(req) };
+    if (req.method === "GET") {
+      if (refuses(req, res, "doc:read")) return;
+      const raw = String(url.searchParams.get("raw") || "").trim();
+      try {
+        if (raw) {
+          const got = await store.documentFile({ id: raw, who: docWho });
+          if (!got.ok) {
+            sendJSON(res, got.status || 404, { ok: false, error: got.error });
+            return;
+          }
+          const buffer = Buffer.from(String(got.data || ""), "base64");
+          res.writeHead(200, {
+            "content-type": got.mime,
+            "content-length": buffer.length,
+            "content-disposition": "attachment; filename=\"" +
+              String(got.name || "document").replace(/["\\\r\n]/g, "_") + "\"",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff"
+          });
+          res.end(buffer);
+          return;
+        }
+        const dealId = String(url.searchParams.get("deal") || "").trim();
+        const partyId = String(url.searchParams.get("party") || "").trim();
+        sendJSON(res, 200, await store.documentList({ dealId: dealId, partyId: partyId,
+          who: docWho }));
+      } catch (err) {
+        console.error("[irx] the documents could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the documents could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    let body = null;
+    try {
+      const rawBody = await readBody(req, 500000);
+      body = rawBody ? JSON.parse(rawBody) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const docAction = String((body && body.action) || "");
+    if (docAction === "create") {
+      if (refuses(req, res, "doc:write")) return;
+    } else if (docAction === "verify") {
+      if (refuses(req, res, "doc:verify")) return;
+    } else {
+      sendJSON(res, 400, { ok: false, error: "action must be create or verify" });
+      return;
+    }
+    if (needsCode(req, res)) return;
+    const docShared = Object.assign({}, body, { who: docWho, by: actorName(req) });
+    try {
+      const made = docAction === "create"
+        ? await store.documentCreate(docShared)
+        : await store.documentVerify(docShared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the document could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the document could not be changed" });
+    }
+    return;
+  }
+
+  /* The rates: a record per rate, with its source, its kind, the moment it was
+     taken and the moment it stops being a price. */
+  if (pathname === "/api/rates") {
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in first" });
+        return;
+      }
+      if (refuses(req, res, "rate:read")) return;
+      try {
+        sendJSON(res, 200, await store.rateList());
+      } catch (err) {
+        sendJSON(res, 500, { ok: false, error: "the rates could not be read" });
+      }
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "rate:write")) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "add");
+    const shared = Object.assign({}, body, { viewer: viewerOf(req), by: actorName(req) });
+    try {
+      const made = action === "expire"
+        ? await store.rateExpire(shared)
+        : await store.rateAdd(shared);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the rate could not be written:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the rate could not be written" });
+    }
+    return;
+  }
+
+  /* ---- the rows of one person: server/scope.js decides which records a caller may
+     read and which record a change may touch. A seller reads the book it was given,
+     a supplier only its own offers; the lists that do not carry their person yet are
+     withheld with the reason, and a role without `records:all` is refused rather
+     than shown every row or an empty company. ---- */
+  function personOf(request) {
+    const who = auth.session(request);
+    return scope.person({ id: who ? who.accountId : "", role: roleOf(request),
+      supplierId: who ? who.supplierId : "", repId: who ? who.repId : "" });
+  }
+
+  /* ---- the independent representatives: the owner manages the network, and a
+     representative reads its own record, its customers and its missions only. A repId
+     in the body never widens a representative's own read: the session's own repId is
+     the one the registry compares with. ---- */
+  if (pathname === "/api/reps") {
+    const actor = personOf(req);
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in first" });
+        return;
+      }
+      if (refuses(req, res, "rep:read")) return;
+      try {
+        sendJSON(res, 200, await store.repList(actor));
+      } catch (err) {
+        console.error("[irx] the representatives could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the representatives could not be read" });
+      }
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "create");
+    /* A representative reads its own performance; every change to the network is the
+       owner's or the manager's, and the second factor is asked of it. */
+    if (action === "performance") {
+      if (refuses(req, res, "rep:read")) return;
+    } else {
+      if (refuses(req, res, "rep:write")) return;
+      if (needsCode(req, res)) return;
+    }
+    const shared = Object.assign({}, body, { role: actor.role, repId: actor.repId,
+      by: actorName(req) });
+    try {
+      let made = null;
+      if (action === "create") made = await store.repCreate(shared);
+      else if (action === "status") made = await store.repMove(shared);
+      else if (action === "assign") made = await store.repAssign(shared);
+      else if (action === "unassign") made = await store.repUnassign(shared);
+      else if (action === "commission") made = await store.repCommission(shared);
+      else if (action === "performance") made = await store.repPerformance(shared);
+      else {
+        sendJSON(res, 400, { ok: false,
+          error: "action must be create, status, assign, unassign, commission or performance" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the representative could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the representative could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the service requests: a quote asked of a provider, approved by a person
+     before anything is sent, and queued through the one outbox. A representative
+     reads its own requests; the owner reads them all and approves them. ---- */
+  if (pathname === "/api/services") {
+    const actor = personOf(req);
+    const withName = Object.assign({}, actor,
+      { accountName: actorName(req) });
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in first" });
+        return;
+      }
+      if (refuses(req, res, "service:read")) return;
+      try {
+        sendJSON(res, 200, await store.serviceList(withName));
+      } catch (err) {
+        console.error("[irx] the service requests could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the service requests could not be read" });
+      }
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "");
+    const shared = Object.assign({}, body, { person: withName });
+    /* Reading a comparison and opening a request are the trade desk's; approving and
+       awarding are the owner's or the manager's, with the second factor. */
+    try {
+      let made = null;
+      if (action === "create") {
+        if (refuses(req, res, "service:write")) return;
+        made = await store.serviceCreate(shared);
+      } else if (action === "compare") {
+        if (refuses(req, res, "service:read")) return;
+        made = await store.serviceCompare(shared);
+      } else if (action === "approve" || action === "award") {
+        if (refuses(req, res, action === "approve" ? "service:approve" : "service:award")) return;
+        if (needsCode(req, res)) return;
+        made = await store.serviceStep(Object.assign({}, shared,
+          { status: action === "approve" ? "approved" : "awarded" }));
+      } else if (action === "step") {
+        if (refuses(req, res, "service:write")) return;
+        made = await store.serviceStep(shared);
+      } else {
+        sendJSON(res, 400, { ok: false,
+          error: "action must be create, step, compare, approve or award" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the service request could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the service request could not be changed" });
+    }
+    return;
+  }
+
+  /* The management report of the network and the service requests: every number is a
+     count of the records this caller may read, and a record that cannot be placed is
+     named in `gaps` rather than counted as something it is not. */
+  if (pathname === "/api/reps-summary") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "rep:read")) return;
+    try {
+      const actor = personOf(req);
+      const network = await store.repList(actor);
+      const requests = await store.serviceList(actor);
+      const out = require("./opsreport.js").summary({
+        representatives: network.representatives || [],
+        services: requests.requests || []
+      }, Date.now());
+      sendJSON(res, 200, Object.assign({ storage: network.storage || requests.storage || "" },
+        out));
+    } catch (err) {
+      console.error("[irx] the management report could not be counted:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the report could not be counted" });
+    }
+    return;
+  }
+
   if (pathname === "/api/state") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    if (auth.enabled() && !auth.session(req)) {
+    if (!reads(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
-    sendJSON(res, 200, store.snapshot());
+    if (refuses(req, res, "state:read")) return;
+    const snap = store.snapshot();
+    const scoped = scope.document(personOf(req), (snap && snap.data) || {});
+    if (!scoped.ok) {
+      sendJSON(res, 403, { ok: false, permission: scoped.permission,
+        error: scoped.error });
+      return;
+    }
+    sendJSON(res, 200, Object.assign({}, snap, { data: scoped.data,
+      withheld: scoped.withheld }));
     return;
   }
 
@@ -624,7 +2254,7 @@ async function handler(req, res) {
     }
 
     const address = clientAddress(req);
-    if (limited(String(address))) {
+    if (overLimit(String(address))) {
       sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
       return;
     }
@@ -648,10 +2278,14 @@ async function handler(req, res) {
       }
       const result = await store.intake(body);
       if (!result.ok) {
-        sendJSON(res, 400, result);
+        sendJSON(res, result.storage ? 503 : 400, result);
         return;
       }
-      sendJSON(res, 200, { ok: true, id: result.id });
+      countHit(String(address));
+      sendJSON(res, 200, Object.assign({ ok: true, id: result.id },
+        result.caseId ? { caseId: result.caseId } : {},
+        result.repeated ? { repeated: true,
+          duplicateReason: result.duplicateReason || "" } : {}));
     } catch (err) {
       console.error("[irx] intake failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "request could not be saved" });
@@ -670,6 +2304,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
+    if (refuses(req, res, "assistant:use")) return;
     const address = clientAddress(req);
     if (limited(String(address))) {
       sendJSON(res, 429, { ok: false, error: "too many requests, try again later" });
@@ -684,11 +2319,45 @@ async function handler(req, res) {
       return;
     }
     try {
-      const answer = await assistant.chat(body && body.text, body && body.history);
-      sendJSON(res, 200, { ok: true, en: answer.en, fa: answer.fa });
+      /* A model key that is set is governed by the owner's daily ceiling
+         (`IRX_AI_BUDGET_USD`) and every successful call is written to the usage
+         ledger; with no key set nothing is called and the prepared answer stands. */
+      const modelKey = Boolean(process.env.ANTHROPIC_API_KEY || process.env.AI_API_KEY);
+      const answer = await assistant.chat(body && body.text, body && body.history, {
+        allowed: function () {
+          return modelKey ? store.aiBudget({ estimateMicros: 6000 })
+            : Promise.resolve({ ok: true, why: "no model key is set: no model is called" });
+        },
+        record: function (result) {
+          return store.aiRecord({ result: result, actor: actorName(req), task: "assistant" });
+        }
+      });
+      sendJSON(res, 200, { ok: true, en: answer.en, fa: answer.fa,
+        model: answer.model || "", usd: answer.usd || 0 });
     } catch (err) {
       console.error("[irx] assistant failed:", err.message);
       sendJSON(res, 502, { ok: false, error: String((err && err.message) || "the assistant could not answer").slice(0, 200) });
+    }
+    return;
+  }
+
+  /* ---- the AI usage ledger: what the model calls of the day cost and what is
+     left of the owner's ceiling. Nothing here calls a model. ---- */
+  if (pathname === "/api/ai-usage") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "cost:read")) return;
+    try {
+      sendJSON(res, 200, await store.aiUsage());
+    } catch (err) {
+      console.error("[irx] the AI usage could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the AI usage could not be read" });
     }
     return;
   }
@@ -704,6 +2373,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
+    if (refuses(req, res, "assistant:use")) return;
     let body = null;
     try {
       const raw = await readBody(req);
@@ -729,16 +2399,26 @@ async function handler(req, res) {
     }
     /* The inbox is correspondence with buyers and suppliers: it opens for the
        owner's session, never for an anonymous visitor. */
-    if (!signedIn(req)) {
+    if (!reads(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
+    if (refuses(req, res, "message:read")) return;
     const snap = store.snapshot();
+    /* The inbox is correspondence: a seller reads the messages it sent or received,
+       a supplier its own, and only a role that reads every row reads everybody's. */
+    const inbox = scope.visible(personOf(req), "messages",
+      (snap.data && snap.data.messages) || []);
+    if (!inbox.ok) {
+      sendJSON(res, 403, { ok: false, permission: inbox.permission,
+        error: inbox.error });
+      return;
+    }
     sendJSON(res, 200, {
       ok: true,
       storage: snap.storage,
       telegram: telegram.configured(),
-      messages: (snap.data && snap.data.messages) || []
+      messages: inbox.rows
     });
     return;
   }
@@ -752,6 +2432,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
       return;
     }
+    if (refuses(req, res, "message:write")) return;
     let body = null;
     try {
       const raw = await readBody(req);
@@ -768,10 +2449,19 @@ async function handler(req, res) {
         });
         return;
       }
-      const result = await store.send(body);
+      const result = await store.send(Object.assign({}, body,
+        { person: personOf(req) }));
       if (!result.ok) {
-        sendJSON(res, 400, result);
+        sendJSON(res, result.storage ? 503 : 400, result);
         return;
+      }
+      /* A message with a recipient is delivered through its outbox row, never beside
+         it: the relay tries it now when a channel is configured, and writes down
+         what became of it. Without a channel nothing is attempted. */
+      if (result.queued && telegram.configured()) {
+        relayOutbox(20).catch(function (err) {
+          console.error("[irx] outbox relay failed:", err.message);
+        });
       }
       sendJSON(res, 200, result);
     } catch (err) {
@@ -789,10 +2479,11 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    if (!authorized(req)) {
+    if (!reads(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (refuses(req, res, "report:read")) return;
     /* One switch only: anything else is refused rather than silently ignored,
        so a typo never returns a file that is not what was asked for. */
     const format = url.searchParams.get("format") || "json";
@@ -802,8 +2493,35 @@ async function handler(req, res) {
     }
     const report = require("./report.js");
     const snap = store.snapshot();
-    const out = report.summary((snap && snap.data) || {}, snap);
+    /* A report counts the rows the caller may read, not the company's: it is built
+       from the scoped document, so a seller's numbers are its own book. */
+    const scoped = scope.document(personOf(req), (snap && snap.data) || {});
+    if (!scoped.ok) {
+      sendJSON(res, 403, { ok: false, permission: scoped.permission,
+        error: scoped.error });
+      return;
+    }
+    /* The commission truth of every deal in the report: the cost file's verified
+       commission is the source; the deal record's own number is shown beside it,
+       and a difference is named — never silently replaced. A role without
+       `cost:read` is given no truth row (the call is refused and skipped). */
+    const truths = [];
+    const truthRows = scoped.data && Array.isArray(scoped.data.deals) ? scoped.data.deals : [];
+    for (const one of truthRows.slice(0, 200)) {
+      if (!one || !one.id) continue;
+      const truth = await store.commissionTruth({ dealId: one.id,
+        viewer: viewerOf(req) });
+      if (!truth || truth.ok !== true) continue;
+      const differs = Boolean(truth.commission && truth.dealCommission !== null &&
+        String(truth.commission.value) !== String(truth.dealCommission));
+      truths.push({ dealId: one.id, source: truth.source,
+        commission: truth.commission, dealCommission: truth.dealCommission,
+        differs: differs });
+    }
+    const out = report.summary(scoped.data, snap, truths);
+    out.withheld = scoped.withheld;
     if (format === "json") {
+      out.commissionTruthRows = truths;
       sendJSON(res, 200, Object.assign({ ok: true }, out));
       return;
     }
@@ -816,6 +2534,105 @@ async function handler(req, res) {
       "content-length": Buffer.byteLength(text)
     });
     res.end(text);
+    return;
+  }
+
+  /* ---- the audit trail: who changed what, newest first. It only reads, it
+     needs the session, and it is never written by a route - the server writes it
+     inside the same transaction as the change it records. ---- */
+  if (pathname === "/api/audit") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "audit:read")) return;
+    try {
+      const limit = Number(url.searchParams.get("limit")) || 50;
+      const out = await store.auditTrail(limit);
+      sendJSON(res, 200, out);
+    } catch (err) {
+      console.error("[irx] audit read failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the audit trail could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the outbox: what the server has said and what became of it. The read is
+     the owner's; the relay tries only what is due, and writes down what each channel
+     answered. Nothing that a channel never received is marked sent. ---- */
+  if (pathname === "/api/outbox") {
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+        return;
+      }
+      if (refuses(req, res, "outbox:read")) return;
+      sendJSON(res, 200, store.outboxState(Number(url.searchParams.get("limit")) || 50));
+      return;
+    }
+    /* An owner-only test row. It is one message that stays inside IRX — the
+       `internal` channel is never handed to anyone — so the queue can be proved to
+       survive a restart without sending anything to a person. Nothing else may be
+       queued here: the action is named, and the words say it is a test. */
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "outbox:relay")) return;
+    if (needsCode(req, res)) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    if (String((body && body.action) || "") !== "test") {
+      sendJSON(res, 400, { ok: false, error: "action must be test" });
+      return;
+    }
+    try {
+      const made = await store.send({
+        fa: "آزمون صف داخلی — هیچ‌کس این پیام را نمی‌گیرد",
+        en: "internal queue test — never delivered",
+        channel: "internal",
+        to: "internal-test",
+        requestId: "outbox-test-" + Date.now(),
+        person: personOf(req)
+      });
+      sendJSON(res, made.ok ? 200 : 400, made);
+    } catch (err) {
+      console.error("[irx] the test row could not be queued:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the test row could not be queued" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/outbox/relay") {
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
+      return;
+    }
+    if (refuses(req, res, "outbox:relay")) return;
+    try {
+      sendJSON(res, 200, await relayOutbox(Number(url.searchParams.get("limit")) || 20));
+    } catch (err) {
+      console.error("[irx] outbox relay failed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the relay could not run" });
+    }
     return;
   }
 
@@ -883,10 +2700,11 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    if (!authorized(req)) {
+    if (!reads(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (refuses(req, res, "intake:read")) return;
     const showcase = require("./showcase.js");
     const snap = store.snapshot();
     const items = ((snap.data && snap.data.intake) || []).map(function (item) {
@@ -921,6 +2739,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
       return;
     }
+    if (refuses(req, res, "records:write")) return;
     /* Counted after the session is proven, so an anonymous caller still gets
        the plain refusal and cannot use up the owner's allowance. */
     if (tooManyWrites(clientAddress(req))) {
@@ -942,16 +2761,36 @@ async function handler(req, res) {
       return;
     }
 
+    /* A role without `records:all` may change only a record it owns, and only an
+       action the scope table knows: a change to a list whose rows carry no owner is
+       refused, not applied to somebody else's record. The person is passed with the
+       change, so the row it makes is stamped with them in one place. */
+    const actor = personOf(req);
+    const snap = store.snapshot();
+    const allowed = scope.checkChange(actor, body, (snap && snap.data) || {});
+    if (!allowed.ok) {
+      sendJSON(res, 403, { ok: false, permission: allowed.permission,
+        error: allowed.error });
+      return;
+    }
     try {
-      const result = await store.act(body);
+      const result = await store.act(Object.assign({}, body, { person: actor }));
       if (!result.ok) {
-        sendJSON(res, 400, result);
+        /* A conflict is a retry on fresh data (409); a storage failure is the
+           server's (503); anything else is the client's own mistake (400). */
+        const status = result.permission ? 403 :
+          (result.conflict ? 409 : (result.storage ? 503 : 400));
+        sendJSON(res, status, result);
         return;
       }
       /* The answer says where the change really went, so the page can tell a
-         database write from a copy kept in this process. */
+         database write from a copy kept in this process. `answer` is what the
+         rule itself said, kept whole. */
+      const visible = scope.document(actor, result.data || {});
       sendJSON(res, 200, { ok: true, id: result.id || null, version: result.version,
-        data: result.data, repeated: Boolean(result.repeated),
+        answer: result.answer || null,
+        data: visible.ok ? visible.data : undefined,
+        withheld: visible.ok ? visible.withheld : [], repeated: Boolean(result.repeated),
         storage: (store.snapshot() || {}).storage || "memory" });
     } catch (err) {
       console.error("[irx] action failed:", err.message);
@@ -969,8 +2808,17 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
       return;
     }
+    if (refuses(req, res, "reset:write")) return;
+    if (needsCode(req, res)) return;
     try {
       const snap = await store.reset();
+      if (!snap.ok) {
+        /* A reset closed on the live process is a refusal (403), a version
+           conflict is a retry (409), and a storage failure is the server's
+           (503); nothing else is a 500. */
+        sendJSON(res, snap.closed ? 403 : (snap.conflict ? 409 : (snap.storage ? 503 : 500)), snap);
+        return;
+      }
       sendJSON(res, 200, { ok: true, version: snap.version, data: snap.data, storage: snap.storage });
     } catch (err) {
       console.error("[irx] reset failed:", err.message);
@@ -983,27 +2831,53 @@ async function handler(req, res) {
      only on the separate development connection, and never when the two point at
      the same host. Both routes need the owner's session; the file is sent with
      no caching and never written into the project's own pages. ---- */
+  /* The record of the last migration run, for the owner: the status of each of
+     the three files, the fingerprint of the database and the time, and no host, no
+     user, no string and no record. It reads only. */
+  if (pathname === "/api/migration-status") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    /* A read, and only a read: the owner's session is enough, the way
+       `/api/state` is read, because the answer carries no host, no user, no
+       string and no record. */
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "migration:read")) return;
+    try {
+      sendJSON(res, 200, Object.assign({ ok: true },
+        await require("../tools/migrate.js").status()));
+    } catch (err) {
+      sendJSON(res, 503, { ok: false,
+        error: String((err && err.message) || "the status could not be read").slice(0, 200) });
+    }
+    return;
+  }
+
   if (pathname === "/api/backup" || pathname === "/api/backup/status") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    const owner = authorized(req);
+    const owner = reads(req);
     const backup = require("./backup.js");
     /* The status carries no record and no connection string: without the owner
        it says only whether the two connections are separate, never a host. */
     if (pathname === "/api/backup/status") {
       try {
-        const out = await backup.status();
+        /* A visitor's answer is built from configuration alone: which strings are
+           set, whether they are apart, and whether a backup can be signed. It opens
+           no connection, looks up no host and pings nothing, so an anonymous
+           request cannot make the server reach the database. */
         if (!owner) {
-          /* A visitor learns only whether a restore could run, and never which
-             host or database is behind it: the names are the owner's map. */
-          sendJSON(res, 200, { ok: true, limited: true, separate: out.separate,
-            why: out.why, schemaVersion: out.schemaVersion,
-            liveConfigured: out.live.configured, devConfigured: out.dev.configured,
-            signing: { ok: Boolean(out.signing && out.signing.ok) } });
+          const quick = require("./backup.js").quick();
+          sendJSON(res, 200, Object.assign({ ok: true, limited: true }, quick));
           return;
         }
+        const out = await backup.status();
         sendJSON(res, 200, Object.assign({ ok: true }, out));
       } catch (err) {
         sendJSON(res, 500, { ok: false, error: "status failed" });
@@ -1014,6 +2888,8 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (refuses(req, res, "backup:read")) return;
+    if (needsCode(req, res)) return;
     /* Closed by default: a backup is signed with a key that lives in the key
        cards and not in the file, and without that key no file is handed out,
        because a file nobody can prove is a file nobody should restore. */
@@ -1069,6 +2945,8 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (refuses(req, res, "backup:write")) return;
+    if (needsCode(req, res)) return;
     const backup = require("./backup.js");
     try {
       sendJSON(res, 200, await backup.selftest(auth.session(req) ? "owner" : "key"));
@@ -1084,6 +2962,21 @@ async function handler(req, res) {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
+    /* Who may restore is decided before any connection is made: a caller
+       without the owner's right must not make the server open a database. The
+       configuration check comes first, since it opens nothing and says which
+       setting is missing. */
+    const configured = require("./backup.js").separate();
+    if (!configured.ok) {
+      sendJSON(res, 501, { ok: false, error: configured.why });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "restore:write")) return;
+    if (needsCode(req, res)) return;
     const backup = require("./backup.js");
     /* Apart is proven by asking each connection which database it is, not by
        comparing the two strings; a restore that reached the live database
@@ -1091,10 +2984,6 @@ async function handler(req, res) {
     const pair = await backup.apart();
     if (!pair.ok) {
       sendJSON(res, 501, { ok: false, error: pair.why });
-      return;
-    }
-    if (!authorized(req)) {
-      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
     let body = null;
@@ -1128,17 +3017,107 @@ async function handler(req, res) {
     "/api/cyber": "AUDIT-CYBER.md",
     "/api/gap": "MASTER-GAP.md",
     "/api/migration": "MIGRATION-REVIEW.md",
-    "/api/readiness": "READINESS-REPORT.md"
+    "/api/readiness": "READINESS-REPORT.md",
+    /* The guard of `/api/auth/me`, the sample label and the image attribute:
+       each one with the test that would prove it, and whether that test has
+       run. A report that says NOT VERIFIED is worth more than a claim. */
+    "/api/p1c": "P1C-REPORT.md",
+    /* The preview's own incident and the five access checks on the reports: the
+       owner reads what failed and what was proven, without a second copy of the
+       text living inside the page. */
+    "/api/incident": "PREVIEW-INCIDENT-REPORT.md",
+    /* Which surface serves what: the site, the static host, the repository, the
+       proxies, the server and the owner's own routes, in one table. */
+    "/api/surfaces": "PUBLISH-SURFACES-AND-REPO-PRIVACY.md",
+    /* The final report of the allowlist stage: what was built, what was proved
+       and what is still blocked, in one place. */
+    "/api/allowlist": "FINAL-ALLOWLIST-AUDIT.md",
+    /* The design of the two repositories: the boundary, the build, the secrets
+       and the move, with the way back for each step. */
+    "/api/two-repo": "TWO-REPO-ARCHITECTURE.md",
+    /* The one controlled run: what was built, what was observed on the preview
+       and what is still unverified. */
+    "/api/validation": "VALIDATION-RUN-REPORT.md",
+    /* Which environment is which, and the report of the run after it. */
+    "/api/environment": "ENVIRONMENT-SEPARATION.md",
+    "/api/audit-run": "POST-VALIDATION-AUDIT.md",
+    /* The isolation review before the release gate: the diff, the connection
+       and write paths, and the scenarios that will be run. */
+    "/api/env-review": "ENV-ISOLATION-REVIEW.md",
+    /* The representative network: the audit, the data model and the phases,
+       before any table or route for it is made. */
+    "/api/network": "REPRESENTATIVE-NETWORK-ARCHITECTURE.md",
+    /* The service catalog, the recommendation engine and the pricing workflow:
+       the unified architecture and the gaps, before any table or route is made. */
+    "/api/service-intel": "SERVICE-INTELLIGENCE-UNIFIED-ARCHITECTURE.md",
+    /* Traffic, capacity and the self-protecting platform: what exists, what is
+       missing, and what must stay closed until capacity is proven. */
+    "/api/traffic": "TRAFFIC-INTELLIGENCE-ARCHITECTURE.md",
+    /* The whole project in one report: what is ready, what is only code, what is
+       missing, and the five blockers. */
+    "/api/status-audit": "PROJECT-STATUS-AUDIT.md",
+    /* The operational round: what the database proved, the document write that is
+       refused, the mobile measurement and what waits for the owner. */
+    "/api/operational-round": "OPERATIONAL-VERIFICATION-ROUND.md",
+    /* The one register of every development that was mandated: one status and one
+       piece of evidence per row, and what each one still needs. */
+    "/api/master-register": "IRX-MASTER-DEVELOPMENT-REGISTER.md",
+    /* The round after the fixes: the write that was proved with its record ids, the
+       defect that blocked it, and what still waits for the owner. */
+    "/api/post-fix": "POST-FIX-OPERATIONAL-VERIFICATION.md",
+    /* The three launch deliverables: one id per capability, the evidence beside it,
+       and the order the remaining work is done in. */
+    "/api/features": "IRX-MASTER-FEATURE-REGISTRY.md",
+    "/api/evidence": "IRX-EVIDENCE-MATRIX.md",
+    "/api/launch-roadmap": "IRX-PUBLIC-LAUNCH-ROADMAP.md",
+    /* The recovery stage: Git and the 47 files, the environment and write
+       paths, and what stays blocked until a controlled build. */
+    "/api/recovery": "CONTROLLED-RECOVERY-AUDIT.md",
+    /* The engineering ownership report: what was found, what was fixed, and what
+       still waits for an approval. */
+    "/api/ownership": "ENGINEERING-OWNERSHIP-REPORT.md",
+    /* The validation that really ran: the three tests, the build's exit code,
+       and what was verified apart from what is still blocked. */
+    "/api/run-result": "VALIDATION-EXECUTION-REPORT.md",
+    /* The current revision in one report: what is code-verified, what is
+       implemented but unreachable, what is blocked, and why no test of this
+       tree has been run, so the owner reads the gap instead of a claim. */
+    "/api/tech-status": "IRX-FINAL-TECHNICAL-STATUS-REPORT.md",
+    /* The representatives' network and the service requests: what is built, what is
+       proved in the build, what waits for a database and a channel, and what the
+       owner must approve. */
+    "/api/reps-report": "REPS-AND-SERVICES-OPERATIONS-REPORT.md",
+    /* The round just finished: the second factor, the permission table and the
+       delivery queue, each with the test that ran and the gap that remains. */
+    "/api/security-delivery": "SECURITY-AND-DELIVERY-REPORT.md",
+    /* P1 closed: durable ownership and the second account's isolation on the real
+       preview database — what was proven, the three defects found and fixed, and
+       what P2 started. The owner reads the report itself, not a copy in a page. */
+    "/api/p1-final": "P1-FINAL-REPORT.md"
   };
   if (Object.prototype.hasOwnProperty.call(DOCS, pathname)) {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
-    if (!authorized(req)) {
-      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+    /* Closed, and the reason is named. A request without a session is refused
+       as a stranger; a signed-in one without this page's own header is refused
+       as a request that did not come from the dashboard. They are two different
+       problems, so they are two different answers: the owner who opened the
+       address by hand is told what is missing, instead of being told to sign in
+       again when he is already signed in. */
+    if (!authorized(req) && !auth.readKey(req, READ_KEY)) {
+      if (!auth.session(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+        return;
+      }
+      sendJSON(res, 403, {
+        ok: false,
+        error: "x-irx-csrf is missing: read this report from the dashboard, not from the address bar"
+      });
       return;
     }
+    if (refuses(req, res, "docs:read")) return;
     fs.readFile(path.join(ROOT, "docs", DOCS[pathname]), "utf8", function (err, text) {
       if (err) {
         sendJSON(res, 404, { ok: false, error: "the file is not here" });
@@ -1161,8 +3140,42 @@ async function main() {
   const info = await store.init();
   console.log("[irx] store ready: " + info.mode + " version " + info.version);
 
-  http
+  /* The owner's own account record is seeded once, from the key cards and never from
+     a file: the owner exists as an account like everyone else, with a role, a session
+     and an audit line, so there is not one rule for "me" and another for everybody.
+     It signs in with OWNER_PASSWORD, and its second factor is OWNER_MFA_SECRET. */
+  try {
+    const seeded = await store.seedOwner();
+    if (seeded.created) {
+      console.log("[irx] the owner's account record was made (role owner)");
+    } else if (!seeded.ok) {
+      console.log("[irx] the owner's account was not seeded: " + seeded.error);
+    }
+  } catch (err) {
+    console.error("[irx] owner account seed failed:", err.message);
+  }
+
+  /* Versioned migrations are an explicit maintenance command, not startup or
+     restart work. Existing approval flags do not authorize an automatic run. */
+
+  /* A request that never finishes must not hold a connection open for ever, and a
+     burst of slow requests must not take the memory the whole site needs. The
+     limits are per request and per process, and nothing is written by them. */
+  let inFlight = 0;
+  const MAX_IN_FLIGHT = 64;
+
+  const server = http
     .createServer(function (req, res) {
+      /* Past the ceiling an API request is told to try again, while a page is
+         still served: a slow model or a slow upload does not make the public
+         site go dark. */
+      if (inFlight >= MAX_IN_FLIGHT && String(req.url || "").indexOf("/api/") === 0) {
+        sendJSON(res, 503, { ok: false,
+          error: "busy: too many requests at once, try again shortly" });
+        return;
+      }
+      inFlight += 1;
+      res.on("close", function () { inFlight -= 1; });
       handler(req, res).catch(function (err) {
         console.error("[irx] request failed:", err.message);
         if (!res.headersSent) {
@@ -1170,10 +3183,33 @@ async function main() {
           res.end('{"ok":false,"error":"server error"}');
         }
       });
-    })
-    .listen(PORT, "0.0.0.0", function () {
-      console.log("[irx] listening on 0.0.0.0:" + PORT);
     });
+  server.requestTimeout = 30000;
+  server.headersTimeout = 20000;
+  server.keepAliveTimeout = 5000;
+  server.listen(PORT, "0.0.0.0", function () {
+    console.log("[irx] listening on 0.0.0.0:" + PORT);
+  });
+
+  /* The outbox works by itself, so a message queued while a channel was down is
+     delivered when it comes back without the owner tapping anything. A channel that
+     is not configured is left alone: an attempt that cannot succeed is not made, and
+     the row keeps its place and its count until a channel exists. */
+  let relaying = false;
+  setInterval(function () {
+    if (relaying) return;
+    relaying = true;
+    relayOutbox(20).then(function (out) {
+      if (out.sent || out.failed) {
+        console.log("[irx] outbox: " + out.sent + " sent, " + out.failed + " failed, " +
+          out.waiting + " waiting");
+      }
+    }).catch(function (err) {
+      console.error("[irx] outbox relay failed:", err.message);
+    }).then(function () {
+      relaying = false;
+    });
+  }, 60 * 1000);
 
   if (telegram.configured()) {
     console.log("[irx] telegram bot connected: reading messages every 20 s");

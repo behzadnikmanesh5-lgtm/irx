@@ -6,6 +6,14 @@ const p1 = require("../shared/p1.js");
 const failures = [];
 let passed = 0;
 
+/* A crash is reported with the line it happened on, so a broken rule is found
+   instead of a bare message: this file is read by a person when the build fails. */
+process.on("uncaughtException", function (err) {
+  console.error("[irx] self-test crashed: " +
+    String((err && err.stack) || err).split("\n").slice(0, 4).join(" · "));
+  process.exit(1);
+});
+
 function ok(name, condition) {
   if (condition) {
     passed += 1;
@@ -113,6 +121,44 @@ mustPass.forEach(function (text) {
 ok("an empty text is not risky", risk.isRisky("") === false);
 ok("a list is risky if one entry is", risk.isRisky(["pistachio", "rifle"]) === true);
 ok("a list of clean entries is not", risk.isRisky(["pistachio", "saffron"]) === false);
+
+const requestRules = require("../server/request.js");
+const normalizedRequest = { id: "RFQ-NORMAL", buyer: "Sample Buyer", product: "saffron",
+  qty: "20 tons", message: "Please\t send   the quote", at: 1000 };
+const retryRequest = { buyer: "Sample Buyer", product: "saffron", qty: "20 tons",
+  message: "Please send the quote" };
+ok("request duplicate detection normalizes tabs and repeated whitespace",
+  Boolean(requestRules.findDuplicate([normalizedRequest], retryRequest, 2000)));
+
+const dbMapping = require("../server/db.js");
+const fullRequest = { id: "REQ-ROUNDTRIP", code: "IRX-REQ-000001", buyerId: "BUY-1",
+  product: "saffron", qty: "20 tons", currency: "USD", originCountry: "Iran",
+  destCountry: "Germany", deliveryPlace: "Hamburg", deliveryWindow: "June",
+  dueDate: "2026-04-20", readyDays: "12", transitDays: "8", targetPrice: "4000",
+  budget: "5000", documents: ["certificate"], buyerMessage: "private buyer note",
+  history: [{ at: 1, to: "received" }], note: "internal note", ownerId: "USR-1" };
+const requestRow = dbMapping.requestFromRow({ id: fullRequest.id, code: fullRequest.code,
+  buyer_id: fullRequest.buyerId, product: fullRequest.product, qty: fullRequest.qty,
+  unit: null, quality: null, packing: null, origin_country: fullRequest.originCountry,
+  dest_country: fullRequest.destCountry, incoterm: null, port: null, due_date: fullRequest.dueDate,
+  payment_terms: null, status: "received", owner_role: "owner",
+  note: dbMapping.requestNote(fullRequest), updated_ms: 100, owner_id: fullRequest.ownerId });
+ok("request database mapping preserves extended terms, documents, history and ownership",
+  requestRow.deliveryPlace === fullRequest.deliveryPlace &&
+  requestRow.deliveryWindow === fullRequest.deliveryWindow &&
+  requestRow.targetPrice === fullRequest.targetPrice &&
+  requestRow.budget === fullRequest.budget &&
+  requestRow.buyerMessage === fullRequest.buyerMessage &&
+  requestRow.history[0].to === "received" && requestRow.ownerId === fullRequest.ownerId &&
+  requestRow.note === fullRequest.note);
+ok("request due dates use the typed database column only for valid ISO dates",
+  dbMapping.requestSqlDate("2026-04-20") === "2026-04-20" &&
+  dbMapping.requestSqlDate("within two weeks") === null);
+ok("a request's owner survives in the note payload when the owner column is absent",
+  dbMapping.requestFromRow({ id: fullRequest.id, code: fullRequest.code,
+    buyer_id: fullRequest.buyerId, product: fullRequest.product, qty: fullRequest.qty,
+    status: "received", note: dbMapping.requestNote(fullRequest),
+    updated_ms: 100, owner_id: null }).ownerId === fullRequest.ownerId);
 
 /* The owner's report is counted from the records, so the count is checked on a
    made-up document: every figure here is known, and a wrong one fails the build.
@@ -400,8 +446,8 @@ ok("a complete request is ready", fullRfq.ready === true && fullRfq.score === 10
 ok("a fuller request scores higher than a thin one", fullRfq.score > thinRfq.score);
 
 const quoteGood = { id: "Q1", supplierId: "S1", price: 1000, currency: "USD", unit: "kg",
-  incoterm: "CIF", freight: 50, insurance: 10, packing: 5, handling: 5,
-  documents: 5, validUntil: 9000 };
+  incoterm: "CIF", freight: 50, insurance: 10, packingCost: 5, handling: 5,
+  documentsCost: 5, validUntil: 9000 };
 const comparableCheck = quote.comparable(quoteGood, base);
 ok("a quote with the same basis is comparable", comparableCheck.ok === true);
 ok("another currency is not comparable",
@@ -428,6 +474,11 @@ ok("a missing cost line is not zero",
   quote.totalCost(missingLine, [], base).unknown.indexOf("insurance") >= 0);
 ok("a total that is not complete has no number",
   quote.totalCost(missingLine, [], base).total === null);
+/* The packing a buyer reads is a description, and its cost is a line of its
+   own: a description read as money would add a number nobody quoted. */
+ok("a packing description is not read as money",
+  quote.totalCost(Object.assign({}, quoteGood, { packing: "25 kg bags" }), [], base).total === 1075,
+  quote.totalCost(Object.assign({}, quoteGood, { packing: "25 kg bags" }), [], base).total);
 
 const quoteOther = Object.assign({}, quoteGood, { id: "Q2", supplierId: "S2", price: 900 });
 const quoteExpired = Object.assign({}, quoteGood, { id: "Q3", supplierId: "S3", price: 800,
@@ -870,10 +921,53 @@ ok("a case without a number from the sequence is refused",
   request.create(ask, 0, T2).ok === false);
 ok("the case keeps its buyer and its specification",
   opened.record.buyerId === "BUY-1" && opened.record.quality === "grade A");
+const timedCase = request.create({ buyer: "Website buyer", product: "pistachio", qty: "500 kg",
+  deliveryWindow: "June", readyDays: "12", transitDays: "8", targetPrice: "USD 5/kg" }, 126, T2);
+ok("the case retains timing and target commercial terms from intake",
+  timedCase.ok && timedCase.record.deliveryWindow === "June" &&
+  timedCase.record.readyDays === "12" && timedCase.record.transitDays === "8" &&
+  timedCase.record.targetPrice === "USD 5/kg");
 
 /* The same request twice is one case. */
 ok("the same request again is the case already here",
   Boolean(request.duplicate([opened.record], ask, T2 + 1000)));
+const intakeFingerprint = {
+  id: "RFQ-FINGERPRINT", buyer: "North Trade", product: "Pistachio", qty: "500 kg",
+  unit: "kg", quality: "Grade A", packing: "Vacuum", specs: "Crop 2026", currency: "USD",
+  originCountry: "Iran", destCountry: "Germany", port: "Hamburg", incoterm: "CIF",
+  deliveryPlace: "Hamburg warehouse", deliveryWindow: "June", dueDate: "2027-06-01",
+  readyDays: "12", transitDays: "8", paymentTerms: "Net 30", targetPrice: "USD 5/kg",
+  budget: "USD 2,500", documents: ["COO", "Health cert"],
+  message: "500 kg to Hamburg", buyerEmail: "Buyer@Example.com", at: T2
+};
+const matchingIntake = Object.assign({}, intakeFingerprint, {
+  buyer: " north   trade ", product: "PISTACHIO", qty: "500 KG",
+  documents: ["Health cert", "COO"], buyerEmail: " buyer@example.com "
+});
+const intakeMatch = request.findDuplicate([intakeFingerprint], matchingIntake, T2 + 1000);
+ok("the intake fingerprint normalizes equivalent values and returns its reason",
+  Boolean(intakeMatch) && intakeMatch.record.id === intakeFingerprint.id &&
+  intakeMatch.reason === "normalized_same_buyer_and_request_terms_within_7_days" &&
+  intakeMatch.fields.indexOf("destination") >= 0);
+[
+  ["quantity", { qty: "600 kg" }], ["unit", { unit: "MT" }],
+  ["destination", { destCountry: "Netherlands" }], ["origin", { originCountry: "Turkey" }],
+  ["port", { port: "Rotterdam" }], ["incoterm", { incoterm: "FOB" }],
+  ["quality", { quality: "Grade B" }], ["packing", { packing: "Carton" }],
+  ["specification", { specs: "Different crop" }], ["currency", { currency: "EUR" }],
+  ["target price", { targetPrice: "USD 4/kg" }], ["budget", { budget: "USD 3,000" }],
+  ["delivery place", { deliveryPlace: "Rotterdam" }],
+  ["delivery window", { deliveryWindow: "July" }], ["due date", { dueDate: "2027-07-01" }],
+  ["ready time", { readyDays: "20" }], ["transit time", { transitDays: "15" }],
+  ["payment terms", { paymentTerms: "LC at sight" }],
+  ["documents", { documents: ["COO"] }], ["request note", { message: "different notes" }],
+  ["contact", { buyerEmail: "other@example.com" }]
+].forEach(function (change) {
+  ok("a changed " + change[0] + " remains a distinct RFQ",
+    request.findDuplicate([intakeFingerprint], Object.assign({}, matchingIntake, change[1]), T2 + 1000) === null);
+});
+ok("an identical request after the dedupe window is new",
+  request.findDuplicate([intakeFingerprint], matchingIntake, T2 + 8 * 24 * 3600 * 1000) === null);
 ok("another product is not a duplicate",
   request.duplicate([opened.record], Object.assign({}, ask, { product: "saffron" }), T2) === null);
 ok("another quantity is not a duplicate",
@@ -996,6 +1090,15 @@ const road = p1.normalise({ id: "D-1", company: "Nordhandel", stage: "new_lead",
 ok("the deal has twenty stages and each one has a next",
   p1.STAGES.length === 20 && p1.next("new_lead") === "initial_contact" &&
   p1.next("completed") === "", p1.next("completed"));
+
+/* A record saved under a name the road no longer uses stands on the step that
+   name means, and a name nobody knows is unknown - never the first step, which
+   would claim a road the record never walked. */
+ok("an older stage name is the road's own step",
+  p1.onRoad("negotiation") === "initial_negotiation" &&
+  p1.onRoad("closed") === "completed" && p1.onRoad("shipment") === "shipment");
+ok("a name the road does not have is not guessed",
+  p1.onRoad("teleported") === "" && p1.onRoad("") === "" && p1.onRoad(null) === "");
 
 /* One step at a time, and the whole road is walked. */
 let walked = 0;
@@ -1174,6 +1277,43 @@ ok("the restore is refused while the environments are not apart", apart.ok === f
 ok("the refusal says which setting is missing",
   String(apart.why).indexOf("DATABASE_URL_DEV") >= 0);
 
+/* A restore needs two connections, and a live process must never carry a
+   development string: that pair is contradictory, so the gate is closed before a
+   host is compared. The rules the gate is built on are read directly — one host
+   is one database server, two hosts are two, and a half-pasted string is named
+   — because a comparison that can never be reached would be a test with nothing
+   behind it. Every string below is made up, nothing is connected to, and this
+   process's own environment is put back as it was found. */
+const savedLiveUrl = process.env.DATABASE_URL;
+const savedDevUrl = process.env.DATABASE_URL_DEV;
+const savedHostMode = process.env.IRX_ENV;
+process.env.IRX_ENV = "production";
+
+process.env.DATABASE_URL = "postgresql://user:pass@one-host.example/neondb?sslmode=require";
+process.env.DATABASE_URL_DEV = "postgresql://user:pass@one-host.example/other?sslmode=require";
+const contradictedPair = backup.separate();
+ok("a live process with a development string is refused as contradictory",
+  contradictedPair.ok === false && String(contradictedPair.why).indexOf("contradictory") >= 0,
+  contradictedPair.why);
+
+ok("two strings on one host are one database server",
+  backup.hostOf(process.env.DATABASE_URL) === backup.hostOf(process.env.DATABASE_URL_DEV));
+ok("the same host with another database is still one host",
+  backup.hostOf("postgresql://user:pass@one-host.example/second-db") ===
+    backup.hostOf(process.env.DATABASE_URL));
+ok("two strings on different hosts are two servers",
+  backup.hostOf(process.env.DATABASE_URL) !==
+    backup.hostOf("postgresql://user:pass@dev-host.example/other?sslmode=require"));
+ok("a half-pasted dev string is named",
+  backup.looks("dev-host.example/neondb?sslmode=require") === "host-and-database");
+
+if (savedLiveUrl === undefined) delete process.env.DATABASE_URL;
+else process.env.DATABASE_URL = savedLiveUrl;
+if (savedDevUrl === undefined) delete process.env.DATABASE_URL_DEV;
+else process.env.DATABASE_URL_DEV = savedDevUrl;
+if (savedHostMode === undefined) delete process.env.IRX_ENV;
+else process.env.IRX_ENV = savedHostMode;
+
 /* A pasted connection string is named, not only refused: a half copy is the
    common mistake, and the owner needs the sentence that says which half is
    missing. The server hands `looks` the value after `clean`, so these are the
@@ -1197,6 +1337,7 @@ ok("an empty value is named", backup.looks("") === "empty");
    is parsed, not executed, so no connection and no password is touched. */
 const fs = require("fs");
 const nodePath = require("path");
+const vm = require("vm");
 const { execFileSync } = require("child_process");
 
 const serverDir = nodePath.join(__dirname, "..", "server");
@@ -1222,6 +1363,5023 @@ serverFiles.forEach(function (name) {
   const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
   ok(pair[0] + " is not an empty file", text.length > pair[1]);
 });
+
+/* M-107: the sample label is on the page in both languages, and it is bound to
+   the server's own answer about where the records are. This is read from the page
+   source, not from an open browser: the badge exists, both labels exist, the
+   answer decides it, and a record the server stores is never labelled. */
+const commandPage = fs.readFileSync(nodePath.join(__dirname, "..", "irx-command.html"), "utf8");
+ok("the sample badge is on the page", commandPage.indexOf('id="sampleBadge"') > 0);
+ok("the sample badge is written in English",
+  commandPage.indexOf('sampleBadge: "SAMPLE DATA"') > 0);
+ok("the sample badge is written in Persian",
+  commandPage.indexOf('sampleBadge: "داده نمونه"') > 0);
+ok("the badge is shown for the memory records only",
+  commandPage.indexOf('state.sample = Boolean(data && data.storage === "memory");') > 0);
+ok("an unknown answer is never labelled sample",
+  commandPage.indexOf("state.sample = false") > 0);
+ok("a stored record is not labelled sample",
+  commandPage.indexOf("badge.hidden = !state.sample;") > 0);
+ok("the badge is read at start-up", commandPage.indexOf("readSample();") > 0);
+ok("sample labels start hidden while the record source is unknown",
+  commandPage.indexOf('device: "auto", sample: false') > 0);
+ok("the page heading sample badge waits for a sample health answer",
+  commandPage.indexOf("if (state.sample && title && !titleBadge)") > 0);
+ok("a hidden sample badge stays hidden despite the tag display rule",
+  commandPage.indexOf("#sampleBadge[hidden] { display:none; }") > 0);
+
+const dueStart = commandPage.indexOf("  function dueText(days) {");
+const dueEnd = commandPage.indexOf("  function ageText(minutes) {", dueStart);
+let dueTextTest = null;
+if (dueStart >= 0 && dueEnd > dueStart) {
+  try {
+    dueTextTest = vm.runInNewContext(commandPage.slice(dueStart, dueEnd) + "\ndueText;", {
+      t: function (key) { return key === "unknown" ? "Unknown" : "Due today"; },
+      esc: function (value) { return String(value); },
+      num: function (value) { return String(value); }
+    });
+  } catch (err) {}
+}
+ok("a missing RFQ due date is unknown, not due today",
+  Boolean(dueTextTest) && dueTextTest(undefined).indexOf("Unknown") >= 0 &&
+    dueTextTest(0).indexOf("Due today") >= 0);
+
+const actionStart = commandPage.indexOf("  function actionRows(rows, fallback) {");
+const actionEnd = commandPage.indexOf("  VIEWS.dashboard = function () {", actionStart);
+let actionBucketsTest = null;
+if (actionStart >= 0 && actionEnd > actionStart) {
+  try {
+    actionBucketsTest = vm.runInNewContext(commandPage.slice(actionStart, actionEnd) + "\nactionBuckets;", {
+      pick: function (words) { return words.en; }
+    });
+  } catch (err) {}
+}
+const actionFixture = {
+  rfqs: [
+    { id: "RFQ-OPEN", buyer: "Buyer", product: "Pistachio", qty: "2 t", quotes: 0, dueInDays: 8 },
+    { id: "RFQ-CLOSED", quotes: 0, stage: "closed", dueInDays: 1 },
+    { id: "RFQ-INACTIVE", quotes: 0, status: "inactive", dueInDays: 1 },
+    { id: "RFQ-CANCELLED", quotes: 0, stage: "cancelled", dueInDays: 1 },
+    { id: "RFQ-UNKNOWN", buyer: "Unknown", dueInDays: 10 },
+    { id: "RFQ-SOON", product: "Saffron", quotes: 2, dueInDays: 2 }
+  ],
+  tasks: [
+    { id: "TASK-LATE", title: "late", status: "open", dueInDays: -2 },
+    { id: "TASK-TODAY", title: "today", status: "open", dueInDays: 0 },
+    { id: "TASK-FUTURE", title: "future", status: "open", dueInDays: 4 },
+    { id: "TASK-SOON", title: "soon", status: "open", dueInDays: 2 },
+    { id: "TASK-DONE", title: "done", status: "done", dueInDays: -1 },
+    { id: "TASK-RFQ", title: "follow up RFQ-OPEN", status: "open", dueInDays: -1 }
+  ],
+  alerts: [
+    { id: "AL-RFQ", ref: "RFQ-OPEN", done: false, en: "RFQ alert" },
+    { id: "AL-OTHER", ref: "SUP-1", done: false, en: "other alert" },
+    { id: "AL-DONE", ref: "SUP-2", done: true, en: "resolved" }
+  ],
+  buyers: []
+};
+const actionResult = actionBucketsTest ? actionBucketsTest(actionFixture) : null;
+const actionIds = function (rows) { return (rows || []).map(function (row) { return row.id; }); };
+ok("the closed, inactive and cancelled RFQ fixture creates no action",
+  Boolean(actionResult) && !actionIds(actionResult.waiting).some(function (id) {
+    return id === "RFQ-CLOSED" || id === "RFQ-INACTIVE" || id === "RFQ-CANCELLED";
+  }));
+ok("an RFQ with unknown quote data is not called unquoted",
+  Boolean(actionResult) && actionIds(actionResult.waiting).indexOf("RFQ-UNKNOWN") === -1);
+ok("overdue, due-today and due-soon tasks are separate fixture buckets",
+  Boolean(actionResult) && actionIds(actionResult.late).join(",") === "TASK-LATE" &&
+    actionIds(actionResult.dueToday).join(",") === "TASK-TODAY" &&
+    actionIds(actionResult.dueSoonTasks).join(",") === "TASK-SOON");
+ok("the RFQ fixture suppresses only alerts linked to an actionable RFQ",
+  Boolean(actionResult) && actionIds(actionResult.alerts).join(",") === "AL-OTHER");
+ok("the active RFQ and due-soon fixture are retained",
+  Boolean(actionResult) && actionIds(actionResult.waiting).indexOf("RFQ-OPEN") >= 0 &&
+    actionIds(actionResult.soon).indexOf("RFQ-SOON") >= 0);
+ok("the alert badges use the shared Action Center bucket",
+  commandPage.indexOf("var unread = actionBuckets(state.data).alerts.length;") > 0);
+ok("Waiting on You is derived from the dashboard's current document and shared buckets",
+  commandPage.indexOf("var d = state.data;") > 0 &&
+  commandPage.indexOf("var actions = actionBuckets(d);") > 0 &&
+  commandPage.indexOf("var todoItems = actions.summary.map") > 0);
+
+/* The static hosts serve files, not code: a guard in server/index.js does nothing
+   there. So the rule is written in the publishing configuration too, and this test
+   reads it there. The repository is public, so a file is still readable on GitHub;
+   the point is that the site's own address never serves it. */
+const netlify = fs.readFileSync(nodePath.join(__dirname, "..", "netlify.toml"), "utf8");
+[["/docs/*", "the reports"], ["/docs", "the reports' folder"], ["/tools/*", "the tools"],
+  ["/.github/*", "the workflow"], ["/REPORT.md", "the project's report"],
+  ["/README.md", "the readme"], ["/CREDITS.md", "the credits"]].forEach(function (pair) {
+  const at = netlify.indexOf('from = "' + pair[0] + '"');
+  const block = at === -1 ? "" : netlify.slice(at, at + 120);
+  ok("the public site refuses " + pair[1], block.indexOf("status = 404") > 0, pair[0]);
+});
+
+/* The allowlist is the first layer, not the rules: the output is built from a
+   list, so a file that is not named is never uploaded. These read the build and
+   the two hosts to prove the list is the one being used. */
+ok("the static host publishes only the allowlist", netlify.indexOf('publish = "_site"') > 0);
+ok("the static host builds with the allowlist",
+  netlify.indexOf('command = "node tools/publish-site.js"') > 0);
+ok("every rule also holds over a file the host happens to have",
+  (netlify.match(/force = true/g) || []).length >= 13, netlify.match(/force = true/g));
+ok("the bare folder names are refused as well",
+  netlify.indexOf('from = "/server"') > 0 && netlify.indexOf('from = "/tools"') > 0 &&
+  netlify.indexOf('from = "/.github"') > 0);
+
+/* The Pages job copies the site's own files one by one, so a folder that is not
+   named there is not published: the reports cannot ride along by accident. */
+const pages = fs.readFileSync(nodePath.join(__dirname, "..", ".github", "workflows", "pages.yml"), "utf8");
+ok("the Pages job builds the allowlist", pages.indexOf("node tools/publish-site.js") > 0);
+ok("the Pages job uploads the allowlist folder", pages.indexOf("path: _site") > 0);
+ok("the Pages job copies no folder of its own", pages.indexOf("cp index.html") === -1);
+
+/* The one allowlist: the build reads it from tools/site-files.js, and both hosts'
+   own configuration is compared with the same module. A list typed twice is a list
+   that can differ once, so the test reads the module, not a copy of it. */
+const publishSite = fs.readFileSync(nodePath.join(__dirname, "..", "tools", "publish-site.js"), "utf8");
+const siteFiles = require("./site-files.js");
+ok("the static host publishes the one folder",
+  netlify.indexOf('publish = "' + siteFiles.SITE_DIR + '"') > 0);
+ok("the static host runs the one command",
+  netlify.indexOf('command = "' + siteFiles.COMMAND + '"') > 0);
+ok("the Pages job runs the one command", pages.indexOf(siteFiles.COMMAND) > 0);
+ok("the Pages job uploads the one folder",
+  pages.indexOf("path: " + siteFiles.SITE_DIR) > 0);
+ok("the build reads the one allowlist",
+  publishSite.indexOf('require("./site-files.js")') > 0);
+ok("the build holds no second allowlist",
+  publishSite.indexOf("const FORBIDDEN") === -1 && publishSite.indexOf("const FILES") === -1);
+ok("the allowlist names the private folders",
+  ["docs", "tools", "server", ".github"].every(function (folder) {
+    return siteFiles.FORBIDDEN.indexOf(folder) !== -1;
+  }), siteFiles.FORBIDDEN.join(","));
+ok("the allowlist needs the pictures, the 3D library and the built pages",
+  siteFiles.NEEDED.indexOf("images/hero-ship.jpg") >= 0 &&
+  siteFiles.NEEDED.indexOf("vendor/three.min.js") >= 0 &&
+  siteFiles.NEEDED.indexOf("products/index.html") >= 0);
+ok("no allowed file is also forbidden",
+  siteFiles.FILES.concat(siteFiles.FOLDERS).every(function (name) {
+    return siteFiles.FORBIDDEN.indexOf(name.split("/")[0]) === -1;
+  }));
+ok("a document in the output fails the build",
+  publishSite.indexOf("is a document in the output") > 0);
+ok("the build starts from an empty folder",
+  publishSite.indexOf("fs.rmSync(OUT, { recursive: true, force: true })") > 0);
+
+/* Which environment a process says it is, and where it may connect. Proven with
+   no connection: only the word and the target are read. Exactly two words are
+   accepted, and any other value — a capital letter, a space, an empty string, a
+   word such as dev, or nothing at all — is blocked: no pool, no backup, no seed
+   and no write, so a wrong value can never fall back to the live database. */
+const store = require("../server/store.js");
+const keepMode = process.env.IRX_ENV;
+const keepLive = process.env.DATABASE_URL;
+const keepDev = process.env.DATABASE_URL_DEV;
+process.env.DATABASE_URL = "postgresql://live-host.example/neondb";
+process.env.DATABASE_URL_DEV = "postgresql://dev-host.example/neondb";
+
+delete process.env.IRX_ENV;
+ok("without the word the environment is blocked",
+  store.environment().blocked && store.environment().mode === "invalid");
+ok("a blocked environment opens no database", store.targetUrl() === "", store.targetUrl());
+
+/* A live process that also carries a development string is contradictory, and
+   that is read first: neither string may win, so the process is blocked and
+   targets nothing. The development string is taken away below, because a live
+   process reads the live string alone. */
+process.env.IRX_ENV = "production";
+ok("production with a development string is contradictory and blocked",
+  store.environment().contradicted && store.environment().blocked &&
+  store.targetUrl() === "", store.targetUrl());
+
+delete process.env.DATABASE_URL_DEV;
+ok("production is accepted as the live environment",
+  store.environment().production && !store.environment().sandboxed &&
+  !store.environment().blocked);
+ok("production uses the live database",
+  store.targetUrl().indexOf("live-host.example") >= 0, store.targetUrl());
+
+/* The preview reads its own string, so it is put back for this rule: a preview
+   that carries both strings targets only the development one. */
+process.env.DATABASE_URL_DEV = "postgresql://dev-host.example/neondb";
+process.env.IRX_ENV = "preview";
+ok("preview is accepted as a sandbox", store.environment().sandboxed);
+ok("a preview uses the development database",
+  store.targetUrl().indexOf("dev-host.example") >= 0 &&
+  store.targetUrl().indexOf("live-host.example") === -1, store.targetUrl());
+
+delete process.env.DATABASE_URL_DEV;
+ok("a preview without its own database uses nothing",
+  store.targetUrl() === "", store.targetUrl());
+
+process.env.DATABASE_URL_DEV = "postgresql://dev-host.example/neondb";
+["Preview", " preview", "preview ", "PRODUCTION", "Production", "dev", "development",
+  "productio", ""].forEach(function (value) {
+  process.env.IRX_ENV = value;
+  ok(JSON.stringify(value) + " is blocked and opens nothing",
+    store.environment().blocked && store.targetUrl() === "", store.targetUrl());
+});
+
+process.env.IRX_ENV = "production";
+delete process.env.DATABASE_URL;
+/* The development string is taken away too, so this is the live process with no
+   live string and nothing else: a contradictory host would be blocked for the
+   other reason, and the rule below would prove nothing. */
+delete process.env.DATABASE_URL_DEV;
+ok("a live process without a live database stays empty, never on the dev one",
+  store.targetUrl() === "", store.targetUrl());
+
+/* The health counters: a change kept is counted, and a write that reached the
+   database is counted apart from it, so the owner reads a number instead of
+   trusting a sentence. Nothing is connected here: the shape and the two zeroes
+   are what is read. */
+const healthShape = store.snapshot();
+ok("the health counters are numbers",
+  typeof healthShape.writes === "number" && typeof healthShape.saves === "number");
+ok("a process before start-up reports no write and no pool",
+  healthShape.writes === 0 && healthShape.pool === false, String(healthShape.writes));
+ok("the health counters are added where they are kept",
+  fs.readFileSync(nodePath.join(__dirname, "..", "server", "store.js"), "utf8")
+    .indexOf("writes += 1") > 0 &&
+  fs.readFileSync(nodePath.join(__dirname, "..", "server", "store.js"), "utf8")
+    .indexOf("saves += 1") > 0);
+
+/* The lost update: every write carries the version it was made against, and a
+   write made on a stale copy is refused by the database, not silently kept. The
+   check is a text read of the store, since no database is opened here. */
+const storeText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "store.js"), "utf8");
+ok("a write moves the stored version only from the value it read",
+  storeText.indexOf("where key = 'version' and value = $1") > 0);
+
+/* The version check and the row write are one transaction, in that order: the
+   row lock on the version row is held from the check until the commit, so a
+   second writer waits and then finds the version moved and is refused. Read
+   from the order of the statements in the file, not from a database. */
+const startTx = storeText.indexOf('await client.query("begin")');
+const moveVersion = storeText.indexOf("update meta set value = $2 where key = 'version' and value = $1");
+const writeRows = storeText.indexOf("await db.write(client, doc");
+const endTx = storeText.indexOf('await client.query("commit")');
+ok("the version check and the row write are one transaction, in that order",
+  startTx > 0 && startTx < moveVersion && moveVersion < writeRows && writeRows < endTx,
+  startTx + "," + moveVersion + "," + writeRows + "," + endTx);
+const serverText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "index.js"), "utf8");
+ok("server startup never invokes the migration runner",
+  serverText.indexOf('require("../tools/migrate.js").run()') === -1);
+const actionsText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "actions.js"), "utf8");
+ok("the case opened by a request takes its step from the one step list",
+  actionsText.indexOf('require("./request.js")') > 0 &&
+  actionsText.indexOf("requestEngine.create(") > 0 &&
+  actionsText.indexOf("step: 0") === -1);
+ok("public RFQ duplicate checks use the one request engine",
+  actionsText.indexOf("requestEngine.findDuplicate(") > 0 &&
+  actionsText.indexOf("function duplicate(") === -1);
+
+/* The one case engine, run here with no database: a numeric quantity and the words a
+   buyer writes are both accepted, the request path and the internal path open the same
+   case, the step and history come from the one list, a repeat opens no second case,
+   and a request the engine refuses leaves no case at all. */
+const caseRequest = require("../server/request.js");
+const numericCase = caseRequest.create({ buyerId: "B", product: "pistachio", qty: 10,
+  unit: "MT", currency: "USD" }, 7, 1000);
+ok("a case opens with a numeric quantity",
+  numericCase.ok === true && numericCase.record.qty === 10 &&
+  numericCase.record.code === "IRX-REQ-000007" &&
+  numericCase.record.step === 0 && numericCase.record.status === caseRequest.STEPS[0] &&
+  numericCase.record.history[0].to === caseRequest.STEPS[0]);
+const wordingCase = caseRequest.create({ buyer: "Website buyer", product: "bitumen",
+  qty: "to be confirmed" }, 8, 1000);
+ok("a case opens with the words a buyer wrote for the quantity",
+  wordingCase.ok === true && wordingCase.record.qty === "to be confirmed" &&
+  wordingCase.record.buyerId === "" && wordingCase.record.buyer === "Website buyer");
+ok("a request without its product or quantity is refused",
+  caseRequest.create({ buyerId: "B", product: "", qty: 10 }, 9, 1000).ok === false &&
+  caseRequest.create({ buyerId: "B", product: "x", qty: "" }, 9, 1000).ok === false);
+ok("a case without its number from the sequence is refused",
+  caseRequest.create({ buyerId: "B", product: "x", qty: 1 }, 0, 1000).ok === false);
+const twinCase = caseRequest.duplicate([numericCase.record],
+  { buyerId: "B", product: "pistachio", qty: 10 }, 2000);
+ok("the same request twice is the case already here, not a second one",
+  Boolean(twinCase) && twinCase.id === numericCase.record.id);
+
+/* The words a website buyer writes are compared as words, and a buyer with no account
+   is matched by the name it gave: the same company asking again in the week is one
+   request, and a different company asking for the same thing is a second one. */
+ok("a written quantity is compared as words",
+  Boolean(caseRequest.duplicate([wordingCase.record],
+    { buyer: "Website buyer", product: "bitumen", qty: "to be confirmed" }, 2000)));
+ok("a written quantity is never the same as a number",
+  caseRequest.sameQty("to be confirmed", 500) === false &&
+  caseRequest.sameQty(500, "500") === true);
+ok("a buyer named without an account is matched by its name",
+  Boolean(caseRequest.duplicate([{ buyer: "Nordhandel GmbH", product: "pistachio",
+    qty: "500 kg", createdAt: 1000 }],
+  { buyer: "nordhandel gmbh", product: "Pistachio", qty: "500 kg" }, 2000)));
+ok("a different company asking for the same goods is a new request",
+  caseRequest.duplicate([{ buyer: "Nordhandel GmbH", product: "pistachio",
+    qty: "500 kg", createdAt: 1000 }],
+  { buyer: "Gulf Foods LLC", product: "pistachio", qty: "500 kg" }, 2000) === null);
+ok("an undated request is never matched as a repeat",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10 }],
+    { buyer: "A", product: "p", qty: 10 }, 2000) === null);
+ok("a cancelled status is not the twin of a new request",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10, createdAt: 1000,
+    status: "cancelled" }], { buyer: "A", product: "p", qty: 10 }, 2000) === null);
+ok("a cancelled stage is not the twin of a new request",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10, createdAt: 1000,
+    stage: "cancelled" }], { buyer: "A", product: "p", qty: 10 }, 2000) === null);
+ok("a closed stage is not the twin of a new request",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10, createdAt: 1000,
+    stage: "closed" }], { buyer: "A", product: "p", qty: 10 }, 2000) === null);
+ok("an inactive status is not the twin of a new request",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10, createdAt: 1000,
+    status: "inactive" }], { buyer: "A", product: "p", qty: 10 }, 2000) === null);
+ok("a future-dated request is not a duplicate",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10, createdAt: 3000 }],
+    { buyer: "A", product: "p", qty: 10 }, 2000) === null);
+ok("a request at the seven-day boundary is no longer a duplicate",
+  caseRequest.duplicate([{ buyer: "A", product: "p", qty: 10, createdAt: 1000 }],
+    { buyer: "A", product: "p", qty: 10 }, 1000 + 7 * 24 * 3600 * 1000) === null);
+ok("a written quantity normalizes case and repeated whitespace",
+  Boolean(caseRequest.duplicate([wordingCase.record],
+    { buyer: "Website buyer", product: "bitumen", qty: "  TO   BE CONFIRMED " }, 2000)));
+ok("the case opened from a request is the one the action path writes",
+  actionsText.indexOf("ensureCase(doc, rfq)") > 0 &&
+  actionsText.indexOf("the case for this request could not be opened") > 0);
+ok("a stale writer is refused with a conflict, not a silent overwrite",
+  storeText.indexOf("version conflict") > 0 && storeText.indexOf("err.conflict = true") > 0);
+
+/* The row storage: a change writes each row it holds as an upsert on the row's
+   own key, deletes only the rows it no longer holds, and never empties a table
+   to write it again; each row carries the revision of the change that wrote it.
+   Read from the code: the build has no database, so nothing here is a database
+   test, and none is claimed as one. */
+const dbText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "db.js"), "utf8");
+ok("a change writes each row as an upsert", dbText.indexOf("on conflict (id) do update set") > 0);
+ok("a change never empties a table to write it again",
+  dbText.indexOf('client.query("delete from " + table);') === -1);
+ok("only the rows a change no longer holds are deleted",
+  dbText.indexOf('"delete from " + sqlTable + " where "') > 0);
+ok("each row carries the revision of the change that wrote it",
+  dbText.indexOf("rev = units.rev + 1") > 0 &&
+  dbText.indexOf("add column if not exists rev") > 0);
+ok("the ordered lists keep a stable id for every row",
+  dbText.indexOf('"p" + pad(at)') > 0 && dbText.indexOf('"c" + pad(at)') > 0);
+
+/* The id of a product and of a channel comes from the record, not from its
+   place: the write and the read both carry it, the seed gives every record one,
+   and a record saved before ids existed still gets the id of its place so it is
+   never lost. */
+ok("a product and a channel are written with the id they carry",
+  dbText.indexOf("productId(product, p)") > 0 &&
+  dbText.indexOf("channelId(channel, c)") > 0);
+ok("a product and a channel are read back with their id",
+  dbText.indexOf("products: products.rows.map") > 0 &&
+  dbText.indexOf("id: row.id, fa: row.fa") > 0);
+const seedText = fs.readFileSync(nodePath.join(__dirname, "..", "irx-data.js"), "utf8");
+ok("every seeded product and channel carries an id",
+  seedText.indexOf('channel.id = channel.id || "c"') > 0 &&
+  seedText.indexOf('product.id = product.id || "p"') > 0);
+
+/* A list the page only carries the newest of is pruned inside that window:
+   a row older than every row the document holds is kept, because no copy ever
+   showed it, so a read cap can never delete a record. */
+ok("a capped list is pruned only inside the window the page reads",
+  dbText.indexOf("const WINDOW = { messages:") > 0 &&
+  dbText.indexOf("order by \" + window.on + \" desc limit") > 0);
+ok("writes are queued one after another",
+  storeText.indexOf("queue.then(") > 0);
+
+/* A blocked environment opens no development connection either: even with a
+   development string set, the backup module returns no pool, so nothing connects. */
+const keepBlockedDev = process.env.DATABASE_URL_DEV;
+process.env.DATABASE_URL_DEV = "postgresql://dev-host.example/neondb";
+process.env.IRX_ENV = "dev";
+ok("a blocked environment gives the backup module no development connection",
+  backup.dev() === null, String(backup.dev()));
+if (keepBlockedDev === undefined) delete process.env.DATABASE_URL_DEV;
+else process.env.DATABASE_URL_DEV = keepBlockedDev;
+
+
+if (keepMode === undefined) delete process.env.IRX_ENV;
+else process.env.IRX_ENV = keepMode;
+if (keepLive === undefined) delete process.env.DATABASE_URL;
+else process.env.DATABASE_URL = keepLive;
+if (keepDev === undefined) delete process.env.DATABASE_URL_DEV;
+else process.env.DATABASE_URL_DEV = keepDev;
+
+if (keepMode === undefined) delete process.env.IRX_ENV;
+else process.env.IRX_ENV = keepMode;
+if (keepLive === undefined) delete process.env.DATABASE_URL;
+else process.env.DATABASE_URL = keepLive;
+if (keepDev === undefined) delete process.env.DATABASE_URL_DEV;
+else process.env.DATABASE_URL_DEV = keepDev;
+
+/* ---- the trade core: the case, the offers, the reverse auction and the bids.
+   These are the rules themselves, run in this process with no database: the
+   tables are made by the migration, so what a database does with them is a
+   separate test that has to run on a dev database. Nothing here is claimed as
+   one. ---- */
+(function () {
+const actions = require("../server/actions.js");
+
+function tradeDoc() {
+  return {
+    seq: {},
+    rfqs: [{ id: "RFQ-000001", product: "pistachio", qty: "20",
+      dest: { fa: "Germany", en: "Germany" } }],
+    suppliers: [{ id: "SP-01", name: "A" }, { id: "SP-02", name: "B" }],
+    requests: [], offers: [], auctions: [], bids: [], log: []
+  };
+}
+
+const trade = tradeDoc();
+const oneOffer = actions.applyAction(trade, { type: "offer-create", requestId: "RFQ-000001",
+  supplierId: "SP-01", price: "1200", currency: "usd", qty: "20" });
+ok("an offer opens the case its request hangs on", oneOffer.ok === true &&
+  trade.requests.length === 1 && trade.offers.length === 1);
+ok("the case is named after its request", trade.requests[0].id === "REQ-RFQ-000001");
+ok("an offer is written to the audit trail", Array.isArray(oneOffer.audit) &&
+  oneOffer.audit.length === 1 && oneOffer.audit[0].action === "offer.create");
+
+const twoOffer = actions.applyAction(trade, { type: "offer-create", requestId: "RFQ-000001",
+  supplierId: "SP-02", price: "1180", currency: "USD", qty: "20" });
+ok("a second supplier joins the same case, not a second one",
+  twoOffer.ok === true && trade.requests.length === 1 && trade.offers.length === 2);
+
+const sameSupplier = actions.applyAction(trade, { type: "offer-create", requestId: "RFQ-000001",
+  supplierId: "SP-01", price: "1", currency: "USD" });
+ok("a supplier cannot hold two prices on one case", sameSupplier.ok === false);
+
+const revised = actions.applyAction(trade, { type: "offer-revise", offerId: oneOffer.id,
+  price: "1190" });
+ok("a revision is a new version of the same offer", revised.ok === true &&
+  revised.version === 2 && trade.offers.length === 2);
+ok("a revision is written to the audit trail", Array.isArray(revised.audit) &&
+  revised.audit[0].action === "offer.revise");
+
+const auction = actions.applyAction(trade, { type: "auction-create", rfqId: "RFQ-000001",
+  currency: "USD", minutes: "60" });
+ok("an auction is created on the request, as a draft", auction.ok === true &&
+  trade.auctions.length === 1 && trade.auctions[0].status === "draft");
+const secondAuction = actions.applyAction(trade, { type: "auction-create", rfqId: "RFQ-000001" });
+ok("a request keeps one auction", secondAuction.ok === false && trade.auctions.length === 1);
+
+/* The invitation is the owner's and the acceptance is the supplier's: without an
+   accepted supplier a round cannot open and no bid is taken. */
+const invite = actions.applyAction(trade, { type: "auction-invite", auctionId: auction.id,
+  supplierId: "SP-01" });
+ok("the owner invites a supplier", invite.ok === true && trade.participants.length === 1 &&
+  trade.participants[0].status === "invited");
+const noAcceptance = actions.applyAction(trade, { type: "auction-open", auctionId: auction.id });
+ok("a round does not open before a supplier accepts the rules", noAcceptance.ok === false &&
+  trade.auctions[0].status === "draft");
+actions.applyAction(trade, { type: "auction-invite", auctionId: auction.id, supplierId: "SP-02" });
+const accept = actions.applyAction(trade, { type: "auction-accept", auctionId: auction.id,
+  supplierId: "SP-01" });
+ok("a supplier accepts the rules", accept.ok === true &&
+  trade.participants.filter(function (one) { return one.status === "accepted"; }).length === 1);
+const opened = actions.applyAction(trade, { type: "auction-open", auctionId: auction.id });
+ok("the owner opens the round", opened.ok === true && trade.auctions[0].status === "running");
+
+/* A bid is a version, never an overwrite: the price a supplier gave first is
+   still there after the next one. */
+const bidOne = actions.applyAction(trade, { type: "auction-bid", auctionId: auction.id,
+  supplierId: "SP-01", price: "1150", requestKey: "K-1" });
+ok("a bid is a row of its own, version 1", bidOne.ok === true && bidOne.version === 1 &&
+  trade.bids.length === 1);
+const repeated = actions.applyAction(trade, { type: "auction-bid", auctionId: auction.id,
+  supplierId: "SP-01", price: "1140", requestKey: "K-1" });
+ok("the same bid asked for twice is one bid", repeated.ok === true &&
+  repeated.repeated === true && trade.bids.length === 1);
+const bidTwo = actions.applyAction(trade, { type: "auction-bid", auctionId: auction.id,
+  supplierId: "SP-01", price: "1130", requestKey: "K-2" });
+ok("a later price is a new version, never an overwrite", bidTwo.ok === true &&
+  bidTwo.version === 2 && trade.bids.length === 2 &&
+  trade.bids.some(function (row) { return row.price === 1150; }));
+ok("a bid is written to the audit trail", Array.isArray(bidOne.audit) &&
+  bidOne.audit[0].action === "auction.bid" && bidOne.audit[0].requestKey === "K-1");
+const notAccepted = actions.applyAction(trade, { type: "auction-bid", auctionId: auction.id,
+  supplierId: "SP-02", price: "1100" });
+ok("a supplier that has not accepted the rules cannot bid", notAccepted.ok === false);
+
+/* The round closes: a bid that arrives after it is not taken. */
+trade.auctions[0].closesAt = Date.now() - 1000;
+const late = actions.applyAction(trade, { type: "auction-bid", auctionId: auction.id,
+  supplierId: "SP-01", price: "1100", requestKey: "K-3" });
+ok("a bid after the round closes is refused", late.ok === false && trade.bids.length === 2);
+trade.auctions[0].closesAt = Date.now() + 60000;
+
+/* The award is a person's act: a reason, a bid on this auction, and one award
+   only - the chosen bid is never overwritten. */
+const noReason = actions.applyAction(trade, { type: "auction-award", auctionId: auction.id,
+  bidId: bidOne.id });
+ok("an award without a reason is refused", noReason.ok === false &&
+  trade.auctions[0].chosenBidId !== bidOne.id);
+const strayBid = actions.applyAction(trade, { type: "auction-award", auctionId: auction.id,
+  bidId: "BID-999999", reason: "a bid that is not here" });
+ok("only a bid on this auction can be awarded", strayBid.ok === false);
+const awarded = actions.applyAction(trade, { type: "auction-award", auctionId: auction.id,
+  bidId: bidOne.id, reason: "best total cost and transit" });
+ok("the owner awards with a reason", awarded.ok === true &&
+  trade.auctions[0].chosenBidId === bidOne.id && trade.auctions[0].status === "awarded");
+ok("the award is written to the audit trail", Array.isArray(awarded.audit) &&
+  awarded.audit[0].action === "auction.award");
+const againAward = actions.applyAction(trade, { type: "auction-award", auctionId: auction.id,
+  bidId: bidTwo.id, reason: "a second choice" });
+ok("the chosen bid is never overwritten", againAward.ok === false &&
+  trade.auctions[0].chosenBidId === bidOne.id);
+
+/* ---- the deal road: a deal is made from the case, and moved by the engine ----
+   The twenty stages are shared/p1.js's, so this block names no stage the engine
+   does not have, and every move is written to the audit trail. */
+const noOffer = actions.applyAction(trade, { type: "deal-create",
+  caseId: "REQ-RFQ-000001" });
+ok("a deal is not made without the offer the owner chose",
+  noOffer.ok === false && (trade.deals || []).length === 0);
+ok("a deal is not made on an offer that is not here",
+  actions.applyAction(trade, { type: "deal-create", caseId: "REQ-RFQ-000001",
+    offerId: "OFF-999999" }).ok === false);
+ok("a deal is not made from a case that is not here",
+  actions.applyAction(trade, { type: "deal-create", caseId: "REQ-RFQ-000099",
+    offerId: oneOffer.id }).ok === false);
+
+const made = actions.applyAction(trade, { type: "deal-create",
+  caseId: "REQ-RFQ-000001", offerId: oneOffer.id });
+ok("a deal is made from the case on the offer the owner chose", made.ok === true &&
+  (trade.deals || []).length === 1 && trade.deals[0].requestId === "REQ-RFQ-000001" &&
+  trade.deals[0].offerId === oneOffer.id && trade.deals[0].stage === "offer_evaluation",
+  made.error);
+ok("the deal is written to the audit trail with its case",
+  Array.isArray(made.audit) && made.audit[0].action === "deal.create" &&
+  made.audit[0].requestId === "REQ-RFQ-000001");
+ok("the offer the deal was made on is marked, and the other is untouched",
+  trade.offers.filter(function (one) { return one.id === oneOffer.id; })[0].status === "chosen" &&
+  trade.offers.filter(function (one) { return one.id === twoOffer.id; })[0].status === "received");
+ok("a case has one deal, not two",
+  actions.applyAction(trade, { type: "deal-create", caseId: "REQ-RFQ-000001",
+    offerId: twoOffer.id }).ok === false && trade.deals.length === 1);
+
+const step1 = actions.applyAction(trade, { type: "deal-advance", id: made.id });
+ok("the deal moves one stage forward", step1.ok === true &&
+  step1.stage === "offer_submitted" && trade.deals[0].stage === "offer_submitted",
+  step1.error);
+ok("the move is written to the audit trail with both stages",
+  Array.isArray(step1.audit) && step1.audit[0].action === "deal.advance" &&
+  step1.audit[0].before.stage === "offer_evaluation" &&
+  step1.audit[0].after.stage === "offer_submitted");
+ok("the history of the move is sealed and intact",
+  p1.verify(trade.deals[0]).ok === true, p1.verify(trade.deals[0]).why);
+
+/* A record saved before the road existed still walks it, and a stage nobody
+   knows is refused rather than guessed. */
+trade.deals.push({ id: "DEAL-OLD-1", product: "x", stage: "contract", value: 1 });
+const oldStep = actions.applyAction(trade, { type: "deal-advance", id: "DEAL-OLD-1" });
+ok("a deal saved under an older name opens on its step",
+  oldStep.ok === true && trade.deals[1].stage === "goods_preparation",
+  oldStep.error + " " + trade.deals[1].stage);
+trade.deals.push({ id: "DEAL-STRANGE-1", product: "y", stage: "sleeping", value: 0 });
+ok("a stage the road does not have is refused, not rounded",
+  actions.applyAction(trade, { type: "deal-advance", id: "DEAL-STRANGE-1" }).ok === false &&
+  trade.deals[2].stage === "sleeping");
+
+/* A deal that is lost keeps its reason, does not move afterwards, and a
+   completed deal is not lost. */
+ok("a lost deal needs its reason",
+  actions.applyAction(trade, { type: "deal-lost", id: made.id }).ok === false &&
+  !trade.deals[0].status);
+const lostDeal2 = actions.applyAction(trade, { type: "deal-lost", id: made.id,
+  reason: "the buyer went to another supplier" });
+ok("the deal is lost with the reason it was lost for", lostDeal2.ok === true &&
+  trade.deals[0].status === "lost" &&
+  trade.deals[0].lostReason.indexOf("another supplier") >= 0);
+ok("the lost deal keeps its stage and its reason is in the history",
+  trade.deals[0].stage === "offer_submitted" &&
+  trade.deals[0].history[0].to === "lost" &&
+  p1.verify(trade.deals[0]).ok === true);
+ok("a lost deal is written to the audit trail",
+  Array.isArray(lostDeal2.audit) && lostDeal2.audit[0].action === "deal.lost");
+ok("a lost deal does not move forward",
+  actions.applyAction(trade, { type: "deal-advance", id: made.id }).ok === false);
+ok("a lost deal is not lost twice",
+  actions.applyAction(trade, { type: "deal-lost", id: made.id, reason: "again" }).ok === false);
+trade.deals[1].stage = "completed";
+ok("a completed deal is not lost afterwards",
+  actions.applyAction(trade, { type: "deal-lost", id: "DEAL-OLD-1",
+    reason: "too late" }).ok === false);
+
+/* The trade tables are the migration's, not this file's: nothing is created at
+   start-up, so the code and the migration cannot become two definitions of one
+   table. The case, its offers, the auction, its bids and the audit trail are
+   read only when they are all there. */
+ok("the trade tables are made by the migration, not by the server",
+  dbText.indexOf("create table if not exists requests") === -1 &&
+  dbText.indexOf("to_regclass('public.' || name)") > 0);
+ok("every trade row is an upsert on its own id, never a rewrite of the table",
+  dbText.indexOf("on conflict (id) do update set code = excluded.code") > 0 &&
+  dbText.indexOf("on conflict (id) do update set auction_id = excluded.auction_id") > 0);
+ok("the audit rows are written in the change's own transaction",
+  dbText.indexOf("insert into audit_event") > 0 &&
+  dbText.indexOf('await client.query("commit")') > 0);
+ok("a trade table is pruned only where the migration made it",
+  dbText.indexOf("const prune = tradeReady ?") > 0);
+ok("the audit trail can be read, and only read",
+  typeof store.auditTrail === "function");
+})();
+
+/* ---- Stage A: the buyer a case names, the trash item a restore puts back, the
+   RFQ that opens its records together and the message with its outbox row and
+   its audit line. These are the rules themselves, run on a document copy with
+   no database and no channel: nothing is delivered, nothing is persisted, and no
+   database or restart behaviour is claimed here. ---- */
+(function () {
+  const actions = require("../server/actions.js");
+  const scope = require("../server/scope.js");
+
+  function stageADoc() {
+    return {
+      seq: {},
+      buyers: [{ id: "BUY-A", company: "A's buyer", ownerId: "USR-A" },
+        { id: "BUY-B", company: "B's buyer", ownerId: "USR-B" },
+        { id: "BUY-LEGACY", company: "Sample buyer" }],
+      suppliers: [{ id: "SP-01", name: "A" }],
+      rfqs: [], requests: [], offers: [], auctions: [], bids: [],
+      participants: [], tasks: [], alerts: [], deals: [], messages: [],
+      outbox: [], contacts: [], trash: [], log: []
+    };
+  }
+
+  const boss = scope.person({ id: "USR-OWNER", role: "owner" });
+  const sellerA = scope.person({ id: "USR-A", role: "sales" });
+  const buyers = [{ id: "BUY-A", ownerId: "USR-A" }, { id: "BUY-B", ownerId: "USR-B" },
+    { id: "BUY-LEGACY" }];
+
+  /* buyerLink: the buyer a case names belongs to the account that names it. */
+  ok("buyerLink: the owner links any existing buyer, the sample one included",
+    scope.buyerLink(boss, buyers[0]).ok === true &&
+    scope.buyerLink(boss, buyers[2]).ok === true);
+  ok("buyerLink: a scoped account links only the buyer its own account made",
+    scope.buyerLink(sellerA, buyers[0]).ok === true);
+  ok("buyerLink: another account's buyer is refused",
+    scope.buyerLink(sellerA, buyers[1]).ok === false);
+  ok("buyerLink: a sample buyer with no owner is refused to a scoped account",
+    scope.buyerLink(sellerA, buyers[2]).ok === false);
+  ok("buyerLink: a missing buyer is refused",
+    scope.buyerLink(boss, null).ok === false &&
+    scope.buyerLink(sellerA, { id: "" }).ok === false &&
+    scope.buyerLink(sellerA, { company: "no id" }).ok === false);
+  ok("buyerLink: a caller with no account is refused a buyer",
+    scope.buyerLink(scope.person({ role: "sales" }), buyers[0]).ok === false);
+
+  /* request-create: the number from the sequence, the id from the server, and a
+     buyer that exists and belongs to the account that names it. */
+  const reqDoc = stageADoc();
+  const reqOne = actions.applyAction(reqDoc, { type: "request-create",
+    id: "REQ-FORGED-99", buyerId: "BUY-A", product: "Pistachio kernels",
+    qty: 500, person: sellerA });
+  ok("request-create: the case takes its number from the sequence and ignores the id it was given",
+    reqOne.ok === true && reqOne.id === "REQ-000001" &&
+    reqDoc.requests.length === 1 && reqDoc.requests[0].code === "IRX-REQ-000001" &&
+    reqDoc.seq.req === 1,
+    JSON.stringify([reqOne, reqDoc.seq, (reqDoc.requests[0] || {}).id]));
+  const reqTwo = actions.applyAction(reqDoc, { type: "request-create",
+    buyerId: "BUY-A", product: "Saffron", qty: 20, person: sellerA });
+  ok("request-create: the counter moves once per case",
+    reqTwo.ok === true && reqTwo.id === "REQ-000002" && reqDoc.seq.req === 2 &&
+    reqDoc.requests.length === 2);
+  const reqBefore = JSON.stringify(reqDoc);
+  ok("request-create: a buyer that names no buyer row is refused and writes nothing",
+    actions.applyAction(reqDoc, { type: "request-create", buyerId: "BUY-NONE",
+      product: "Pistachio", qty: 1, person: sellerA }).ok === false &&
+    JSON.stringify(reqDoc) === reqBefore);
+  ok("request-create: a sample buyer with no owner is refused to a scoped account",
+    actions.applyAction(reqDoc, { type: "request-create", buyerId: "BUY-LEGACY",
+      product: "Pistachio", qty: 1, person: sellerA }).ok === false &&
+    JSON.stringify(reqDoc) === reqBefore);
+  ok("request-create: another account's buyer is refused",
+    actions.applyAction(reqDoc, { type: "request-create", buyerId: "BUY-B",
+      product: "Pistachio", qty: 1, person: sellerA }).ok === false &&
+    JSON.stringify(reqDoc) === reqBefore);
+  ok("request-create: a caller with no account is refused before the buyer is looked at",
+    actions.applyAction(reqDoc, { type: "request-create", buyerId: "BUY-A",
+      product: "Pistachio", qty: 1 }).ok === false &&
+    JSON.stringify(reqDoc) === reqBefore);
+  const reqOwnerLegacy = actions.applyAction(reqDoc, { type: "request-create",
+    buyerId: "BUY-LEGACY", product: "Pistachio", qty: 1, person: boss });
+  ok("request-create: the owner opens a case on a sample buyer",
+    reqOwnerLegacy.ok === true && reqOwnerLegacy.id === "REQ-000003" &&
+    reqDoc.seq.req === 3);
+
+  /* contact-back: a trash item is restored only into the list it came from, in
+     the action itself, so the owner and a scoped account get the same answer. */
+  const trashDoc = stageADoc();
+  trashDoc.contacts = [{ id: "C-1", name: "Own contact" }];
+  trashDoc.messages = [{ id: "MSG-1", fa: "پیام", en: "message" }];
+  trashDoc.trash = [
+    { id: "TR-C", kind: "contact", at: 1, record: { id: "C-1", name: "Own contact" } },
+    { id: "TR-M", kind: "message", at: 2, record: { id: "MSG-1", fa: "پیام", en: "message" } }
+  ];
+  const wrongBack = actions.applyAction(trashDoc, { type: "contact-back", id: "TR-M" });
+  ok("contact-back refuses a trash item that is not a contact and leaves it in the trash",
+    wrongBack.ok === false && trashDoc.trash.length === 2 &&
+    trashDoc.contacts.length === 1 && trashDoc.messages.length === 1);
+  const wrongMessage = actions.applyAction(trashDoc, { type: "message-back", id: "TR-C" });
+  ok("message-back refuses a trash item that is not a message",
+    wrongMessage.ok === false && trashDoc.trash.length === 2);
+  const rightBack = actions.applyAction(trashDoc, { type: "contact-back", id: "TR-C" });
+  ok("contact-back restores the contact with its own id and restores nothing else",
+    rightBack.ok === true && trashDoc.trash.length === 1 &&
+    trashDoc.contacts.some(function (one) { return one.id === "C-1"; }) &&
+    trashDoc.messages.length === 1);
+
+  /* rfq-create: the site's one validated intake; every record it names is written
+     into the draft or none of them is. */
+  const rfqDoc = stageADoc();
+  rfqDoc.seq = { rfq: 1, buy: 1, task: 1, alert: 1 };
+  const rfqBefore = JSON.stringify(rfqDoc);
+  ok("rfq-create: an RFQ without an email is refused and writes nothing",
+    actions.applyAction(rfqDoc, { type: "rfq-create", product: "Pistachio kernels",
+      qty: 500, company: "Gulf Foods", country: "Germany", person: boss }).ok === false &&
+    JSON.stringify(rfqDoc) === rfqBefore);
+  ok("rfq-create: a trade path that is not one of the four is refused and writes nothing",
+    actions.applyAction(rfqDoc, { type: "rfq-create", product: "Pistachio kernels",
+      qty: 500, company: "Gulf Foods", country: "Germany",
+      email: "buyer@example.com", path: "teleport", person: boss }).ok === false &&
+    JSON.stringify(rfqDoc) === rfqBefore);
+  const rfqMade = actions.applyAction(rfqDoc, { type: "rfq-create",
+    product: "Pistachio kernels", qty: 500, unit: "kg", company: "Gulf Foods",
+    country: "Germany", email: "buyer@example.com", path: "export",
+    person: boss, requestId: "stage-a-rfq-1" });
+  ok("rfq-create writes the RFQ, its buyer, the case, the task and the alert together",
+    rfqMade.ok === true && rfqMade.id === "RFQ-000002" &&
+    rfqMade.caseId === "REQ-RFQ-000002" &&
+    rfqDoc.rfqs.length === 1 && rfqDoc.rfqs[0].id === "RFQ-000002" &&
+    rfqDoc.buyers.filter(function (one) { return one.id === "BUY-000002"; }).length === 1 &&
+    rfqDoc.requests.length === 1 && rfqDoc.requests[0].id === "REQ-RFQ-000002" &&
+    rfqDoc.requests[0].buyerId === "BUY-000002" &&
+    rfqDoc.tasks.length === 1 && rfqDoc.alerts.length === 1 &&
+    rfqDoc.alerts[0].ref === "RFQ-000002",
+    JSON.stringify([rfqMade, rfqDoc.buyers.length, rfqDoc.requests.length,
+      rfqDoc.tasks.length, rfqDoc.alerts.length]));
+  ok("rfq-create writes its audit line in the same change, naming the account that asked",
+    Array.isArray(rfqMade.audit) && rfqMade.audit.length === 1 &&
+    rfqMade.audit[0].action === "rfq.create" &&
+    rfqMade.audit[0].recordTable === "rfqs" &&
+    rfqMade.audit[0].recordId === "RFQ-000002" &&
+    rfqMade.audit[0].requestId === "REQ-RFQ-000002" &&
+    rfqMade.audit[0].actor === "USR-OWNER" && rfqMade.audit[0].source === "action");
+  ok("rfq-create keeps its own numbers from the sequence",
+    rfqDoc.seq.rfq === 2 && rfqDoc.seq.buy === 2 && rfqDoc.seq.req === 1 &&
+    rfqDoc.seq.task === 2 && rfqDoc.seq.alert === 2);
+  const rfqAgain = actions.applyAction(rfqDoc, { type: "rfq-create",
+    product: "Pistachio kernels", qty: 500, company: "Gulf Foods",
+    country: "Germany", email: "buyer@example.com", path: "export", person: boss });
+  ok("rfq-create: the same RFQ twice is one RFQ, case, buyer, task and alert",
+    rfqAgain.ok === true && rfqAgain.id === "RFQ-000002" && rfqAgain.repeated === true &&
+    rfqDoc.rfqs.length === 1 && rfqDoc.requests.length === 1 &&
+    rfqDoc.buyers.filter(function (one) { return one.company === "Gulf Foods"; }).length === 1 &&
+    rfqDoc.tasks.length === 1 && rfqDoc.alerts.length === 1 &&
+    Array.isArray(rfqAgain.audit) && rfqAgain.audit[0].action === "rfq.duplicate");
+
+  /* message-create: the message, its outbox row and its audit line are one change;
+     nothing is delivered here - the row stays queued for a channel. */
+  const msgDoc = stageADoc();
+  const msgBefore = JSON.stringify(msgDoc);
+  ok("message-create refuses a message with no text and writes nothing",
+    actions.applyAction(msgDoc, { type: "message-create", fa: "", en: "" }).ok === false &&
+    JSON.stringify(msgDoc) === msgBefore);
+  ok("message-create refuses a suspicious message and writes nothing",
+    actions.applyAction(msgDoc, { type: "message-create", fa: "سلاح",
+      en: "a rifle" }).ok === false && JSON.stringify(msgDoc) === msgBefore);
+  const msgMade = actions.applyAction(msgDoc, { type: "message-create",
+    fa: "سلام", en: "hello", buyer: "Gulf Foods", to: "12345", channel: "internal",
+    requestId: "stage-a-msg-1", person: sellerA });
+  ok("message-create writes the message, the outbox row and the audit line together",
+    msgMade.ok === true && msgDoc.messages.length === 1 &&
+    msgDoc.messages[0].id === msgMade.id && msgDoc.messages[0].ownerId === "USR-A" &&
+    msgDoc.outbox.length === 1 && msgDoc.outbox[0].messageId === msgMade.id &&
+    msgDoc.outbox[0].channel === "internal" && msgDoc.outbox[0].status === "queued" &&
+    msgDoc.outbox[0].attempts === 0 &&
+    msgDoc.outbox[0].idempotencyKey === "REQ:stage-a-msg-1" &&
+    msgMade.queued === true && msgMade.outbox === msgDoc.outbox[0].id,
+    JSON.stringify([msgMade, msgDoc.outbox[0]]));
+  ok("message-create writes its audit line in the same change, naming who wrote it",
+    Array.isArray(msgMade.audit) && msgMade.audit.length === 1 &&
+    msgMade.audit[0].action === "message.create" &&
+    msgMade.audit[0].recordTable === "messages" &&
+    msgMade.audit[0].recordId === msgMade.id &&
+    msgMade.audit[0].actor === "USR-A" && msgMade.audit[0].role === "sales" &&
+    msgMade.audit[0].source === "action");
+  const msgNote = actions.applyAction(msgDoc, { type: "message-create",
+    fa: "یادداشت", en: "a note", person: boss });
+  ok("message-create: a message with nobody to deliver it to is a note with no outbox row",
+    msgNote.ok === true && msgDoc.messages.length === 2 && msgDoc.outbox.length === 1);
+  const msgInternal = actions.applyAction(msgDoc, { type: "message-create",
+    fa: "درون‌سازمانی", en: "internal", to: "ops@example.com", person: boss,
+    requestId: "stage-a-msg-2" });
+  ok("message-create: a command that names no channel keeps its row for the internal one",
+    msgInternal.ok === true && msgDoc.outbox.length === 2 &&
+    msgDoc.outbox[0].channel === "internal" &&
+    msgDoc.outbox[0].idempotencyKey === "REQ:stage-a-msg-2");
+})();
+
+/* ---- the second factor, the permission table and the outbox: the three rules a
+   restart is allowed to test, because none of them needs a socket or a database.
+   The TOTP numbers below are the RFC's own vectors (RFC 6238, appendix B, the SHA1
+   rows), and the six-digit values are the last six of the eight the RFC prints:
+   if this file's TOTP ever drifts from the standard, an authenticator app and the
+   server stop agreeing and these three lines say so. ---- */
+(function () {
+  const mfa = require("../server/mfa.js");
+  const matrix = require("../server/rbac.js");
+  const outbox = require("../server/outbox.js");
+  const readText = function (file) {
+    return require("fs").readFileSync(require("path").join(__dirname, "..", file), "utf8");
+  };
+
+  /* RFC 6238's secret, as base32: the twenty bytes of "12345678901234567890". */
+  const RFC = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+  ok("the second factor makes the code the RFC prints for 59 s",
+    mfa.code(RFC, 59 * 1000) === "287082", mfa.code(RFC, 59 * 1000));
+  ok("and for 1111111109 s", mfa.code(RFC, 1111111109 * 1000) === "081804",
+    mfa.code(RFC, 1111111109 * 1000));
+  ok("and for 20000000000 s", mfa.code(RFC, 20000000000 * 1000) === "353130",
+    mfa.code(RFC, 20000000000 * 1000));
+
+  mfa.forget();
+  ok("a code the app shows is accepted", mfa.verify(RFC, "287082", 59 * 1000).ok === true);
+  ok("the same code is not a second sign-in",
+    mfa.verify(RFC, "287082", 59 * 1000).ok === false);
+  mfa.forget();
+  ok("one step of drift is accepted, so a slow clock still signs in",
+    mfa.verify(RFC, mfa.code(RFC, 89 * 1000), 59 * 1000).ok === true);
+  mfa.forget();
+  ok("a wrong code is refused", mfa.verify(RFC, "000000", 59 * 1000).ok === false);
+  ok("five digits are not a code", mfa.verify(RFC, "28708", 59 * 1000).ok === false);
+  ok("a secret that is not base32 is not configured, not a weak code",
+    mfa.verify("not-base32!!", "287082", 59 * 1000).configured === false);
+  ok("a secret shorter than ten bytes is refused rather than used",
+    mfa.verify("GEZDGNBV", mfa.code("GEZDGNBV", 59 * 1000), 59 * 1000).configured === false);
+  const enrolled = mfa.enrol("test");
+  ok("an enrolment secret is a secret an app accepts, and a URI to scan",
+    mfa.code(enrolled.secret, Date.now()).length === 6 &&
+    enrolled.uri.indexOf("otpauth://totp/") === 0 &&
+    enrolled.uri.indexOf(enrolled.secret) > 0 && enrolled.secret.length === 32);
+
+  /* The permission table: eight roles, one answer per question, and no right that
+     is not a route. */
+  const eight = ["owner", "manager", "trade", "sales", "supplier", "compliance",
+    "finance", "auditor"];
+  ok("the eight roles of the migration are the eight here",
+    matrix.NAMES.length === 8 && eight.every(function (name) {
+      return matrix.NAMES.indexOf(name) !== -1;
+    }), matrix.NAMES.join(","));
+  ok("the owner may do everything the server names",
+    matrix.PERMISSIONS.every(function (right) { return matrix.allows("owner", right); }));
+  ok("a right that is not in the table is refused to the owner too",
+    matrix.allows("owner", "everything") === false);
+  ok("the auditor reads the trail and cannot change a record",
+    matrix.allows("auditor", "audit:read") === true &&
+    matrix.allows("auditor", "records:write") === false);
+  ok("the auditor does not open the owner's screens, which write as they load",
+    matrix.allows("auditor", "page:owner") === false);
+  ok("compliance reads the trail and cannot edit what it audits",
+    matrix.allows("compliance", "audit:read") === true &&
+    matrix.allows("compliance", "records:write") === false);
+  ok("a supplier's role reads only its own offers, never the owner's records",
+    matrix.rights("supplier").length === 4 &&
+    matrix.allows("supplier", "records:own") &&
+    matrix.allows("supplier", "records:all") === false &&
+    matrix.allows("supplier", "records:write") === false);
+  ok("a seller is given its own book, not every row of the company",
+    matrix.allows("sales", "records:own") &&
+    matrix.allows("sales", "records:all") === false);
+  ok("the one who reads everything has records:all, and the others do not",
+    matrix.allows("owner", "records:all") && matrix.allows("manager", "records:all") &&
+    matrix.allows("auditor", "records:all") && matrix.allows("finance", "records:all"));
+  ok("only the owner may replace a database's records or hand out an account",
+    matrix.allows("owner", "restore:write") && !matrix.allows("manager", "restore:write") &&
+    matrix.allows("owner", "account:write") && !matrix.allows("manager", "account:write"));
+  ok("every right of every role is a permission the server knows",
+    matrix.NAMES.every(function (role) {
+      return matrix.rights(role).every(function (right) {
+        return matrix.PERMISSIONS.indexOf(right) !== -1;
+      });
+    }));
+  ok("a role that is not in the table has nothing", matrix.allows("guest", "state:read") === false &&
+    matrix.rights("guest").length === 0);
+  ok("each write route names the right it needs",
+    matrix.permissionFor("POST", "/api/action") === "records:write" &&
+    matrix.permissionFor("POST", "/api/restore") === "restore:write" &&
+    matrix.permissionFor("POST", "/api/reset") === "reset:write" &&
+    matrix.permissionFor("POST", "/api/message") === "message:write");
+  ok("a route that is not in the table is answered by its own guard",
+    matrix.permissionFor("POST", "/api/public/rfq") === "" &&
+    matrix.permissionFor("GET", "/api/health") === "");
+  /* The table is not decoration: every right in it is enforced by the server — as the
+     gate of a real route, or by the one scope guard (a row's right, which is asked of
+     the row and not of the route). A route cannot lose its right, and a right cannot
+     become a word, without this failing. */
+  const indexText = readText("server/index.js") + readText("server/scope.js");
+  const ungated = matrix.ROUTES.filter(function (row) {
+    return indexText.indexOf('refuses(req, res, "' + row[2] + '")') === -1;
+  }).map(function (row) { return row[1]; }).filter(function (one) { return one; });
+  ok("every right in the table is the gate of a real route", ungated.length === 0,
+    ungated.join(", "));
+  const unenforced = matrix.PERMISSIONS.filter(function (right) {
+    return indexText.indexOf('"' + right + '"') === -1;
+  });
+  ok("every right in the table is enforced somewhere in the server: " +
+    unenforced.join(","), unenforced.length === 0);
+
+  /* ---- the record-level scope: which rows, and which change ---- */
+  const scope = require("../server/scope.js");
+  const supA = scope.person({ id: "USR-A", role: "supplier", supplierId: "SUP-1" });
+  const supB = scope.person({ id: "USR-B", role: "supplier", supplierId: "SUP-2" });
+  const ownerPerson = scope.person({ id: "USR-OWNER", role: "owner" });
+  const salesPerson = scope.person({ id: "USR-S", role: "sales" });
+  const offers = [
+    { id: "OFF-1", supplierId: "SUP-1", price: 100 },
+    { id: "OFF-2", supplierId: "SUP-2", price: 90 }
+  ];
+  ok("a supplier is given only the offers of its own supplier",
+    scope.visible(supA, "offers", offers).rows.length === 1 &&
+    scope.visible(supA, "offers", offers).rows[0].id === "OFF-1");
+  ok("another supplier's offer is not in the answer at all",
+    JSON.stringify(scope.visible(supA, "offers", offers)).indexOf("OFF-2") === -1);
+  ok("the owner reads every row", scope.visible(ownerPerson, "offers", offers).rows.length === 2);
+  ok("a list whose row carries no person is refused, not shown whole and not shown empty",
+    scope.visible(supA, "rfqs", [{ id: "RFQ-1" }]).ok === false &&
+    scope.visible(supA, "rfqs", [{ id: "RFQ-1" }]).list === "rfqs");
+  ok("a seller is not given the one list that carries nobody",
+    scope.visible(salesPerson, "rfqs", [{ id: "RFQ-1" }]).ok === false);
+  ok("a supplier not linked to a supplier is given no row",
+    scope.visible(scope.person({ role: "supplier" }), "offers", offers).ok === false);
+
+  /* The row a change makes carries its person: one stamp, so a new action cannot
+     create a row nobody owns, and every list a change may touch has a field. */
+  const stamped = { id: "MSG-1" };
+  scope.stamp(supA, "messages", stamped);
+  ok("an account-owned row is stamped with the stable account id", stamped.ownerId === "USR-A");
+  const supplierStamped = { id: "OFF-NEW" };
+  scope.stamp(supA, "offers", supplierStamped);
+  ok("a supplier-owned row is stamped with the linked supplier id",
+    supplierStamped.supplierId === "SUP-1");
+  ok("a row that already has an owner keeps it", (function () {
+    const row = { id: "X", ownerId: "USR-Z" };
+    scope.stamp(supA, "messages", row);
+    return row.ownerId === "USR-Z";
+  })());
+  ok("a row made with nobody signed in stays unscoped, and is read by no scoped role",
+    (function () {
+      const row = { id: "Y" };
+      scope.stamp(scope.person({ role: "owner" }), "messages", row);
+      return !row.ownerId &&
+        scope.visible(supA, "messages", [row]).rows.length === 0;
+    })());
+  ok("every change the scope table allows is about a list that carries its owner",
+    Object.keys(scope.CHANGES).every(function (type) {
+      return Boolean(scope.OWNER[scope.CHANGES[type]]);
+    }));
+
+  const scopedDoc = scope.document(supA, {
+    version: 3, seq: { offer: 2 }, units: [{ id: "u01" }], buyers: [{ id: "BUY-1" }],
+    suppliers: [{ id: "SUP-1" }, { id: "SUP-2" }], rfqs: [{ id: "RFQ-1" }],
+    requests: [{ id: "REQ-1" }], deals: [{ id: "DEAL-1" }], tasks: [{ id: "TASK-1" }],
+    offers: offers, bids: [], participants: [], messages: [], contacts: []
+  });
+  ok("the document a supplier reads is its own offers and empty company lists",
+    scopedDoc.ok === true && scopedDoc.data.offers.length === 1 &&
+    Array.isArray(scopedDoc.data.buyers) && scopedDoc.data.buyers.length === 0 &&
+    Array.isArray(scopedDoc.data.suppliers) && scopedDoc.data.suppliers.length === 0 &&
+    Array.isArray(scopedDoc.data.rfqs) && scopedDoc.data.rfqs.length === 0 &&
+    !("fixedCost" in scopedDoc.data) &&
+    !("regions" in scopedDoc.data) &&
+    scopedDoc.data.requests.length === 0 && scopedDoc.data.deals.length === 0);
+  ok("a row of a formerly unscoped list stays hidden when it has no owner for this account",
+    scope.visible(supA, "buyers", [{ id: "BUY-LEGACY" }, { id: "BUY-OWN", ownerId: "USR-A" }]).rows.length === 1 &&
+    scope.visible(ownerPerson, "buyers", [{ id: "BUY-LEGACY" }]).rows.length === 1);
+  ok("the owner's document is whole", (function () {
+    const whole = scope.document(ownerPerson, { version: 1, offers: offers,
+      buyers: [{ id: "B" }], deals: [{ id: "D" }] });
+    return whole.ok === true && whole.data.offers.length === 2 &&
+      whole.data.buyers.length === 1 && whole.withheld.length === 0;
+  })());
+
+  ok("a supplier may change its own offer when the row is present",
+    scope.checkChange(supA, { type: "offer-revise", id: "OFF-1" },
+      { offers: offers }).ok === true);
+  ok("a supplier cannot change another supplier's offer",
+    scope.checkChange(supA, { type: "offer-revise", id: "OFF-2" },
+      { offers: offers }).ok === false);
+  ok("a supplier may not make a change the scope table does not know",
+    scope.checkChange(supA, { type: "unit-toggle", id: "u01" }, {}).ok === false);
+  ok("a scoped role cannot replace a whole list or create a cross-party deal",
+    scope.checkChange(salesPerson, { type: "records", list: "messages" }, {}).ok === false &&
+    scope.checkChange(salesPerson, { type: "deal-create" }, {}).ok === false);
+  ok("a seller may change only its own deal",
+    scope.checkChange(salesPerson, { type: "deal-advance", id: "DEAL-OWN" },
+      { deals: [{ id: "DEAL-OWN", ownerId: "USR-S" },
+        { id: "DEAL-OTHER", ownerId: "USR-X" }] }).ok === true &&
+    scope.checkChange(salesPerson, { type: "deal-advance", id: "DEAL-OTHER" },
+      { deals: [{ id: "DEAL-OWN", ownerId: "USR-S" },
+        { id: "DEAL-OTHER", ownerId: "USR-X" }] }).ok === false);
+  ok("the owner may make every change", scope.checkChange(ownerPerson, {
+    type: "deal-advance", id: "DEAL-1" }).ok === true);
+  ok("every list of the scope table names the field it is scoped by, or null",
+    scope.LISTS.every(function (list) {
+      return Object.prototype.hasOwnProperty.call(scope.OWNER, list);
+    }) && Object.keys(scope.OWNER).every(function (list) {
+      return scope.LISTS.indexOf(list) !== -1;
+    }));
+  ok("every change the scope table allows is about a list it knows",
+    Object.keys(scope.CHANGES).every(function (type) {
+      return scope.LISTS.indexOf(scope.CHANGES[type]) !== -1;
+    }));
+
+  /* The outbox: one event one row, a wait that grows, a row that stops being tried,
+     and a message that is sent once. */
+  const box = {};
+  const first = outbox.queue(box, { channel: "telegram", to: "100", body: "hello", at: 1000 });
+  ok("a message is one row, queued", first.ok === true && (box.outbox || []).length === 1 &&
+    box.outbox[0].status === "queued" && box.outbox[0].attempts === 0, first.error);
+  ok("the same words to the same recipient are the same message, not a second row",
+    outbox.queue(box, { channel: "telegram", to: "100", body: "hello", at: 2000 }).repeated === true &&
+    box.outbox.length === 1);
+  ok("a different recipient is a second row",
+    outbox.queue(box, { channel: "telegram", to: "200", body: "hello", at: 2000 }).ok === true &&
+    box.outbox.length === 2);
+  ok("an empty message is not queued",
+    outbox.queue(box, { channel: "telegram", to: "100", body: "  " }).ok === false);
+  ok("a channel the server does not send on is kept as internal, not invented",
+    outbox.queue(box, { channel: "smoke", to: "1", body: "signal" }).entry.channel === "internal");
+  ok("a case that is not in the document is not named on the row",
+    outbox.queue(box, { channel: "internal", body: "note", requestId: "REQ-NONE" })
+      .entry.requestId === "");
+  /* A message the owner really means to send twice carries its own key, so two
+     identical texts are two deliveries rather than one the second sender waits for. */
+  const keyed = {};
+  outbox.queue(keyed, { channel: "telegram", to: "7", body: "same", key: "MSG:1" });
+  outbox.queue(keyed, { channel: "telegram", to: "7", body: "same", key: "MSG:2" });
+  ok("two messages with their own keys are two rows, even with the same words",
+    keyed.outbox.length === 2, String(keyed.outbox.length));
+
+  const rows = box.outbox;
+  const byTo = function (to) {
+    return rows.filter(function (row) { return row.to === to; })[0];
+  };
+  ok("everything queued is due at once",
+    outbox.due(rows, 500, 50).length === rows.length, String(outbox.due(rows, 500, 50).length));
+
+  const one = byTo("100");
+  const refused = outbox.failed(one, 1000, "the channel said no");
+  ok("a failed attempt is counted and waits",
+    refused.ok === true && one.attempts === 1 && one.status === "retrying", one.status);
+  ok("the reason it failed is kept word for word", one.lastError === "the channel said no");
+  ok("a failed row is not tried again before its wait is over",
+    outbox.due([one], 1001, 10).length === 0 &&
+    outbox.due([one], 1000 + outbox.BACKOFF[0], 10).length === 1);
+  for (let i = 0; i < outbox.MAX_TRIES - 1; i += 1) outbox.failed(one, 2000, "no");
+  ok("after five attempts the row is dead, and no longer tried",
+    one.attempts === outbox.MAX_TRIES && one.status === "dead" &&
+    outbox.due([one], Date.now() + 365 * 24 * 3600 * 1000, 10).length === 0);
+
+  const two = byTo("200");
+  ok("a delivered message is sent, with the moment it was",
+    outbox.sent(two, 5000).ok === true && two.status === "sent" && two.sentAt === 5000);
+  ok("a message is sent once", outbox.sent(two, 6000).repeated === true);
+  ok("a sent message cannot be failed afterwards", outbox.failed(two, 7000, "x").ok === false);
+  ok("an unknown row is refused, not made up",
+    outbox.sent(null).ok === false && outbox.failed(null, 1, "x").ok === false);
+  const counted = outbox.stats(rows, 500);
+  ok("the counts say what is waiting and what is done",
+    counted.sent === 1 && counted.dead === 1 && counted.queued >= 1 && counted.rows === rows.length,
+    JSON.stringify(counted));
+
+  /* The outbox in the database: written in the change's own transaction, never
+     pruned by a change, and the table the proposed migration defines. */
+  ok("the outbox row is written in the same transaction as the change",
+    dbText.indexOf("insert into outbox") > 0 &&
+    dbText.indexOf('await client.query("commit")') > 0);
+  ok("the outbox is not pruned by a change: a delivery record is not a list",
+    dbText.indexOf("TABLES.concat(Object.keys(TRADE))") > 0 &&
+    dbText.indexOf("outbox: { on:") === -1);
+  ok("the outbox table is one the migration must have made",
+    dbText.indexOf('"audit_event", "outbox"') > 0);
+  ok("the database refuses the same message twice by its own key",
+    readText("docs/migrations/001-row-storage.sql").indexOf("idempotency_key text not null unique") > 0);
+})();
+
+/* ---- the accounts: who may sign in, with what, and how a session ends ---- */
+(async function () {
+  const accounts = require("../server/accounts.js");
+  const mfa = require("../server/mfa.js");
+  accounts.forget();
+
+  const problem = accounts.passwordProblem;
+  ok("a short password is refused", problem("short", "a@b.co").length > 0);
+  ok("one of the first passwords anybody tries is refused",
+    problem("password", "a@b.co").length > 0);
+  ok("a password with the address in it is refused",
+    problem("behzad-12345", "behzad@irx.trade").length > 0);
+  ok("a repeated character is not a password", problem("aaaaaaaaaaaa", "a@b.co").length > 0);
+  ok("a long password without the address is accepted",
+    problem("copper-kettle-9", "behzad@irx.trade") === "");
+
+  const made = await accounts.create({ name: "Sara Ahmadi", email: " Sara@Example.com ",
+    role: "manager" }, "owner");
+  ok("the owner invites a person, with an invitation instead of a password",
+    made.ok === true && String(made.token).length >= 32 &&
+    made.account.email === "sara@example.com" && made.account.pending === true,
+    made.error);
+  ok("the invitation is nowhere in the record, only its hash",
+    JSON.stringify(accounts.view(await accounts.find(made.account.id))).indexOf(made.token) === -1 &&
+    JSON.stringify(await accounts.find(made.account.id)).indexOf(made.token) === -1);
+  const asStored = await accounts.find(made.account.id);
+  ok("the public view of an account carries no salt, no hash and no secret",
+    ["salt", "hash", "mfaSecret", "invite"].every(function (key) {
+      return !(key in accounts.view(asStored));
+    }));
+  ok("one account per address", (await accounts.create({ name: "Twin",
+    email: "sara@example.com", role: "sales" })).duplicate === true);
+  ok("a role outside the eight is refused", (await accounts.create({ name: "X",
+    email: "x@example.com", role: "superuser" })).ok === false);
+  ok("an invitation is not a sign-in yet", (await accounts.byEmail("sara@example.com")).active === false);
+  ok("a wrong invitation is not known",
+    (await accounts.accept({ token: "not-a-token", password: "copper-kettle-9" })).status === 404);
+  ok("the invited person sets a password the rule accepts",
+    (await accounts.accept({ token: made.token, password: "short" })).status === 400);
+
+  /* A manager can hand out records and read the company, so a password alone is not
+     enough: the first step answers with a secret, and the account stays unusable
+     until a code from that secret arrives with it. */
+  const step = await accounts.accept({ token: made.token, password: "copper-kettle-9" });
+  ok("a role that needs a second factor gets a secret first, and no account yet",
+    step.status === 428 && step.step === "mfa" && String(step.secret).length >= 10 &&
+    String(step.uri).indexOf("otpauth://totp/") === 0, JSON.stringify(step).slice(0, 120));
+  ok("the account is still not usable after the first step",
+    (await accounts.byEmail("sara@example.com")).active === false);
+  ok("a wrong code does not activate the account",
+    (await accounts.accept({ token: made.token, password: "copper-kettle-9",
+      mfaSecret: step.secret, code: "000000" })).status === 401);
+  const done = await accounts.accept({ token: made.token, password: "copper-kettle-9",
+    mfaSecret: step.secret, code: mfa.code(step.secret, Date.now()) });
+  ok("the account is active once the authenticator is proved",
+    done.ok === true && done.account.active === true && done.account.mfa === true &&
+    done.account.pending === false, done.error);
+  ok("the account's activation is on the audit trail",
+    Array.isArray(done.audit) && done.audit[0].action === "account.activate");
+  ok("an invitation is used once and is not a way in again",
+    (await accounts.accept({ token: made.token, password: "copper-kettle-9" })).status === 404);
+
+  /* Sign-in: the password, then the account's own code. */
+  ok("a wrong password is refused before any code is asked for",
+    (await accounts.signin({ email: "sara@example.com", password: "not-it-at-all" })).status === 401);
+  const noCode = await accounts.signin({ email: "sara@example.com", password: "copper-kettle-9" });
+  ok("the right password without a code is not a sign-in for a manager",
+    noCode.ok === false && noCode.mfa === true, JSON.stringify(noCode).slice(0, 100));
+  const wrong = await accounts.signin({ email: "sara@example.com",
+    password: "copper-kettle-9", code: "000000" });
+  ok("the right password with a wrong code is refused", wrong.ok === false);
+  const sara = await accounts.signin({ email: "sara@example.com",
+    password: "copper-kettle-9", code: mfa.code(step.secret, Date.now()) });
+  ok("the account signs in with its own password and its own code",
+    sara.ok === true && sara.role === "manager", sara.error);
+
+  /* Ten wrong passwords lock the account whatever address they come from. */
+  let locked = null;
+  for (let i = 0; i < 10; i += 1) {
+    locked = await accounts.signin({ email: "sara@example.com", password: "wrong-" + i });
+  }
+  ok("ten wrong passwords lock the account, so a botnet gains nothing",
+    locked.status === 429 || (await accounts.byEmail("sara@example.com")).lockedUntil > Date.now(),
+    String(locked.status));
+  await accounts.find(made.account.id).then(function (one) {
+    one.lockedUntil = 0;
+    one.tries = 0;
+    return accounts.setRole(one.id, "manager", "owner");
+  });
+
+  /* A role that cannot move money or records signs in with one factor. */
+  const salesInvite = await accounts.create({ name: "Reza Karimi",
+    email: "reza@example.com", role: "sales" }, "owner");
+  const sales = await accounts.accept({ token: salesInvite.token,
+    password: "cotton-market-7" });
+  ok("a role that needs no second factor is active from the password alone",
+    sales.ok === true && sales.account.active === true && sales.account.mfaRequired === false,
+    sales.error);
+  const reza = await accounts.signin({ email: "reza@example.com", password: "cotton-market-7" });
+  ok("that account signs in with its password alone", reza.ok === true && reza.role === "sales",
+    reza.error);
+
+  /* A role that needs a second factor cannot be handed to an account that has none. */
+  ok("a role that needs a second factor is not given to an account without one",
+    (await accounts.setRole(reza.account.id, "finance", "owner")).ok === false);
+
+  /* Sessions: one is opened by a sign-in, and ending it ends the access at once. */
+  const opened = await accounts.sessionStart({ uid: reza.account.id, role: "sales",
+    address: "1.2.3.4" });
+  ok("a sign-in opens a session record", accounts.live(opened.id) !== null &&
+    accounts.sessionsOf(reza.account.id).length === 1);
+  await accounts.sessionEnd(opened.id);
+  ok("an ended session is not live any more", accounts.live(opened.id) === null);
+  await accounts.sessionStart({ uid: reza.account.id, role: "sales", address: "1.2.3.4" });
+  await accounts.revokeAll(reza.account.id);
+  ok("ending every session of one account leaves none of them live",
+    accounts.sessionsOf(reza.account.id).length === 0);
+
+  /* Suspending stops the sign-in, and the last owner is never removed. */
+  await accounts.setActive(reza.account.id, false, "owner");
+  ok("a suspended account cannot sign in",
+    (await accounts.signin({ email: "reza@example.com", password: "cotton-market-7" })).status === 403);
+  /* The owner is a record like everybody else, seeded once from the key cards: the
+     test sets the two values a key card would hold and checks the one record. */
+  process.env.OWNER_PASSWORD = "owner-long-password-9";
+  process.env.OWNER_EMAIL = "owner@irx.trade";
+  process.env.OWNER_MFA_SECRET = "";
+  await accounts.seedOwner();
+  const owner = await accounts.byEmail(process.env.OWNER_EMAIL);
+  ok("the owner is an account like everybody else, with the owner role",
+    owner !== null && owner.role === "owner" && owner.active === true &&
+    String(owner.hash).length === 128);
+  ok("seeding the owner twice writes nothing",
+    (await accounts.seedOwner()).created === false);
+  ok("the last owner is never removed", (await accounts.remove(owner.id, "owner")).ok === false);
+  accounts.forget();
+})();
+
+/* ---- a code is remembered per scope: one process, many accounts ---- */
+(function () {
+  const mfa = require("../server/mfa.js");
+  const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const at = 59 * 1000;
+  mfa.forget("acc:one");
+  mfa.forget("acc:two");
+  ok("two accounts can use the same code in the same thirty seconds",
+    mfa.verify(secret, "287082", at, "acc:one").ok === true &&
+    mfa.verify(secret, "287082", at, "acc:two").ok === true);
+  ok("and the same account cannot use it twice",
+    mfa.verify(secret, "287082", at, "acc:one").ok === false);
+})();
+
+/* ---- the money of a deal: currencies, rates, the cost file and the three prices ----
+   Every rule runs without a database and without a clock: the moment is passed in. */
+(async function () {
+  const money = require("../server/costing.js");
+  const costs = require("../server/costs.js");
+  const rbac = require("../server/rbac.js");
+  const documentRules = require("../server/documents.js");
+  costs.forget();
+  documentRules.forget();
+
+  /* A number is an integer of its currency's own minor unit, never a float. */
+  ok("an amount is kept in the currency's own minor unit",
+    money.parse("1,234.5", 2).minor === 123450n &&
+    money.show(123450n, 2) === "1234.50" &&
+    money.parse("1200", 0).minor === 1200n && money.show(1200n, 0) === "1200");
+  ok("a third decimal on a two-decimal currency is refused, not rounded away",
+    money.parse("1.005", 2).ok === false);
+  ok("three decimals of a dinar are a real amount", money.parse("1.234", 3).minor === 1234n);
+  ok("an amount is written back as it was read",
+    money.show(money.parse("-12.30", 2).minor, 2) === "-12.30");
+
+  /* One division, rounded once, by one rule. */
+  ok("a division rounds half away from zero",
+    money.divRound(5n, 2n) === 3n && money.divRound(-5n, 2n) === -3n &&
+    money.divRound(1n, 3n) === 0n && money.divRound(2n, 3n) === 1n);
+
+  /* A currency a caller brings joins the list; a bad one is refused. */
+  ok("a currency is three letters and 0 to 4 decimals",
+    money.register("XTS", 2).currency.exponent === 2 &&
+    money.register("XT", 2).ok === false && money.register("XTS", 7).ok === false);
+  ok("an unknown currency is refused rather than guessed",
+    money.convert(1, "XZZ", "USD", [], 1).ok === false);
+
+  const rates = [
+    { id: "R1", from: "EUR", to: "USD", rate: "1.08", kind: "market", source: "a bank", at: 1, expires: 0 },
+    { id: "R2", from: "TRY", to: "EUR", rate: "0.028", kind: "bank", source: "a bank", at: 1, expires: 0 },
+    { id: "R3", from: "USD", to: "IRR", rate: "600000", kind: "manual", source: "the owner", at: 1, expires: 100 }
+  ];
+  ok("the same currency converts by one",
+    money.convert(100, "USD", "USD", rates, 1).minor === 10000n);
+  ok("a direct rate is used with its own record",
+    money.convert(100, "EUR", "USD", rates, 1).minor === 10800n &&
+    money.convert(100, "EUR", "USD", rates, 1).path.length === 1);
+  ok("a conversion without a direct rate goes through one middle currency, and says so",
+    money.convert(100, "TRY", "USD", rates, 1).minor === 302n &&
+    money.convert(100, "TRY", "USD", rates, 1).path.length === 2);
+  ok("an expired rate is not a price",
+    money.convert(100, "USD", "IRR", rates, 200).ok === false);
+  ok("a rate recorded after the moment is not used before it",
+    money.convert(100, "EUR", "USD", rates, 0).ok === false);
+  ok("a rate as text is read with ten decimals at most",
+    money.rateValue("1.0000000001").ok === true && money.rateValue("1.00000000001").ok === false);
+
+  /* The line's own arithmetic: one basis per line, and a basis nobody knows is
+     refused instead of costing zero. */
+  const goodsFile = { dealId: "DEAL-000001", baseCurrency: "USD",
+    goods: { qty: "500", unit: "kg", price: "1200", currency: "USD" },
+    offer: { incoterm: "CIF" }, lines: [] };
+  const ctx = { file: goodsFile, rates: rates, at: 1 };
+  ok("a fixed line is its amount", money.lineCost({ amount: "150", currency: "USD",
+    basis: "fixed" }, ctx).minor === 15000n);
+  ok("a per-unit line is the amount times the quantity",
+    money.lineCost({ amount: "0.5", currency: "USD", basis: "per_unit", quantity: "500" },
+      ctx).minor === 25000n);
+  ok("a per-day line is the amount times the days",
+    money.lineCost({ amount: "120", currency: "USD", basis: "per_day", quantity: "3" },
+      ctx).minor === 36000n);
+  ok("a percentage is taken from the goods' own value",
+    money.lineCost({ amount: "10", currency: "USD", basis: "percent",
+      percentOf: "goods" }, ctx).minor === 12000n);
+  ok("a percentage of a line that is not here is refused",
+    money.lineCost({ amount: "10", currency: "USD", basis: "percent",
+      percentOf: "line:CL-9" }, ctx).ok === false);
+  ok("a basis nobody knows is refused",
+    money.lineCost({ amount: "1", currency: "USD", basis: "per_miracle" }, ctx).ok === false);
+
+  /* A cost that the delivery term in the price already covers is not added twice. */
+  const coveredByCif = money.covered(goodsFile);
+  ok("a CIF price already covers the freight and the insurance",
+    Boolean(coveredByCif.freight) && Boolean(coveredByCif.insurance) &&
+    !coveredByCif.customs);
+  const withFreight = Object.assign({}, goodsFile, { lines: [
+    { id: "CL-F", category: "freight", description: "sea freight", amount: "800",
+      currency: "USD", basis: "fixed", status: "verified" },
+    { id: "CL-C", category: "customs", description: "clearing", amount: "200",
+      currency: "USD", basis: "fixed", status: "verified" }
+  ] });
+  const sumCif = money.totals(withFreight, { rates: rates, at: 1 });
+  ok("a freight line inside a CIF price is shown, and not added again",
+    sumCif.ok === true && sumCif.included.length === 1 &&
+    sumCif.verified.value === "1400.00", sumCif.verified && sumCif.verified.value);
+  ok("the same file on FOB is the freight as a cost of its own", (function () {
+    const fob = Object.assign({}, withFreight, { offer: { incoterm: "FOB" } });
+    return money.totals(fob, { rates: rates, at: 1 }).verified.value === "2200.00";
+  })());
+
+  /* A total of a missing part has no number at all. */
+  const thin = Object.assign({}, goodsFile, { lines: [
+    { id: "CL-1", category: "freight", description: "sea freight", amount: "800",
+      currency: "EUR", basis: "fixed", status: "estimated" },
+    { id: "CL-2", category: "customs", description: "clearing", currency: "USD",
+      basis: "fixed", status: "verified" }
+  ] });
+  const thinSum = money.totals(thin, { rates: rates, at: 1 });
+  ok("a line that cannot be computed leaves the total without a number",
+    thinSum.estimated.complete === false && thinSum.unknown.length === 1 &&
+    thinSum.unknown[0].id === "CL-2");
+  const expiredSum = money.totals(thin, { rates: rates, at: 200 });
+  ok("an expired rate leaves the total without a number",
+    expiredSum.unknown.length >= 1 && expiredSum.verified.complete === false);
+
+  /* The three states: estimated, verified, and the final offer. */
+  const mixed = Object.assign({}, goodsFile, { offer: { incoterm: "FOB" }, lines: [
+    { id: "CL-A", category: "freight", description: "sea freight", amount: "800",
+      currency: "USD", basis: "fixed", status: "verified" },
+    { id: "CL-B", category: "agent", description: "the agent's fee", amount: "100",
+      currency: "USD", basis: "fixed", status: "estimated" }
+  ] });
+  const mixedSum = money.totals(mixed, { rates: rates, at: 1 });
+  ok("the estimated total holds both and the verified total only the verified",
+    mixedSum.estimated.value === "2100.00" && mixedSum.verified.value === "2000.00",
+    mixedSum.estimated.value + " / " + mixedSum.verified.value);
+  ok("the cost of one unit of the goods is named", mixedSum.perUnit.value === "4.00" &&
+    mixedSum.perUnit.unit === "kg", mixedSum.perUnit && mixedSum.perUnit.value);
+
+  const early = money.finalOffer(mixed, { currency: "USD", incoterm: "CIF",
+    validUntil: "2026-12-31", price: "2500" }, { rates: rates, at: 1 });
+  ok("a final offer is not made on an estimated line", early.ok === false &&
+    early.estimated.indexOf("CL-B") >= 0);
+  const allVerified = Object.assign({}, mixed, { lines: mixed.lines.map(function (one) {
+    return Object.assign({}, one, { status: "verified" });
+  }) });
+  const made = money.finalOffer(allVerified, { currency: "USD", incoterm: "CIF",
+    validUntil: "2026-12-31", price: "2500" }, { rates: rates, at: 1 });
+  ok("the final offer is made from verified lines, with its version and its validity",
+    made.ok === true && made.offer.version === 1 && made.offer.incoterm === "CIF" &&
+    made.offer.validUntil === "2026-12-31");
+  ok("a CIF offer does not add the freight beside the price a second time",
+    made.ok === true && made.offer.build === "1300.00" &&
+    made.offer.margin === "1200.00");
+  ok("the same lines on FOB are the freight as a cost of its own", (function () {
+    const fob = money.finalOffer(allVerified, { currency: "USD", incoterm: "FOB",
+      validUntil: "2026-12-31", price: "2500" }, { rates: rates, at: 1 });
+    return fob.ok === true && fob.offer.cost === "2100.00";
+  })());
+  ok("a price below the verified cost and the commission is refused",
+    money.finalOffer(allVerified, { currency: "USD", incoterm: "CIF",
+      validUntil: "2026-12-31", price: "100" }, { rates: rates, at: 1 }).ok === false);
+  ok("an offer in a currency with no recorded rate is refused, not converted",
+    money.finalOffer(allVerified, { currency: "EUR", incoterm: "CIF",
+      validUntil: "2026-12-31" }, { rates: rates, at: 1 }).ok === false);
+
+  /* A scenario is a question: it changes no official total. */
+  const question = money.scenario(allVerified, [{ lineId: "CL-A",
+    patch: { amount: "900" } }], { rates: rates, at: 1 });
+  ok("a scenario is computed beside the official total, with its difference",
+    question.ok === true && question.official.verified.value === "2100.00" &&
+    question.changed.verified.value === "2200.00" &&
+    question.difference === "100.00" && question.direction === "more");
+  ok("a scenario about a line that is not here is refused",
+    money.scenario(allVerified, [{ lineId: "CL-Z", patch: {} }], { rates: rates, at: 1 }).ok === false);
+
+  /* A periodic cost is allocated so the shares add up to the whole exactly. */
+  const shares = money.allocate({ currency: "USD", amount: "100" },
+    [{ id: "a", weight: 1 }, { id: "b", weight: 1 }, { id: "c", weight: 1 }]);
+  ok("a periodic cost is allocated exactly, not by rounding each share",
+    shares.ok === true && shares.check === true &&
+    shares.shares.map(function (one) { return one.value; }).join(",") === "33.34,33.33,33.33",
+    shares.shares && shares.shares.map(function (one) { return one.value; }).join(","));
+
+  /* A rate that expired, or one that moved further than a fifth, is a warning. */
+  const warned = money.rateWarnings(rates.concat([
+    { id: "R4", from: "USD", to: "IRR", rate: "900000", kind: "manual", source: "x", at: 2 }
+  ]), 200);
+  ok("an expired rate and a rate that jumped are both named",
+    warned.some(function (one) { return one.kind === "expired"; }) &&
+    warned.some(function (one) { return one.kind === "unusual"; }));
+
+  /* ---- the cost file of a deal: the acts, their order and their permission ---- */
+  const deal = { id: "DEAL-000005", product: "Pistachio kernels", value: 96000,
+    buyerCompany: "Warsaw Nuts", supplierName: "Rafsanjan Pistachio Union" };
+  const owner = { role: "owner", margin: true };
+  const trade = { role: "trade", margin: false };
+  const finance = { role: "finance", margin: true };
+  const sales = { role: "sales", margin: false };
+  const auditor = { role: "auditor", margin: true };
+
+  ok("a role without the right may not read a cost file",
+    (await costs.read({ deal: deal, viewer: sales })).permission === "cost:read");
+  const opened = await costs.open({ deal: deal, viewer: owner, baseCurrency: "USD",
+    by: "owner" });
+  ok("the cost file of a deal is opened once, with its goods and its base currency",
+    opened.ok === true && opened.file.dealId === "DEAL-000005" &&
+    opened.file.goods.price === "96000" && opened.file.baseCurrency === "USD");
+  const again = await costs.open({ deal: deal, viewer: owner, by: "owner" });
+  ok("a second open is the file already here", again.existed === true &&
+    again.file.id === opened.file.id);
+
+  const add = await costs.addLine({ deal: deal, viewer: trade, by: "Sara (trade)",
+    line: { category: "freight", description: "sea freight Bandar Abbas → Hamburg",
+      provider: "A forwarder", country: "DE", basis: "fixed", amount: "1850",
+      currency: "USD" } });
+  ok("a cost line is written with its arithmetic checked",
+    add.ok === true && add.line.status === "estimated" &&
+    add.line.cost.value === "1850.00", add.error);
+  ok("a line that is already in the file is refused",
+    (await costs.addLine({ deal: deal, viewer: trade, by: "Sara (trade)",
+      line: { category: "freight", description: "sea freight Bandar Abbas → Hamburg",
+        provider: "A forwarder", country: "DE", basis: "fixed", amount: "1850",
+        currency: "USD" } })).duplicate === true);
+  ok("the commission is not a cost line",
+    (await costs.addLine({ deal: deal, viewer: owner, by: "owner",
+      line: { category: "commission", amount: "2", currency: "USD", basis: "fixed" } })).ok === false);
+
+  /* The one who wrote a line is not the one who verifies it, and a verified cost
+     needs its document — a real document of this deal in the Document Center. */
+  const freightDoc = await documentRules.create({ title: "Freight invoice", kind: "invoice",
+    dealId: deal.id, fileName: "freight-invoice.pdf", mime: "application/pdf",
+    data: Buffer.from("freight invoice").toString("base64"),
+    who: { role: "owner", id: "USR-OWNER" } });
+  const freightDocId = (freightDoc.document && freightDoc.document.id) || "";
+  ok("a verified cost needs its document or its source",
+    (await costs.verifyLine({ deal: deal, viewer: finance, by: "Reza (finance)",
+      lineId: add.line.id })).ok === false);
+  ok("a fabricated document id verifies no cost line",
+    (await costs.verifyLine({ deal: deal, viewer: finance, by: "Reza (finance)",
+      lineId: add.line.id, documentId: "DOC-NOT-REAL" })).ok === false);
+  ok("the line's own author does not verify it",
+    (await costs.verifyLine({ deal: deal, viewer: owner, by: "Sara (trade)",
+      lineId: add.line.id, documentId: freightDocId })).ok === false);
+  const verified = await costs.verifyLine({ deal: deal, viewer: finance,
+    by: "Reza (finance)", lineId: add.line.id, documentId: freightDocId,
+    source: "the forwarder's offer" });
+  ok("another person verifies the line against its document",
+    verified.ok === true && verified.line.status === "verified" &&
+    verified.line.documentId === freightDocId, verified.error);
+  ok("a line already verified is not verified twice",
+    (await costs.verifyLine({ deal: deal, viewer: finance, by: "Reza (finance)",
+      lineId: add.line.id, documentId: freightDocId })).duplicate === true);
+
+  /* The commission is the owner's own line, and it is kept apart. */
+  ok("the commission is not set by a role that may only write costs",
+    (await costs.commission({ deal: deal, viewer: trade, by: "Sara (trade)",
+      mode: "percent", value: "2" })).permission === "cost:write");
+  const commission = await costs.commission({ deal: deal, viewer: owner, by: "owner",
+    mode: "percent", value: "2" });
+  ok("the owner sets the commission as its own line",
+    commission.ok === true && commission.line.category === "commission" &&
+    commission.line.status === "verified", commission.error);
+  const commissionTotals = (await costs.read({ deal: deal, viewer: owner, rates: rates,
+    at: 1 })).totals;
+  ok("the commission is a line of the totals, apart from the provider's costs",
+    commissionTotals.commission.value === "1920.00" &&
+    commissionTotals.verified.value === "99770.00",
+    commissionTotals.commission.value + " / " + commissionTotals.verified.value);
+
+  /* The final offer: one version more every time, and an earlier one stays. */
+  const first = await costs.finalPrice({ deal: deal, viewer: owner, by: "owner",
+    currency: "USD", incoterm: "CIF", validUntil: "2026-12-31", price: "100000" });
+  ok("the final offer is made with its version, currency and validity",
+    first.ok === true && first.offer.version === 1 && first.offer.currency === "USD" &&
+    first.offer.validUntil === "2026-12-31", first.error);
+  ok("the final offer counts the commission once, apart from the cost",
+    first.ok === true && first.offer.cost === "97850.00" &&
+    first.offer.commission === "1920.00" && first.offer.build === "99770.00" &&
+    first.offer.margin === "230.00",
+    [first.offer && first.offer.cost, first.offer && first.offer.commission,
+      first.offer && first.offer.build, first.offer && first.offer.margin].join(" / "));
+  const second = await costs.finalPrice({ deal: deal, viewer: owner, by: "owner",
+    currency: "USD", incoterm: "CIF", validUntil: "2027-01-31", price: "101000" });
+  const afterSecond = await costs.read({ deal: deal, viewer: owner, rates: rates, at: 1 });
+  ok("a second final offer is a second version, and the first is still here",
+    second.ok === true && second.offer.version === 2 &&
+    afterSecond.file.versions.length === 2 &&
+    afterSecond.file.versions[1].version === 1,
+    second.error + " " + (afterSecond.file && afterSecond.file.versions.length));
+  ok("a role without the right may not make the final offer",
+    (await costs.finalPrice({ deal: deal, viewer: trade, by: "Sara (trade)",
+      currency: "USD", incoterm: "CIF", validUntil: "2027-01-31", price: "100000" }))
+      .permission === "cost:final");
+
+  /* The margin is computed here, and only a role that may see it receives it. */
+  const forOwner = await costs.read({ deal: deal, viewer: owner, rates: rates, at: 1 });
+  const forTrade = await costs.read({ deal: deal, viewer: trade, rates: rates, at: 1 });
+  ok("the owner reads the margin of the deal",
+    forOwner.ok === true && forOwner.margin && forOwner.margin.known === true,
+    String(forOwner.ok) + " / " + (forOwner.margin === undefined ? "no margin key"
+      : forOwner.margin === null ? "margin null" : "margin " + String(forOwner.margin.known)) +
+      " / " + (forOwner.file ? "file" : "no file"));
+  ok("a role without the margin right is given no margin at all",
+    forTrade.ok === true && forTrade.margin === null);
+  ok("the auditor reads it, because reconciling is the audit",
+    (await costs.read({ deal: deal, viewer: auditor, rates: rates, at: 1 })).margin !== null);
+
+  /* A scenario writes nothing: the official total is the same afterwards. */
+  const probe = await costs.read({ deal: deal, viewer: owner, rates: rates, at: 1 });
+  ok("the deal's file is still here after the final offers",
+    probe.ok === true && Boolean(probe.file),
+    String(probe.ok) + " / " + (probe.file ? "file" : "no file") + " / " + String(probe.storage));
+  const before = ((await costs.read({ deal: deal, viewer: owner, rates: rates,
+    at: 1 })).file || { version: 0 }).version;
+  const question2 = await costs.scenario({ deal: deal, viewer: owner,
+    changes: [{ lineId: add.line.id, patch: { amount: "2000" } }], rates: rates, at: 1 });
+  const after = ((await costs.read({ deal: deal, viewer: owner, rates: rates,
+    at: 1 })).file || { version: 0 }).version;
+  ok("a scenario changes no official number and no version",
+    question2.ok === true && before === after && before > 0, before + " → " + after);
+
+  /* A rejected line is kept, and it is not in the total. */
+  const rejected = await costs.moveLine({ deal: deal, viewer: finance, by: "Reza (finance)",
+    lineId: add.line.id, status: "rejected", reason: "the invoice does not match" });
+  ok("a line is rejected with its reason and stays in the file",
+    rejected.ok === true && rejected.line.status === "rejected" &&
+    rejected.line.history[0].reason.indexOf("invoice") >= 0);
+  ok("a rejected line needs its reason",
+    (await costs.moveLine({ deal: deal, viewer: finance, by: "Reza (finance)",
+      lineId: add.line.id, status: "rejected", reason: "" })).ok === false);
+
+  /* The permission table itself: the rights this file checks are in one place. */
+  ok("the cost rights are in the one permission table",
+    ["cost:read", "cost:write", "cost:verify", "cost:final", "margin:read",
+      "rate:read", "rate:write"].every(function (name) {
+      return rbac.PERMISSIONS.indexOf(name) !== -1;
+    }));
+  ok("a seller is not given the cost of a deal",
+    !rbac.allows("sales", "cost:read") && rbac.allows("finance", "cost:verify") &&
+    !rbac.allows("trade", "margin:read") && rbac.allows("auditor", "margin:read"));
+  costs.forget();
+})();
+
+/* The person a row belongs to (the proposed 005), written by the one file that
+   writes the rows: only where the migration has made the column, in the same
+   transaction as the row, and read back with it. The build has no database, so this
+   is a check on the code and is not claimed as a database test. */
+(function () {
+  const dbText = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "db.js"), "utf8");
+  ok("the owner column is written only where the migration made it; the meta payload is written always",
+    dbText.indexOf("async function writeOwner(") > 0 &&
+    dbText.indexOf("if (!ownerReady || OWNER_TABLES.indexOf(table) === -1) return;") > 0 &&
+    dbText.indexOf("irx:own:") > 0);
+  ok("each of the five scoped lists writes it with its row",
+    ['writeOwner(client, "messages"', 'writeOwner(client, "contacts"',
+      'writeOwner(client, "tasks"', 'writeOwner(client, "requests"',
+      'writeOwner(client, "deals"'].every(function (call) {
+      return dbText.indexOf(call) > 0;
+    }));
+  /* An offer has no `owner_id` column: the buyer-side offer's account is kept in
+     the payload alone, with the same row, and read back with the offer — without
+     it a restarted server shows the account no offer of its own (D2-18). */
+  ok("a buyer-side offer writes and reads its owner in the payload, with no column",
+    dbText.indexOf('writeOwner(client, "offers"') > 0 &&
+    dbText.indexOf('owners["offers:"') > 0);
+  ok("the column's presence is read once at start-up, and the column is not created here",
+    dbText.indexOf("ownerReady = OWNER_TABLES.every(") > 0 &&
+    dbText.indexOf("column_name = 'owner_id'") > 0 &&
+    dbText.indexOf("add column if not exists owner_id") === -1);
+  ok("the person is read back with every row, from the column or the meta payload",
+    ['owners["deals:"', 'owners["tasks:"', 'owners["messages:"', 'owners["contacts:"',
+      'owners["offers:"'].every(function (one) { return dbText.indexOf(one) > 0; }));
+})();
+
+/* ---- the independent representatives: the one road of a status, the one owner
+   of a customer, and the owner's own commission ---- */
+(async function () {
+  const reps = require("../server/reps.js");
+  reps.forget();
+  const owner = { role: "owner", id: "USR-OWNER" };
+  const manager = { role: "manager", id: "USR-M" };
+  const seller = { role: "sales", id: "USR-S" };
+  const supplier = { role: "supplier", id: "USR-SUP" };
+
+  const made = await reps.create({ role: "owner", name: "Karim Haddad",
+    email: "karim@example.com", country: "ae", region: "Gulf",
+    languages: ["ar", "en"] }, "owner");
+  ok("the owner creates a representative, registered and with its country",
+    made.ok === true && made.representative.status === "registered" &&
+    made.representative.country === "AE", made.error);
+  ok("the representative is on the audit trail", Array.isArray(made.audit) &&
+    made.audit[0].action === "rep.create");
+  ok("one representative per address", (await reps.create({ role: "owner",
+    name: "Twin", email: "karim@example.com", country: "AE" },
+    "owner")).duplicate === true);
+  ok("a country that is not two letters is refused", (await reps.create({
+    role: "owner", name: "X", email: "x@example.com", country: "UAE" },
+    "owner")).ok === false);
+  ok("a manager does not create a representative, only the owner's act",
+    (await reps.create({ role: "sales", name: "Y", email: "y@example.com",
+      country: "TR" }, "sales")).permission === "rep:write");
+
+  const id = made.representative.id;
+  /* The status walks the one road, and a suspension keeps its reason. */
+  ok("a representative is not taken straight to active",
+    (await reps.move({ role: "owner", id: id, status: "active" }, "owner")).ok === false);
+  await reps.move({ role: "owner", id: id, status: "under_review" }, "owner");
+  const approved = await reps.move({ role: "owner", id: id, status: "approved" }, "owner");
+  ok("registered → under review → approved", approved.ok === true &&
+    approved.representative.status === "approved");
+  ok("a suspension needs its reason",
+    (await reps.move({ role: "owner", id: id, status: "inactive" }, "owner")).ok === false);
+  const active = await reps.move({ role: "owner", id: id, status: "active" }, "owner");
+  ok("an approved representative becomes active", active.ok === true &&
+    active.representative.status === "active");
+  ok("a status nobody knows is refused",
+    (await reps.move({ role: "owner", id: id, status: "sleeping" }, "owner")).ok === false);
+
+  /* A customer belongs to one representative, and a record is given only to one
+     that is active. */
+  const assigned = await reps.assign({ role: "manager", id: id, kind: "customer",
+    recordId: "BUY-000001", title: "Nordhandel" }, "manager");
+  ok("an active representative is given a customer", assigned.ok === true &&
+    assigned.representative.customers === 1, assigned.error);
+  ok("the same customer again is refused, not counted twice",
+    (await reps.assign({ role: "owner", id: id, kind: "customer",
+      recordId: "BUY-000001" }, "owner")).duplicate === true);
+  const other = await reps.create({ role: "owner", name: "Laila Nasser",
+    email: "laila@example.com", country: "TR", region: "Anatolia" }, "owner");
+  ok("a customer of one representative is not given to another",
+    (await reps.assign({ role: "owner", id: other.representative.id, kind: "customer",
+      recordId: "BUY-000001" }, "owner")).duplicate === true);
+  ok("a record that is not a customer or a mission is the owner's act",
+    (await reps.assign({ role: "owner", id: id, kind: "deal",
+      recordId: "DEAL-1" }, "owner")).ok === false);
+  ok("a registered representative is given nothing",
+    (await reps.assign({ role: "owner", id: other.representative.id, kind: "mission",
+      recordId: "MS-1" }, "owner")).ok === false);
+  ok("taking a record away needs its reason",
+    (await reps.unassign({ role: "owner", id: id, kind: "customer",
+      recordId: "BUY-000001", reason: "" }, "owner")).ok === false);
+  const away = await reps.unassign({ role: "owner", id: id, kind: "customer",
+    recordId: "BUY-000001", reason: "the customer moved to Türkiye" }, "owner");
+  ok("a record is taken away with its reason and stays in the history",
+    away.ok === true && away.representative.customers === 0 &&
+    away.representative.history.some(function (one) {
+      return String(one.note).indexOf("moved to") >= 0;
+    }));
+
+  /* The commission is the owner's own term. */
+  ok("a manager does not set the commission, even with the network's rights",
+    (await reps.commission({ role: "manager", id: id, mode: "percent", value: "5",
+      currency: "USD" }, "manager")).permission === "rep:write");
+  const paid = await reps.commission({ role: "owner", id: id, mode: "percent",
+    value: "5", currency: "USD" }, "owner");
+  ok("the owner sets the commission", paid.ok === true &&
+    paid.representative.commission.mode === "percent" &&
+    paid.representative.commission.value === 5);
+
+  /* A representative reads its own record and no other. */
+  const ownRecord = await reps.list(Object.assign({}, seller, { repId: id }));
+  ok("a representative reads one record, its own", ownRecord.ok === true &&
+    ownRecord.representatives.length === 1 &&
+    ownRecord.representatives[0].id === id, JSON.stringify(ownRecord).slice(0, 140));
+  const otherRecord = await reps.list(Object.assign({}, seller,
+    { repId: other.representative.id }));
+  ok("another representative's record is not in its answer",
+    otherRecord.representatives.length === 1 &&
+    otherRecord.representatives[0].id !== id);
+  ok("the owner reads every representative",
+    (await reps.list(owner)).representatives.length === 2);
+  ok("a supplier is not given the network",
+    (await reps.list(supplier)).permission === "rep:read");
+  ok("an account that is not linked to a representative has no record",
+    (await reps.list(seller)).permission === "records:own");
+  ok("another representative's performance is not yours to read",
+    (await reps.performance({ role: "sales", id: id, repId: other.representative.id,
+      action: "performance" })).permission === "records:own");
+  reps.forget();
+})();
+
+/* ---- the service requests: the request, its approval, the one send and the answers ---- */
+(async function () {
+  let marker = "create";
+  try {
+  const services = require("../server/services.js");
+  services.forget();
+  const owner = { role: "owner", id: "USR-OWNER", accountName: "owner" };
+  const manager = { role: "manager", id: "USR-M", accountName: "manager" };
+  const rep = { role: "sales", id: "USR-R", repId: "REP-1", accountName: "rep" };
+  const other = { role: "sales", id: "USR-R2", repId: "REP-2", accountName: "rep2" };
+  const supplier = { role: "supplier", id: "USR-SUP" };
+
+  const made = await services.create({ role: "owner", kind: "freight_sea",
+    title: "Sea freight to Hamburg", requestId: "REQ-RFQ-000001", repId: "REP-1",
+    origin: "Bandar Abbas", destination: "Hamburg", quantity: "20", unit: "t",
+    incoterm: "CIF", deadline: "2026-03-01", currency: "USD", channel: "email",
+    providers: ["A forwarder"] }, owner);
+  ok("a service request is opened as a draft, linked to its case and its representative",
+    made.ok === true && made.request.status === "draft" &&
+    made.request.requestId === "REQ-RFQ-000001" && made.request.repId === "REP-1",
+    made.error);
+  ok("the opening is on the audit trail", Array.isArray(made.audit) &&
+    made.audit[0].action === "service.create" && made.audit[0].requestId === "REQ-RFQ-000001");
+  const id = made.request.id;
+  const step = async function (status, who, extra) {
+    marker = "step " + status;
+    return services.step(Object.assign({ id: id, status: status, note: "for the test" },
+      extra || {}), who);
+  };
+  ok("a service that is not in the list is refused",
+    (await services.create({ role: "owner", kind: "rocket", title: "X",
+      destination: "Mars", currency: "USD" }, owner)).ok === false);
+  ok("a case that is not a REQ- is refused",
+    (await services.create({ role: "owner", kind: "customs", title: "Clearing",
+      requestId: "RFQ-1", destination: "DE", currency: "USD" }, owner)).ok === false);
+  ok("a request that is not sent for approval is not approved",
+    (await services.step(Object.assign({ id: id, status: "approved" }), owner)).ok === false);
+
+  const pending = await step("pending_approval", rep);
+  ok("the message is composed for the approval, with what the provider needs",
+    pending.ok === true && String(pending.request.message).indexOf("Hamburg") >= 0 &&
+    String(pending.request.message).indexOf("Bandar Abbas") >= 0 &&
+    pending.request.message.indexOf("buyer") === -1);
+  ok("the one who opened it does not approve it",
+    (await step("approved", { role: "owner", id: "USR-OWNER" })).ok === false);
+  ok("a role that may not approve is refused",
+    (await step("approved", rep)).permission === "service:approve");
+  const approved = await step("approved", manager);
+  ok("another person approves it, and the approval carries its name and moment",
+    approved.ok === true && approved.request.status === "approved" &&
+    approved.request.approvedBy === "manager" && approved.request.approvedAt > 0);
+  ok("a request that is not approved is not sent",
+    (await services.step(Object.assign({ id: id, status: "sent" }), owner)).ok === false);
+  /* A send with no channel is not queued: the store's sender is the only one that
+     can, and without it nothing is queued. */
+  ok("a request is not queued without a sender",
+    (await step("queued", owner)).ok === false);
+  const queued = await services.step({ id: id, status: "queued" }, owner,
+    function (record) { return { id: "OUT-1", ok: true, channel: record.channel }; });
+  ok("an approved request is queued once, with the row of its message",
+    queued.ok === true && queued.request.status === "queued" &&
+    queued.request.outboxId === "OUT-1", queued.error);
+  const sent = await step("sent", owner);
+  ok("a queued request becomes sent only with its queued message",
+    sent.ok === true && sent.request.sentAt > 0);
+  ok("an answer without its price is refused",
+    (await step("answered", owner, { provider: "A forwarder" })).ok === false);
+  const answered = await step("answered", owner, { provider: "A forwarder", price: "1850",
+    currency: "USD", unit: "t", days: "24", validUntil: "2026-03-01" });
+  ok("a provider's answer is recorded against the request it answered",
+    answered.ok === true && answered.request.responses.length === 1 &&
+    answered.request.responses[0].price === 1850 &&
+    answered.request.responses[0].verified === false);
+  await step("answered", owner, { provider: "A second forwarder", price: "2100",
+    currency: "USD", unit: "t", days: "18" });
+  const compared = await services.compare({ id: id }, owner);
+  ok("the answers are compared on the request's own basis",
+    compared.ok === true && compared.offers.length === 2 && compared.choice === null,
+    compared.error);
+  ok("the cheapest is ranked first, and it is not the choice",
+    compared.offers.filter(function (one) { return one.rank === 1; })[0].id ===
+      answered.request.responses[1].id && compared.cheapest !== null);
+  ok("an award without its reason is refused",
+    (await services.step(Object.assign({ id: id, status: "awarded" },
+      { responseId: answered.request.responses[0].id }), owner)).ok === false);
+  ok("a role that may not award is refused",
+    (await services.step(Object.assign({ id: id, status: "awarded" },
+      { responseId: answered.request.responses[0].id, note: "the best transit" }),
+      rep)).permission === "service:award");
+  const awarded = await step("awarded", owner,
+    { responseId: answered.request.responses[0].id, note: "the best transit and price" });
+  ok("the owner awards with its reason, and the chosen answer is named",
+    awarded.ok === true && awarded.request.awarded.responseId ===
+      answered.request.responses[0].id);
+  ok("a second award of the same request is refused",
+    (await services.step(Object.assign({ id: id, status: "awarded" },
+      { responseId: answered.request.responses[1].id, note: "a second choice" }),
+      owner)).duplicate === true);
+
+  /* A representative reads its own requests and no other's. */
+  const ownList = await services.list(rep);
+  ok("a representative reads its own request only", ownList.ok === true &&
+    ownList.requests.length === 1 && ownList.requests[0].repId === "REP-1");
+  const otherList = await services.list(other);
+  ok("another representative's request is not in its answer",
+    otherList.ok === true && otherList.requests.length === 0);
+  ok("the owner reads every request", (await services.list(owner)).requests.length === 1);
+  ok("a supplier is given no service request",
+    (await services.list(supplier)).permission === "service:read");
+  services.forget();
+  } catch (err) {
+    ok("the service rules failed at " + marker + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the management report: every number is a count of the records given ---- */
+(function () {
+  const ops = require("../server/opsreport.js");
+  const at = Date.parse("2026-02-01T00:00:00Z");
+  const network = ops.representatives([{ status: "active" }, { status: "active" },
+    { status: "suspended" }, { status: "registered" }, { status: "approved" },
+    { status: "something" }]);
+  ok("the network is counted by its status, and only an active one may work",
+    network.total === 6 && network.active === 2 && network.canOperate === 2 &&
+    network.suspended === 1 && network.by.registered === 1 &&
+    network.by.approved === 1 && network.by.other === 1);
+
+  const list = [
+    { id: "S1", status: "draft", repId: "R1", requestId: "REQ-A" },
+    { id: "S2", status: "pending_approval", repId: "R1", requestId: "REQ-A" },
+    { id: "S3", status: "sent", repId: "R1", requestId: "REQ-A", deadline: "2026-01-01" },
+    { id: "S4", status: "answered", repId: "R2", requestId: "REQ-A" },
+    { id: "S5", status: "awarded", repId: "R2", requestId: "REQ-A" },
+    { id: "S6", status: "draft", repId: "", requestId: "REQ-A" },
+    { id: "S7", status: "draft", repId: "R1", requestId: "RFQ-1" }
+  ];
+  const service = ops.services(list, at);
+  ok("the service requests are counted by their state",
+    service.total === 7 && service.drafts === 3 && service.needsApproval === 1 &&
+    service.awaitingAnswer === 1 && service.awarded === 1 && service.unapproved === 4,
+    service.total + " / " + service.drafts);
+  ok("a request past its deadline and not answered is late",
+    service.late === 1, String(service.late));
+  ok("a request that names no representative, and one whose case is not REQ-, are named",
+    service.gaps.length === 2 && service.wrongRep === 1 &&
+    service.gaps.some(function (one) { return one.why.indexOf("REQ-") >= 0; }) &&
+    service.gaps.some(function (one) { return one.why.indexOf("representative") >= 0; }),
+    JSON.stringify(service.gaps).slice(0, 160));
+
+  const whole = ops.summary({ representatives: [{ id: "R1", status: "active" },
+    { id: "R2", status: "active" }], services: list }, at);
+  ok("a request whose representative is not in the network is named, not counted",
+    whole.ok === true && whole.orphanRequests.length === 0 && whole.whole === false);
+  ok("the report says what it does not hold, instead of counting it",
+    (function () {
+      const orphan = ops.summary({ representatives: [{ id: "R1", status: "active" }],
+        services: [{ id: "S8", status: "draft", repId: "R9", requestId: "REQ-A" }] }, at);
+      return orphan.orphanRequests.length === 1 &&
+        orphan.orphanRequests[0].repId === "R9" && orphan.whole === false;
+    })());
+  ok("no record is no number invented", (function () {
+    const none = ops.summary({ representatives: [], services: [] }, at);
+    return none.network.total === 0 && none.services.total === 0 &&
+      none.services.late === 0 && none.whole === true;
+  })());
+})();
+
+/* ---- the award of a service request as one line of the deal's cost ---- */
+(async function () {
+  let where = "cost-line";
+  try {
+  const services = require("../server/services.js");
+  const costs = require("../server/costs.js");
+  services.forget();
+  costs.forget();
+  const owner = { role: "owner", id: "USR-OWNER", accountName: "owner" };
+  const deal = { id: "DEAL-000005", product: "Pistachio kernels", value: 96000,
+    qty: "20", unit: "t" };
+  const made = await services.create({ role: "owner", kind: "freight_sea",
+    title: "Sea freight to Hamburg", requestId: "REQ-RFQ-000001", repId: "REP-1",
+    destination: "Hamburg", quantity: "20", unit: "t", incoterm: "CIF",
+    currency: "USD", providers: ["A forwarder"] }, owner);
+  const id = made.request.id;
+  const before = await services.find(id);
+  ok("a service request that is not awarded is no cost of a deal",
+    services.costLine(before, owner).ok === false);
+  const walk = async function (status, extra) {
+    return services.step(Object.assign({ id: id, status: status, note: "for the test" },
+      extra || {}), owner, status === "queued" ? function (record) {
+        return { id: "OUT-1", ok: true, channel: record.channel };
+      } : null);
+  };
+  await walk("pending_approval");
+  await services.step({ id: id, status: "approved", note: "checked" },
+    { role: "manager", id: "USR-M", accountName: "manager" });
+  await walk("queued");
+  await walk("sent");
+  await walk("answered", { provider: "A forwarder", price: "1850", currency: "USD",
+    unit: "t", days: "24" });
+  const awarded = await walk("awarded",
+    { responseId: (await services.find(id)).responses[0].id, note: "the best transit" });
+  const line = services.costLine(await services.find(id), owner);
+  ok("an awarded request is one cost line, estimated and linked to the request",
+    awarded.ok === true && line.ok === true && line.line.category === "freight" &&
+    line.line.serviceId === id && line.line.amount === "1850" &&
+    line.line.currency === "USD", line.error);
+  where = "role";
+  ok("a role that may not write a cost is given no line",
+    services.costLine(await services.find(id), { role: "sales", id: "USR-S" })
+      .permission === "cost:write");
+  where = "add";
+  const added = await costs.addLine({ deal: deal, viewer: { role: "owner",
+    margin: true }, line: line.line, by: "owner" });
+  where = "added";
+  ok("the line is in the deal's cost file, estimated, and it names the request",
+    added.ok === true && added.line.status === "estimated" &&
+    added.line.serviceId === id, added.error);
+  where = "totals";
+  ok("the award does not make it a verified cost",
+    added.ok === true && added.totals.verified.value === "96000.00" &&
+    added.totals.estimated.value === "97850.00",
+    added.error);
+  where = "twice";
+  ok("the same award twice is one line, refused",
+    (await costs.addLine({ deal: deal, viewer: { role: "owner" }, line: line.line,
+      by: "owner" })).duplicate === true);
+  services.forget();
+  costs.forget();
+  } catch (err) {
+    ok("the cost-of-an-award rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the reward engine: the owner's policy, unchanged, as rules ---- */
+(function () {
+  const rewards = require("../server/rewards.js");
+  const T0 = 1767225600000; /* 2026-01-01T00:00:00Z, a fixed moment */
+  const DAY = 24 * 60 * 60 * 1000;
+  const income = { id: "INC-1", kind: "commission", currency: "USD", collected: 100000,
+    tax: 0, refunds: 0, chargebacks: 0, passThrough: 0, actual: true, at: T0 + DAY };
+  const buyer = { repId: "REP-1", side: "buyer", approvedAt: T0, evidenced: true };
+  const supplier = { repId: "REP-2", side: "supplier", approvedAt: T0, evidenced: true };
+
+  const one = rewards.reward({ income: income, attributions: [buyer], ownerApproved: true });
+  ok("a buyer introduction earns 15% of the net collected commission",
+    one.ok === true && one.rewards[0].minor === 15000 && one.state === "payable" &&
+    one.payable === true, one.why);
+  const oneSupplier = rewards.reward({ income: income, attributions: [supplier],
+    ownerApproved: true });
+  ok("a supplier introduction earns 15% of the same net commission",
+    oneSupplier.ok === true && oneSupplier.rewards[0].minor === 15000, oneSupplier.why);
+
+  const twoSplit = rewards.reward({ income: income, attributions: [buyer, supplier],
+    ownerApproved: true });
+  ok("two representatives together are capped at 25% of the net, not 30%",
+    twoSplit.ok === true && twoSplit.capped === true && twoSplit.total === 25000 &&
+    twoSplit.rewards[0].minor + twoSplit.rewards[1].minor === 25000,
+    String(twoSplit.total));
+
+  const oneRep = rewards.reward({ income: income, ownerApproved: true,
+    attributions: [buyer, Object.assign({}, supplier, { repId: "REP-1" })] });
+  ok("one representative who introduced both sides is capped at 25%",
+    oneRep.ok === true && oneRep.total === 25000, String(oneRep.total));
+
+  const deducted = rewards.net({ collected: 100000, tax: 5000, refunds: 3000,
+    chargebacks: 2000, passThrough: 10000 });
+  ok("the basis is net of tax, refunds, chargebacks and pass-through",
+    deducted.ok === true && deducted.minor === 80000, String(deducted.minor));
+  ok("a deduction more than what was collected is refused",
+    rewards.net({ collected: 100, refunds: 200 }).ok === false);
+
+  const estimated = rewards.reward({ income: Object.assign({}, income, { actual: false }),
+    attributions: [buyer], ownerApproved: true });
+  ok("an uncollected income is estimated and never payable",
+    estimated.ok === true && estimated.state === "estimated" && estimated.payable === false);
+  const confirmed = rewards.reward({ income: income, attributions: [buyer],
+    ownerApproved: false });
+  ok("a collected income without the owner's approval is confirmed, not payable",
+    confirmed.ok === true && confirmed.state === "confirmed" && confirmed.payable === false);
+
+  const late = rewards.reward({ income: Object.assign({}, income, { at: T0 + 181 * DAY }),
+    attributions: [buyer], ownerApproved: true });
+  ok("income collected after 180 days earns no reward",
+    late.ok === false && late.expired === true, late.why);
+  const lastDay = rewards.reward({ income: Object.assign({}, income, { at: T0 + 180 * DAY }),
+    attributions: [buyer], ownerApproved: true });
+  ok("income collected on the 180th day is still attributable", lastDay.ok === true);
+
+  const twice = rewards.reward({ income: income, attributions: [buyer],
+    ownerApproved: true, seen: ["INC-1"] });
+  ok("the same collected income is rewarded once, not twice",
+    twice.repeated === true && twice.rewards.length === 0);
+
+  const serviceIncome = { id: "INC-2", kind: "service", currency: "USD",
+    collected: 20000, actual: true, at: T0 + DAY };
+  const service = { repId: "REP-3", side: "service", approvedAt: T0, evidenced: true };
+  const agreed = rewards.reward({ income: serviceIncome, attributions: [service],
+    serviceRateBp: 1200, agreedMinor: 2400, ownerApproved: true });
+  ok("a service reward is the agreed amount, and 10 to 15% is only the suggested rate shown",
+    agreed.ok === true && agreed.total === 2400 && agreed.rewards[0].agreed === true &&
+    agreed.suggested && agreed.suggested.minBp === 1000 &&
+    agreed.suggested.maxBp === 1500, String(agreed.why));
+  ok("a service reward with no agreed amount waits for the negotiation, no rate is computed",
+    (function () {
+      const none = rewards.reward({ income: serviceIncome, attributions: [service],
+        serviceRateBp: 1200, ownerApproved: true });
+      return none.ok === false && none.negotiable === true && none.total === undefined;
+    })());
+  ok("a suggested service rate outside 10 to 15% is refused",
+    rewards.reward({ income: serviceIncome, attributions: [service],
+      serviceRateBp: 1600 }).ok === false &&
+    rewards.reward({ income: serviceIncome, attributions: [service],
+      serviceRateBp: 900 }).ok === false);
+
+  ok("an introduction without its evidence earns no reward",
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [Object.assign({}, buyer, { evidenced: false })] }).ok === false);
+  ok("a record registered by AI earns no representative commission",
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [Object.assign({}, buyer, { registeredBy: "ai" })] }).ok === false);
+  ok("a record registered by the manager earns no representative commission",
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [Object.assign({}, supplier, { registeredBy: "manager" })] }).ok === false);
+  ok("one introduction is registered once, not twice",
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [buyer, Object.assign({}, buyer)] }).duplicate === true);
+
+  const odd = rewards.reward({ income: Object.assign({}, income, { collected: 100001 }),
+    attributions: [buyer, supplier], ownerApproved: true });
+  ok("a capped odd total adds up to the cent",
+    odd.ok === true && odd.total === 25000 &&
+    odd.rewards[0].minor + odd.rewards[1].minor === 25000, String(odd.total));
+})();
+
+/* ---- the collection ledger: a contract is not money, and the reward follows the
+   money actually collected ---- */
+(async function () {
+  let where = "collections";
+  try {
+    const collections = require("../server/collections.js");
+    const rewards = require("../server/rewards.js");
+    const reps = require("../server/reps.js");
+    collections.forget();
+    reps.forget();
+    const finance = { role: "finance", id: "USR-F" };
+    const sales = { role: "sales", id: "USR-S" };
+    const T0 = 1767225600000;
+    const DAY = 24 * 60 * 60 * 1000;
+
+    const term = await collections.due({ dealId: "DEAL-9", currency: "USD", due: 2500,
+      who: finance, offerVersion: "v3" });
+    ok("the commission due is recorded as a term, with its own currency",
+      term.ok === true && term.ledger.due === 2500 && term.ledger.totals.collected === 0 &&
+      term.ledger.totals.status === "uncollected", term.error);
+    ok("a contract is not money: the collection stays zero",
+      term.ok === true && term.ledger.totals.collected === 0 && term.ledger.totals.net === 0);
+
+    where = "role";
+    ok("a seller may not record a collection",
+      (await collections.event({ dealId: "DEAL-9", id: "M-1", amount: 100,
+        ref: "R-1", who: sales })).permission === "cost:write");
+
+    where = "first";
+    const first = await collections.event({ dealId: "DEAL-9", id: "M-1", amount: 1000,
+      ref: "R-1", tax: 50, who: finance, at: T0 + DAY });
+    ok("a collection names its id, its receipt and its date",
+      first.ok === true && first.ledger.totals.collected === 1000 &&
+      first.ledger.totals.net === 950 && first.ledger.totals.status === "partial",
+      first.error);
+    ok("the same event twice is refused, not counted twice",
+      (await collections.event({ dealId: "DEAL-9", id: "M-1", amount: 1000,
+        ref: "R-1", who: finance })).duplicate === true);
+    ok("a collection without its receipt reference is refused",
+      (await collections.event({ dealId: "DEAL-9", id: "M-2", amount: 100,
+        who: finance })).ok === false);
+    ok("a collection in another currency is refused",
+      (await collections.event({ dealId: "DEAL-9", id: "M-3", amount: 100,
+        ref: "R-3", currency: "EUR", who: finance })).ok === false);
+    ok("a refund cannot take away more than was collected and kept",
+      (await collections.event({ dealId: "DEAL-9", id: "M-4", amount: 2000,
+        ref: "R-4", kind: "refund", who: finance })).ok === false);
+
+    where = "settle";
+    const second = await collections.event({ dealId: "DEAL-9", id: "M-5", amount: 1700,
+      ref: "R-5", who: finance, at: T0 + 2 * DAY });
+    ok("the ledger settles when the money reaches the commission due",
+      second.ok === true && second.ledger.totals.status === "settled" &&
+      second.ledger.totals.outstanding === 0, second.error);
+    const back = await collections.event({ dealId: "DEAL-9", id: "M-6", amount: 100,
+      ref: "R-6", kind: "chargeback", who: finance, at: T0 + 3 * DAY });
+    ok("a chargeback is its own event, and the net falls by it",
+      back.ok === true && back.ledger.totals.chargebacks === 100, back.error);
+
+    where = "reward";
+    const record = await collections.load("DEAL-9");
+    const base = collections.incomeOf(record, "M-5");
+    ok("the income handed to the reward is the money actually collected",
+      base.ok === true && base.income.id === "M-5" && base.income.collected === 1700 &&
+      base.income.chargebacks === 100 && base.income.at === T0 + 2 * DAY, base.why);
+
+    const made = await reps.create({ role: "owner", name: "Karim Haddad",
+      email: "karim@example.com", country: "AE" }, "owner");
+    await reps.move({ role: "owner", id: made.representative.id, status: "under_review" }, "owner");
+    await reps.move({ role: "owner", id: made.representative.id, status: "approved" }, "owner");
+    await reps.move({ role: "owner", id: made.representative.id, status: "active" }, "owner");
+    const repId = made.representative.id;
+    const attribution = { repId: repId, side: "buyer", approvedAt: T0, evidenced: true };
+
+    const rewarded = rewards.reward({ income: base.income, ownerApproved: true,
+      attributions: [attribution] });
+    ok("the reward follows the collected net: 15% of what IRX kept",
+      rewarded.ok === true && rewarded.state === "payable" && rewarded.total === 240,
+      rewarded.why);
+    const unapproved = rewards.reward({ income: base.income, ownerApproved: false,
+      attributions: [attribution] });
+    ok("without the owner's approval the reward is confirmed, not payable",
+      unapproved.state === "confirmed" && unapproved.payable === false);
+
+    const empty = await collections.due({ dealId: "DEAL-10", currency: "USD", due: 500,
+      who: finance });
+    ok("a contract with no collection hands no income to the reward",
+      empty.ok === true && collections.incomeOf(await collections.load("DEAL-10"), "").ok === false);
+
+    const storeText = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "server", "store.js"), "utf8");
+    ok("the ledger and the reward are joined in one place",
+      storeText.indexOf("collectionReward: collectionReward") > 0 &&
+      storeText.indexOf("collectionEvent: guarded(collectionEvent)") > 0 &&
+      storeText.indexOf("collectionDue: guarded(collectionDue)") > 0);
+    collections.forget();
+    reps.forget();
+  } catch (err) {
+    ok("the collection ledger rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the buyers and the suppliers: a company, its verification and each
+   product verified apart; the private contact only for the roles that may see it */
+(async function () {
+  let where = "parties";
+  try {
+    const parties = require("../server/parties.js");
+    parties.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const sales = { role: "sales", id: "USR-S" };
+    const made = await parties.create({ kind: "buyer", company: "Nordhandel GmbH",
+      country: "de", city: "Hamburg", sector: "food",
+      contact: { name: "Anna", email: "anna@example.com", phone: "+49 40 1" } }, owner);
+    ok("a company is registered as a buyer with its country",
+      made.ok === true && made.party.kind === "buyer" && made.party.country === "DE" &&
+      made.party.status === "registered", made.error);
+    ok("the owner sees the private contact details",
+      Boolean(made.party.contact) && made.party.contact.email === "anna@example.com");
+    const id = made.party.id;
+
+    where = "products";
+    const verifiedCompany = await parties.move({ id: id, status: "verified" }, owner);
+    ok("a company may be verified and carries no verified product",
+      verifiedCompany.ok === true && verifiedCompany.party.status === "verified" &&
+      verifiedCompany.party.products.length === 0);
+    const product = await parties.product({ id: id, product: "Pistachio kernels",
+      status: "verified" }, owner);
+    ok("a product is verified apart from the company",
+      product.ok === true && product.party.products[0].status === "verified", product.error);
+    ok("the same product in the same state is refused",
+      (await parties.product({ id: id, product: "pistachio kernels", status: "verified" },
+        owner)).duplicate === true);
+
+    where = "private";
+    const all = await parties.list(sales);
+    ok("another role receives no contact details",
+      all.ok === true && all.parties[0].contact === null &&
+      all.parties[0].company === "Nordhandel GmbH", String(all.parties[0].contact));
+    ok("a rejected company needs its reason",
+      (await parties.move({ id: id, status: "rejected" }, owner)).ok === false);
+    ok("a party is a buyer or a supplier",
+      (await parties.create({ kind: "broker", company: "X", country: "AE" },
+        owner)).ok === false);
+    ok("the same company is not registered twice", (await parties.create({
+      kind: "buyer", company: "nordhandel gmbh", country: "DE" }, owner)).duplicate === true);
+    ok("the same company on another side is the same company, not a second record",
+      (await parties.create({ kind: "supplier", company: "Nordhandel GmbH",
+        country: "DE" }, owner)).duplicate === true);
+    parties.forget();
+  } catch (err) {
+    ok("the party rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the five behaviours built last, each with its own named assertion ---- */
+(function () {
+  const sets = [];
+  for (let i = 0; i < 15; i += 1) sets.push([i]);
+  const mapped = dbMapping.readResultSets(sets);
+  ok("database result sets are mapped in query order: rfqs is the fourth, messages the fifth",
+    mapped.units[0] === 0 && mapped.rfqs[0] === 3 && mapped.messages[0] === 4 &&
+    mapped.intake[0] === 14, [mapped.rfqs[0], mapped.messages[0], mapped.intake[0]].join(","));
+
+  const quoteScope = require("../server/scope.js");
+  ok("quote comparison is open only to a role that reads every row",
+    quoteScope.canCompareQuotes({ role: "owner" }) === true &&
+    quoteScope.canCompareQuotes({ role: "sales" }) === false &&
+    quoteScope.canCompareQuotes({ role: "supplier" }) === false);
+})();
+
+/* ---- the margin comes from the saved final-offer snapshot, and a replaced
+   commission stays in the file as removed history ---- */
+(async function () {
+  let where = "margin snapshot";
+  try {
+    const costs = require("../server/costs.js");
+    const documentRules = require("../server/documents.js");
+    costs.forget();
+    documentRules.forget();
+    const deal = { id: "DEAL-SNAP-1", product: "Saffron", value: 96000 };
+    const owner = { role: "owner", margin: true };
+    const finance = { role: "finance", margin: true };
+    await costs.open({ deal: deal, viewer: owner, baseCurrency: "USD", by: "owner" });
+    const line = await costs.addLine({ deal: deal, viewer: owner, by: "owner",
+      line: { category: "freight", description: "sea freight Hamburg", provider: "A forwarder",
+        country: "DE", basis: "fixed", amount: "1850", currency: "USD" } });
+    where = "document";
+    const snapDoc = await documentRules.create({ title: "Freight invoice (snapshot)",
+      kind: "invoice", dealId: deal.id, fileName: "freight-snap.pdf", mime: "application/pdf",
+      data: Buffer.from("freight snap").toString("base64"),
+      who: { role: "owner", id: "USR-OWNER" } });
+    where = "verify";
+    await costs.verifyLine({ deal: deal, viewer: finance, by: "Reza (finance)",
+      lineId: line.line.id, documentId: snapDoc.document.id,
+      source: "the forwarder's offer" });
+    where = "commission";
+    const first = await costs.commission({ deal: deal, viewer: owner, by: "owner",
+      mode: "percent", value: "2" });
+    where = "final";
+    const offer = await costs.finalPrice({ deal: deal, viewer: owner, by: "owner",
+      currency: "USD", incoterm: "CIF", validUntil: "2026-12-31", price: "100000" });
+    ok("the final offer counts the commission once apart from the verified cost",
+      offer.ok === true && offer.offer.cost === "97850.00" &&
+      offer.offer.commission === "1920.00" && offer.offer.build === "99770.00" &&
+      offer.offer.margin === "230.00", offer.error || "offer not made");
+
+    where = "replace";
+    const second = await costs.commission({ deal: deal, viewer: owner, by: "owner",
+      mode: "percent", value: "5" });
+    const file = (await costs.read({ deal: deal, viewer: owner, at: 1 })).file;
+    const old = file.lines.filter(function (one) { return one.id === first.line.id; })[0];
+    ok("a replaced commission keeps the earlier line marked removed, never deleted",
+      second.ok === true && Boolean(old) && old.status === "removed" &&
+      old.history.some(function (one) { return one.what === "removed"; }),
+      old ? old.status : "the earlier line is gone");
+
+    where = "snapshot";
+    const after = await costs.read({ deal: deal, viewer: owner, at: 1 });
+    ok("the margin stays the saved offer's snapshot after the commission changes",
+      after.ok === true && after.margin && after.margin.known === true &&
+      after.margin.margin.value === "230.00" && after.totals.commission.value === "4800.00",
+      [after.margin && after.margin.known, after.margin && after.margin.margin &&
+        after.margin.margin.value, after.totals && after.totals.commission &&
+        after.totals.commission.value].join(" / "));
+    costs.forget();
+  } catch (err) {
+    ok("the margin snapshot rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- a party is linked to the account that acts for it and to its deals ---- */
+(async function () {
+  let where = "party link";
+  try {
+    const parties = require("../server/parties.js");
+    parties.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const made = await parties.create({ kind: "supplier", company: "Rafsanjan Union",
+      country: "IR", contact: { name: "Reza", email: "reza@example.com" } }, owner);
+    const id = made.party.id;
+    const linked = await parties.link({ id: id, account: "USR-SUP-1",
+      dealId: "DEAL-000005" }, owner);
+    ok("a party is linked to its account and its deal",
+      linked.ok === true && linked.party.accounts.indexOf("USR-SUP-1") >= 0 &&
+      linked.party.deals.indexOf("DEAL-000005") >= 0, linked.error);
+    ok("the same account twice is refused, not repeated",
+      (await parties.link({ id: id, account: "USR-SUP-1" }, owner)).duplicate === true);
+    ok("a link with nothing to link is refused",
+      (await parties.link({ id: id }, owner)).ok === false);
+    ok("a party is found by its id and an unknown id is null",
+      (await parties.find(id)).id === id && (await parties.find("SUP-NONE")) === null);
+    parties.forget();
+  } catch (err) {
+    ok("the party link rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the Document Center: an allow-listed type, a size cap, no path from the
+   caller, a version chain that keeps the old one, and a verifier who is not any
+   role ---- */
+(async function () {
+  let where = "documents";
+  try {
+    const documents = require("../server/documents.js");
+    documents.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const created = await documents.create({ title: "Bill of lading", kind: "certificate",
+      dealId: "DEAL-000005", fileName: "../../etc/passwd.pdf", mime: "application/pdf",
+      data: Buffer.from("hello").toString("base64"), who: owner });
+    ok("a document is attached to a deal and the caller's name is only a bare name",
+      created.ok === true && created.document.dealId === "DEAL-000005" &&
+      created.document.file.name === "passwd.pdf" && created.document.file.bytes === 5,
+      created.error);
+    ok("the list view carries no bytes",
+      created.document.file.data === undefined &&
+      created.document.file.sha256 && created.document.file.sha256.length === 64);
+
+    where = "permission";
+    ok("a role without doc:read is refused the documents",
+      (await documents.list({ who: { role: "supplier" } })).permission === "doc:read");
+    const raw = await documents.file({ id: created.document.id, who: owner });
+    ok("the raw file comes back only through file(), as its own bytes",
+      raw.ok === true && Buffer.from(raw.data, "base64").toString() === "hello", raw.error);
+
+    where = "limits";
+    ok("a file type not on the list is refused",
+      (await documents.create({ title: "A program", dealId: "DEAL-1", fileName: "a.exe",
+        mime: "application/x-msdownload", data: Buffer.from("x").toString("base64"),
+        who: owner })).ok === false);
+    ok("a document with no deal and no party is refused",
+      (await documents.create({ title: "No owner", fileName: "a.pdf", mime: "application/pdf",
+        data: Buffer.from("x").toString("base64"), who: owner })).ok === false);
+    ok("a role without doc:write attaches no document",
+      (await documents.create({ title: "By sales", dealId: "DEAL-1", fileName: "a.pdf",
+        mime: "application/pdf", data: Buffer.from("x").toString("base64"),
+        who: { role: "sales", id: "S" } })).permission === "doc:write");
+
+    where = "verify";
+    const verified = await documents.verify({ id: created.document.id, status: "verified",
+      who: { role: "compliance", id: "C" } });
+    ok("compliance verifies a document", verified.ok === true &&
+      verified.document.status === "verified", verified.error);
+    ok("a document already verified is not verified twice",
+      (await documents.verify({ id: created.document.id, status: "verified",
+        who: owner })).duplicate === true);
+
+    where = "versions";
+    const v2 = await documents.create({ title: "Bill of lading v2", kind: "certificate",
+      dealId: "DEAL-000005", fileName: "bol-v2.pdf", mime: "application/pdf",
+      data: Buffer.from("hello again").toString("base64"), who: owner,
+      replaces: created.document.id });
+    const old = await documents.load(created.document.id);
+    ok("a new version keeps the old one marked superseded",
+      v2.ok === true && v2.document.version === 2 && old.status === "superseded",
+      v2.error || (old && old.status));
+    ok("a superseded version is not verified again",
+      (await documents.verify({ id: old.id, status: "verified", who: owner })).ok === false);
+    documents.forget();
+  } catch (err) {
+    ok("the document rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the synthetic trade chain, every record fictional and in this process
+   only: buyer, supplier, verified product, commission term, a collection, and a
+   reward that is payable only with the owner's approval. No payment is made. ---- */
+(async function () {
+  let where = "trade chain";
+  try {
+    const parties = require("../server/parties.js");
+    const collections = require("../server/collections.js");
+    const rewards = require("../server/rewards.js");
+    const reps = require("../server/reps.js");
+    parties.forget(); collections.forget(); reps.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const finance = { role: "finance", id: "USR-FIN" };
+    const T0 = 1767225600000;
+    const DAY = 24 * 60 * 60 * 1000;
+
+    const buyer = await parties.create({ kind: "buyer", company: "Nordhandel GmbH",
+      country: "DE", city: "Hamburg", contact: { name: "Anna", email: "anna@example.com" } },
+      owner);
+    const supplier = await parties.create({ kind: "supplier",
+      company: "Rafsanjan Pistachio Union", country: "IR", city: "Rafsanjan" }, owner);
+    ok("chain 1: a buyer company and a supplier company are registered",
+      buyer.ok === true && supplier.ok === true && buyer.party.kind === "buyer" &&
+      supplier.party.kind === "supplier");
+    await parties.move({ id: supplier.party.id, status: "verified" }, owner);
+    const product = await parties.product({ id: supplier.party.id,
+      product: "Pistachio kernels", status: "verified" }, owner);
+    ok("chain 2: the supplier and its product are verified separately",
+      product.ok === true && product.party.products[0].status === "verified");
+
+    where = "link";
+    const dealId = "DEAL-CHAIN-1";
+    await parties.link({ id: buyer.party.id, account: "USR-BUYER", dealId: dealId }, owner);
+    await parties.link({ id: supplier.party.id, account: "USR-SUPPLIER", dealId: dealId }, owner);
+    const rep = await reps.create({ role: "owner", name: "Karim Haddad",
+      email: "karim.chain@example.com", country: "AE" }, "owner");
+    for (const status of ["under_review", "approved", "active"]) {
+      await reps.move({ role: "owner", id: rep.representative.id, status: status }, "owner");
+    }
+    const repId = rep.representative.id;
+
+    where = "collection";
+    const term = await collections.due({ dealId: dealId, currency: "USD", due: 2500,
+      who: finance });
+    const paid = await collections.event({ dealId: dealId, id: "M-CHAIN-1", amount: 2500,
+      ref: "SWIFT-778", who: finance, at: T0 + DAY });
+    ok("chain 3: the commission due is a term and the receipt settles the collection",
+      term.ok === true && paid.ok === true && paid.ledger.totals.collected === 2500 &&
+      paid.ledger.totals.net === 2500 && paid.ledger.totals.status === "settled", paid.error);
+
+    where = "reward";
+    const income = collections.incomeOf(await collections.load(dealId), "M-CHAIN-1");
+    const attribution = { repId: repId, side: "buyer", approvedAt: T0, evidenced: true };
+    const waiting = rewards.reward({ income: income.income, ownerApproved: false,
+      attributions: [attribution] });
+    ok("chain 4: the reward on collected money is confirmed until the owner approves it",
+      waiting.ok === true && waiting.state === "confirmed" && waiting.total === 375 &&
+      waiting.payable === false, waiting.why);
+    const payable = rewards.reward({ income: income.income, ownerApproved: true,
+      attributions: [attribution] });
+    ok("chain 5: only the owner's approval makes it payable, and nothing is paid",
+      payable.ok === true && payable.state === "payable" && payable.payable === true &&
+      payable.total === 375, payable.why);
+    ok("chain 6: the same collected income is never rewarded twice",
+      rewards.reward({ income: income.income, ownerApproved: true,
+        attributions: [attribution], seen: [income.income.id] }).repeated === true);
+    parties.forget(); collections.forget(); reps.forget();
+  } catch (err) {
+    ok("the synthetic trade chain failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- a request states its trade path, and a word that is not one of the four is
+   refused, never stored ---- */
+(function () {
+  const requestRules = require("../server/request.js");
+  const ask = { buyerId: "B", product: "pistachio", qty: 10, unit: "kg", currency: "USD" };
+  const good = requestRules.create(Object.assign({}, ask, { path: "export" }), 9, 1000);
+  ok("a request states its trade path: domestic, export, import or service",
+    good.ok === true && good.record.path === "export" &&
+    requestRules.create(Object.assign({}, ask, { path: "domestic" }), 9, 1000).ok === true &&
+    requestRules.create(Object.assign({}, ask, { path: "space" }), 9, 1000).ok === false,
+    good.error || String(good.record && good.record.path));
+})();
+
+/* ---- the owner's approval of a collected income's reward: one record per income,
+   written by the owner only, naming the exact numbers, and paying nothing ---- */
+(async function () {
+  let where = "approval";
+  try {
+    const collections = require("../server/collections.js");
+    const reps = require("../server/reps.js");
+    collections.forget();
+    reps.forget();
+    const T0 = 1767225600000;
+    const DAY = 24 * 60 * 60 * 1000;
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const finance = { role: "finance", id: "USR-FIN" };
+    const dealId = "DEAL-APP-1";
+    await collections.due({ dealId: dealId, currency: "USD", due: 2500, who: finance });
+    await collections.event({ dealId: dealId, id: "M-APP-1", amount: 2500, ref: "R-APP",
+      who: finance, at: T0 + DAY });
+    const rep = await reps.create({ role: "owner", name: "Karim Haddad",
+      email: "karim.app@example.com", country: "AE" }, "owner");
+    for (const status of ["under_review", "approved", "active"]) {
+      await reps.move({ role: "owner", id: rep.representative.id, status: status }, "owner");
+    }
+    const attribution = { repId: rep.representative.id, side: "buyer", approvedAt: T0,
+      evidenced: true };
+
+    where = "role";
+    ok("a role that is not the owner approves no payable reward",
+      (await collections.approveReward({ dealId: dealId, eventId: "M-APP-1",
+        attributions: [attribution], who: finance })).permission === "cost:final");
+
+    where = "approve";
+    const approved = await collections.approveReward({ dealId: dealId, eventId: "M-APP-1",
+      attributions: [attribution], who: owner });
+    ok("the owner's approval is one record naming the exact numbers",
+      approved.ok === true && approved.approval.state === "payable" &&
+      approved.approval.total === 375 && approved.approval.rewards[0].minor === 375,
+      approved.error || String(approved.approval && approved.approval.total));
+    ok("the same collected income is approved once",
+      (await collections.approveReward({ dealId: dealId, eventId: "M-APP-1",
+        attributions: [attribution], who: owner })).duplicate === true);
+    ok("the deal's approvals are read back with the ledger",
+      (await collections.approvalsOf(dealId)).length === 1);
+
+    where = "empty";
+    await collections.due({ dealId: "DEAL-APP-2", currency: "USD", due: 100, who: finance });
+    ok("a contract with no collection has no reward to approve",
+      (await collections.approveReward({ dealId: "DEAL-APP-2", attributions: [attribution],
+        who: owner })).ok === false);
+    collections.forget();
+    reps.forget();
+  } catch (err) {
+    ok("the reward approval rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the portal page: a sign-in for the buyer and supplier accounts, reading only
+   the server's own scoped answers; the session record carries the party it acts for ---- */
+(async function () {
+  let where = "portal";
+  try {
+    const accounts = require("../server/accounts.js");
+    const opened = await accounts.sessionStart({ uid: "USR-B", role: "sales",
+      partyId: "BUY-1", supplierId: "" });
+    ok("a session keeps the party the account acts for",
+      opened.partyId === "BUY-1" && opened.role === "sales", opened.partyId);
+    const page = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "irx-portal.html"), "utf8");
+    ok("the portal page signs in and reads the scoped server answers",
+      page.indexOf("/api/auth/login") > 0 && page.indexOf("/api/requests") > 0 &&
+      page.indexOf("/api/auth/me") > 0 && page.indexOf("/api/state") > 0 &&
+      page.indexOf("/api/tickets") > 0);
+  } catch (err) {
+    ok("the portal rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the matching engine: a ranking of the records with its reasons — product,
+   quantity against capacity, country, delivery term, payment term, documents and
+   target price — and never a choice; a pending product is not a verified product ---- */
+(function () {
+  const matching = require("../server/matching.js");
+  const request = { id: "REQ-1", product: "Pistachio kernels", qty: "20 tons",
+    destCountry: "DE", incoterm: "CIF", paymentTerms: "LC at sight",
+    documents: ["certificate of origin"], currency: "USD", targetPrice: "5.5" };
+  const candidates = [
+    { id: "SUP-1", kind: "supplier", company: "Rafsanjan Union", country: "IR", status: "verified",
+      capacity: "500 tons", incoterms: ["FOB", "CIF"], paymentTerms: ["LC at sight"],
+      documents: ["certificate of origin", "phytosanitary certificate"], price: "5.20",
+      currency: "USD", products: [{ name: "Pistachio kernels", status: "verified" }] },
+    { id: "SUP-2", kind: "supplier", company: "Hamburg Nuts", country: "DE", status: "registered",
+      price: "6.50", currency: "USD",
+      products: [{ name: "Pistachio kernels", status: "pending" }] },
+    { id: "SUP-3", kind: "supplier", company: "Saffron House", country: "IR", status: "verified",
+      products: [{ name: "Saffron threads", status: "verified" }] },
+    { id: "SUP-4", kind: "supplier", company: "Blocked Co", country: "IR", status: "suspended",
+      products: [{ name: "Pistachio kernels", status: "verified" }] },
+    { id: "SUP-5", kind: "supplier", company: "Tehran Kernels", country: "DE", status: "verified",
+      capacity: "10 tons", products: [{ name: "Pistachio kernels", status: "verified" }] }
+  ];
+  const ranked = matching.rank(request, candidates);
+  ok("the matching engine ranks the fullest verified offer first and excludes a non-matching or suspended one",
+    ranked.length === 3 && ranked[0].supplierId === "SUP-1" && ranked[1].supplierId === "SUP-5" &&
+    ranked[2].supplierId === "SUP-2" && ranked[0].score === 90 && ranked[1].score === 75 &&
+    ranked[2].score === 50 && ranked.every(function (one) {
+      return one.supplierId !== "SUP-3" && one.supplierId !== "SUP-4";
+    }), JSON.stringify(ranked.map(function (one) { return [one.supplierId, one.score]; })));
+  ok("the score names its reasons: delivery, payment, documents, price and capacity",
+    ranked[0].reasons.indexOf("the capacity covers the requested quantity") >= 0 &&
+    ranked[0].reasons.indexOf("the supplier offers the requested delivery term (CIF)") >= 0 &&
+    ranked[0].reasons.indexOf("the supplier accepts the requested payment term") >= 0 &&
+    ranked[0].reasons.indexOf("every document the request names is held") >= 0 &&
+    ranked[0].reasons.indexOf("the offered price is within the target") >= 0);
+  ok("a candidate's reasons say only what its record says: a pending product is not verified",
+    ranked[2].verifiedProduct === false && ranked[2].verifiedCompany === false &&
+    ranked[2].reasons.indexOf("the matching product is verified") === -1 &&
+    ranked[2].reasons.indexOf("the supplier is in the destination country") >= 0 &&
+    ranked[2].reasons.indexOf("the offered price is within the target") === -1);
+  ok("a capacity that does not cover the quantity scores as recorded, not as covering",
+    ranked[1].reasons.indexOf("the capacity covers the requested quantity") === -1 &&
+    ranked[1].reasons.indexOf("a capacity is recorded") >= 0);
+  ok("the engine returns a ranking and never chooses a supplier",
+    Object.keys(ranked[0]).indexOf("chosen") === -1);
+})();
+
+/* ---- the acquisition register: a discovered lead is never verified; a person
+   reviews it, then promotes it into a party (its own verification still ahead) or
+   rejects it with a reason ---- */
+(async function () {
+  let where = "acquisition";
+  try {
+    const acquisition = require("../server/acquisition.js");
+    acquisition.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const trader = { role: "trade", id: "USR-TRADE" };
+    const seller = { role: "supplier", id: "USR-S", supplierId: "SUP-1" };
+    ok("a lead with no source is not recorded",
+      (await acquisition.discover({ kind: "supplier", company: "Anadolu Nuts",
+        country: "TR", source: "" }, owner)).ok === false);
+    where = "discover";
+    const lead = await acquisition.discover({ kind: "supplier", company: "Anadolu Nuts",
+      country: "TR", product: "Pistachio kernels", source: "a public trade directory",
+      evidence: "a listing page" }, trader);
+    ok("a discovered lead is recorded as discovered, never as verified",
+      lead.ok === true && lead.lead.status === "discovered" &&
+      lead.lead.source === "a public trade directory" &&
+      lead.lead.origin === "manual" && lead.lead.registeredBy === "manual" &&
+      lead.lead.registrant === "USR-TRADE", lead.error);
+    ok("the same company is not registered as a second lead",
+      (await acquisition.discover({ kind: "supplier", company: "anadolu nuts",
+        country: "TR", source: "another public directory",
+        evidence: "a second page" }, trader)).duplicate === true);
+    ok("a supplier role records no lead",
+      (await acquisition.discover({ kind: "supplier", company: "X Co", country: "TR",
+        source: "a directory" }, seller)).ok === false);
+    where = "review";
+    const reviewed = await acquisition.move({ id: lead.lead.id, status: "reviewed" }, trader);
+    ok("a person marks the lead reviewed", reviewed.ok === true &&
+      reviewed.lead.status === "reviewed", reviewed.error);
+    ok("a rejected lead needs its reason",
+      (await acquisition.move({ id: lead.lead.id, status: "rejected", reason: "" },
+        trader)).ok === false);
+    where = "promote";
+    const promoted = await acquisition.promoted({ id: lead.lead.id, by: "owner" }, "SUP-9");
+    ok("the lead is promoted to a party record, its own verification still ahead",
+      promoted.ok === true && promoted.lead.status === "promoted" &&
+      promoted.lead.partyId === "SUP-9");
+    ok("a promoted lead is not promoted twice",
+      (await acquisition.promoted({ id: lead.lead.id }, "SUP-10")).duplicate === true);
+    acquisition.forget();
+  } catch (err) {
+    ok("the acquisition rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the AI usage ledger and its ceiling: every call costs micro-USD, a period
+   with no budget spends nothing, and a call that would pass the ceiling is refused ---- */
+(function () {
+  const usage = require("../server/aiusage.js");
+  const T0 = 1767225600000;
+  const DAY = 24 * 60 * 60 * 1000;
+  ok("a call's cost is tokens times the price of a thousand, in micro-USD",
+    usage.costMicros(1000, 0.003) === 3000 && usage.costMicros(500, 0.002) === 1000);
+  ok("a usage row without its model or without a cost is refused",
+    usage.row({ tokens: 100, pricePer1k: 0.003 }, T0).ok === false &&
+    usage.row({ model: "gpt", tokens: 100 }, T0).ok === false);
+  const first = usage.row({ model: "gpt", task: "assistant", tokens: 1000,
+    pricePer1k: 0.002 }, T0);
+  const second = usage.row({ model: "gpt", tokens: 2000, pricePer1k: 0.002 }, T0 + DAY / 2);
+  ok("a usage row names the model, the tokens and the cost in micro-USD",
+    first.ok === true && first.row.usdMicros === 2000 && first.row.model === "gpt",
+    first.why);
+  const entries = [first.row, second.row];
+  const today = usage.since(entries, T0 + DAY / 2, DAY);
+  ok("the period reads only the rows inside it",
+    today.length === 2 && usage.totals(today).usdMicros === 6000 &&
+    usage.since(entries, T0 + 2 * DAY, DAY).length === 0);
+  ok("no ceiling means no call: the AI spends nothing",
+    usage.allowed(entries, { at: T0 + DAY / 2, budgetMicros: 0 }).ok === false &&
+    usage.allowed(entries, { at: T0 + DAY / 2 }).ok === false);
+  ok("a call below the ceiling is allowed and the rest is named",
+    usage.allowed(entries, { at: T0 + DAY / 2, budgetMicros: 20000,
+      estimateMicros: 1000 }).ok === true &&
+    usage.allowed(entries, { at: T0 + DAY / 2, budgetMicros: 20000,
+      estimateMicros: 1000 }).left === 13000);
+  ok("a call that would pass the ceiling is refused",
+    usage.allowed(entries, { at: T0 + DAY / 2, budgetMicros: 6000,
+      estimateMicros: 1 }).ok === false &&
+    usage.allowed(entries, { at: T0 + DAY / 2, budgetMicros: 6000,
+      estimateMicros: 1 }).why.indexOf("ceiling") >= 0);
+})();
+
+/* ---- the assistant is governed: no model call when the owner's ceiling refuses
+   it, and with no key set the prepared answer stands without recording a cost ---- */
+(async function () {
+  let where = "assistant budget";
+  try {
+    const assistant = require("../server/assistant.js");
+    let asked = 0;
+    let refused = "";
+    try {
+      await assistant.chat("What is the pipeline worth?", [], {
+        allowed: async function () { asked += 1;
+          return { ok: false, why: "the ceiling of the period is reached" }; }
+      });
+    } catch (err) {
+      refused = String((err && err.message) || "");
+    }
+    ok("the assistant calls no model when the owner's ceiling refuses it",
+      asked === 1 && refused.indexOf("budget") >= 0 && refused.indexOf("ceiling") >= 0,
+      refused);
+    let recorded = 0;
+    const answer = await assistant.chat("What is the pipeline worth?", [], {
+      allowed: async function () { return { ok: true }; },
+      record: async function () { recorded += 1; }
+    });
+    ok("with the ceiling allowed and no key set, the prepared answer stands and nothing is recorded",
+      Boolean(answer && (answer.en || answer.fa)) && recorded === 0);
+  } catch (err) {
+    ok("the assistant budget rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the logistics register: the chain moves forward, every event says
+   simulated or recorded, and delivered or cancelled is final ---- */
+(async function () {
+  let where = "logistics";
+  try {
+    const logistics = require("../server/logistics.js");
+    logistics.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const seller = { role: "supplier", id: "USR-S", supplierId: "SUP-1" };
+    ok("a shipment belongs to a deal and names its origin and destination",
+      (await logistics.create({ mode: "sea", origin: "Bandar Abbas",
+        destination: "Hamburg", simulated: true }, owner)).ok === false);
+    ok("a shipment event must say simulated or recorded",
+      (await logistics.create({ dealId: "DEAL-1", mode: "sea", origin: "Bandar Abbas",
+        destination: "Hamburg" }, owner)).ok === false);
+    const made = await logistics.create({ dealId: "DEAL-1", mode: "sea",
+      origin: "Bandar Abbas", destination: "Hamburg", simulated: true }, owner);
+    ok("a shipment is booked with its first event, labelled simulated",
+      made.ok === true && made.shipment.status === "booked" &&
+      made.shipment.events[0].simulated === true && made.shipment.onlySimulated === true,
+      made.error);
+    ok("a supplier role changes no shipment",
+      (await logistics.event({ id: made.shipment.id, code: "in_transit" }, seller))
+        .permission === "service:write");
+    where = "chain";
+    ok("the chain does not jump a step",
+      (await logistics.event({ id: made.shipment.id, code: "customs", simulated: false },
+        owner)).ok === false);
+    const moved = await logistics.event({ id: made.shipment.id, code: "in_transit",
+      place: "at sea", simulated: false }, owner);
+    ok("a recorded event is counted apart from the simulated ones",
+      moved.ok === true && moved.shipment.status === "in_transit" &&
+      moved.shipment.simulatedEvents === 1 && moved.shipment.recordedEvents === 1 &&
+      moved.shipment.onlySimulated === false, moved.error);
+    ok("a delayed shipment needs its reason",
+      (await logistics.event({ id: made.shipment.id, code: "delayed",
+        simulated: true }, owner)).ok === false);
+    await logistics.event({ id: made.shipment.id, code: "customs", simulated: true }, owner);
+    const done = await logistics.event({ id: made.shipment.id, code: "delivered",
+      simulated: false }, owner);
+    ok("the shipment is delivered and nothing moves after it",
+      done.ok === true && done.shipment.status === "delivered" &&
+      (await logistics.event({ id: made.shipment.id, code: "cancelled",
+        reason: "test", simulated: true }, owner)).ok === false);
+    logistics.forget();
+  } catch (err) {
+    ok("the logistics rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the support centre: a ticket of one person, answered and closed with its
+   reason; a role without records:all reads and answers only its own ---- */
+(async function () {
+  let where = "tickets";
+  try {
+    const tickets = require("../server/tickets.js");
+    tickets.forget();
+    const supplier = { role: "supplier", id: "USR-S1" };
+    const other = { role: "supplier", id: "USR-S2" };
+    const owner = { role: "owner", id: "USR-OWNER" };
+    ok("a ticket needs its subject and what it is about",
+      (await tickets.create({ subject: "", message: "x" }, supplier)).ok === false);
+    where = "create";
+    const made = await tickets.create({ subject: "Customs delay at Hamburg",
+      kind: "complaint", priority: "high", dealId: "DEAL-1",
+      message: "The container is held." }, supplier);
+    ok("a supplier opens a ticket with its kind and priority",
+      made.ok === true && made.ticket.status === "open" &&
+      made.ticket.kind === "complaint" && made.ticket.messages.length === 1, made.error);
+    where = "reply";
+    const reply = await tickets.reply({ id: made.ticket.id, message: "Any update?" }, owner);
+    ok("another person answers the ticket and it reads answered",
+      reply.ok === true && reply.ticket.status === "answered" &&
+      reply.ticket.messages.length === 2, reply.error);
+    const listOwn = await tickets.list({ who: supplier });
+    const listOther = await tickets.list({ who: other });
+    ok("a role without records:all reads only its own ticket",
+      listOwn.tickets.length === 1 && listOther.tickets.length === 0);
+    ok("another account does not answer this ticket",
+      (await tickets.reply({ id: made.ticket.id, message: "hi" }, other)).status === 403);
+    ok("closing a ticket needs its reason",
+      (await tickets.close({ id: made.ticket.id, reason: "" }, owner)).ok === false);
+    where = "close";
+    const closed = await tickets.close({ id: made.ticket.id,
+      reason: "resolved with the forwarder" }, owner);
+    ok("the ticket is closed and takes no reply",
+      closed.ok === true && closed.ticket.status === "closed" &&
+      (await tickets.reply({ id: made.ticket.id, message: "one more thing" },
+        supplier)).ok === false);
+    tickets.forget();
+  } catch (err) {
+    ok("the ticket rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- the report's commission truth block: the two totals are shown side by side
+   and a difference is counted, never silently replaced ---- */
+(function () {
+  const report = require("../server/report.js");
+  const doc = { deals: [
+    { id: "D-1", stage: "contract", value: 1000, commission: 50, fee: 0 },
+    { id: "D-2", stage: "contract", value: 2000, commission: 100, fee: 0 },
+    { id: "D-3", stage: "lead", value: 500, commission: 25, fee: 0 }
+  ] };
+  const truths = [
+    { dealId: "D-1", source: "cost-file", commission: { value: "60.00", currency: "USD" },
+      dealCommission: 50, differs: true },
+    { dealId: "D-2", source: "deal-record", commission: { value: "100", currency: "" },
+      dealCommission: 100, differs: false },
+    { dealId: "D-3", source: "none", commission: null, dealCommission: 25, differs: false }
+  ];
+  const out = report.summary(doc, { storage: "memory", version: 1 }, truths);
+  ok("the report shows the commission truth apart from the raw deal sum, counting conflicts",
+    out.deals.commission === 175 && out.commissionTruth.deals === 3 &&
+    out.commissionTruth.fromCostFile === 1 && out.commissionTruth.fromDealRecord === 1 &&
+    out.commissionTruth.none === 1 && out.commissionTruth.conflicts === 1 &&
+    out.commissionTruth.costFileTotal === 60 && out.commissionTruth.dealRecordTotal === 175 &&
+    out.commissionTruth.source === "mixed",
+    JSON.stringify(out.commissionTruth));
+  const csv = report.csv(out);
+  ok("the CSV carries the commission truth rows and the conflict count",
+    csv.indexOf("commissionTruth,costFileTotal,60") >= 0 &&
+    csv.indexOf("commissionTruth,conflicts,1") >= 0);
+})();
+
+/* ---- the representative's commission payment: the four simple states, the day
+   of settlement read from the ledger's own events, the approved share and the
+   real deposit with its receipt. What needs a stored record is exercised over
+   HTTP (ownerListsTest); the pure rules and the module's own gate are here. ---- */
+(function () {
+  const payments = require("../server/payments.js");
+  const source = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "payments.js"), "utf8");
+  ok("the payment has the four simple states of the owner's policy",
+    payments.STATUSES.length === 4 &&
+    payments.STATUSES.indexOf("waiting_settlement") !== -1 &&
+    payments.STATUSES.indexOf("eligible") !== -1 &&
+    payments.STATUSES.indexOf("awaiting_deposit") !== -1 &&
+    payments.STATUSES.indexOf("paid") !== -1);
+  ok("a share is paid only after settlement and approval, and paid only with the record",
+    payments.statusOf(false, true, false) === "waiting_settlement" &&
+    payments.statusOf(true, false, false) === "eligible" &&
+    payments.statusOf(true, true, false) === "awaiting_deposit" &&
+    payments.statusOf(true, true, true) === "paid");
+  ok("the day of settlement is read from the ledger's own events, and only when it settled",
+    payments.settledAt({ due: 100, events: [
+      { kind: "collection", at: 5000, amount: 60 },
+      { kind: "collection", at: 9000, amount: 40 }
+    ] }) === new Date(9000).toISOString().slice(0, 10) &&
+    payments.settledAt({ due: 100, events: [{ kind: "collection", at: 5000, amount: 60 }] }) === "");
+  ok("only the owner or a finance role records a payment, and only after the deposit",
+    payments.PAYERS.join(",") === "owner,finance" &&
+    source.indexOf("only the owner or a finance role records a representative's payment") > 0 &&
+    source.indexOf("the deal is not fully settled with IRX") > 0 &&
+    source.indexOf("the owner has not approved the reward of this collected income yet") > 0 &&
+    source.indexOf("the paid amount is the approved share") > 0);
+  ok("the receipt is the image of the real deposit, linked and never changed or deleted",
+    source.indexOf("the receipt image is needed") > 0 &&
+    source.indexOf("this share is already recorded as paid") > 0 &&
+    source.indexOf("this receipt is already attached to another payment") > 0 &&
+    source.indexOf("another representative's receipt is not yours to read") > 0 &&
+    ["remove", "delete", "edit", "change", "update"].every(function (name) {
+      return typeof payments[name] === "undefined";
+    }));
+})();
+
+/* ---- the Finance page's invoices panel: a view and a form over /api/invoices,
+   the draft prefilled from the Commission truth row of the chosen deal, and an
+   action offered only where the invoice's own status and the role's right allow
+   it. Read from the page's text; the display itself is measured in a browser. ---- */
+(function () {
+  const page = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-command.html"), "utf8");
+  ok("the finance page reads and changes the invoice register through its route",
+    page.indexOf("id='invoiceList'") > 0 && page.indexOf("id='invoiceForm'") > 0 &&
+    page.indexOf('"/api/invoices"') > 0 && page.indexOf("wireFinance();") > 0);
+  ok("the draft is prefilled from the Commission truth row of the chosen deal",
+    page.indexOf("commissionTruthRows") > 0 && page.indexOf("INVOICES.truth") > 0 &&
+    page.indexOf("invTruth") > 0 && page.indexOf("Prefilled from commission truth") > 0);
+  ok("issue and void are offered only where the status and the role allow them",
+    page.indexOf("data-inv-issue") > 0 && page.indexOf("data-inv-void") > 0 &&
+    page.indexOf('role === "owner"') > 0 && page.indexOf('"cost:write"') > 0);
+})();
+
+/* ---- the P1 final report: the file in docs/ read through its own owner route,
+   with a button in the reports view and no second copy of the text in the page ---- */
+(function () {
+  const page = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-command.html"), "utf8");
+  const index = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "index.js"), "utf8");
+  ok("the P1 final report is in the documents map and read through its own route",
+    index.indexOf('"/api/p1-final": "P1-FINAL-REPORT.md"') > 0);
+  ok("the reports view opens the P1 final report, and the page keeps no copy of it",
+    page.indexOf("data-p1final='1'") > 0 && page.indexOf("[data-p1final]") > 0 &&
+    page.indexOf('"/api/p1-final"') > 0 && page.indexOf("P1 FINAL REPORT") === -1);
+})();
+
+/* ---- the representative's commission payment on the two pages: the finance
+   page lists the shares and records the real deposit with its receipt; the
+   representative's own page shows the share, its state and the receipt ---- */
+(function () {
+  const command = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-command.html"), "utf8");
+  const repsPage = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-reps.html"), "utf8");
+  ok("the finance page lists the shares and records the deposit with its receipt",
+    command.indexOf("id='payoutList'") > 0 && command.indexOf("id='payoutForm'") > 0 &&
+    command.indexOf('"/api/rep-payments"') > 0 && command.indexOf("wirePayouts();") > 0 &&
+    command.indexOf("id='payReceipt'") > 0 && command.indexOf("FileReader") > 0);
+  ok("the finance page shows the four simple states of the owner's policy",
+    command.indexOf("Waiting for deal settlement") > 0 &&
+    command.indexOf("Eligible for payment") > 0 &&
+    command.indexOf("Awaiting company deposit") > 0 &&
+    command.indexOf("Paid") > 0);
+  ok("the finance page shows the owner's approval of each reward beside the share",
+    command.indexOf("Owner's approval") > 0 && command.indexOf("approvedBy") > 0 &&
+    command.indexOf("approvedAt") > 0);
+  ok("the representative's own page shows the share, its state and the receipt",
+    repsPage.indexOf("id=\"myPay\"") > 0 &&
+    repsPage.indexOf('ask("/api/rep-payments")') > 0 &&
+    repsPage.indexOf("Waiting for deal settlement") > 0 &&
+    repsPage.indexOf("Eligible for payment") > 0 &&
+    repsPage.indexOf("Awaiting company deposit") > 0 &&
+    repsPage.indexOf("Paid") > 0 &&
+    repsPage.indexOf("/api/rep-payments?receipt=") > 0);
+})();
+
+/* ---- P3: the supplier's own page — sign-in, its own offers from the state the
+   server scopes to its supplier id, and shipments only where the role has
+   service:read. Read from the page's text; the rows are exercised over HTTP. ---- */
+(function () {
+  const page = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-supplier.html"), "utf8");
+  ok("the supplier page signs in and reads the scoped state and its own offers",
+    page.indexOf("/api/auth/login") > 0 && page.indexOf("/api/state") > 0 &&
+    page.indexOf("data.offers") > 0 && page.indexOf("/api/auth/me") > 0 &&
+    page.indexOf("/api/auth/logout") > 0);
+  ok("the supplier page reads shipments only where the role has service:read",
+    page.indexOf('indexOf("service:read")') > 0 && page.indexOf("/api/logistics") > 0);
+  ok("the supplier page is bilingual and mobile-first",
+    page.indexOf("fa:") > 0 && page.indexOf("dir") > 0 &&
+    page.indexOf("viewport") > 0 && page.indexOf("grid-template-columns") > 0);
+})();
+
+/* ---- P4: meetings — the room, the schedule in each time zone and the free
+   translation substitute (pure rules; the room is exercised over HTTP) ---- */
+(function () {
+  const meetings = require("../server/meetings.js");
+  ok("a meeting supports at least ten participants and names its states and invites",
+    meetings.MANDATORY_SUPPORTED >= 10 && meetings.MAX_PARTICIPANTS >= 10 &&
+    meetings.STATUSES.join(",") === "scheduled,held,cancelled" &&
+    meetings.INVITE.join(",") === "invited,accepted,declined");
+  const slots = meetings.propose({ zones: ["Asia/Tehran", "Europe/Berlin"],
+    from: Date.UTC(2026, 11, 16, 0, 0, 0), days: 2 });
+  ok("a proposed slot keeps every participant's local hour inside the working window",
+    slots.ok === true && slots.slots.length > 0 && slots.slots.every(function (one) {
+      return Object.keys(one.locals).every(function (tz) {
+        const hour = Number(String(one.locals[tz]).slice(11, 13));
+        return hour >= 8 && hour < 19;
+      });
+    }), String(slots.slots.length));
+  ok("two zones on the same instant show their different local times",
+    meetings.localOf(Date.UTC(2026, 11, 16, 12, 0, 0), "UTC") === "2026-12-16 12:00" &&
+    meetings.localOf(Date.UTC(2026, 11, 16, 12, 0, 0), "Asia/Tehran") === "2026-12-16 15:30");
+  const tr = meetings.translate({ from: "en", to: "fa", text: "price and delivery today" });
+  ok("the free translation substitute says what it is and calls no paid service",
+    tr.ok === true && tr.method === "glossary" && tr.text.indexOf("قیمت") >= 0 &&
+    tr.text.indexOf("تحویل") >= 0 && tr.note.indexOf("not a full automatic translation") >= 0 &&
+    meetings.translate({ from: "fr", to: "fa", text: "x" }).ok === false);
+})();
+
+/* ---- P4: the meetings page over the real route: create, invite, answer, join
+   and leave, remember, cancel with its reason, minutes, schedule and the free
+   glossary with its limit said ---- */
+(function () {
+  const page = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-meetings.html"), "utf8");
+  ok("the meetings page creates, invites, answers, joins, reminds, records and cancels through the real route",
+    page.indexOf('"/api/meetings"') > 0 && page.indexOf('action: "create"') > 0 &&
+    page.indexOf('action: "invite"') > 0 && page.indexOf('action: "respond"') > 0 &&
+    page.indexOf("data-act='join'") > 0 && page.indexOf("data-act='leave'") > 0 &&
+    page.indexOf("data-act='remind'") > 0 && page.indexOf('action: "minutes"') > 0 &&
+    page.indexOf('action: "cancel"') > 0);
+  ok("the meetings page offers the schedule and the free glossary with its limit said",
+    page.indexOf('action: "propose"') > 0 && page.indexOf('action: "translate"') > 0 &&
+    page.indexOf("not a full automatic translation") > 0 && page.indexOf("no paid service") > 0);
+  ok("the meetings page is bilingual, RTL/LTR and mobile-first",
+    page.indexOf("fa:") > 0 && page.indexOf("dir") > 0 && page.indexOf("viewport") > 0 &&
+    page.indexOf("grid-template-columns") > 0);
+})();
+
+/* ---- the invoice register: draft → issued → paid, payments tied to the collection
+   event, never over the invoice, never the same payment twice, void is the owner's ---- */
+(async function () {
+  let where = "invoices";
+  try {
+    const invoices = require("../server/invoices.js");
+    invoices.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const finance = { role: "finance", id: "USR-F" };
+    const sales = { role: "sales", id: "USR-S" };
+    ok("an invoice needs a deal, a currency and an amount",
+      (await invoices.create({ dealId: "", currency: "USD", amount: 100 }, finance)).ok === false);
+    const made = await invoices.create({ dealId: "DEAL-1", currency: "USD", amount: 2500,
+      dueDate: "2026-03-01" }, finance);
+    ok("an invoice is created as a draft", made.ok === true &&
+      made.invoice.status === "draft", made.error);
+    ok("a draft invoice takes no payment",
+      (await invoices.pay({ id: made.invoice.id, paymentId: "P-0", amount: 100,
+        ref: "R", eventId: "M-1" }, finance)).ok === false);
+    where = "issue";
+    const issued = await invoices.issue({ id: made.invoice.id }, finance);
+    ok("a draft invoice is issued once", issued.ok === true &&
+      issued.invoice.status === "issued");
+    where = "pay";
+    const first = await invoices.pay({ id: made.invoice.id, paymentId: "P-1", amount: 1000,
+      ref: "R-1", eventId: "M-1" }, finance);
+    ok("a partial payment is counted and the balance stands",
+      first.ok === true && first.invoice.status === "partially_paid" &&
+      first.invoice.paid === 1000 && first.invoice.balance === 1500, first.error);
+    ok("the same payment twice is refused",
+      (await invoices.pay({ id: made.invoice.id, paymentId: "P-1", amount: 1000,
+        ref: "R-1", eventId: "M-1" }, finance)).duplicate === true);
+    ok("payments never exceed the invoice",
+      (await invoices.pay({ id: made.invoice.id, paymentId: "P-2", amount: 2000,
+        ref: "R-2", eventId: "M-2" }, finance)).ok === false);
+    ok("a payment names the collection-ledger event it came from",
+      (await invoices.pay({ id: made.invoice.id, paymentId: "P-3", amount: 500,
+        ref: "R-3" }, finance)).ok === false);
+    const paid = await invoices.pay({ id: made.invoice.id, paymentId: "P-4", amount: 1500,
+      ref: "R-4", eventId: "M-2" }, finance);
+    ok("the invoice is paid when the payments reach its amount",
+      paid.ok === true && paid.invoice.status === "paid" && paid.invoice.balance === 0);
+    ok("a paid invoice is not voided",
+      (await invoices.voidInvoice({ id: made.invoice.id, reason: "test" }, owner)).ok === false);
+    where = "void";
+    const draft = await invoices.create({ dealId: "DEAL-2", currency: "USD", amount: 500 },
+      finance);
+    ok("only the owner voids an invoice, with its reason",
+      (await invoices.voidInvoice({ id: draft.invoice.id, reason: "duplicate" },
+        finance)).permission === "cost:final" &&
+      (await invoices.voidInvoice({ id: draft.invoice.id, reason: "" }, owner)).ok === false &&
+      (await invoices.voidInvoice({ id: draft.invoice.id, reason: "duplicate" },
+        owner)).ok === true);
+    ok("a seller may not read or create invoices",
+      (await invoices.list({ who: sales })).permission === "cost:read" &&
+      (await invoices.create({ dealId: "D", currency: "USD", amount: 10 },
+        sales)).permission === "cost:write");
+    invoices.forget();
+  } catch (err) {
+    ok("the invoice rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- P1 isolation for the four owner-scoped lists: deals, tasks, messages,
+   contacts. A row belongs to one account id; another account never sees or changes
+   it; a row with no owner is seen only by a role that reads every row; and the
+   stamp puts the caller's account id on a new row. ---- */
+(function () {
+  const scope = require("../server/scope.js");
+  const A = scope.person({ id: "USR-A", role: "sales" });
+  const B = scope.person({ id: "USR-B", role: "sales" });
+  const boss = scope.person({ id: "USR-OWNER", role: "owner" });
+  const rows = [
+    { id: "D-1", ownerId: "USR-A", stage: "contract" },
+    { id: "D-2", ownerId: "USR-B", stage: "contract" },
+    { id: "D-3", stage: "lead" }
+  ];
+  ["deals", "tasks", "messages", "contacts", "rfqs", "buyers", "suppliers",
+    "alerts", "intake", "units", "products", "channels"].forEach(function (list) {
+    const visA = scope.visible(A, list, rows);
+    const visB = scope.visible(B, list, rows);
+    ok("another account reads only its own row in " + list,
+      visA.ok === true && visB.ok === true &&
+      visA.rows.every(function (one) { return one.ownerId === "USR-A" || one.id === "D-1"; }) &&
+      visB.rows.every(function (one) { return one.ownerId === "USR-B" || one.id === "D-2"; }) &&
+      visA.rows.some(function (one) { return one.id === "D-1"; }) &&
+      visB.rows.some(function (one) { return one.id === "D-2"; }) &&
+      !visA.rows.some(function (one) { return one.id === "D-2"; }) &&
+      !visB.rows.some(function (one) { return one.id === "D-1"; }) &&
+      visA.rows.length === 1, list + " rows " + visA.rows.length);
+    ok("a row with no owner is withheld from a scoped account in " + list,
+      !visA.rows.some(function (one) { return one.id === "D-3"; }));
+    ok("the owner reads every row of " + list,
+      scope.visible(boss, list, rows).rows.length === 3);
+  });
+  const ownDeal = { id: "D-1", ownerId: "USR-A", lostReason: "", status: "open" };
+  const otherDeal = { id: "D-2", ownerId: "USR-B", lostReason: "", status: "open" };
+  const doc = { deals: [ownDeal, otherDeal], tasks: [{ id: "T-1", ownerId: "USR-B", status: "open" }] };
+  ok("an account cannot advance or lose another account's deal",
+    scope.checkChange(A, { type: "deal-advance", id: "D-2" }, doc).ok === false &&
+    scope.checkChange(A, { type: "deal-lost", id: "D-2", tasks: [] }, doc).ok === false &&
+    scope.checkChange(A, { type: "deal-advance", id: "D-1" }, doc).ok === true);
+  ok("a deal-lost naming another account's task is refused",
+    scope.checkChange(A, { type: "deal-lost", id: "D-1", tasks: ["T-1"] }, doc).ok === false);
+  const fresh = { id: "D-9", stage: "lead" };
+  scope.stamp(A, "deals", fresh);
+  ok("a new row is stamped with the account that made it",
+    fresh.ownerId === "USR-A" && scope.mine(A, "deals", fresh) === true &&
+    scope.mine(B, "deals", fresh) === false);
+  const kept = { id: "D-8", ownerId: "USR-B" };
+  scope.stamp(A, "deals", kept);
+  ok("a row that already carries its owner keeps it", kept.ownerId === "USR-B");
+  /* The trash is a whole copy of the row: the person is the `ownerId` inside the
+     copy, so an account reads and restores what it deleted and never another
+     account's item or a legacy item with no owner. */
+  const basket = [
+    { id: "TR-1", kind: "contact", record: { id: "C-1", ownerId: "USR-A" } },
+    { id: "TR-2", kind: "contact", record: { id: "C-2", ownerId: "USR-B" } },
+    { id: "TR-3", kind: "message", record: { id: "M-1" } }
+  ];
+  const trashA = scope.visible(A, "trash", basket);
+  ok("an account reads only the trash of what it deleted",
+    trashA.ok === true && trashA.rows.length === 1 && trashA.rows[0].id === "TR-1");
+  ok("a legacy trashed item with no owner is read by the owner only",
+    scope.visible(A, "trash", basket).rows.every(function (one) { return one.id !== "TR-3"; }) &&
+    scope.visible(boss, "trash", basket).rows.length === 3);
+  ok("an account restores its own trashed contact and never another's",
+    scope.checkChange(A, { type: "contact-back", id: "TR-1" }, { trash: basket }).ok === true &&
+    scope.checkChange(A, { type: "contact-back", id: "TR-2" }, { trash: basket }).ok === false &&
+    scope.checkChange(A, { type: "contact-back", id: "TR-3" }, { trash: basket }).ok === false);
+})();
+
+/* ---- P1 durable ownership: writeOwner keeps the owner in meta in the same
+   transaction, removes it when the row has none, and readOwnerIndex reads it back ---- */
+(async function () {
+  try {
+    const dbRules = require("../server/db.js");
+    const calls = [];
+    const client = { query: async function (sql, params) {
+      calls.push({ sql: String(sql), params: params || [] });
+      return { rows: [] };
+    } };
+    await dbRules.writeOwner(client, "deals", { id: "D-1", ownerId: "USR-A" });
+    await dbRules.writeOwner(client, "tasks", { id: "T-1", ownerId: "" });
+    const put = calls.filter(function (one) {
+      return one.sql.indexOf("insert into meta") === 0;
+    })[0];
+    const del = calls.filter(function (one) {
+      return one.sql.indexOf("delete from meta") === 0;
+    })[0];
+    ok("the owner of a deal is kept in meta in the same transaction as the row",
+      Boolean(put) && put.params[0] === "irx:own:deals:D-1" &&
+      JSON.parse(put.params[1]).ownerId === "USR-A" &&
+      JSON.parse(put.params[1]).table === "deals", put ? put.params[0] : "no insert");
+    ok("a row with no owner has its meta key removed, not left stale",
+      Boolean(del) && del.params[0] === "irx:own:tasks:T-1");
+    const pool = { query: async function () {
+      return { rows: [
+        { key: "irx:own:deals:D-1",
+          value: JSON.stringify({ table: "deals", id: "D-1", ownerId: "USR-A" }) },
+        { key: "irx:own:messages:M-9",
+          value: JSON.stringify({ table: "messages", id: "M-9", ownerId: "USR-B" }) },
+        { key: "irx:own:contacts:C-1", value: "not json" }
+      ] };
+    } };
+    const index = await dbRules.readOwnerIndex(pool);
+    ok("the owner payload is read back per list and an unreadable value is ignored",
+      index["deals:D-1"] === "USR-A" && index["messages:M-9"] === "USR-B" &&
+      Object.keys(index).length === 2);
+  } catch (err) {
+    ok("the durable ownership rules failed (" + err.message + ")", false);
+  }
+})();
+
+/* ---- every page's own script parses and a hidden button stays hidden: the
+   meetings page had one parenthesis too many (its script died at parse time, so a
+   signed-out visitor saw a blank page and the Sign out button) — the build
+   compiles each inline script of every irx page, and the three pages with a
+   hidden Sign out make the attribute win over the .btn flex box ---- */
+(function () {
+  const fs = require("fs");
+  const nodePath = require("path");
+  const root = nodePath.join(__dirname, "..");
+  const names = fs.readdirSync(root).filter(function (name) {
+    return /^irx.*\.html$/.test(name);
+  });
+  const broken = [];
+  names.forEach(function (name) {
+    const page = fs.readFileSync(nodePath.join(root, name), "utf8");
+    const pattern = /<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g;
+    let match;
+    while ((match = pattern.exec(page))) {
+      if (!match[1].trim()) continue;
+      try { new Function(match[1]); } catch (err) { broken.push(name + ": " + err.message); }
+    }
+  });
+  ok("every page's own script parses", broken.length === 0, broken.join(" | "));
+  ok("a hidden button stays hidden although .btn is a flex box",
+    ["irx-meetings.html", "irx-supplier.html", "irx-portal.html"].every(function (name) {
+      const page = fs.readFileSync(nodePath.join(root, name), "utf8");
+      return page.indexOf(".btn[hidden] { display:none; }") > 0;
+    }));
+})();
+
+/* ---- OD-18: one company one record in the central registry: the duplicate
+   check (definite, probable, new), the manager's review, the categories and the
+   scopes, the representative's activity (never an attribution), the validation
+   and the claim that stops two simultaneous registrations ---- */
+(async function () {
+  let where = "registry";
+  try {
+    const registry = require("../server/registry.js");
+    const acquisition = require("../server/acquisition.js");
+    const sourcefetch = require("../server/sourcefetch.js");
+    const parties = require("../server/parties.js");
+    const rewards = require("../server/rewards.js");
+    ok("a name is one key: the legal form and the case do not split it",
+      registry.normalName("Khorasan Saffron Co. Ltd.") === "khorasan saffron" &&
+      registry.normalName("KHORASAN SAFFRON LLC") === "khorasan saffron" &&
+      registry.normalName("شركت نمونه") === registry.normalName("شرکت نمونه") &&
+      registry.normalName(undefined) === "");
+    ok("two names with a small change of order share their words",
+      registry.tokensOf("Gulf Foods Trading").join(" ") ===
+      registry.tokensOf("Foods Trading Gulf").join(" ") &&
+      registry.tokensOf("Solo").length === 0);
+    ok("a domain is the host only, and never the path of a page",
+      registry.domainOf("https://WWW.Example.com/path?q=1") === "example.com" &&
+      registry.domainOf("sales@example.org") === "example.org" &&
+      registry.domainOf("not a host") === "");
+
+    const existing = [
+      { id: "BUY-1", kind: "buyer", company: "Khorasan Saffron Co. Ltd.", country: "IR",
+        website: "https://khorasan-saffron.com", registeredBy: "ai",
+        registryIds: ["IR-123456"], products: ["Saffron Negin"] },
+      { id: "SUP-2", kind: "supplier", company: "Gulf Foods Trading", country: "AE",
+        registeredBy: "manager" },
+      { id: "SUP-3", kind: "supplier", company: "Anatolia Nuts", country: "TR",
+        registeredBy: "representative" }
+    ];
+    const reg = { parties: existing, leads: [] };
+    ok("a small change of the name or another country is still probable, not bypassed",
+      registry.classify({ company: "Khorasan Saffron", country: "TR" }, reg).state === "probable" &&
+      registry.classify({ company: "KHORASAN SAFFRON LLC", country: "IR" }, reg).state === "definite");
+    ok("the same website domain is a definite duplicate, whatever the name",
+      registry.classify({ company: "Another Name", country: "DE",
+        website: "https://www.khorasan-saffron.com/" }, reg).state === "definite");
+    ok("the same registry or trade id is a definite duplicate",
+      registry.classify({ company: "Another Name", country: "DE",
+        registryIds: ["ir 123456"] }, reg).state === "definite" &&
+      registry.classify({ company: "Unrelated Entity", country: "DE",
+        registryIds: ["254900BLYIXBFFRLUJ90"] }, { parties: [{ id: "SUP-LEI",
+          company: "A Different Entity", country: "IR",
+          registryIds: ["254900BLYIXBFFRLUJ90"] }], leads: [] }).state === "definite");
+    ok("the same words in another order are probable, not a new company",
+      registry.classify({ company: "Trading Gulf Foods", country: "OM" }, reg).state === "probable");
+    ok("a known relationship to a registered company is probable",
+      registry.classify({ company: "New Nameless", country: "DE",
+        relatedTo: ["SUP-3"] }, reg).state === "probable");
+    ok("a new company in a new country is new",
+      registry.classify({ company: "Baltic Timber AB", country: "SE" }, reg).state === "new");
+    ok("a company AI or the manager registered earns no representative commission",
+      registry.mayAttribute({ registeredBy: "ai" }).ok === false &&
+      registry.mayAttribute({ registeredBy: "manager" }).ok === false &&
+      registry.mayAttribute({ registeredBy: "representative" }).ok === true &&
+      registry.mayAttribute({ registeredBy: "owner" }).ok === true);
+
+    acquisition.forget(); parties.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const manager = { role: "manager", id: "USR-M" };
+    const rep = { role: "sales", id: "USR-S", repId: "REP-1" };
+    const trader = { role: "trade", id: "USR-T" };
+
+    where = "registry-check";
+    const fresh = await parties.create({ kind: "buyer", company: "Khorasan Saffron Co",
+      country: "IR", website: "https://khorasan-saffron.com", registeredBy: "ai" }, owner);
+    ok("a new company is registered with who registered it", fresh.ok === true &&
+      fresh.party.registeredBy === "ai", fresh.error);
+    const checkOne = await acquisition.check({ company: "Khorasan Saffron LLC",
+      country: "TR" }, trader, await parties.every());
+    ok("the check before registration names a probable duplicate",
+      checkOne.ok === true && checkOne.state === "probable" &&
+      checkOne.reasons.length > 0, checkOne.reasons.join("; "));
+
+    where = "probable";
+    const probable = await parties.create({ kind: "supplier", company: "Khorasan Saffron Co",
+      country: "TR" }, rep);
+    ok("a probable duplicate waits for the manager, with no party made",
+      probable.ok === false && probable.probable === true && probable.status === 202 &&
+      probable.review && probable.review.status === "pending", probable.error);
+    ok("no party is made by a probable duplicate", (await parties.every()).length === 1,
+      (await parties.every()).length);
+    ok("only the manager decides the review",
+      (await acquisition.reviewDecide({ id: probable.review.id, decision: "approved" },
+        rep)).permission === "party:write" &&
+      (await acquisition.reviewDecide({ id: probable.review.id, decision: "approved" },
+        manager)).ok === true);
+    ok("a review is decided once",
+      (await acquisition.reviewDecide({ id: probable.review.id, decision: "rejected",
+        reason: "late" }, manager)).duplicate === true);
+    const byReview = await parties.create({ kind: "supplier", company: "Khorasan Saffron Co",
+      country: "TR", reviewId: probable.review.id }, rep);
+    ok("an approved review registers the company",
+      byReview.ok === true && byReview.party.status === "registered" &&
+      byReview.party.registeredBy === "representative", byReview.error);
+    ok("a review registers one company only",
+      (await parties.create({ kind: "buyer", company: "Other Co", country: "DE",
+        reviewId: probable.review.id }, rep)).status === 404);
+
+    where = "discovery";
+    const leadNew = await acquisition.discover({ kind: "supplier", company: "Baltic Timber AB",
+      country: "SE", source: "a public trade directory", evidence: "the directory page",
+      category: "forwarder", website: "https://baltic-timber.se", products: ["Timber"],
+      confidence: 80 }, trader, await parties.every());
+    ok("a new company is discovered unverified, with its category, source and confidence",
+      leadNew.ok === true && leadNew.lead.validation.status === "unverified" &&
+      leadNew.lead.category === "forwarder" && leadNew.lead.group === "transport" &&
+      leadNew.lead.validation.confidence === 80 && leadNew.lead.sourceHistory.length === 1,
+      leadNew.error);
+    ok("a manual record is no AI discovery and no representative's introduction",
+      leadNew.lead.origin === "manual" && leadNew.lead.registeredBy === "manual" &&
+      leadNew.lead.sourceId === "" && leadNew.lead.registrant === "USR-T", leadNew.error);
+    ok("a category not in the list is refused",
+      (await acquisition.discover({ kind: "buyer", company: "X Co", country: "DE",
+        source: "a directory", evidence: "a page", category: "not_a_category" },
+        trader)).ok === false);
+    const probableLead = await acquisition.discover({ kind: "supplier",
+      company: "Khorasan Saffron Co", country: "DE", source: "a directory",
+      evidence: "a directory page" }, trader, await parties.every());
+    ok("a probable lead goes to the manager, not to the register",
+      probableLead.ok === false && probableLead.probable === true &&
+      probableLead.status === 202 && (await acquisition.every()).every(function (one) {
+        return one.company !== "Khorasan Saffron Co" || one.country !== "DE";
+      }), probableLead.error);
+    const againLead = await acquisition.discover({ kind: "supplier",
+      company: "Khorasan Saffron Co", country: "DE", source: "another directory",
+      evidence: "another page" }, trader, await parties.every());
+    ok("a second probable attempt answers with the review already waiting",
+      againLead.probable === true && againLead.review.id === probableLead.review.id,
+      againLead.error);
+
+    where = "validation";
+    const flagged0 = await acquisition.validate({ id: leadNew.lead.id, status: "flagged",
+      note: "the source is old" }, manager);
+    ok("the manager marks a record incomplete or old, with its note",
+      flagged0.ok === true && flagged0.lead.validation.status === "flagged", flagged0.error);
+    ok("a representative does not validate a record",
+      (await acquisition.validate({ id: leadNew.lead.id, status: "confirmed" }, rep))
+        .permission === "party:write");
+    ok("the manager confirms the checked source, with its confidence",
+      (await acquisition.validate({ id: leadNew.lead.id, status: "confirmed",
+        confidence: 90, note: "checked the page" }, owner)).lead.validation.status === "confirmed");
+    ok("a second source is kept in the history, not written over the first",
+      (await acquisition.move({ id: leadNew.lead.id, status: "reviewed",
+        source: "the association register", sourceUrl: "https://assoc.se/list" }, trader))
+        .lead.sourceHistory[0].source === "the association register");
+
+    where = "categories";
+    ok("a representative adds no category",
+      (await acquisition.category({ key: "rail_operator", group: "transport",
+        en: "Rail operator" }, rep)).permission === "party:write");
+    ok("the manager adds a category, and the list is not closed",
+      (await acquisition.category({ key: "rail_operator", group: "transport",
+        en: "Rail operator", fa: "اپراتور ریلی" }, manager)).ok === true &&
+      (await acquisition.categoryList({ who: owner })).categories.some(function (one) {
+        return one.key === "rail_operator" && one.builtin === false;
+      }));
+    ok("a built-in category is not rewritten by the manager",
+      (await acquisition.category({ key: "buyer", group: "trade", en: "X" },
+        manager)).ok === false);
+    ok("the manager sets a search scope of countries and categories",
+      (await acquisition.scope({ name: "Iran to Europe", countries: ["IR", "DE"],
+        categories: ["buyer", "rail_operator"] }, manager)).ok === true &&
+      (await acquisition.scopeList({ who: owner })).scopes.length >= 1);
+    ok("a scope with an unknown category is refused",
+      (await acquisition.scope({ name: "Bad", categories: ["nothing"] },
+        manager)).ok === false);
+
+    where = "activity";
+    const partyFor = (await parties.every())[0];
+    const act = await acquisition.activity({ partyId: partyFor.id,
+      note: "A new office in Tehran", source: "the company's news page",
+      evidence: "a news item" }, rep, partyFor);
+    ok("a representative's supplementary information is a new activity, not an attribution",
+      act.ok === true && act.activity.partyId === partyFor.id &&
+      act.activity.repId === "REP-1" && act.activity.status === "submitted" &&
+      act.note.indexOf("no commission") > 0, act.error);
+    ok("an account with no representative linked records no activity",
+      (await acquisition.activity({ partyId: partyFor.id, note: "No rep linked here",
+        source: "a news page", repId: "REP-9" }, { role: "sales", id: "USR-S2" },
+        partyFor)).permission === "records:own");
+    ok("the manager reviews the activity once",
+      (await acquisition.activityReview({ id: act.activity.id, status: "reviewed" },
+        manager)).ok === true &&
+      (await acquisition.activityReview({ id: act.activity.id, status: "rejected" },
+        manager)).duplicate === true);
+
+    where = "simultaneous";
+    parties.forget(); acquisition.forget();
+    const both = await Promise.all([
+      parties.create({ kind: "buyer", company: "Parallel Trading Co", country: "AE" }, owner),
+      parties.create({ kind: "buyer", company: "parallel trading", country: "AE" }, owner)
+    ]);
+    const made0 = both.filter(function (one) { return one.ok === true; });
+    const held0 = both.filter(function (one) { return one.ok === false; });
+    ok("two simultaneous registrations of one company make one record, not two",
+      made0.length === 1 && held0.length === 1 && held0[0].duplicate === true &&
+      (await parties.every()).length === 1, "made " + made0.length + ", held " + held0.length);
+    const leadsBoth = await Promise.all([
+      acquisition.discover({ kind: "supplier", company: "Parallel Steel Co", country: "TR",
+        source: "a directory", evidence: "a directory page" }, trader),
+      acquisition.discover({ kind: "supplier", company: "parallel steel", country: "TR",
+        source: "another directory", evidence: "another page" }, trader)
+    ]);
+    const leadMade = leadsBoth.filter(function (one) { return one.ok === true; });
+    ok("two simultaneous discoveries of one company make one lead, not two",
+      leadMade.length === 1 && (await acquisition.every()).length === 1,
+      "made " + leadMade.length + ", leads " + (await acquisition.every()).length);
+    parties.forget(); acquisition.forget();
+
+    /* ---- OD-19: the register of discovery sources: the free and proposed
+       sources, the owner's approval, the page on the source's domain, the
+       fetch reports, the pause and resume, and the old records ---- */
+    where = "sources";
+    const sourceList0 = await acquisition.sourcesList({ who: owner });
+    ok("the source register lists the built-in sources, every one proposed until the owner approves",
+      sourceList0.ok === true && sourceList0.sources.length >= 30 &&
+      sourceList0.sources.every(function (one) { return one.builtin === true; }) &&
+      sourceList0.sources.every(function (one) { return one.status === "proposed"; }) &&
+      sourceList0.sources.some(function (one) { return one.id === "gleif" &&
+        one.access === "free_open" && one.needsOwnerApproval === false; }) &&
+      sourceList0.sources.some(function (one) { return one.id === "google" &&
+        one.access === "paid" && one.needsOwnerApproval === true && one.why.length > 10; }),
+      sourceList0.error);
+    ok("every source names its domain, access, groups and countries, and who needs the owner's approval",
+      sourceList0.sources.every(function (one) {
+        return registry.domainOf(one.domain) === one.domain &&
+          ["free_open", "free_key", "terms_review", "paid"].indexOf(one.access) !== -1 &&
+          one.groups.length > 0 && one.groups.every(function (g) {
+            return ["trade", "transport", "service"].indexOf(g) !== -1;
+          }) &&
+          one.countries.length > 0 && one.countries.every(function (c) {
+            return c === "*" || /^[A-Z]{2}$/.test(c);
+          }) &&
+          (one.access === "free_open"
+            ? one.needsOwnerApproval === false
+            : one.needsOwnerApproval === true && one.why.length > 5);
+      }));
+    ok("the source register covers all three groups, every country and single countries",
+      ["trade", "transport", "service"].every(function (g) {
+        return sourceList0.sources.some(function (one) { return one.groups.indexOf(g) !== -1; });
+      }) &&
+      sourceList0.sources.some(function (one) { return one.countries.indexOf("*") !== -1; }) &&
+      sourceList0.sources.some(function (one) { return one.countries.indexOf("GB") !== -1; }) &&
+      sourceList0.sources.filter(function (one) { return one.access === "free_open"; }).length >= 3 &&
+      sourceList0.sources.filter(function (one) { return one.access === "paid"; }).length >= 2);
+    ok("the register list carries the sources too",
+      (await acquisition.list({ who: owner })).sources.length === sourceList0.sources.length);
+    ok("a representative reads the source register but saves none",
+      (await acquisition.sourcesList({ who: rep })).ok === true &&
+      (await acquisition.sourceSave({ key: "local_chamber", name: "Isfahan Chamber",
+        domain: "chamber.example", groups: ["trade"], access: "free_open" }, rep))
+        .permission === "party:write");
+    ok("a supplier account reads no discovery source",
+      (await acquisition.sourcesList({ who: { role: "supplier", id: "USR-SUP" } })).status === 403);
+    ok("the manager does not rewrite a built-in source",
+      (await acquisition.sourceSave({ key: "gleif", name: "GLEIF again",
+        domain: "gleif.org", groups: ["trade"], access: "free_open" }, manager)).ok === false);
+
+    where = "source-save";
+    const custom = await acquisition.sourceSave({ key: "local_chamber",
+      name: "Isfahan Chamber of Commerce", domain: "https://www.chamber.example/directory",
+      countries: ["ir"], groups: ["trade", "service"], access: "free_open" }, manager);
+    ok("the manager adds a source of the register, proposed and uncollected",
+      custom.ok === true && custom.source.id === "local_chamber" &&
+      custom.source.domain === "chamber.example" && custom.source.builtin === false &&
+      custom.source.status === "proposed" && custom.source.needsOwnerApproval === false &&
+      custom.source.countries.indexOf("IR") !== -1 && custom.source.groups.length === 2,
+      custom.error);
+    ok("a source that is not open data names why the owner's approval is needed",
+      (await acquisition.sourceSave({ key: "paid_list", name: "Paid list",
+        domain: "list.example", groups: ["trade"], access: "terms_review" }, manager)).ok === false);
+    ok("a source with an unknown access, group, country, domain or key is refused",
+      (await acquisition.sourceSave({ key: "bad_access", name: "Bad", domain: "bad.example",
+        groups: ["trade"], access: "free" }, manager)).ok === false &&
+      (await acquisition.sourceSave({ key: "bad_group", name: "Bad", domain: "bad.example",
+        groups: ["travel"], access: "free_open" }, manager)).ok === false &&
+      (await acquisition.sourceSave({ key: "bad_country", name: "Bad", domain: "bad.example",
+        countries: ["Iran"], groups: ["trade"], access: "free_open" }, manager)).ok === false &&
+      (await acquisition.sourceSave({ key: "bad_domain", name: "Bad", domain: "not a host",
+        groups: ["trade"], access: "free_open" }, manager)).ok === false &&
+      (await acquisition.sourceSave({ key: "x", name: "Bad", domain: "bad.example",
+        groups: ["trade"], access: "free_open" }, manager)).ok === false);
+
+    where = "source-approval";
+    ok("no record is made from a source the owner has not approved",
+      (await acquisition.discover({ kind: "supplier", company: "Chamber Steel Co",
+        country: "IR", sourceId: "local_chamber",
+        sourceUrl: "https://chamber.example/members/steel",
+        evidence: "the directory entry" }, trader, await parties.every())).status === 403);
+    ok("a discovery naming an unknown source is refused",
+      (await acquisition.discover({ kind: "supplier", company: "Chamber Steel Co",
+        country: "IR", sourceId: "no_such_source",
+        sourceUrl: "https://chamber.example/members/steel",
+        evidence: "a page" }, trader, await parties.every())).status === 404);
+    ok("only the owner approves a source, and once",
+      (await acquisition.sourceApprove({ id: "local_chamber", decision: "approved" },
+        manager)).permission === "party:write" &&
+      (await acquisition.sourceApprove({ id: "local_chamber", decision: "approved" },
+        owner)).ok === true &&
+      (await acquisition.sourceApprove({ id: "local_chamber", decision: "approved" },
+        owner)).duplicate === true);
+    ok("a rejected source names its reason",
+      (await acquisition.sourceApprove({ id: "local_chamber", decision: "rejected" },
+        owner)).ok === false);
+
+    where = "source-discover";
+    const fromSource = await acquisition.discover({ kind: "supplier",
+      company: "Chamber Steel Co", country: "IR", sourceId: "local_chamber",
+      sourceUrl: "https://chamber.example/members/steel",
+      evidence: "the directory entry" }, trader, await parties.every());
+    ok("an approved source registers the record with its source, page and evidence",
+      fromSource.ok === true && fromSource.lead.sourceId === "local_chamber" &&
+      fromSource.lead.source === "Isfahan Chamber of Commerce" &&
+      fromSource.lead.sourceHistory[0].sourceId === "local_chamber" &&
+      fromSource.lead.evidence === "the directory entry", fromSource.error);
+    ok("a page outside the domain of the source is refused",
+      (await acquisition.discover({ kind: "supplier", company: "Other Chamber Co",
+        country: "IR", sourceId: "local_chamber",
+        sourceUrl: "https://elsewhere.example/page", evidence: "a page" }, trader)).ok === false &&
+      (await acquisition.discover({ kind: "supplier", company: "Other Chamber Co",
+        country: "IR", sourceId: "local_chamber",
+        sourceUrl: "https://chamber.example.evil.test/x", evidence: "a page" },
+        trader)).ok === false);
+    ok("a discovery from a registered source names its page and its evidence",
+      (await acquisition.discover({ kind: "supplier", company: "Other Chamber Co",
+        country: "IR", sourceId: "local_chamber", evidence: "a page" }, trader)).ok === false &&
+      (await acquisition.discover({ kind: "supplier", company: "Other Chamber Co",
+        country: "IR", sourceId: "local_chamber",
+        sourceUrl: "https://chamber.example/members/other" }, trader)).ok === false);
+    ok("a subdomain of the source is on its domain",
+      (await acquisition.discover({ kind: "supplier", company: "Sub Chamber Co",
+        country: "IR", sourceId: "local_chamber",
+        sourceUrl: "https://members.chamber.example/x", evidence: "a page" },
+        trader)).ok === true);
+
+    where = "source-pause";
+    ok("a paused source is not collected from, and resumes to its approved state",
+      (await acquisition.sourceState({ id: "local_chamber", decision: "paused",
+        reason: "the robots file refused the robot" }, manager)).source.status === "paused" &&
+      (await acquisition.discover({ kind: "supplier", company: "Paused Chamber Co",
+        country: "IR", sourceId: "local_chamber", sourceUrl: "https://chamber.example/x",
+        evidence: "a page" }, trader)).status === 403 &&
+      (await acquisition.sourceState({ id: "local_chamber", decision: "resumed" },
+        manager)).source.status === "approved" &&
+      (await acquisition.sourceState({ id: "local_chamber", decision: "paused" },
+        manager)).ok === false &&
+      (await acquisition.sourceState({ id: "local_chamber", decision: "resumed" },
+        manager)).duplicate === true);
+
+    where = "source-report";
+    const reportAt = Date.now() - 200 * 86400000;
+    const reported = await acquisition.sourceReport({ id: "local_chamber", ok: false,
+      code: "403", note: "the site refused the robot", at: reportAt }, manager);
+    ok("a failed fetch is reported with its code and kept on the source",
+      reported.ok === true && reported.source.lastError.indexOf("403") === 0 &&
+      reported.source.errorCount === 1 && reported.source.lastFetchAt === reportAt &&
+      reported.source.status === "approved", reported.error);
+    ok("a failed fetch with no code is refused",
+      (await acquisition.sourceReport({ id: "local_chamber", ok: false }, manager)).ok === false);
+    ok("a working fetch clears the error and is counted",
+      (await acquisition.sourceReport({ id: "local_chamber", ok: true,
+        note: "12 companies" }, manager)).source.lastError === "" &&
+      (await acquisition.sourceReport({ id: "local_chamber", ok: true },
+        manager)).source.okCount === 2);
+    ok("a supplier account reports no fetch",
+      (await acquisition.sourceReport({ id: "local_chamber", ok: true },
+        { role: "supplier", id: "USR-SUP" })).permission === "party:write");
+
+    where = "source-stale";
+    const oldLead = fromSource.lead.id;
+    const staleOld = await acquisition.stale({ who: manager, days: 180,
+      now: Date.now() + 200 * 86400000 });
+    ok("an old record and an old fetched source are listed for a new check",
+      staleOld.ok === true &&
+      staleOld.leads.some(function (one) { return one.id === oldLead; }) &&
+      staleOld.sources.some(function (one) { return one.id === "local_chamber"; }) &&
+      staleOld.sources.every(function (one) { return one.lastFetchAt > 0; }),
+      staleOld.error);
+    ok("no record is old when it was just checked",
+      (await acquisition.stale({ who: manager })).leads.every(function (one) {
+        return one.id !== oldLead;
+      }));
+
+    /* ---- OD-19, round 32: a manual entry against a source discovery, the
+       controlled real recheck, the prepared free-source tests, the
+       statistics and the anti-forging rules ---- */
+    where = "duplicates-round32";
+    ok("an alias, a shared domain and a different registry id still name one company",
+      registry.classify({ company: "A Brand New Name", country: "TR",
+        aliases: ["Khorasan Saffron Co"] }, reg).state === "probable" &&
+      registry.classify({ company: "A Brand New Name", country: "DE",
+        website: "https://www.khorasan-saffron.com", registryIds: ["IR-999999"] },
+        reg).state === "definite" &&
+      registry.classify({ company: "A Brand New Name", country: "DE",
+        registryIds: ["IR-123456"] }, reg).state === "definite");
+    const twoSources = await acquisition.sourceSave({ key: "second_source",
+      name: "Second Source", domain: "second.example", groups: ["trade"],
+      access: "free_open" }, manager);
+    ok("one company discovered from two sources makes one record, not two",
+      twoSources.ok === true &&
+      (await acquisition.sourceApprove({ id: "second_source", decision: "approved" },
+        owner)).ok === true &&
+      (await acquisition.discover({ kind: "supplier", company: "Chamber Steel Co",
+        country: "IR", sourceId: "second_source",
+        sourceUrl: "https://second.example/steel",
+        evidence: "the second directory" }, trader)).duplicate === true &&
+      (await acquisition.every()).filter(function (one) {
+        return registry.normalName(one.company) === "chamber steel";
+      }).length === 1);
+
+    where = "manual-origin";
+    ok("a manual record without evidence is refused",
+      (await acquisition.discover({ kind: "supplier", company: "No Evidence Co",
+        country: "IR", source: "a directory" }, trader)).ok === false);
+    ok("a manual record without a registrant is refused",
+      (await acquisition.discover({ kind: "supplier", company: "No Registrant Co",
+        country: "IR", source: "a directory", evidence: "a page" },
+        { role: "trade" })).ok === false);
+    ok("a manual record cannot claim the source origin",
+      (await acquisition.discover({ kind: "supplier", company: "Claimed Source Co",
+        country: "IR", source: "a directory", evidence: "a page",
+        origin: "source" }, trader)).ok === false);
+    const manual = await acquisition.discover({ kind: "supplier",
+      company: "Bazaar Handmade Rugs Co", country: "IR",
+      source: "the bazaar's public listing", evidence: "a photo of the listing",
+      registeredBy: "ai" }, trader);
+    ok("a manual record is registered by manual, whatever the body claims",
+      manual.ok === true && manual.lead.origin === "manual" &&
+      manual.lead.registeredBy === "manual" && manual.lead.registrant === "USR-T" &&
+      manual.lead.sourceId === "", manual.error);
+    ok("a manual record is no introduction: the policy refuses a commission for it",
+      registry.mayAttribute({ registeredBy: "manual" }).ok === false &&
+      registry.mayAttribute({ registeredBy: "manual" }).blocked === true &&
+      registry.REGISTERED_BY.indexOf("manual") !== -1 &&
+      registry.ORIGINS.join(",") === "source,manual");
+    ok("a manual record is judged once, as any other",
+      (await acquisition.discover({ kind: "supplier", company: "Bazaar Handmade Rugs Co",
+        country: "IR", source: "another list", evidence: "a page" }, trader)).duplicate === true);
+
+    where = "manual-promote";
+    ok("a promotion naming a lead of another company is refused",
+      (await parties.create({ kind: "supplier", company: "Another Company Here",
+        country: "IR", fromLead: manual.lead.id }, owner)).ok === false &&
+      (await parties.create({ kind: "supplier", company: "Bazaar Handmade Rugs Co",
+        country: "IR", fromLead: "LEAD-NOT-THERE" }, owner)).status === 404);
+    await acquisition.move({ id: manual.lead.id, status: "reviewed" }, trader);
+    const manualParty = await parties.create({ kind: "supplier",
+      company: "Bazaar Handmade Rugs Co", country: "IR",
+      registeredBy: "ai", fromLead: manual.lead.id }, owner);
+    ok("a company promoted from a manual record keeps that it was entered by hand",
+      manualParty.ok === true && manualParty.party.registeredBy === "manual",
+      manualParty.error);
+    const T0 = 1767225600000;
+    const manualReward = rewards.reward({ income: { id: "INC-MANUAL-1",
+      kind: "commission", currency: "USD", collected: 100000, actual: true,
+      at: T0 + 86400000 }, ownerApproved: true,
+      attributions: [{ repId: "REP-1", side: "supplier", approvedAt: T0,
+        evidenced: true, partyId: manualParty.party.id }],
+      registry: [{ id: manualParty.party.id, registeredBy: "manual" }] });
+    ok("a manual record earns no representative commission",
+      manualReward.ok === false && manualReward.blocked === true &&
+      manualReward.why.indexOf("by hand") >= 0, manualReward.why);
+    ok("a genuine introduction of a company a representative registered is still rewarded",
+      (function () {
+        const allowed = rewards.reward({ income: { id: "INC-REP-1", kind: "commission",
+          currency: "USD", collected: 100000, actual: true, at: T0 + 86400000 },
+          ownerApproved: true,
+          attributions: [{ repId: "REP-1", side: "supplier", approvedAt: T0,
+            evidenced: true, registeredBy: "representative" }] });
+        return allowed.ok === true;
+      })());
+    ok("a manual record cannot be given a sourceId or an origin to earn one",
+      (await acquisition.discover({ kind: "supplier", company: "Forged Origin Co",
+        country: "IR", sourceId: "local_chamber", origin: "manual",
+        sourceUrl: "https://chamber.example/x", evidence: "a page" }, trader)).ok === false &&
+      (await acquisition.discover({ kind: "supplier", company: "Forged Source Co",
+        country: "IR", sourceId: "local_chamber", source: "GLEIF LEI records",
+        sourceUrl: "https://chamber.example/x", evidence: "a page" }, trader)).ok === false);
+    const promoteLead = await acquisition.discover({ kind: "supplier",
+      company: "Simultaneous Promotion Co", country: "OM",
+      source: "a public list", evidence: "a page" }, trader);
+    await acquisition.move({ id: promoteLead.lead.id, status: "reviewed" }, trader);
+    const promotions = await Promise.all([
+      parties.create({ kind: "supplier", company: "Simultaneous Promotion Co",
+        country: "OM", fromLead: promoteLead.lead.id }, owner),
+      parties.create({ kind: "supplier", company: "Simultaneous Promotion Co",
+        country: "OM", fromLead: promoteLead.lead.id }, owner)
+    ]);
+    const madePromotions = promotions.filter(function (one) { return one.ok === true; });
+    ok("one lead is promoted once, also when two promotions arrive together",
+      madePromotions.length === 1 && promotions.filter(function (one) {
+        return one.ok === false && one.duplicate === true;
+      }).length === 1 &&
+      (await parties.every()).filter(function (one) {
+        return registry.normalName(one.company) === "simultaneous promotion";
+      }).length === 1,
+      "made " + madePromotions.length);
+    ok("a promotion keeps the lead's own origin, whatever the body claims",
+      madePromotions.length === 1 && madePromotions[0].party.registeredBy === "manual");
+
+    where = "discovery-stats";
+    const stats0 = (await acquisition.sourcesList({ who: owner })).stats;
+    ok("only records from a source approved now count as automatic discoveries",
+      stats0.total === 4 && stats0.automatic === 2 && stats0.manual === 2 &&
+      stats0.fromSourceNotApproved === 0 && stats0.byOrigin.source === 2 &&
+      stats0.byOrigin.manual === 2 && stats0.bySource.local_chamber === 2,
+      JSON.stringify(stats0));
+    ok("the list carries the same statistics",
+      (await acquisition.list({ who: owner })).stats.automatic === 2 &&
+      (await acquisition.statistics()).stats.total === 4);
+    const pausedForStats = await acquisition.sourceState({ id: "local_chamber",
+      decision: "paused", reason: "a check of the discovery statistics" }, manager);
+    const statsPaused = (await acquisition.sourcesList({ who: owner })).stats;
+    ok("a paused source's records are counted apart, never as automatic discoveries",
+      pausedForStats.ok === true && statsPaused.automatic === 0 &&
+      statsPaused.fromSourceNotApproved === 2 && statsPaused.manual === 2 &&
+      (await acquisition.sourceState({ id: "local_chamber", decision: "resumed" },
+        manager)).source.status === "approved");
+
+    where = "recheck-fetch";
+    const answer = function (status, type, body, extra) {
+      const all = Object.assign({ "content-type": type }, extra || {});
+      return { status: status, headers: { get: function (name) {
+        const key = String(name).toLowerCase();
+        return Object.prototype.hasOwnProperty.call(all, key) ? String(all[key]) : "";
+      } }, text: async function () { return String(body); } };
+    };
+    const pageText = function (name, extra) {
+      return "<html><head><title>" + name + "</title></head><body><h1>" + name +
+        "</h1><p>Member directory page.</p>" + (extra || "") + "</body></html>";
+    };
+    let tick = Date.now() + 10000;
+    const clock = function () { return tick; };
+    /* A stand-in DNS for the tests: every host answers with one public
+       address; the address guard of the fetch is proved below on its own. */
+    const resolvePublic = async function () {
+      return [{ address: "93.184.216.34", family: 4 }];
+    };
+    resolvePublic.resolve = resolvePublic;
+    const steelPage = function () { return answer(200, "text/html; charset=utf-8",
+      pageText("Chamber Steel Co", "<p>Melting and rolling steel.</p>")); };
+    const check1 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: steelPage, clock: clock, resolve: resolvePublic });
+    ok("a recheck fetches the page and finds the company on it",
+      check1.ok === true && check1.checked === true && check1.result === "fetched" &&
+      check1.check.hash.length >= 16 && check1.check.bytes > 0 &&
+      check1.check.matched === true && check1.check.matchedBy === "name" &&
+      check1.check.http === 200 && check1.lead.lastCheckedAt === tick &&
+      check1.lead.status === "discovered" &&
+      check1.lead.validation.status === "unverified" &&
+      check1.source.lastFetchAt === tick && check1.source.lastError === "",
+      check1.error || JSON.stringify(check1.check));
+    ok("a check never writes over the first source, its page or its evidence",
+      check1.lead.source === "Isfahan Chamber of Commerce" &&
+      check1.lead.sourceUrl === "https://chamber.example/members/steel" &&
+      check1.lead.evidence === "the directory entry" &&
+      check1.lead.sourceHistory.length === 1 && check1.lead.checks.length === 1,
+      JSON.stringify(check1.lead.sourceHistory));
+    tick += 3000;
+    const check2 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: steelPage, clock: clock, resolve: resolvePublic });
+    ok("a page that did not change is recorded as the same",
+      check2.ok === true && check2.checked === true && check2.result === "same" &&
+      check2.check.hash === check1.check.hash && check2.check.changed === false,
+      check2.result);
+    tick += 3000;
+    const changedPage = function () { return answer(200, "text/html",
+      pageText("Chamber Steel Co", "<p>A new page since the last check.</p>")); };
+    const check3 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: changedPage, clock: clock, resolve: resolvePublic });
+    ok("a changed page is recorded as changed, with its new hash",
+      check3.ok === true && check3.result === "changed" && check3.check.changed === true &&
+      check3.check.hash !== check1.check.hash &&
+      check3.lead.sourceHash === check3.check.hash &&
+      check3.lead.source === "Isfahan Chamber of Commerce", check3.result);
+    tick += 3000;
+    const check4 = await acquisition.recheck({ id: oldLead,
+      sourceUrl: "https://members.chamber.example/steel", note: "the member page" }, manager,
+      { transport: changedPage, clock: clock, resolve: resolvePublic });
+    ok("a new page is added to the history and the first one stays in it",
+      check4.ok === true && check4.checked === true &&
+      check4.lead.sourceHistory[0].sourceUrl === "https://members.chamber.example/steel" &&
+      check4.lead.sourceHistory[check4.lead.sourceHistory.length - 1].sourceUrl ===
+        "https://chamber.example/members/steel" &&
+      check4.lead.sourceUrl === "https://chamber.example/members/steel", check4.error);
+    const limited = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: changedPage, clock: clock, resolve: resolvePublic });
+    ok("a second fetch of the same source in the minimum interval is refused",
+      limited.ok === false && limited.status === 429 && limited.retryAfterMs > 0);
+    tick += 3000;
+    const otherPage = function () { return answer(200, "text/html",
+      pageText("Some Other Company")); };
+    const check5 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: otherPage, clock: clock, resolve: resolvePublic });
+    ok("a page that does not name the company is not found, not verified",
+      check5.ok === true && check5.checked === true && check5.result === "not_found" &&
+      check5.check.matched === false && check5.lead.validation.status === "unverified" &&
+      check5.lead.status === "discovered", check5.result);
+    const goodAt = check5.lead.lastCheckedAt;
+    tick += 3000;
+    const binaryPage = function () { return answer(200, "application/octet-stream", "bin"); };
+    const check6 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: binaryPage, clock: clock, resolve: resolvePublic });
+    ok("an answer of an unexpected type is recorded as invalid content, not a check",
+      check6.ok === true && check6.checked === false && check6.result === "invalid" &&
+      check6.check.code === "content_type" && check6.lead.lastCheckedAt === goodAt &&
+      check6.lead.validation.status === "unverified" &&
+      check6.source.lastError.indexOf("content_type") === 0, check6.source.lastError);
+    tick += 3000;
+    const hugePage = function () { return answer(200, "text/html",
+      "<html>" + "x".repeat(210000) + "</html>"); };
+    const check7 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: hugePage, clock: clock, resolve: resolvePublic });
+    ok("a page larger than the cap is refused as too large, not read",
+      check7.ok === true && check7.checked === false && check7.result === "invalid" &&
+      check7.check.code === "too_large" && check7.lead.lastCheckedAt === goodAt);
+    tick += 3000;
+    const gonePage = function () { return answer(404, "text/html", "not found"); };
+    const check8 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: gonePage, clock: clock, resolve: resolvePublic });
+    ok("a removed page is recorded as gone, and the record is not updated",
+      check8.ok === true && check8.checked === false && check8.result === "gone" &&
+      check8.check.http === 404 && check8.lead.lastCheckedAt === goodAt &&
+      check8.source.lastError.indexOf("gone") === 0);
+    tick += 3000;
+    const blockedPage = function () { return answer(403, "text/html", "no"); };
+    const check9 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: blockedPage, clock: clock, resolve: resolvePublic });
+    ok("a page that refuses the fetch is recorded as blocked",
+      check9.ok === true && check9.result === "blocked" && check9.check.http === 403);
+    tick += 3000;
+    const timedOut = function () {
+      return Promise.reject(Object.assign(new Error("timed out"), { name: "TimeoutError" }));
+    };
+    const check10 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: timedOut, clock: clock, resolve: resolvePublic });
+    ok("a fetch that times out is recorded as a timeout, not a check",
+      check10.ok === true && check10.checked === false && check10.result === "timeout" &&
+      check10.check.code === "timeout" && check10.lead.lastCheckedAt === goodAt);
+    tick += 3000;
+    const offline = function () {
+      return Promise.reject(Object.assign(new Error("getaddrinfo ENOTFOUND"),
+        { code: "ENOTFOUND" }));
+    };
+    const check11 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: offline, clock: clock, resolve: resolvePublic });
+    ok("a network error is recorded, and the day of the last real check does not move",
+      check11.ok === true && check11.result === "unavailable" &&
+      check11.check.code === "network" && check11.lead.lastCheckedAt === goodAt);
+    tick += 3000;
+    let hops = 0;
+    const redirectPage = function () {
+      hops += 1;
+      if (hops === 1) return Promise.resolve(answer(302, "text/html", "",
+        { location: "https://members.chamber.example/moved" }));
+      return Promise.resolve(answer(200, "text/html", pageText("Chamber Steel Co")));
+    };
+    const check12 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: redirectPage, clock: clock, resolve: resolvePublic });
+    ok("a redirect on the domain of the source is followed and checked",
+      check12.ok === true && check12.checked === true && hops === 2 &&
+      check12.check.url === "https://members.chamber.example/moved",
+      check12.check ? check12.check.url : check12.error);
+    /* The ceiling is 12 fetches of one source per UTC day. The checks above
+       have used the twelve; the redirect-off-domain check continues on the
+       next day rather than weakening the ceiling. */
+    tick = (Math.floor(tick / 86400000) + 1) * 86400000 + 3000;
+    let lost = 0;
+    const offDomain = function () {
+      lost += 1;
+      return Promise.resolve(answer(302, "text/html", "",
+        { location: "https://elsewhere.example/page" }));
+    };
+    const check13 = await acquisition.recheck({ id: oldLead }, manager,
+      { transport: offDomain, clock: clock, resolve: resolvePublic });
+    ok("a redirect off the domain of the source is refused before it is followed",
+      check13.ok === true && check13.checked === false && check13.result === "blocked" &&
+      check13.check.code === "redirect_off_domain" && lost === 1);
+    ok("a check of a manual record has no source to fetch",
+      (await acquisition.recheck({ id: manual.lead.id }, manager,
+        { transport: steelPage, clock: clock, resolve: resolvePublic })).ok === false);
+    ok("a recheck is the owner's or the manager's act only",
+      (await acquisition.recheck({ id: oldLead }, trader,
+        { transport: steelPage, clock: clock, resolve: resolvePublic })).permission === "party:write" &&
+      (await acquisition.recheck({ id: oldLead }, { role: "supplier", id: "USR-SUP" }))
+        .permission === "party:write");
+    ok("a recheck does not change the source of a record",
+      (await acquisition.recheck({ id: oldLead, sourceId: "wikidata" }, manager,
+        { transport: steelPage, clock: clock, resolve: resolvePublic })).ok === false);
+    ok("a page off the domain of the source is refused before any fetch",
+      (await acquisition.recheck({ id: oldLead, sourceUrl: "https://elsewhere.example/x" },
+        manager, { transport: steelPage, clock: clock, resolve: resolvePublic })).ok === false);
+
+    where = "probe";
+    const gleifJson = JSON.stringify({ data: [{ type: "fuzzycompletions",
+      attributes: { value: "Maersk A/S" },
+      relationships: { "lei-records": { data: { id: "254900BLYIXBFFRLUJ90" } } } }] });
+    const apiAnswer = function (body) {
+      return function () { return Promise.resolve(answer(200, "application/json", body)); };
+    };
+    ok("the prepared queries are fixed templates with the name only",
+      sourcefetch.probeUrl("gleif", "Maersk").indexOf("https://api.gleif.org/api/v1/lei-records?filter%5Bentity.legalName%5D=") === 0 &&
+      sourcefetch.probeUrl("wikidata", "Maersk").indexOf("https://www.wikidata.org/w/api.php?") === 0 &&
+      sourcefetch.probeUrl("overpass", "Maersk").indexOf("https://overpass-api.de/api/interpreter?data=") === 0 &&
+      sourcefetch.probeUrl("nominatim", "Maersk").indexOf("https://nominatim.openstreetmap.org/search?q=") === 0 &&
+      decodeURIComponent(sourcefetch.probeUrl("overpass", 'Maersk"]["office"];out;'))
+        .indexOf(";out;") === -1 &&
+      decodeURIComponent(sourcefetch.probeUrl("nominatim", 'Maersk&limit=100&foo=bar'))
+        .indexOf("&limit=100") === -1 &&
+      sourcefetch.probeUrl("local_chamber", "Maersk") === "" &&
+      sourcefetch.probeUrl("gleif", "") === "");
+    ok("a source the owner has not approved runs no prepared test",
+      (await acquisition.probe({ sourceId: "gleif", name: "Maersk" }, manager,
+        { transport: apiAnswer(gleifJson), clock: clock, resolve: resolvePublic })).status === 403);
+    ok("a representative runs no prepared test",
+      (await acquisition.probe({ sourceId: "gleif", name: "Maersk" }, trader,
+        { transport: apiAnswer(gleifJson), clock: clock, resolve: resolvePublic })).permission === "party:write");
+    ok("the owner approves gleif, wikidata and overpass for the prepared tests",
+      (await acquisition.sourceApprove({ id: "gleif", decision: "approved" }, owner)).ok === true &&
+      (await acquisition.sourceApprove({ id: "wikidata", decision: "approved" }, owner)).ok === true &&
+      (await acquisition.sourceApprove({ id: "overpass", decision: "approved" }, owner)).ok === true);
+    tick += 3000;
+    const probed = await acquisition.probe({ sourceId: "gleif", name: "Maersk" }, manager,
+      { transport: apiAnswer(gleifJson), clock: clock, resolve: resolvePublic });
+    ok("the prepared test of GLEIF reads one query and returns its candidates, writing no lead",
+      probed.ok === true && probed.probed === true && probed.count === 1 &&
+      probed.candidates[0].name === "Maersk A/S" &&
+      probed.candidates[0].lei === "254900BLYIXBFFRLUJ90" &&
+      probed.candidates[0].registryIds[0] === "254900BLYIXBFFRLUJ90" &&
+      probed.candidates[0].identityHint === "legal_entity" &&
+      probed.candidates[0].incomplete === true &&
+      probed.candidates[0].reviewFlags.indexOf("registration_status_missing") >= 0 &&
+      probed.duplicateCheck === "complete" &&
+      probed.candidates[0].sourceUrl.indexOf("api.gleif.org") > 0 &&
+      (await acquisition.every()).every(function (one) { return one.company !== "Maersk A/S"; }),
+      probed.error || JSON.stringify(probed.candidates));
+    ok("a second fetch of the same source in the minimum interval is refused",
+      (await acquisition.probe({ sourceId: "gleif", name: "Maersk" }, manager,
+        { transport: apiAnswer(gleifJson), clock: clock, resolve: resolvePublic })).status === 429);
+    tick += 3000;
+    const wikidataJson = JSON.stringify({ search: [{ id: "Q18224", label: "Maersk",
+      description: "Global logistics company" }] });
+    const probedW = await acquisition.probe({ sourceId: "wikidata", name: "Maersk" }, manager,
+      { transport: apiAnswer(wikidataJson), clock: clock, resolve: resolvePublic });
+    ok("the prepared test of Wikidata returns the item and its page",
+      probedW.ok === true && probedW.probed === true && probedW.count === 1 &&
+      probedW.candidates[0].id === "Q18224" &&
+      probedW.candidates[0].sourceUrl === "https://www.wikidata.org/wiki/Q18224",
+      probedW.error || JSON.stringify(probedW.candidates));
+    tick += 3000;
+    const overpassJson = JSON.stringify({ elements: [{ type: "node", id: 123,
+      tags: { name: "Maersk", office: "company", website: "https://maersk.com" } }] });
+    const probedO = await acquisition.probe({ sourceId: "overpass", name: "Maersk" }, manager,
+      { transport: apiAnswer(overpassJson), clock: clock, resolve: resolvePublic });
+    ok("the prepared test of Overpass returns the tags that were found",
+      probedO.ok === true && probedO.probed === true && probedO.count === 1 &&
+      probedO.candidates[0].kind === "company" &&
+      probedO.candidates[0].website === "https://maersk.com" &&
+      probedO.candidates[0].sourceUrl === "https://www.openstreetmap.org/node/123",
+      probedO.error || JSON.stringify(probedO.candidates));
+    ok("a source that is not open has no prepared fetch",
+      (await acquisition.sourceSave({ key: "terms_source", name: "Terms source",
+        domain: "terms.example", groups: ["trade"], access: "terms_review",
+        why: "the terms restrict automated collection" }, manager)).ok === true &&
+      (await acquisition.sourceApprove({ id: "terms_source", decision: "approved" },
+        owner)).ok === true &&
+      (await acquisition.probe({ sourceId: "terms_source", name: "Terms" }, manager,
+        { transport: apiAnswer(gleifJson), clock: clock, resolve: resolvePublic })).permission === "source:access");
+    ok("a custom open source has no prepared query",
+      (await acquisition.probe({ sourceId: "local_chamber", name: "Chamber" }, manager,
+        { transport: apiAnswer(gleifJson), clock: clock, resolve: resolvePublic })).ok === false);
+    const termsLead = await acquisition.discover({ kind: "supplier",
+      company: "Terms Test Co", country: "TR", sourceId: "terms_source",
+      sourceUrl: "https://terms.example/page", evidence: "the page" }, trader);
+    ok("a source that is not open is not fetched by a recheck either",
+      termsLead.ok === true && termsLead.lead.origin === "source" &&
+      (await acquisition.recheck({ id: termsLead.lead.id }, manager,
+        { transport: answer(200, "text/html", pageText("Terms Test Co")), clock: clock }))
+        .permission === "source:access");
+    /* ---- OD-19, round 33: the address guard of the controlled fetch — private,
+       loopback, link-local and metadata addresses, DNS rebinding, every redirect
+       target checked in full, the day's ceiling, errors that leak nothing — and
+       the rehearsal of the first real discovery with a prepared candidate ---- */
+    where = "address-guard";
+    ok("a private, loopback, link-local or metadata address is never a public destination",
+      ["127.0.0.1", "10.0.0.5", "172.16.0.1", "192.168.1.1", "169.254.169.254",
+        "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::",
+        "fe80::1", "fc00::1", "fd12:3456::1", "::ffff:10.0.0.1", "::ffff:169.254.169.254",
+        "2606:4700::1111", "2606:4700:4700::1111"].map(function (one) {
+        return sourcefetch.isPrivateAddress(one).blocked;
+      }).join(",") ===
+      "true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false" &&
+      sourcefetch.isPrivateAddress("93.184.216.34").blocked === false &&
+      sourcefetch.isPrivateAddress("8.8.8.8").blocked === false &&
+      sourcefetch.isPrivateAddress("not an address").blocked === true);
+    ok("dotted IPv4-in-IPv6 and bracketed mapped literals are checked as IPv4",
+      sourcefetch.isPrivateAddress("::ffff:127.0.0.1").blocked === true &&
+      sourcefetch.isPrivateAddress("[::ffff:169.254.169.254]").blocked === true &&
+      sourcefetch.isPrivateAddress("::ffff:8.8.8.8").blocked === false &&
+      sourcefetch.hostAllowed("[::ffff:127.0.0.1]").code === "private_address" &&
+      sourcefetch.hostAllowed("0x7f000001").ok === false);
+    ok("localhost, metadata hosts, internal names and bare machine names are refused",
+      sourcefetch.hostAllowed("localhost").code === "private_address" &&
+      sourcefetch.hostAllowed("metadata.google.internal").code === "private_address" &&
+      sourcefetch.hostAllowed("metadata").code === "private_address" &&
+      sourcefetch.hostAllowed("kubernetes.default").code === "private_address" &&
+      sourcefetch.hostAllowed("intranet").code === "private_address" &&
+      sourcefetch.hostAllowed("buildsrv").code === "private_address" &&
+      sourcefetch.hostAllowed("foo.local").code === "private_address" &&
+      sourcefetch.hostAllowed("127.0.0.1").code === "private_address" &&
+      sourcefetch.hostAllowed("app.internal").code === "private_address" &&
+      sourcefetch.hostAllowed("gleif.org").ok === true &&
+      sourcefetch.hostAllowed("api.gleif.org").ok === true &&
+      sourcefetch.checkUrl("https://localhost/x", "localhost").code === "private_address" &&
+      sourcefetch.checkUrl("https://127.0.0.1/x", "127.0.0.1").code === "private_address");
+    const resolverOf = function (answers) {
+      let asked = 0;
+      return { asked: function () { return asked; }, resolve: async function (host) {
+        asked += 1;
+        const one = answers[host];
+        if (!one) throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" });
+        return one;
+      } };
+    };
+    const publicDns = resolverOf({ "api.gleif.org": [{ address: "8.8.8.8", family: 4 }] });
+    const reboundDns = resolverOf({ "api.gleif.org": [{ address: "93.184.216.34", family: 4 },
+      { address: "10.0.0.7", family: 4 }] });
+    const privateDns = resolverOf({ "api.gleif.org": [{ address: "169.254.169.254", family: 4 }] });
+    const emptyDns = resolverOf({});
+    const guardedPublic = await sourcefetch.guardHost("api.gleif.org", publicDns.resolve);
+    const guardedMixed = await sourcefetch.guardHost("api.gleif.org", reboundDns.resolve);
+    const guardedPrivate = await sourcefetch.guardHost("api.gleif.org", privateDns.resolve);
+    const guardedNowhere = await sourcefetch.guardHost("api.gleif.org", emptyDns.resolve);
+    const guardedLocal = await sourcefetch.guardHost("localhost", publicDns.resolve);
+    ok("every DNS answer is checked and a mixed answer is refused whole (no rebinding)",
+      guardedPublic.ok === true && guardedPublic.addresses[0] === "8.8.8.8" &&
+      guardedMixed.ok === false && guardedMixed.code === "private_address" &&
+      guardedPrivate.ok === false && guardedPrivate.code === "private_address" &&
+      guardedNowhere.ok === false && guardedNowhere.code === "dns_failed" &&
+      guardedLocal.ok === false && guardedLocal.code === "private_address" &&
+      publicDns.asked() === 1 && reboundDns.asked() === 1 && emptyDns.asked() === 1,
+      JSON.stringify(guardedMixed));
+
+    where = "fetch-guard";
+    let calls = 0;
+    const neverCall = function () { calls += 1; return Promise.resolve(answer(200, "text/html", "secret")); };
+    const refusedAddr = await sourcefetch.fetchControlled({
+      url: "https://api.gleif.org/api/v1/lei-records/1", domain: "gleif.org",
+      transport: neverCall, resolve: privateDns.resolve });
+    const refusedMixed = await sourcefetch.fetchControlled({
+      url: "https://api.gleif.org/api/v1/lei-records/1", domain: "gleif.org",
+      transport: neverCall, resolve: reboundDns.resolve });
+    ok("a host that resolves to a private or a mixed answer is refused before any request",
+      refusedAddr.ok === false && refusedAddr.code === "private_address" &&
+      refusedMixed.ok === false && refusedMixed.code === "private_address" &&
+      calls === 0, JSON.stringify([refusedAddr.code, calls]));
+    const redirectTo = function (location) {
+      return function () { calls += 1; return Promise.resolve(answer(302, "text/html", "", { location: location })); };
+    };
+    const toBadPort = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: redirectTo("https://sub.gleif.org:8443/x"), resolve: resolvePublic.resolve });
+    const toHttp = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: redirectTo("http://sub.gleif.org/x"), resolve: resolvePublic.resolve });
+    const toElsewhere = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: redirectTo("https://elsewhere.example/x"), resolve: resolvePublic.resolve });
+    const toCredentials = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: redirectTo("https://user:pass@sub.gleif.org/x"), resolve: resolvePublic.resolve });
+    ok("every redirect target is checked in full: port, scheme, domain and no sign-in",
+      toBadPort.ok === false && toBadPort.code === "bad_url" &&
+      toHttp.ok === false && toHttp.code === "insecure" &&
+      toElsewhere.ok === false && toElsewhere.code === "redirect_off_domain" &&
+      toCredentials.ok === false && toCredentials.code === "bad_url" &&
+      calls === 4, JSON.stringify([toBadPort.code, toHttp.code, toElsewhere.code, toCredentials.code, calls]));
+    calls = 0;
+    const mixedResolve = async function (host) {
+      if (host === "api.gleif.org") return [{ address: "8.8.8.8", family: 4 }];
+      return [{ address: "127.0.0.1", family: 4 }];
+    };
+    const hopTransport = async function () {
+      calls += 1;
+      if (calls === 1) return answer(302, "text/html", "", { location: "https://redirect.gleif.org/x" });
+      return answer(200, "text/html", pageText("Gleif"));
+    };
+    const toPrivate = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: hopTransport, resolve: mixedResolve });
+    ok("a redirect to a name of the source domain that resolves private is refused before it is fetched",
+      toPrivate.ok === false && toPrivate.code === "private_address" && calls === 1,
+      JSON.stringify([toPrivate.code, calls]));
+    calls = 0;
+    const goodTransport = async function () {
+      calls += 1;
+      if (calls === 1) return answer(302, "text/html", "", { location: "https://www.gleif.org/lei/123" });
+      return answer(200, "text/html", "<html><body>Gleif record page</body></html>");
+    };
+    const followed = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: goodTransport, resolve: resolvePublic.resolve });
+    ok("a redirect on the source domain is followed and checked again",
+      followed.ok === true && followed.finalUrl === "https://www.gleif.org/lei/123" &&
+      followed.hops === 1 && calls === 2, JSON.stringify([followed.code, followed.finalUrl, calls]));
+    const leaking = async function () {
+      throw Object.assign(new Error("connect failed for https://x/?token=Bearer%20s3cr3t at /srv/irx/.env"),
+        { code: "ECONNREFUSED" });
+    };
+    const leaked = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: leaking, resolve: resolvePublic.resolve });
+    ok("a network error is recorded without repeating a token, a path or a secret",
+      leaked.ok === false && leaked.code === "network" &&
+      leaked.note.indexOf("s3cr3t") === -1 && leaked.note.indexOf("/srv/irx") === -1 &&
+      leaked.note.indexOf("Bearer") === -1 && leaked.note.indexOf("token") === -1,
+      leaked.note);
+    let capCalls = 0;
+    const capNever = function () { capCalls += 1; return Promise.resolve(answer(200, "text/html", "x")); };
+    const today = Math.floor(Date.now() / 86400000);
+    const capped = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: capNever, resolve: resolvePublic.resolve,
+      source: { id: "gleif", fetchDay: today, fetchCount: sourcefetch.LIMITS.maxPerDay } });
+    ok("the day's ceiling of one source stops a further fetch before any request",
+      capped.ok === false && capped.code === "daily_cap" && capped.http === 0 && capCalls === 0);
+    const redacted = await sourcefetch.fetchControlled({
+      url: "https://api.gleif.org/lei-records?token=private-secret#fragment",
+      domain: "gleif.org", transport: apiAnswer("{}"), resolve: resolvePublic.resolve });
+    const rejectedSecretUrl = sourcefetch.checkUrl(
+      "https://elsewhere.example/path?token=private-secret#fragment", "gleif.org");
+    ok("fetch results and URL validation errors do not expose query strings or fragments",
+      redacted.ok === true && redacted.url === "https://api.gleif.org/lei-records" &&
+      redacted.finalUrl === redacted.url &&
+      JSON.stringify(redacted).indexOf("private-secret") === -1 &&
+      JSON.stringify(rejectedSecretUrl).indexOf("private-secret") === -1);
+    const nextMidnight = (today + 1) * 86400000;
+    const dayBoundary = await sourcefetch.fetchControlled({
+      url: "https://api.gleif.org/x", domain: "gleif.org", at: nextMidnight,
+      source: { fetchDay: today, fetchCount: sourcefetch.LIMITS.maxPerDay },
+      transport: apiAnswer("{}"), resolve: resolvePublic.resolve });
+    ok("daily-cap checks use the supplied UTC day at a day boundary",
+      dayBoundary.ok === true && sourcefetch.dailyWait({ fetchDay: today,
+        fetchCount: sourcefetch.LIMITS.maxPerDay }, nextMidnight).wait === false);
+    const pinned = sourcefetch.pinnedTransport({ resolve: privateDns.resolve });
+    let pinnedError = null;
+    try { await pinned("https://api.gleif.org/x", { timeoutMs: 1000, headers: {} }); }
+    catch (err) { pinnedError = err; }
+    ok("the server's own transport pins the socket to the checked address and refuses a private one",
+      Boolean(pinnedError) && pinnedError.name === "GuardError" &&
+      pinnedError.code === "private_address");
+    const gleifPriv = (await acquisition.sourcesList({ who: owner })).sources
+      .filter(function (one) { return one.id === "gleif"; })[0];
+    ok("the register names the day's count, its ceiling and what is left of it",
+      Boolean(gleifPriv) && gleifPriv.dailyCap === sourcefetch.LIMITS.maxPerDay &&
+      typeof gleifPriv.dailyLeft === "number" && gleifPriv.dailyLeft >= 0 &&
+      typeof gleifPriv.fetchCount === "number" && gleifPriv.approved === true,
+      JSON.stringify(gleifPriv));
+
+    where = "first-discovery-rehearsal";
+    const rehearsalJson = JSON.stringify({ data: [{ type: "fuzzycompletions",
+      attributes: { value: "Caspian Freight Co" },
+      relationships: { "lei-records": { data: { id: "549300TESTLEI000001" } } } }] });
+    tick += 3000;
+    const rehearsal = await acquisition.probe({ sourceId: "gleif",
+      name: "Caspian Freight Co" }, manager,
+      { transport: apiAnswer(rehearsalJson), clock: clock, resolve: resolvePublic.resolve });
+    ok("the rehearsal shows the manager the candidate with its name, its id and its page, writing no record",
+      rehearsal.ok === true && rehearsal.probed === true && rehearsal.count === 1 &&
+      rehearsal.candidates[0].name === "Caspian Freight Co" &&
+      rehearsal.candidates[0].lei === "549300TESTLEI000001" &&
+      rehearsal.candidates[0].sourceUrl === "https://api.gleif.org/api/v1/lei-records/549300TESTLEI000001" &&
+      (await acquisition.every()).every(function (one) { return one.company !== "Caspian Freight Co"; }) &&
+      (await parties.every()).every(function (one) { return one.company !== "Caspian Freight Co"; }),
+      rehearsal.error || JSON.stringify(rehearsal.candidates));
+    const rehearsalLead = await acquisition.discover({ kind: "supplier",
+      company: rehearsal.candidates[0].name, country: "AE",
+      sourceId: "gleif", sourceUrl: rehearsal.candidates[0].sourceUrl,
+      evidence: "the GLEIF LEI record page of the candidate", confidence: 70 }, manager);
+    ok("the manager's chosen candidate is registered as one lead: source, page, evidence, unverified",
+      rehearsalLead.ok === true && rehearsalLead.lead.origin === "source" &&
+      rehearsalLead.lead.sourceId === "gleif" &&
+      rehearsalLead.lead.source === "GLEIF LEI records" &&
+      rehearsalLead.lead.sourceUrl === rehearsal.candidates[0].sourceUrl &&
+      rehearsalLead.lead.evidence === "the GLEIF LEI record page of the candidate" &&
+      rehearsalLead.lead.validation.status === "unverified" &&
+      rehearsalLead.lead.validation.confidence === 70 &&
+      rehearsalLead.lead.registeredBy === "manager",
+      rehearsalLead.error);
+    ok("the duplicate check comes before a second registration",
+      (await acquisition.discover({ kind: "supplier", company: "Caspian Freight Co",
+        country: "AE", sourceId: "gleif", sourceUrl: rehearsal.candidates[0].sourceUrl,
+        evidence: "the GLEIF LEI record page" }, manager)).duplicate === true);
+    ok("a company AI registered is not registered or attributed again from a source",
+      (await acquisition.discover({ kind: "buyer", company: "Khorasan Saffron Co",
+        country: "IR", sourceId: "gleif",
+        sourceUrl: "https://www.gleif.org/lei/00000000000000000000",
+        evidence: "the LEI record page" }, manager)).duplicate === true);
+    const rehearsalStats = (await acquisition.sourcesList({ who: owner })).stats;
+    ok("the rehearsed lead counts as an automatic discovery of an approved source",
+      rehearsalStats.automatic === 3 && rehearsalStats.bySource.gleif === 1 &&
+      rehearsalStats.manual === 2, JSON.stringify(rehearsalStats));
+
+    /* ---- OD-19, round 33: the candidate fields the manager is shown (name,
+       country, category or kind, page, source, confidence, the duplicate
+       check before anything is registered) and the free alternative for
+       Overpass (Nominatim) ---- */
+    where = "candidate-fields";
+    const fullGleif = { data: [{ id: "254900BLYIXBFFRLUJ90",
+      attributes: { lei: "254900BLYIXBFFRLUJ90",
+        entity: { legalName: { name: "Chamber Steel Co", language: "en" },
+          legalAddress: { country: "IR", city: "Isfahan" },
+          legalForm: { id: "ZRPO" }, registeredAs: "12345678901", status: "ACTIVE" },
+        registration: { status: "ISSUED" } } }] };
+    const fullOut = sourcefetch.extractGleif(fullGleif);
+    ok("a full GLEIF record is read with its country, city, legal form and status",
+      fullOut.length === 1 && fullOut[0].name === "Chamber Steel Co" &&
+      fullOut[0].country === "IR" && fullOut[0].city === "Isfahan" &&
+      fullOut[0].legalForm === "ZRPO" && fullOut[0].legalStatus === "ISSUED" &&
+      fullOut[0].entityStatus === "ACTIVE" &&
+      fullOut[0].identityHint === "legal_entity" &&
+      fullOut[0].registryIds[0] === "254900BLYIXBFFRLUJ90" &&
+      fullOut[0].registeredAs === "12345678901" &&
+      fullOut[0].sourceUrl === "https://api.gleif.org/api/v1/lei-records/254900BLYIXBFFRLUJ90",
+      JSON.stringify(fullOut));
+    ok("the confidence of an answer is a hint of the name against the name asked",
+      sourcefetch.confidenceOf("Maersk A/S", "maersk a/s") === 100 &&
+      sourcefetch.confidenceOf("Maersk A/S", "Maersk") === 80 &&
+      sourcefetch.confidenceOf("Maersk A/S", "Unrelated Trading Co") < 80 &&
+      sourcefetch.confidenceOf("", "Maersk") === 0);
+    tick += 3000;
+    const foundDup = await acquisition.probe({ sourceId: "gleif",
+      name: "Chamber Steel Co" }, manager,
+      { transport: apiAnswer(JSON.stringify(fullGleif)), clock: clock, resolve: resolvePublic.resolve });
+    ok("the prepared test shows the manager the fields and flags a duplicate before any registration",
+      foundDup.ok === true && foundDup.count === 1 &&
+      foundDup.candidates[0].name === "Chamber Steel Co" &&
+      foundDup.candidates[0].country === "IR" &&
+      foundDup.candidates[0].sourceUrl === "https://api.gleif.org/api/v1/lei-records/254900BLYIXBFFRLUJ90" &&
+      foundDup.candidates[0].confidence === 100 &&
+      foundDup.candidates[0].duplicate === "definite" &&
+      foundDup.candidates[0].duplicateReasons.length > 0 &&
+      foundDup.source.id === "gleif" &&
+      (await acquisition.every()).every(function (one) { return one.company !== "Chamber Steel Co" || one.country !== "IR" || one.id === oldLead || one.id === fromSource.lead.id; }),
+      JSON.stringify(foundDup.candidates || foundDup.error));
+    tick += 3000;
+    const freshGleif = JSON.stringify({ data: [{ attributes: { lei: "549300NEWCO00000001",
+      entity: { legalName: { name: "Brand New Shipping Co" }, legalAddress: { country: "AE" },
+        legalForm: { id: "ZRPO" } }, registration: { status: "ISSUED" } } }] });
+    const freshProbe = await acquisition.probe({ sourceId: "gleif",
+      name: "Brand New Shipping Co" }, manager,
+      { transport: apiAnswer(freshGleif), clock: clock, resolve: resolvePublic.resolve });
+    ok("a candidate the registry does not hold is shown as new to the manager",
+      freshProbe.ok === true && freshProbe.candidates[0].duplicate === "new" &&
+      freshProbe.candidates[0].country === "AE" && freshProbe.candidates[0].confidence === 100,
+      JSON.stringify(freshProbe.candidates || freshProbe.error));
+    ok("the owner approves the free alternative for Overpass",
+      (await acquisition.sourceApprove({ id: "nominatim", decision: "approved" }, owner)).ok === true);
+    tick += 3000;
+    const nominatimJson = JSON.stringify([
+      { place_id: 1, osm_type: "node", osm_id: 123, category: "office", type: "company",
+        name: "Brand New Shipping Co",
+        address: { city: "Dubai", country_code: "ae" },
+        extratags: { website: "https://brandnew.example" } },
+      { place_id: 2, osm_type: "way", osm_id: 456, category: "landuse", type: "industrial",
+        name: "Not A Company Place", address: { city: "Lima", country_code: "pe" } }
+    ]);
+    const nomProbe = await acquisition.probe({ sourceId: "nominatim",
+      name: "Brand New Shipping Co" }, manager,
+      { transport: apiAnswer(nominatimJson), clock: clock, resolve: resolvePublic.resolve });
+    ok("the Nominatim probe shows the manager the OSM places with category, city and country",
+      nomProbe.ok === true && nomProbe.probed === true && nomProbe.count === 2 &&
+      nomProbe.candidates[0].name === "Brand New Shipping Co" &&
+      nomProbe.candidates[0].category === "office:company" &&
+      nomProbe.candidates[0].city === "Dubai" && nomProbe.candidates[0].country === "AE" &&
+      nomProbe.candidates[0].website === "https://brandnew.example" &&
+      nomProbe.candidates[0].sourceUrl === "https://www.openstreetmap.org/node/123" &&
+      nomProbe.candidates[1].country === "PE" &&
+      nomProbe.candidates[0].duplicate === "new" &&
+      nomProbe.candidates[1].duplicate === "new",
+      JSON.stringify(nomProbe.candidates || nomProbe.error));
+    ok("a second Nominatim probe in the minimum interval is refused",
+      (await acquisition.probe({ sourceId: "nominatim", name: "Brand New Shipping Co" },
+        manager, { transport: apiAnswer(nominatimJson), clock: clock,
+          resolve: resolvePublic.resolve })).status === 429);
+    const afterNominatim = await acquisition.sourcesList({ who: owner });
+    const nomView = afterNominatim.sources.filter(function (one) {
+      return one.id === "nominatim";
+    })[0];
+    ok("the register shows the alternative source with its licence, groups and day's ceiling",
+      Boolean(nomView) && nomView.access === "free_open" && nomView.license === "ODbL" &&
+      nomView.groups.length === 3 && nomView.dailyCap === sourcefetch.LIMITS.maxPerDay &&
+      nomView.status === "approved" && nomView.fetchCount >= 1 && nomView.errorCount === 0,
+      JSON.stringify(nomView));
+    acquisition.forget(); parties.forget();
+    where = "panel";
+    const commandPage = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "irx-command.html"), "utf8");
+    ok("the discovery control panel reads and changes the register over the real route",
+      commandPage.indexOf("VIEWS.discovery") > 0 &&
+      commandPage.indexOf("wireDiscovery") > 0 &&
+      commandPage.indexOf('"/api/acquisition"') > 0 &&
+      commandPage.indexOf('action: "validate"') > 0 &&
+      commandPage.indexOf('action: "decide"') > 0 &&
+      commandPage.indexOf('action: "category"') > 0 &&
+      commandPage.indexOf('action: "scope"') > 0 &&
+      commandPage.indexOf('action: "activity-review"') > 0 &&
+      commandPage.indexOf('action: "source"') > 0 &&
+      commandPage.indexOf('action: "source-state"') > 0 &&
+      commandPage.indexOf('action: "source-approve"') > 0 &&
+      commandPage.indexOf('action: "source-report"') > 0 &&
+      commandPage.indexOf('action: "recheck"') > 0 &&
+      commandPage.indexOf('action: "probe"') > 0 &&
+      commandPage.indexOf('action: "discover"') > 0 &&
+      commandPage.indexOf("discDiscover") > 0 &&
+      commandPage.indexOf("discProbe") > 0 &&
+      commandPage.indexOf("probeOut") > 0 &&
+      commandPage.indexOf("discCandDuplicate") > 0 &&
+      commandPage.indexOf("discCandConfidence") > 0 &&
+      commandPage.indexOf("discSources") > 0 &&
+      commandPage.indexOf("discStats") > 0 &&
+      commandPage.indexOf('["discovery", 0]') > 0);
+    ok("the discovery panel sends an approved review id and reads a probable duplicate back",
+      commandPage.indexOf("dcReview") > 0 &&
+      commandPage.indexOf("discDiscReviewId") > 0 &&
+      commandPage.indexOf('reviewId: ledgerValue("dcReview")') > 0 &&
+      commandPage.indexOf("data.ok || data.probable") > 0 &&
+      commandPage.indexOf("discCandIdentity") > 0 &&
+      commandPage.indexOf("discCandReview") > 0);
+    ok("the discovery panel prevents duplicate requests and fills a chosen candidate or review",
+      commandPage.indexOf("discLock") > 0 &&
+      commandPage.indexOf("DISC.posting") > 0 &&
+      commandPage.indexOf("if (DISC.posting || DISC.loading) return;") > 0 &&
+      commandPage.indexOf("data-cand") > 0 &&
+      commandPage.indexOf("data-review-fill") > 0 &&
+      commandPage.indexOf("data-lead-fill") > 0 &&
+      commandPage.indexOf("data-source-fill") > 0 &&
+      commandPage.indexOf("reviews waiting") > 0 &&
+      commandPage.indexOf("dailyLeft") > 0 &&
+      commandPage.indexOf('set("dcCompany", one.name || "")') > 0 &&
+      commandPage.indexOf('set("ddId", target.getAttribute("data-review-fill"))') > 0);
+
+    /* ---- OD-19, round 34: the remaining address forms, bounded stream
+       reading, safe error output, candidate quality and the atomic fetch
+       reservation across a restart and a second instance ---- */
+    where = "round34-address";
+    ok("IPv4 inside IPv6 is checked in its translated and full forms too",
+      sourcefetch.isPrivateAddress("::ffff:0:127.0.0.1").blocked === true &&
+      sourcefetch.isPrivateAddress("::ffff:0:169.254.169.254").blocked === true &&
+      sourcefetch.isPrivateAddress("::ffff:0:8.8.8.8").blocked === false &&
+      sourcefetch.isPrivateAddress("0:0:0:0:0:ffff:7f00:1").blocked === true &&
+      sourcefetch.isPrivateAddress("[::ffff:0:10.0.0.1]").blocked === true);
+    ok("fetch result URLs lose sign-in, query and fragment, and no other scheme is shown",
+      sourcefetch.safeUrl("https://user:pass@api.gleif.org/x?token=s3cr3t#f") ===
+        "https://api.gleif.org/x" &&
+      sourcefetch.safeUrl("javascript:alert(1)") === "" &&
+      sourcefetch.checkUrl("https://user:pass@sub.gleif.org/x", "gleif.org").code === "bad_url");
+    where = "round34-stream";
+    const neverResolve = function () { return new Promise(function () {}); };
+    const timedDns = await sourcefetch.guardHost("api.gleif.org", neverResolve, 5);
+    ok("a DNS answer that does not arrive stops at the address-guard limit",
+      timedDns.ok === false && timedDns.code === "timeout");
+    const streamAnswer = function (pieces, failAt) {
+      let index = 0;
+      let destroyed = false;
+      const stream = {};
+      stream[Symbol.asyncIterator] = function () {
+        return { next: async function () {
+          if (failAt !== undefined && index === failAt) {
+            throw Object.assign(new Error("slow body"), { name: "TimeoutError" });
+          }
+          if (index >= pieces.length) return { done: true };
+          const value = Buffer.from(pieces[index]);
+          index += 1;
+          return { done: false, value: value };
+        }, return: async function () { return { done: true }; } };
+      };
+      stream.destroy = function () { destroyed = true; };
+      return { response: { status: 200, headers: { get: function (name) {
+        return String(name).toLowerCase() === "content-type" ? "text/html" : "";
+      } }, body: stream, text: async function () { throw new Error("whole text must not be called"); } },
+      destroyed: function () { return destroyed; } };
+    };
+    const large = streamAnswer(["<html>", "x".repeat(sourcefetch.LIMITS.maxBytes + 10)]);
+    const largeAnswer = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/stream",
+      domain: "gleif.org", transport: async function () { return large.response; },
+      resolve: resolvePublic.resolve });
+    ok("a streamed page is stopped at the cap and the stream is destroyed",
+      largeAnswer.ok === false && largeAnswer.code === "too_large" && large.destroyed(),
+      JSON.stringify([largeAnswer.code, large.destroyed()]));
+    const slowStream = streamAnswer(["<html>"], 1);
+    const slowAnswer = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/slow",
+      domain: "gleif.org", transport: async function () { return slowStream.response; },
+      resolve: resolvePublic.resolve });
+    ok("a body that times out is recorded as a timeout, not as a network error",
+      slowAnswer.ok === false && slowAnswer.code === "timeout", slowAnswer.code);
+    const emptyAnswer = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/empty",
+      domain: "gleif.org", transport: async function () { return null; },
+      resolve: resolvePublic.resolve });
+    ok("a broken answer from the transport fails closed as HTTP 0",
+      emptyAnswer.ok === false && emptyAnswer.http === 0 && emptyAnswer.code === "http_0");
+
+    where = "round34-extract";
+    const wdOut = sourcefetch.extractWikidata({ search: [
+      { id: "Q101", label: "Acme Trading", description: "Global logistics company" },
+      { id: "Q102", label: "Acme Person", description: "Businessperson" },
+      { id: "Q103", label: "Acme Place", description: "City in Germany" },
+      { id: "Q104", label: "Acme Ambiguous", description: "Company and city" },
+      { id: "Q105", label: "Acme Unknown" }
+    ] });
+    ok("Wikidata organization, person, place, ambiguous and missing descriptions stay apart",
+      wdOut.length === 5 &&
+      wdOut[0].identityHint === "organization_hint" && wdOut[0].ambiguous === false &&
+      wdOut[1].identityHint === "person_or_family_hint" && wdOut[1].ambiguous === true &&
+      wdOut[1].reviewFlags.indexOf("possible_non_company") >= 0 &&
+      wdOut[2].identityHint === "place_hint" && wdOut[2].ambiguous === true &&
+      wdOut[3].identityHint === "ambiguous_hint" && wdOut[3].ambiguous === true &&
+      wdOut[3].reviewFlags.indexOf("identity_ambiguous") >= 0 &&
+      wdOut[4].identityHint === "unclassified_hint" && wdOut[4].ambiguous === true &&
+      wdOut[4].reviewFlags.indexOf("description_missing") >= 0 &&
+      wdOut[0].sourceUrl === "https://www.wikidata.org/wiki/Q101" &&
+      wdOut[0].reviewFlags.indexOf("type_unverified") >= 0);
+    const osmOut = sourcefetch.extractOverpass({ elements: [
+      { type: "node", id: 7, tags: { name: "Acme Office", office: "company",
+        "addr:country": "IR", "addr:city": "Tehran" } },
+      { type: "way", id: 8, tags: { name: "Some Park", landuse: "grass",
+        "addr:country": "DE" } }
+    ] });
+    ok("an OSM office is a mapped business location and a mapped park is a place only",
+      osmOut.length === 2 && osmOut[0].identityHint === "business_location" &&
+      osmOut[0].ambiguous === true && osmOut[0].category === "company" &&
+      osmOut[0].sourceUrl === "https://www.openstreetmap.org/node/7" &&
+      osmOut[1].identityHint === "place_only" && osmOut[1].ambiguous === false &&
+      osmOut[1].reviewFlags.indexOf("non_business_place") >= 0 &&
+      osmOut[1].reviewFlags.indexOf("place_not_company_identity") >= 0 &&
+      osmOut[0].reviewFlags.indexOf("trade_role_not_established") === -1);
+    const nomOut = sourcefetch.extractNominatim([
+      { osm_type: "node", osm_id: 1, category: "office", type: "company",
+        name: "Acme Office", address: { city: "Dubai", country_code: "ae" } },
+      { osm_type: "way", osm_id: 2, category: "landuse", type: "industrial",
+        name: "Some Park", address: { city: "Lima", country_code: "pe" } }
+    ]);
+    ok("Nominatim keeps a business location apart from a place only",
+      nomOut[0].identityHint === "business_location" && nomOut[0].ambiguous === true &&
+      nomOut[1].identityHint === "place_only" && nomOut[1].ambiguous === false &&
+      nomOut[1].reviewFlags.indexOf("non_business_place") >= 0 &&
+      nomOut[1].reviewFlags.indexOf("place_not_company_identity") >= 0);
+    const lapsed = sourcefetch.extractGleif({ data: [{ attributes: {
+      lei: "549300LAPSED00000001",
+      entity: { legalName: { name: "Lapsed Shipping Co" }, legalAddress: { country: "DE" },
+        status: "INACTIVE" }, registration: { status: "LAPSED" } } }] });
+    ok("a GLEIF record that is lapsed or inactive is flagged for review, never called active",
+      lapsed.length === 1 && lapsed[0].country === "DE" &&
+      lapsed[0].legalStatus === "LAPSED" && lapsed[0].entityStatus === "INACTIVE" &&
+      lapsed[0].reviewFlags.indexOf("registration_not_issued") >= 0 &&
+      lapsed[0].reviewFlags.indexOf("entity_not_active") >= 0 &&
+      lapsed[0].reviewFlags.indexOf("trade_role_not_established") >= 0);
+    const gleifArrayRel = sourcefetch.extractGleif({ data: [{
+      attributes: { value: "Array Relationship Co" },
+      relationships: { "lei-records": { data: [{ id: "549300ARRAY0000001" }] } } }] });
+    const gleifMany = sourcefetch.extractGleif({ data: Array.from({ length: 7 }, function (_, i) {
+      return { attributes: { value: "GLEIF Candidate " + i } };
+    }) });
+    ok("a GLEIF completion reads an array relationship and the answer keeps five candidates at most",
+      gleifArrayRel.length === 1 && gleifArrayRel[0].name === "Array Relationship Co" &&
+      gleifArrayRel[0].lei === "549300ARRAY0000001" &&
+      gleifArrayRel[0].sourceUrl === "https://api.gleif.org/api/v1/lei-records/549300ARRAY0000001" &&
+      gleifMany.length === 5,
+      JSON.stringify([gleifArrayRel[0], gleifMany.length]));
+
+    where = "round34-quota";
+    const makeMetaPool = function () {
+      const rows = new Map();
+      const run = function (sql, values) {
+        const q = String(sql || "").trim();
+        const args = Array.isArray(values) ? values : [];
+        if (q === "begin" || q === "commit" || q === "rollback") {
+          return { rows: [], rowCount: 0 };
+        }
+        if (q.indexOf("select key, value from meta where key like $1") === 0) {
+          const prefix = String(args[0] || "").replace(/%$/, "");
+          const out = Array.from(rows.keys()).filter(function (key) {
+            return key.indexOf(prefix) === 0;
+          }).sort().map(function (key) { return { key: key, value: rows.get(key) }; });
+          return { rows: out, rowCount: out.length };
+        }
+        if (q.indexOf("insert into meta (key, value) values ($1,$2) on conflict (key) do update") === 0) {
+          rows.set(String(args[0]), String(args[1]));
+          return { rows: [], rowCount: 1 };
+        }
+        if (q.indexOf("insert into meta (key, value) values ($1, $2) on conflict (key) do nothing") === 0) {
+          const key = String(args[0]);
+          if (rows.has(key)) return { rows: [], rowCount: 0 };
+          rows.set(key, String(args[1]));
+          return { rows: [], rowCount: 1 };
+        }
+        if (q.indexOf("delete from meta where key = $1 and value = $2") === 0) {
+          const key = String(args[0]);
+          if (rows.get(key) === String(args[1])) {
+            rows.delete(key);
+            return { rows: [], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        }
+        if (q.indexOf("insert into audit_event") === 0) return { rows: [], rowCount: 1 };
+        throw new Error("the test pool does not know: " + q.slice(0, 60));
+      };
+      return { rows: rows, query: async function (sql, values) { return run(sql, values); },
+        connect: async function () {
+          return { query: async function (sql, values) { return run(sql, values); },
+            release: function () {} };
+        } };
+    };
+    const metaPool = makeMetaPool();
+    parties.forget();
+    acquisition.forget();
+    await acquisition.attach(metaPool);
+    const sourceById = function (listed, id) {
+      return (listed.sources || []).filter(function (one) { return one.id === id; })[0] || null;
+    };
+    const registerSource = async function (key, domain, company, at) {
+      const saved = await acquisition.sourceSave({ key: key, name: company + " source",
+        domain: domain, groups: ["trade"], access: "free_open" }, manager);
+      const approved = await acquisition.sourceApprove({ id: key, decision: "approved" },
+        owner);
+      const lead = await acquisition.discover({ kind: "supplier", company: company,
+        country: "GB", sourceId: key, sourceUrl: "https://" + domain + "/members/one",
+        evidence: "the public member page" }, trader);
+      return { saved: saved, approved: approved, lead: lead, at: at };
+    };
+    const qbase = Math.floor(Date.now() / 86400000) * 86400000 + 1000;
+    let qt = qbase;
+    const qclock = function () { return qt; };
+    const qSetup = await registerSource("quota_source", "quota.example",
+      "Quota Ceiling Sources Ltd", qt);
+    ok("the quota test source, approval and lead are made with synthetic data",
+      qSetup.saved.ok === true && qSetup.approved.ok === true &&
+      qSetup.lead.ok === true, qSetup.lead.error || qSetup.saved.error);
+    let qCalls = 0;
+    let qErrors = [];
+    let qLastStart = 0;
+    const qTransport = function () {
+      qCalls += 1;
+      return Promise.resolve(answer(200, "text/html", pageText("Quota Ceiling Sources Ltd")));
+    };
+    for (let i = 0; i < sourcefetch.LIMITS.maxPerDay; i += 1) {
+      qt += 3000;
+      qLastStart = qt;
+      const one = await acquisition.recheck({ id: qSetup.lead.lead.id }, manager,
+        { transport: qTransport, clock: qclock, resolve: resolvePublic });
+      if (!(one.ok === true && one.checked === true)) {
+        qErrors.push(String(one.error || one.result || "failed"));
+      }
+    }
+    ok("the day's ceiling allows exactly maxPerDay fetches and counts each one once",
+      qErrors.length === 0 && qCalls === sourcefetch.LIMITS.maxPerDay,
+      "calls " + qCalls + " / " + qErrors.join("; "));
+    qt += 3000;
+    let qCapCalls = 0;
+    const qCap = await acquisition.recheck({ id: qSetup.lead.lead.id }, manager,
+      { transport: function () { qCapCalls += 1; return qTransport(); }, clock: qclock,
+        resolve: resolvePublic });
+    const qListed = await acquisition.sourcesList({ who: owner });
+    const qView = sourceById(qListed, "quota_source");
+    ok("the day's ceiling refuses the next fetch before any request and adds no error",
+      qCap.ok === false && qCap.status === 429 && qCap.code === "daily_cap" &&
+      qCap.retryAfterMs > 0 && qCapCalls === 0 &&
+      Boolean(qView) && qView.fetchCount === sourcefetch.LIMITS.maxPerDay &&
+      qView.lastFetchAt === qLastStart && qView.errorCount === 0 && qView.lastError === "",
+      JSON.stringify([qCap.code, qCapCalls, qView && qView.fetchCount]));
+
+    await acquisition.attach(metaPool);
+    const qRestartView = sourceById(await acquisition.sourcesList({ who: owner }), "quota_source");
+    ok("the quota count and last fetch survive a restart from the same database",
+      Boolean(qRestartView) && qRestartView.fetchCount === sourcefetch.LIMITS.maxPerDay &&
+      qRestartView.lastFetchAt === qLastStart);
+    qt += 3000;
+    let qRestartCalls = 0;
+    const qRestartCap = await acquisition.recheck({ id: qSetup.lead.lead.id }, manager,
+      { transport: function () { qRestartCalls += 1; return qTransport(); }, clock: qclock,
+        resolve: resolvePublic });
+    ok("the ceiling still refuses after a restart, with no request",
+      qRestartCap.ok === false && qRestartCap.code === "daily_cap" && qRestartCalls === 0);
+
+    where = "round34-interval";
+    const rt = qbase + 2 * 86400000 + 3000;
+    const rclock = function () { return rt; };
+    const rSetup = await registerSource("restart_source", "restart.example",
+      "Restart Interval Sources Ltd", rt);
+    const rPage = function () {
+      return Promise.resolve(answer(200, "text/html", pageText("Restart Interval Sources Ltd")));
+    };
+    const rFirst = await acquisition.recheck({ id: rSetup.lead.lead.id }, manager,
+      { transport: rPage, clock: rclock, resolve: resolvePublic });
+    await acquisition.attach(metaPool);
+    let rCalls = 0;
+    const rAgain = await acquisition.recheck({ id: rSetup.lead.lead.id }, manager,
+      { transport: function () { rCalls += 1; return rPage(); }, clock: rclock,
+        resolve: resolvePublic });
+    ok("the minimum interval survives a restart, with no second request",
+      rFirst.ok === true && rAgain.ok === false && rAgain.status === 429 &&
+      rAgain.retryAfterMs > 0 && rCalls === 0);
+    rt += 3000;
+    const rAfter = await acquisition.recheck({ id: rSetup.lead.lead.id }, manager,
+      { transport: rPage, clock: rclock, resolve: resolvePublic });
+    ok("after the interval has passed the next fetch is allowed once",
+      rAfter.ok === true && rAfter.checked === true);
+
+    where = "round34-concurrent";
+    const ct = qbase + 4 * 86400000 + 3000;
+    const cclock = function () { return ct; };
+    const cSetup = await registerSource("concurrent_source", "concurrent.example",
+      "Concurrent Fetch Sources Ltd", ct);
+    let cEntered = null;
+    let cRelease = null;
+    const cEnteredPromise = new Promise(function (done) { cEntered = done; });
+    const cReleasePromise = new Promise(function (done) { cRelease = done; });
+    let cCalls = 0;
+    const cSlow = function () {
+      cCalls += 1;
+      cEntered();
+      return cReleasePromise.then(function () {
+        return answer(200, "text/html", pageText("Concurrent Fetch Sources Ltd"));
+      });
+    };
+    const cFast = function () {
+      return Promise.resolve(answer(200, "text/html", pageText("Concurrent Fetch Sources Ltd")));
+    };
+    const cFirstPromise = acquisition.recheck({ id: cSetup.lead.lead.id }, manager,
+      { transport: cSlow, clock: cclock, resolve: resolvePublic });
+    await cEnteredPromise;
+    /* A second instance has none of this process's memory: it reads the same
+       database, sees the hold written before the request, and makes no request. */
+    acquisition.forget();
+    const cSecond = await acquisition.recheck({ id: cSetup.lead.lead.id }, manager,
+      { transport: cFast, clock: cclock, resolve: resolvePublic });
+    ok("a second instance cannot start a second fetch of the same source",
+      cSecond.ok === false && cSecond.status === 429 && cSecond.code === "in_flight" &&
+      cCalls === 1, JSON.stringify([cSecond.status, cSecond.code, cCalls]));
+    cRelease();
+    const cFirst = await cFirstPromise;
+    ok("the first fetch finishes with its source counted once",
+      cFirst.ok === true && cFirst.checked === true, cFirst.error);
+    ct += 3000;
+    const cThird = await acquisition.recheck({ id: cSetup.lead.lead.id }, manager,
+      { transport: cFast, clock: cclock, resolve: resolvePublic });
+    const cView = sourceById(await acquisition.sourcesList({ who: owner }), "concurrent_source");
+    ok("after the hold is released the next fetch is allowed and no second count was lost",
+      cThird.ok === true && cThird.checked === true && cCalls === 1 &&
+      Boolean(cView) && cView.fetchCount === 2 && cView.errorCount === 0,
+      JSON.stringify([cThird.error, cView && cView.fetchCount, cCalls]));
+    await acquisition.attach(null);
+    acquisition.forget();
+    parties.forget();
+
+    /* ---- round 34, continuation: source approval after an edit, one approved
+       review for one record, concurrent fetch reservation, the pinned socket,
+       and failures that leak no internal text ---- */
+    where = "round34-source-edit";
+    const handOwner = { role: "owner", id: "USR-OWNER" };
+    const handManager = { role: "manager", id: "USR-M" };
+    const handTrader = { role: "trade", id: "USR-T" };
+    const edited0 = await acquisition.sourceSave({ key: "edited_source",
+      name: "Edited Source", domain: "first.example", groups: ["trade"],
+      access: "free_open" }, handManager);
+    const editedApproved = await acquisition.sourceApprove({ id: "edited_source",
+      decision: "approved" }, handOwner);
+    const editedMoved = await acquisition.sourceSave({ key: "edited_source",
+      name: "Edited Source", domain: "second.example", groups: ["trade"],
+      access: "free_open" }, handManager);
+    ok("changing the domain of an approved source puts it back to proposed",
+      edited0.ok === true && editedApproved.ok === true && editedMoved.ok === true &&
+      editedMoved.source.status === "proposed" && editedMoved.source.approvedBy === "" &&
+      editedMoved.source.decidedBy === "" && editedMoved.source.decidedAt === 0 &&
+      editedMoved.source.domain === "second.example",
+      editedMoved.error || JSON.stringify(editedMoved.source));
+    const editedBlockedNew = await acquisition.discover({ kind: "supplier",
+      company: "Edited Source New Co", country: "IR", sourceId: "edited_source",
+      sourceUrl: "https://second.example/members/one", evidence: "the member page" },
+      handTrader);
+    const editedBlockedOld = await acquisition.discover({ kind: "supplier",
+      company: "Edited Source Old Co", country: "IR", sourceId: "edited_source",
+      sourceUrl: "https://first.example/members/one", evidence: "the member page" },
+      handTrader);
+    ok("the edited source makes no discovery before the owner approves it again",
+      editedBlockedNew.status === 403 && editedBlockedOld.status === 403 &&
+      editedBlockedNew.permission === "source:approved" &&
+      editedBlockedOld.permission === "source:approved",
+      JSON.stringify([editedBlockedNew.status, editedBlockedOld.status]));
+    await acquisition.sourceApprove({ id: "edited_source", decision: "approved" },
+      handOwner);
+    const editedAccess = await acquisition.sourceSave({ key: "edited_source",
+      name: "Edited Source", domain: "second.example", groups: ["trade"],
+      access: "free_key", why: "a free key is needed" }, handManager);
+    ok("changing the access of an approved source puts it back to proposed too",
+      editedAccess.ok === true && editedAccess.source.status === "proposed" &&
+      editedAccess.source.access === "free_key" &&
+      editedAccess.source.needsOwnerApproval === true && editedAccess.source.approvedBy === "",
+      editedAccess.error || JSON.stringify(editedAccess.source));
+
+    where = "round34-parallel-quota";
+    acquisition.forget();
+    parties.forget();
+    const parallelApproved = await acquisition.sourceSave({ key: "parallel_source",
+      name: "Parallel Source", domain: "parallel.example", groups: ["trade"],
+      access: "free_open" }, handManager);
+    await acquisition.sourceApprove({ id: "parallel_source", decision: "approved" },
+      handOwner);
+    const parallelLead = await acquisition.discover({ kind: "supplier",
+      company: "Parallel Fetch Ltd", country: "OM", sourceId: "parallel_source",
+      sourceUrl: "https://parallel.example/members/one",
+      evidence: "the public member page" }, handTrader);
+    ok("the parallel fetch source and its lead are synthetic",
+      parallelApproved.ok === true && parallelLead.ok === true, parallelLead.error);
+    let parEntered = null;
+    let parRelease = null;
+    let parCalls = 0;
+    const parEnteredPromise = new Promise(function (done) { parEntered = done; });
+    const parReleasePromise = new Promise(function (done) { parRelease = done; });
+    const parClock = function () { return Date.now() + 5000; };
+    const parSlow = function () {
+      parCalls += 1;
+      parEntered();
+      return parReleasePromise.then(function () {
+        return answer(200, "text/html", pageText("Parallel Fetch Ltd"));
+      });
+    };
+    const parFirstPromise = acquisition.recheck({ id: parallelLead.lead.id },
+      handManager, { transport: parSlow, clock: parClock, resolve: resolvePublic });
+    await parEnteredPromise;
+    const parSecond = await acquisition.recheck({ id: parallelLead.lead.id },
+      handManager, { transport: parSlow, clock: parClock, resolve: resolvePublic });
+    ok("a concurrent recheck of the same source is in_flight before any second request",
+      parSecond.ok === false && parSecond.status === 429 &&
+      parSecond.code === "in_flight" && parCalls === 1,
+      JSON.stringify([parSecond.status, parSecond.code, parCalls]));
+    parRelease();
+    const parFirst = await parFirstPromise;
+    ok("the first concurrent recheck finishes with one fetch and one count",
+      parFirst.ok === true && parFirst.checked === true && parCalls === 1,
+      parFirst.error);
+
+    where = "round34-review-use";
+    acquisition.forget();
+    parties.forget();
+    await parties.create({ kind: "buyer", company: "Review Use Race Co",
+      country: "IR" }, handOwner);
+    const reviewUseWait = await acquisition.discover({ kind: "supplier",
+      company: "Review Use Race Co", country: "DE", source: "a public directory",
+      evidence: "a directory page" }, handTrader);
+    ok("a probable discovery opens one review for the manager",
+      reviewUseWait.probable === true && reviewUseWait.status === 202 &&
+      Boolean(reviewUseWait.review) && reviewUseWait.review.status === "pending",
+      reviewUseWait.error);
+    const reviewUseDecision = await acquisition.reviewDecide({
+      id: reviewUseWait.review.id, decision: "approved" }, handManager);
+    ok("the manager approves the probable discovery review",
+      reviewUseDecision.ok === true, reviewUseDecision.error);
+    const reviewUseBoth = await Promise.all([
+      acquisition.discover({ kind: "supplier", company: "Review Use Race Co",
+        country: "DE", source: "a public directory", evidence: "a directory page",
+        reviewId: reviewUseWait.review.id }, handTrader),
+      acquisition.discover({ kind: "supplier", company: "Review Use Race Co",
+        country: "OM", source: "a public directory", evidence: "a directory page",
+        reviewId: reviewUseWait.review.id }, handTrader)
+    ]);
+    ok("one approved review registers one lead, also when two requests using it arrive together",
+      reviewUseBoth.filter(function (one) { return one.ok === true; }).length === 1 &&
+      reviewUseBoth.filter(function (one) {
+        return one.ok === false && one.duplicate === true;
+      }).length === 1 &&
+      (await acquisition.every()).filter(function (one) {
+        return registry.normalName(one.company) === "review use race";
+      }).length === 1,
+      JSON.stringify(reviewUseBoth.map(function (one) {
+        return [one.ok, one.duplicate, one.status, one.error];
+      })));
+
+    await parties.create({ kind: "buyer", company: "Party Use Race Co",
+      country: "IR" }, handOwner);
+    const partyUseWait = await parties.create({ kind: "supplier",
+      company: "Party Use Race Co", country: "DE" }, handTrader);
+    ok("a probable company registration opens one review for the manager",
+      partyUseWait.probable === true && partyUseWait.status === 202 &&
+      Boolean(partyUseWait.review) && partyUseWait.review.status === "pending",
+      partyUseWait.error);
+    await acquisition.reviewDecide({ id: partyUseWait.review.id, decision: "approved" },
+      handManager);
+    const partyUseBoth = await Promise.all([
+      parties.create({ kind: "supplier", company: "Party Use Race Co",
+        country: "DE", reviewId: partyUseWait.review.id }, handOwner),
+      parties.create({ kind: "supplier", company: "Party Use Race Co",
+        country: "OM", reviewId: partyUseWait.review.id }, handOwner)
+    ]);
+    ok("one approved review registers one company, also when two requests using it arrive together",
+      partyUseBoth.filter(function (one) { return one.ok === true; }).length === 1 &&
+      partyUseBoth.filter(function (one) {
+        return one.ok === false && one.duplicate === true;
+      }).length === 1 &&
+      (await parties.every()).filter(function (one) {
+        return registry.normalName(one.company) === "party use race";
+      }).length === 1,
+      JSON.stringify(partyUseBoth.map(function (one) {
+        return [one.ok, one.duplicate, one.status, one.error];
+      })));
+
+    where = "round34-review-open";
+    acquisition.forget();
+    parties.forget();
+    await parties.create({ kind: "buyer", company: "Review Open Race Co",
+      country: "IR" }, handOwner);
+    const openBoth = await Promise.all([
+      acquisition.discover({ kind: "supplier", company: "Review Open Race Co",
+        country: "DE", source: "a public directory", evidence: "a directory page" },
+        handTrader),
+      acquisition.discover({ kind: "supplier", company: "Review Open Race Co",
+        country: "DE", source: "a public directory", evidence: "a directory page" },
+        handTrader)
+    ]);
+    const openedList = await acquisition.list({ who: handOwner });
+    const openPending = openedList.reviews.filter(function (one) {
+      return registry.normalName(one.company) === "review open race" &&
+        one.status === "pending";
+    });
+    ok("two simultaneous probable discoveries open one pending review, not two",
+      openBoth.filter(function (one) { return one.probable === true; }).length === 2 &&
+      openPending.length === 1 &&
+      openBoth.some(function (one) { return Boolean(one.review && one.review.id); }),
+      JSON.stringify([openPending.length, openBoth.map(function (one) {
+        return [one.probable, one.inFlight, one.review && one.review.id, one.error];
+      })]));
+    const openReviewId = openPending.length ? openPending[0].id : "";
+    const decideBoth = await Promise.all([
+      acquisition.reviewDecide({ id: openReviewId, decision: "approved" }, handManager),
+      acquisition.reviewDecide({ id: openReviewId, decision: "rejected",
+        reason: "a second decision at the same moment" }, handManager)
+    ]);
+    const decidedList = await acquisition.list({ who: handOwner });
+    const decidedReview = decidedList.reviews.filter(function (one) {
+      return one.id === openReviewId;
+    })[0] || null;
+    ok("a review is decided once when two decisions arrive together",
+      decideBoth.filter(function (one) { return one.ok === true; }).length === 1 &&
+      decideBoth.filter(function (one) {
+        return one.ok === false && (one.duplicate === true || one.code === "in_flight");
+      }).length === 1 &&
+      Boolean(decidedReview) && ["approved", "rejected"].indexOf(decidedReview.status) !== -1,
+      JSON.stringify([decideBoth.map(function (one) {
+        return [one.ok, one.duplicate, one.code, one.error];
+      }), decidedReview && decidedReview.status]));
+
+    where = "round34-review-reject";
+    acquisition.forget();
+    parties.forget();
+    await parties.create({ kind: "buyer", company: "Review Reject Race Co",
+      country: "IR" }, handOwner);
+    const rejectWait = await acquisition.discover({ kind: "supplier",
+      company: "Review Reject Race Co", country: "DE", source: "a public directory",
+      evidence: "a directory page" }, handTrader);
+    const rejectDecided = await acquisition.reviewDecide({
+      id: rejectWait.review.id, decision: "rejected",
+      reason: "the manager rejected this probable duplicate" }, handManager);
+    const resurrect = await acquisition.markReviewUsed(rejectWait.review.id,
+      "LEAD-NOT-REAL", "manager");
+    const rejectList = await acquisition.list({ who: handOwner });
+    const rejectedReview = rejectList.reviews.filter(function (one) {
+      return one.id === rejectWait.review.id;
+    })[0] || null;
+    ok("an approved review that was rejected cannot be marked used as approved",
+      rejectDecided.ok === true && resurrect === null &&
+      Boolean(rejectedReview) && rejectedReview.status === "rejected" &&
+      rejectedReview.registered === "", JSON.stringify(rejectedReview));
+
+    where = "round34-db-failure";
+    acquisition.forget();
+    parties.forget();
+    const failingPool = {
+      query: async function () { throw new Error("database unavailable secret /srv/irx"); },
+      connect: async function () { throw new Error("database unavailable secret /srv/irx"); }
+    };
+    await acquisition.attach(failingPool);
+    await parties.attach(failingPool);
+    let discoverFailed = false;
+    try {
+      await acquisition.discover({ kind: "supplier", company: "Database Failure Co",
+        country: "IR", source: "a directory", evidence: "a page" }, handTrader);
+    } catch (err) { discoverFailed = true; }
+    let partyFailed = false;
+    try {
+      await parties.create({ kind: "buyer", company: "Database Failure Buyer Co",
+        country: "IR" }, handOwner);
+    } catch (err) { partyFailed = true; }
+    let probeFailed = false;
+    try {
+      await acquisition.probe({ sourceId: "gleif", name: "Database Failure Co" },
+        handManager, { transport: apiAnswer("{}"), resolve: resolvePublic });
+    } catch (err) { probeFailed = true; }
+    ok("a database read failure stops discovery, registration and the prepared test",
+      discoverFailed === true && partyFailed === true && probeFailed === true,
+      JSON.stringify([discoverFailed, partyFailed, probeFailed]));
+    const noSourceList = await acquisition.sourcesList({ who: handOwner }).catch(function (err) {
+      return { ok: false, failed: true };
+    });
+    ok("a database read failure does not answer the source register from memory",
+      noSourceList.ok === false && noSourceList.failed === true);
+    await acquisition.attach(null);
+    parties.attach(null);
+    acquisition.forget();
+    parties.forget();
+
+    where = "round34-pin";
+    const EventEmitter = require("events").EventEmitter;
+    let pinOptions = null;
+    let pinLookup = null;
+    let pinAsked = 0;
+    const pinResolve = async function () {
+      pinAsked += 1;
+      return pinAsked === 1 ? [{ address: "8.8.8.8", family: 4 }]
+        : [{ address: "127.0.0.1", family: 4 }];
+    };
+    const pinRequest = function (options, onResponse) {
+      pinOptions = options;
+      const req = new EventEmitter();
+      req.end = function () {
+        options.lookup("api.gleif.org", { all: true }, function (err, rows) {
+          pinLookup = { err: err, rows: rows };
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.headers = { "content-type": "text/html" };
+          res[Symbol.asyncIterator] = async function* () { yield Buffer.from("ok"); };
+          onResponse(res);
+          req.emit("close");
+        });
+      };
+      req.destroy = function () { req.emit("close"); };
+      return req;
+    };
+    const pinGone = await sourcefetch.pinnedTransport({ resolve: pinResolve,
+      request: pinRequest })("https://api.gleif.org/x", { timeoutMs: 1000, headers: {} });
+    let pinAgain = null;
+    pinOptions.lookup("api.gleif.org", { all: true }, function (err, rows) {
+      pinAgain = rows;
+    });
+    ok("the pinned request connects only to the checked address and keeps the host name for TLS",
+      pinGone.status === 200 && pinLookup && !pinLookup.err &&
+      pinLookup.rows.length === 1 && pinLookup.rows[0].address === "8.8.8.8" &&
+      pinAsked === 1 && pinOptions.host === "api.gleif.org" &&
+      pinOptions.servername === "api.gleif.org" && pinOptions.port === 443 &&
+      pinAgain && pinAgain.length === 1 && pinAgain[0].address === "8.8.8.8",
+      JSON.stringify([pinOptions && pinOptions.host, pinOptions && pinOptions.servername,
+        pinAsked, pinLookup]));
+
+    where = "round34-errors";
+    const secretErr = async function () {
+      throw Object.assign(new Error("secret /srv/irx/.env https://x?token=abc"),
+        { code: "EACCES" });
+    };
+    const secretOut = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: secretErr, resolve: resolvePublic });
+    ok("an unexpected transport error fails closed without its message or path",
+      secretOut.ok === false && secretOut.code === "network" &&
+      secretOut.note.indexOf("secret") === -1 && secretOut.note.indexOf("/srv") === -1 &&
+      secretOut.note.indexOf("token") === -1, secretOut.note);
+    const leakDns = async function () {
+      throw Object.assign(new Error("secret /srv/irx ENOTFOUND"), { code: "ENOTFOUND" });
+    };
+    const leakDnsOut = await sourcefetch.guardHost("api.gleif.org", leakDns, 100);
+    ok("a DNS failure is recorded without its internal message",
+      leakDnsOut.ok === false && leakDnsOut.code === "dns_failed" &&
+      leakDnsOut.note.indexOf("secret") === -1, leakDnsOut.note);
+    const timeoutErr = async function () {
+      throw Object.assign(new Error("secret /srv/irx"), { name: "TimeoutError" });
+    };
+    const timeoutOut = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: timeoutErr, resolve: resolvePublic });
+    ok("a timeout is recorded as a fixed timeout, without its message",
+      timeoutOut.ok === false && timeoutOut.code === "timeout" &&
+      timeoutOut.note.indexOf("secret") === -1, timeoutOut.note);
+    const throwingBody = { status: 200, headers: { get: function (name) {
+      return String(name).toLowerCase() === "content-type" ? "text/html" : "";
+    } }, get body() { throw new Error("secret /srv/irx"); } };
+    const bodyThrowOut = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: async function () { return throwingBody; },
+      resolve: resolvePublic });
+    ok("a response whose body cannot be read fails closed without its error",
+      bodyThrowOut.ok === false && bodyThrowOut.code === "network" &&
+      bodyThrowOut.note.indexOf("secret") === -1, bodyThrowOut.note);
+    const throwingStatus = { get status() { throw new Error("secret /srv/irx"); },
+      headers: { get: function () { return ""; } } };
+    const statusThrowOut = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: async function () { return throwingStatus; },
+      resolve: resolvePublic });
+    ok("a response whose status cannot be read is HTTP 0, not a crash",
+      statusThrowOut.ok === false && statusThrowOut.http === 0 &&
+      statusThrowOut.code === "http_0",
+      JSON.stringify([statusThrowOut.http, statusThrowOut.code]));
+    const oddType = await sourcefetch.fetchControlled({ url: "https://api.gleif.org/x",
+      domain: "gleif.org", transport: async function () {
+        return answer(200, "text/html<script>", "ok");
+      }, resolve: resolvePublic });
+    ok("an unusual content type is refused and shown bounded without markup",
+      oddType.ok === false && oddType.code === "content_type" &&
+      oddType.note.indexOf("<") === -1 && oddType.note.indexOf("script>") === -1,
+      oddType.note);
+
+  } catch (err) {
+    ok("the OD-18 rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
 
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));

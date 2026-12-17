@@ -19,7 +19,16 @@ const STEPS = ["received", "buyer_check", "validated", "sourcing", "supplier_che
 /* The side states a case can wait in, and each one needs its reason. */
 const SIDES = ["on_hold", "cancelled", "lost", "disputed"];
 
-const REQUIRED = ["buyerId", "product", "qty", "unit", "currency"];
+/* The four trade paths the platform serves. A request states which one it is, or
+   states none; a word that is not one of the four is refused, never stored. */
+const PATHS = ["domestic", "export", "import", "service"];
+
+/* A case opens with what the request really has: its product and its quantity, as a
+   number or as the words a buyer writes instead ("to be confirmed"). The buyer of a
+   website request is recorded after its own record is made, and the currency and unit
+   are needed by an offer, not by the case: none of them is a reason to refuse a
+   valid request. */
+const REQUIRED = ["product", "qty"];
 
 function clean(value, max) {
   return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 160);
@@ -33,21 +42,26 @@ function num(value) {
 /* The case number is the one the owner quotes: a prefix and six digits, and
    the number is taken from the sequence, never invented by a page. */
 function code(seq) {
-  const n = num(seq) || 0;
-  if (n <= 0) return "";
+  const n = Number(seq);
+  if (!Number.isSafeInteger(n) || n <= 0) return "";
   return "IRX-REQ-" + String(n).padStart(6, "0");
 }
 
 function create(input, seq, now) {
   const body = input && typeof input === "object" ? input : {};
   const missing = REQUIRED.filter(function (field) {
-    if (field === "qty") return !(num(body.qty) > 0);
+    if (field === "qty") return !clean(body.qty);
     return !clean(body[field]);
   });
   if (missing.length) return { ok: false, error: "missing: " + missing.join(", ") };
 
   const number = code(seq);
   if (!number) return { ok: false, error: "a case needs its number from the sequence" };
+
+  const path = clean(body.path, 20).toLowerCase();
+  if (path && PATHS.indexOf(path) === -1) {
+    return { ok: false, error: "the trade path is one of: " + PATHS.join(", ") };
+  }
 
   const at = num(now) || Date.now();
   return {
@@ -56,52 +70,232 @@ function create(input, seq, now) {
       id: clean(body.id, 80) || number,
       code: number,
       buyerId: clean(body.buyerId, 80),
+      buyer: clean(body.buyer, 120),
       product: clean(body.product, 120),
-      qty: num(body.qty),
+      /* A number is kept as a number and the words a buyer wrote are kept as they
+         were written: a quantity nobody has fixed yet is not a zero. */
+      qty: num(body.qty) === null ? clean(body.qty, 40) : num(body.qty),
       unit: clean(body.unit, 20),
       quality: clean(body.quality, 120),
       packing: clean(body.packing, 120),
       currency: clean(body.currency, 8).toUpperCase(),
-      origin: clean(body.origin, 80),
-      destination: clean(body.destination, 80),
+      originCountry: clean(body.originCountry !== undefined ? body.originCountry : body.origin, 80),
+      origin: clean(body.originCountry !== undefined ? body.originCountry : body.origin, 80),
+      destCountry: clean(body.destCountry !== undefined ? body.destCountry : body.destination, 80),
+      destination: clean(body.destCountry !== undefined ? body.destCountry : body.destination, 80),
+      port: clean(body.port, 80),
       incoterm: clean(body.incoterm, 20).toUpperCase(),
       deliveryPlace: clean(body.deliveryPlace, 80),
       dueDate: clean(body.dueDate, 40),
+      deliveryWindow: clean(body.deliveryWindow, 120),
+      readyDays: clean(body.readyDays, 40),
+      transitDays: clean(body.transitDays, 40),
+      buyerMessage: clean(body.buyerMessage, 1200),
+      specs: clean(body.specs, 300),
+      targetPrice: clean(body.targetPrice, 80),
+      budget: clean(body.budget, 80),
       paymentTerms: clean(body.paymentTerms, 120),
       documents: (Array.isArray(body.documents) ? body.documents : [])
         .map(function (one) { return clean(one, 60); }).filter(Boolean),
       source: clean(body.source, 40) || "website",
-      status: "received",
+      path: path,
+      status: STEPS[0],
       step: 0,
       owner: clean(body.owner, 80) || "owner",
+      ownerRole: clean(body.ownerRole, 40) || "owner",
       suppliers: [],
       offers: [],
       tasks: [],
       events: [],
-      history: [{ at: at, from: "", to: "received", by: clean(body.owner, 80) || "owner",
+      history: [{ at: at, from: "", to: STEPS[0], by: clean(body.owner, 80) || "owner",
         note: "the case was opened" }],
       createdAt: at
     }
   };
 }
 
-/* The same request twice is one case: the same buyer, product and quantity
-   inside a week is the case already here, not a second one. */
-function duplicate(list, input, now) {
+/* Allocate one case number for every creation path. Old rows are considered as well
+   as the saved sequence so a missing/stale counter cannot mint a duplicate code. */
+function nextSequence(doc) {
+  const source = doc && typeof doc === "object" ? doc : {};
+  const rows = Array.isArray(source.requests) ? source.requests : [];
+  let highest = rows.length;
+  const saved = Number(source.seq && source.seq.req);
+  if (Number.isSafeInteger(saved) && saved > highest) highest = saved;
+  rows.forEach(function (row) {
+    const codeMatch = String((row && row.code) || "").match(/^IRX-REQ-(\d+)$/);
+    const idMatch = String((row && row.id) || "").match(/^REQ-(?:ACCT-)?(\d+)$/);
+    const codeNumber = codeMatch ? Number(codeMatch[1]) : 0;
+    const idNumber = idMatch ? Number(idMatch[1]) : 0;
+    if (Number.isSafeInteger(codeNumber) && codeNumber > highest) highest = codeNumber;
+    if (Number.isSafeInteger(idNumber) && idNumber > highest) highest = idNumber;
+  });
+  return highest < Number.MAX_SAFE_INTEGER ? highest + 1 : 0;
+}
+
+/* Create and append a case on a staged document. Callers may choose a deterministic
+   internal id for a case attached to an RFQ, but the sequence and visible code always
+   come from this function. A failed validation leaves both the list and sequence alone. */
+function open(doc, input, options) {
+  const target = doc && typeof doc === "object" ? doc : null;
+  if (!target) return { ok: false, error: "no state" };
+  const opts = options && typeof options === "object" ? options : {};
+  const seq = nextSequence(target);
+  if (!seq) return { ok: false, error: "the request sequence is exhausted" };
+  const body = Object.assign({}, input && typeof input === "object" ? input : {}, { id: "" });
+  const made = create(body, seq, opts.now);
+  if (!made.ok) return made;
+
+  const id = opts.id ? clean(opts.id, 80) : opts.idPrefix
+    ? clean(opts.idPrefix, 40) + seq : "REQ-" + String(seq).padStart(6, "0");
+  const rows = Array.isArray(target.requests) ? target.requests : [];
+  if (rows.some(function (row) { return row && (row.id === id || row.code === made.record.code); })) {
+    return { ok: false, error: "a case with this id or number already exists" };
+  }
+
+  made.record.id = id;
+  if (!target.seq || typeof target.seq !== "object") target.seq = {};
+  target.seq.req = seq;
+  rows.unshift(made.record);
+  target.requests = rows.slice(0, 500);
+  return { ok: true, record: made.record, sequence: seq };
+}
+
+/* Whether two quantities are the same request. A number is compared as a number, and
+   the words a buyer wrote are compared as words: "to be confirmed" twice is the same
+   request, and it is never equal to any number. */
+function sameQty(left, right) {
+  const a = num(left);
+  const b = num(right);
+  if (a !== null || b !== null) return a !== null && b !== null && a === b;
+  const one = clean(left, 40).toLowerCase().replace(/\s+/g, " ");
+  const two = clean(right, 40).toLowerCase().replace(/\s+/g, " ");
+  return Boolean(one) && one === two;
+}
+
+/* Normalize fields used to decide whether an incoming public request is a retry.
+   Matching the company, product and quantity alone can merge two real opportunities:
+   the destination, timing, and commercial terms are part of the request too. */
+function normalText(value, max) {
+  let text = clean(value, max || 1200);
+  if (typeof text.normalize === "function") text = text.normalize("NFKC");
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function field(body, names) {
+  for (let i = 0; i < names.length; i += 1) {
+    const value = body[names[i]];
+    if (value !== undefined && value !== null && String(value).trim() !== "") return value;
+  }
+  return "";
+}
+
+function destination(body) {
+  let value = field(body, ["destCountry", "destination", "country"]);
+  if (!value && body.dest && typeof body.dest === "object") {
+    value = body.dest.en || body.dest.fa || "";
+  }
+  if (value && typeof value === "object") return value.en || value.fa || "";
+  return value;
+}
+
+function normalDays(value) {
+  const text = normalText(value, 40);
+  if (!text) return "";
+  const number = num(text);
+  return number === null ? text : String(number);
+}
+
+function normalDocuments(value) {
+  const rows = Array.isArray(value) ? value : (value ? String(value).split(/[,;]/) : []);
+  return rows.map(function (one) { return normalText(one, 60); })
+    .filter(Boolean).sort().join("|");
+}
+
+function requestTerms(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return {
+    product: normalText(field(body, ["product"]), 120),
+    qty: normalText(field(body, ["qty", "quantity"]), 40),
+    unit: normalText(field(body, ["unit"]), 20),
+    quality: normalText(field(body, ["quality"]), 120),
+    packing: normalText(field(body, ["packing"]), 120),
+    specs: normalText(field(body, ["specs", "specifications"]), 300),
+    currency: normalText(field(body, ["currency"]), 8),
+    origin: normalText(field(body, ["originCountry", "origin"]), 80),
+    destination: normalText(destination(body), 80),
+    port: normalText(field(body, ["port"]), 80),
+    incoterm: normalText(field(body, ["incoterm"]), 20),
+    deliveryPlace: normalText(field(body, ["deliveryPlace"]), 80),
+    deliveryWindow: normalText(field(body, ["deliveryWindow"]), 120),
+    dueDate: normalText(field(body, ["dueDate", "deliveryDate"]), 40),
+    readyDays: normalDays(field(body, ["readyDays"])),
+    transitDays: normalDays(field(body, ["transitDays"])),
+    paymentTerms: normalText(field(body, ["paymentTerms"]), 120),
+    targetPrice: normalText(field(body, ["targetPrice"]), 80),
+    budget: normalText(field(body, ["budget"]), 80),
+    documents: normalDocuments(field(body, ["documents"])),
+    message: normalText(field(body, ["message", "buyerMessage"]), 1200),
+    email: normalText(field(body, ["email", "buyerEmail"]), 160)
+  };
+}
+
+/* A buyer is named in one of two ways, and both count: an account of this install
+   carries `buyerId`, while a buyer from the website has only the company name. A
+   request with no buyer is never a duplicate of anything. Exact normalized terms
+   are required, and the seven-day window only suppresses recent retries. */
+function findDuplicate(list, input, now) {
   const body = input && typeof input === "object" ? input : {};
   const at = num(now) || 0;
   const buyerId = clean(body.buyerId, 80);
-  const product = clean(body.product, 120).toLowerCase();
-  const qty = num(body.qty);
-  if (!buyerId || !product || !qty) return null;
-  return (Array.isArray(list) ? list : []).filter(function (one) {
-    if (!one || one.status === "cancelled") return false;
-    if (clean(one.buyerId, 80) !== buyerId) return false;
-    if (clean(one.product, 120).toLowerCase() !== product) return false;
-    if (num(one.qty) !== qty) return false;
-    if (!at) return true;
-    return at - num(one.createdAt) < 7 * 24 * 3600 * 1000;
-  })[0] || null;
+  const buyer = normalText(field(body, ["buyer", "company", "name"]), 120);
+  const terms = requestTerms(body);
+  if ((!buyerId && !buyer) || !terms.product || !terms.qty) return null;
+  const comparedFields = ["buyer", "product", "qty", "unit", "quality", "packing",
+    "specs", "currency", "origin", "destination", "port", "incoterm", "deliveryPlace",
+    "deliveryWindow", "dueDate", "readyDays", "transitDays", "paymentTerms",
+    "targetPrice", "budget", "documents", "message", "email"];
+  const rows = Array.isArray(list) ? list : [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const one = rows[i];
+    if (!one) continue;
+    const status = clean(one.status || one.stage, 40).toLowerCase();
+    if (["closed", "cancelled", "canceled", "lost", "complete", "completed",
+      "archived", "inactive"].indexOf(status) !== -1) continue;
+    const oneId = clean(one.buyerId, 80);
+    const oneName = normalText(field(one, ["buyer", "company"]), 120);
+    const sameBuyer = buyerId && oneId ? buyerId === oneId : Boolean(buyer && oneName && buyer === oneName);
+    if (!sameBuyer) continue;
+    const existing = requestTerms(one);
+    /* Every term the new request states must be the same term on the case; a
+       term the request does not state cannot differ from it, so it is not a
+       reason to call two requests different. Product and quantity are always
+       stated (they are required above), so two different goods never match. */
+    const given = Object.keys(terms).filter(function (key) {
+      return terms[key] !== "";
+    });
+    const sameTerms = given.every(function (key) {
+      if (key === "qty") return sameQty(field(one, ["qty", "quantity"]), field(body, ["qty", "quantity"]));
+      return terms[key] === existing[key];
+    });
+    if (!sameTerms) continue;
+    if (at) {
+      /* A website request keeps its own `at`; older undated rows are never matched. */
+      const when = num(one.createdAt) || num(one.at);
+      if (!when) continue;
+      const age = at - when;
+      if (age < 0 || age >= 7 * 24 * 3600 * 1000) continue;
+    }
+    return { record: one, reason: "normalized_same_buyer_and_request_terms_within_7_days",
+      fields: comparedFields };
+  }
+  return null;
+}
+
+/* Kept as a record-returning wrapper for existing callers. */
+function duplicate(list, input, now) {
+  const found = findDuplicate(list, input, now);
+  return found ? found.record : null;
 }
 
 /* A step moves forward only: a step already passed is refused, a step that is
@@ -291,8 +485,10 @@ function removeSupplier(record, supplierId, why, now) {
 }
 
 module.exports = {
-  STEPS: STEPS, SIDES: SIDES, REQUIRED: REQUIRED,
-  code: code, create: create, duplicate: duplicate, advance: advance,
+  STEPS: STEPS, SIDES: SIDES, PATHS: PATHS, REQUIRED: REQUIRED,
+  code: code, create: create, open: open, nextSequence: nextSequence,
+  duplicate: duplicate, findDuplicate: findDuplicate, sameQty: sameQty,
+  advance: advance,
   addSupplier: addSupplier, removeSupplier: removeSupplier, addOffer: addOffer,
   view: view, close: close
 };

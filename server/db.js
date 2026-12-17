@@ -23,7 +23,158 @@ const SCHEMA = [
   "create table if not exists seq (kind text primary key, value integer not null)"
 ];
 
+/* The row revision: each row carries the number of the change that last wrote
+   it, and the number only moves forward, so a row's own history survives a
+   change that rewrote other rows. The column is `rev`, the same name the
+   proposed migration adds to every table, so the code and the plan cannot drift
+   apart. `add column if not exists` keeps the databases made before it, and
+   nothing is emptied to get it. */
+const REVISIONS = ["units", "buyers", "suppliers", "rfqs", "deals", "tasks", "alerts",
+  "messages", "products", "channels", "trash", "contacts", "suppliers_intake"];
+
+const COLUMNS = REVISIONS.map(function (table) {
+  return "alter table " + table + " add column if not exists rev integer not null default 1";
+});
+
 const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks", "alerts", "products", "channels", "trash", "contacts", "suppliers_intake", "seq"];
+
+/* The trade core - the case, its offers, the reverse auction and its bids - and
+   the audit trail are made by the proposed migration, not by this file: a
+   database where the owner has not run it holds none of those tables, and a
+   write to a table that is not there would abort every change in the same
+   transaction. Their presence is read once, at start-up, and every trade read
+   and write follows it. Nothing is created here, so the code and the migration
+   cannot drift apart into two definitions of the same table. */
+const TRADE_TABLES = ["requests", "offers", "auctions", "auction_participants",
+  "auction_bids", "audit_event", "outbox"];
+
+let tradeReady = false;
+
+/* The columns the trade core needs beyond the ones its tables always had: the case
+   a deal was made on (migration 001), the state of the deal's road and the cost
+   lines beside an offer's price (the proposed 004). Each is written only where it
+   is there, and they are read once at start-up: a write to a column that is not
+   there would abort every change in the same transaction, so a database where the
+   owner has not run the migration keeps its records exactly as it did. A column
+   added to a migration is added to this list in the same change. */
+const TRADE_COLUMNS = { dealCase: ["deals", "request_id"], dealRoad: ["deals", "road"],
+  offerCost: ["offers", "cost"] };
+
+let tradeColumns = { dealCase: false, dealRoad: false, offerCost: false };
+
+/* The person a row belongs to (the proposed 005): `owner_id` on the five lists
+   server/scope.js scopes by an account id. It is written in the same transaction as
+   the row, only where the column is there, and read once at start-up — a database
+   without the migration keeps every row as it was, and the row is then read by the
+   roles that read every row and by no other (safe, not what was paid for). */
+const OWNER_TABLES = ["messages", "contacts", "tasks", "requests", "deals"];
+
+/* The five indexes 005 creates beside those columns: a database that ran the file
+   before the indexes were added has the columns and not the indexes, and a page must
+   be able to say which of the two it has. Read once, by name, and counted. */
+const OWNER_INDEXES = ["messages_owner", "contacts_owner", "tasks_owner", "requests_owner",
+  "deals_owner"];
+
+let ownerIndexes = 0;
+
+let ownerReady = false;
+
+/* Migration 001 predates several fields on the current case model. Keep the full
+   case payload in its existing note column under a versioned marker, while the
+   typed columns remain queryable and authoritative for their shared fields. Legacy
+   plain-text notes still read as notes and are wrapped on the next normal write. */
+const REQUEST_NOTE_PREFIX = "IRX_REQUEST_V1:";
+
+function requestNote(request) {
+  /* The whole request travels in the note column, including its ownerId: a database
+     without the proposed 005 column keeps the owner of the request in this payload,
+     so a scoped account still reads its own rows after a restart. When the column
+     exists it is written too and stays the authoritative copy. */
+  const payload = Object.assign({}, request || {});
+  return REQUEST_NOTE_PREFIX + JSON.stringify(payload);
+}
+
+function requestFromRow(row) {
+  const source = row && typeof row === "object" ? row : {};
+  const rawNote = String(source.note || "");
+  let payload = {};
+  let hasPayload = false;
+  if (rawNote.indexOf(REQUEST_NOTE_PREFIX) === 0) {
+    try {
+      const parsed = JSON.parse(rawNote.slice(REQUEST_NOTE_PREFIX.length));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        payload = parsed;
+        hasPayload = true;
+      }
+    } catch (err) {}
+  }
+  const date = source.due_date;
+  let dueDate = "";
+  if (date) {
+    const parsedDate = date instanceof Date ? date : new Date(date);
+    dueDate = isNaN(parsedDate.getTime()) ? String(date) :
+      parsedDate.toISOString().slice(0, 10);
+  }
+  return Object.assign({}, payload, {
+    id: source.id,
+    code: source.code || payload.code || source.id,
+    buyerId: source.buyer_id || payload.buyerId || "",
+    product: source.product || payload.product || "",
+    qty: source.qty === null || source.qty === undefined ? (payload.qty || "") : source.qty,
+    unit: source.unit || payload.unit || "",
+    quality: source.quality || payload.quality || "",
+    packing: source.packing || payload.packing || "",
+    originCountry: source.origin_country || payload.originCountry || "",
+    destCountry: source.dest_country || payload.destCountry || "",
+    incoterm: source.incoterm || payload.incoterm || "",
+    port: source.port || payload.port || "",
+    dueDate: dueDate || payload.dueDate || "",
+    paymentTerms: source.payment_terms || payload.paymentTerms || "",
+    status: source.status || payload.status || "received",
+    ownerRole: source.owner_role || payload.ownerRole || "",
+    note: hasPayload ? String(payload.note || "") : rawNote,
+    updatedAt: Number(source.updated_ms || payload.updatedAt || 0),
+    ownerId: source.owner_id || payload.ownerId || ""
+  });
+}
+
+function requestSqlDate(value) {
+  const text = String(value || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  const parsed = new Date(text + "T00:00:00Z");
+  return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text ? text : null;
+}
+
+async function writeOwner(client, table, row, at) {
+  if (!row || !row.id) return;
+  const value = String(row.ownerId || "");
+  /* P1 — durable ownership without a schema change: the owner id of the row is kept
+     in the `meta` table (made by this file on every database) under
+     `irx:own:<table>:<id>` inside the same transaction as the row itself. A row
+     written with no owner has its key removed, so the copy never contradicts the
+     row; a restart on a database without migration 005 reads the owner back. */
+  const payloadKey = "irx:own:" + table + ":" + String(row.id);
+  if (value) {
+    await client.query(
+      "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+      [payloadKey, JSON.stringify({ table: table, id: String(row.id), ownerId: value })]
+    );
+  } else {
+    await client.query("delete from meta where key = $1", [payloadKey]);
+  }
+  /* Only the five tables that carry the column: an offer has no `owner_id` column,
+     and its owner lives in the index alone. Asking a table without the column for
+     it would stop the whole write; not writing an offer's owner in the index made
+     a buyer-side offer unseen by its own account after a restart. */
+  if (!ownerReady || OWNER_TABLES.indexOf(table) === -1) return;
+  /* A change that has not moved the owner is not a second write. */
+  const found = await client.query("select owner_id from " + table + " where id = $1",
+    [String(row.id)]);
+  const held = found.rows.length ? String(found.rows[0].owner_id || "") : "";
+  if (held === value) return;
+  await client.query("update " + table + " set owner_id = $2 where id = $1",
+    [String(row.id), value]);
+}
 
 function pad(index) {
   const n = index + 1;
@@ -34,6 +185,51 @@ async function ensure(pool) {
   for (const statement of SCHEMA) {
     await pool.query(statement);
   }
+  for (const statement of COLUMNS) {
+    await pool.query(statement);
+  }
+  /* Every table the trade core needs, read once: a database with the migration
+     has all six, and a database without it has none of them. The list is the
+     migration's, so a table added to one has to be added here in the same
+     change. */
+  const found = await pool.query(
+    "select to_regclass('public.' || name) as present from unnest($1::text[]) as name",
+    [TRADE_TABLES]
+  );
+  tradeReady = (found.rows || []).every(function (row) { return Boolean(row.present); });
+
+  /* The trade core's own columns, read once with the tables: a table made by the
+     migration without the column beside it is a table to write without it. */
+  const held = await Promise.all(Object.keys(TRADE_COLUMNS).map(function (key) {
+    const pair = TRADE_COLUMNS[key];
+    return pool.query(
+      "select 1 from information_schema.columns where table_schema = 'public'" +
+        " and table_name = $1 and column_name = $2",
+      [pair[0], pair[1]]
+    ).then(function (out) { return { key: key, present: Boolean(out.rows.length) }; });
+  }));
+  tradeColumns = { dealCase: false, dealRoad: false, offerCost: false };
+  held.forEach(function (one) { tradeColumns[one.key] = one.present; });
+
+  /* The person a row belongs to, read once with the same kind of question: a table
+     without the column is one to write without it. */
+  const owners = await pool.query(
+    "select table_name from information_schema.columns where table_schema = 'public'" +
+      " and column_name = 'owner_id' and table_name = any($1::text[])",
+    [OWNER_TABLES]
+  );
+  ownerReady = OWNER_TABLES.every(function (table) {
+    return owners.rows.some(function (row) { return row.table_name === table; });
+  });
+
+  /* The five indexes, counted once with the columns: the number tells a page which of
+     the two the database really has, without a name. */
+  const indexes = await pool.query(
+    "select indexname from pg_indexes where schemaname = 'public'" +
+      " and indexname = any($1::text[])",
+    [OWNER_INDEXES]
+  );
+  ownerIndexes = (indexes.rows || []).length;
 }
 
 async function isEmpty(pool) {
@@ -53,18 +249,170 @@ async function writeVersion(client, version) {
   );
 }
 
-async function write(client, doc, full) {
+/* The id a product or a channel is stored under: the id the record already
+   carries, so one removed from the middle of the list never hands its id to the
+   next record; a record saved before ids existed still gets the id of its place,
+   so it is found again rather than written over the record beside it. */
+function productId(product, at) {
+  return String((product && product.id) || "p" + pad(at));
+}
+
+function channelId(channel, at) {
+  return String((channel && channel.id) || "c" + pad(at));
+}
+
+/* The window a capped list is pruned inside, or null when the page carries the
+   whole list: one list, so the read and the delete cannot disagree. */
+function windowOf(table) {
+  return WINDOW[table] || null;
+}
+
+/* The key that identifies a row, and which rows a change says the table holds:
+   the id of each record, and for the two lists that have no id of their own the
+   id the write gives them. One list, so a delete cannot look at a column that
+   no table has. */
+const KEY = { units: "id", buyers: "id", suppliers: "id", rfqs: "id", deals: "id", tasks: "id",
+  alerts: "id", messages: "id", products: "id", channels: "id", trash: "id", contacts: "id",
+  suppliers_intake: "id", seq: "kind", requests: "id", offers: "id", auctions: "id",
+  participants: "id", bids: "id" };
+
+const HOLD = {
+  units: function (doc) { return (doc.units || []).map(function (row) { return row.id; }); },
+  buyers: function (doc) { return (doc.buyers || []).map(function (row) { return row.id; }); },
+  suppliers: function (doc) { return (doc.suppliers || []).map(function (row) { return row.id; }); },
+  rfqs: function (doc) { return (doc.rfqs || []).map(function (row) { return row.id; }); },
+  deals: function (doc) { return (doc.deals || []).map(function (row) { return row.id; }); },
+  tasks: function (doc) { return (doc.tasks || []).map(function (row) { return row.id; }); },
+  alerts: function (doc) { return (doc.alerts || []).map(function (row) { return row.id; }); },
+  messages: function (doc) { return (doc.messages || []).map(function (row) { return row.id; }); },
+  products: function (doc) { return (doc.products || []).map(productId); },
+  channels: function (doc) { return (doc.channels || []).map(channelId); },
+  trash: function (doc) { return (doc.trash || []).slice(0, 120).map(function (row) { return row.id; }); },
+  contacts: function (doc) {
+    return (doc.contacts || []).slice(0, 500).map(function (row) {
+      return row.id || "C-" + String(row.name || "").slice(0, 20);
+    });
+  },
+  suppliers_intake: function (doc) {
+    return (doc.intake || []).slice(0, 500).map(function (row) {
+      return row.id || "SUP-INT-" + (Number(row.at) || 0);
+    });
+  },
+  seq: function (doc) { return Object.keys(doc.seq || {}); },
+  requests: function (doc) { return (doc.requests || []).map(function (row) { return row.id; }); },
+  offers: function (doc) { return (doc.offers || []).map(function (row) { return row.id; }); },
+  auctions: function (doc) { return (doc.auctions || []).map(function (row) { return row.id; }); },
+  participants: function (doc) { return (doc.participants || []).map(function (row) { return row.id; }); },
+  bids: function (doc) { return (doc.bids || []).map(function (row) { return row.id; }); }
+};
+
+/* The trade core tables, written and pruned only where the migration has made
+   them. A list is capped like the others: the page is shown the newest rows, and
+   the delete looks at the same window, so a row nobody could see is kept. */
+const TRADE = { requests: { on: "updated_ms", cap: 500 },
+  offers: { on: "updated_ms", cap: 500 },
+  auctions: { on: "updated_ms", cap: 200 },
+  participants: { on: "updated_ms", cap: 2000 },
+  bids: { on: "at_ms", cap: 1000 } };
+
+/* The lists the document only carries the newest of, and the column that says
+   which is newer: the same numbers read() gives the page, so the delete and the
+   read look at one window and cannot disagree. */
+const WINDOW = { messages: { on: "at_ms", cap: 80 }, contacts: { on: "at_ms", cap: 500 },
+  trash: { on: "at_ms", cap: 120 }, suppliers_intake: { on: "at_ms", cap: 500 },
+  requests: TRADE.requests, offers: TRADE.offers, auctions: TRADE.auctions,
+  participants: TRADE.participants, bids: TRADE.bids };
+
+/* The rows this change no longer holds: removed after the writes, inside the
+   same transaction, so a row still in the document keeps its id, its created_at
+   and its revision, and a row that is gone is the only one deleted. On a list
+   the document only carries the newest of, only that window is pruned: a row
+   older than every row the document holds was never shown, and it is kept
+   rather than deleted because a copy could not see it. */
+/* The two document names that are not physical PostgreSQL table names. Keep
+   the document keys for HOLD and WINDOW, and use the physical names in SQL. */
+const TRADE_SQL_TABLE = { participants: "auction_participants", bids: "auction_bids" };
+
+async function dropMissing(client, table, keys) {
+  const sqlTable = TRADE_SQL_TABLE[table] || table;
+  const held = [keys.map(String)];
+  const window = WINDOW[table];
+  if (!window) {
+    await client.query("delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[])", held);
+    return;
+  }
+  await client.query(
+    "delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[]) and " +
+      window.on + " >= (select coalesce(min(w." + window.on + "), 0) from (select " +
+      window.on + " from " + sqlTable + " order by " + window.on + " desc limit " +
+      window.cap + ") w)", held);
+}
+
+/* The cost lines beside a price, as one plain object: a line that is a number is
+   kept, and a line that is missing or is not a number is left out — a cost nobody
+   gave is not a zero, and a zero would be a price nobody quoted. */
+function costOf(cost) {
+  const body = cost && typeof cost === "object" ? cost : {};
+  const out = {};
+  ["freight", "insurance", "packingCost", "handling", "documentsCost"]
+    .forEach(function (line) {
+    const value = body[line];
+    if (value === null || value === undefined || value === "") return;
+    const n = Number(value);
+    if (isFinite(n)) out[line] = n;
+  });
+  return out;
+}
+
+/* A deal is written with the columns this database has: its own eight, and — only
+   where the migration made them — the case it was made on and the state of its
+   road as one value. The statement is built from the list, so a column that is
+   not there is never named in it, and the deal's stage is written either way. */
+async function writeDeal(client, deal) {
+  const columns = ["id", "product", "buyer_company", "supplier_name", "value",
+    "commission", "fee", "stage"];
+  const values = [deal.id, deal.product, deal.buyerCompany, deal.supplierName,
+    deal.value || 0, deal.commission || 0, deal.fee || 0, deal.stage];
+  if (tradeColumns.dealCase) {
+    columns.push("request_id");
+    values.push(deal.requestId || null);
+  }
+  if (tradeColumns.dealRoad) {
+    columns.push("road");
+    values.push(JSON.stringify({
+      status: deal.status || "",
+      lostReason: deal.lostReason || "",
+      qualified: Boolean(deal.qualified),
+      history: Array.isArray(deal.history) ? deal.history : []
+    }));
+  }
+  const marks = values.map(function (_, at) { return "$" + (at + 1); });
+  const updates = columns.slice(1).map(function (name) {
+    return name + " = excluded." + name;
+  });
+  await client.query(
+    "insert into deals (" + columns.join(", ") + ") values (" + marks.join(",") + ")" +
+      " on conflict (id) do update set " + updates.join(", ") + ", rev = deals.rev + 1",
+    values
+  );
+}
+
+async function write(client, doc, full, audit) {
   if (full) {
     await client.query("delete from activity");
   }
 
-  for (const table of TABLES) {
-    await client.query("delete from " + table);
-  }
+  /* No table is emptied here: every row below is written as an upsert on its
+     own key, and the rows this change no longer holds are removed at the end of
+     this function, in the same transaction. */
 
   for (const unit of doc.units || []) {
     await client.query(
-      "insert into units (id, fa, en, status, task_fa, task_en, outputs, rate, month_cost, last_minutes) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      "insert into units (id, fa, en, status, task_fa, task_en, outputs, rate, month_cost, last_minutes) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)" +
+        " on conflict (id) do update set fa = excluded.fa, en = excluded.en, status = excluded.status," +
+        " task_fa = excluded.task_fa, task_en = excluded.task_en, outputs = excluded.outputs," +
+        " rate = excluded.rate, month_cost = excluded.month_cost, last_minutes = excluded.last_minutes," +
+        " rev = units.rev + 1",
       [
         unit.id,
         unit.name.fa,
@@ -78,11 +426,18 @@ async function write(client, doc, full) {
         unit.last || 0
       ]
     );
+    await writeOwner(client, "units", unit);
   }
 
   for (const buyer of doc.buyers || []) {
     await client.query(
-      "insert into buyers (id, company, country_fa, country_en, city, industry_fa, industry_en, product, stage, value, score, verified, last_minutes, email) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+      "insert into buyers (id, company, country_fa, country_en, city, industry_fa, industry_en, product, stage, value, score, verified, last_minutes, email) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)" +
+        " on conflict (id) do update set company = excluded.company, country_fa = excluded.country_fa," +
+        " country_en = excluded.country_en, city = excluded.city, industry_fa = excluded.industry_fa," +
+        " industry_en = excluded.industry_en, product = excluded.product, stage = excluded.stage," +
+        " value = excluded.value, score = excluded.score, verified = excluded.verified," +
+        " last_minutes = excluded.last_minutes, email = excluded.email," +
+        " rev = buyers.rev + 1",
       [
         buyer.id,
         buyer.company,
@@ -100,11 +455,16 @@ async function write(client, doc, full) {
         buyer.email || null
       ]
     );
+    await writeOwner(client, "buyers", buyer);
   }
 
   for (const supplier of doc.suppliers || []) {
     await client.query(
-      "insert into suppliers (id, name, city_fa, city_en, product, level, capacity, moq, score) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      "insert into suppliers (id, name, city_fa, city_en, product, level, capacity, moq, score) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)" +
+        " on conflict (id) do update set name = excluded.name, city_fa = excluded.city_fa," +
+        " city_en = excluded.city_en, product = excluded.product, level = excluded.level," +
+        " capacity = excluded.capacity, moq = excluded.moq, score = excluded.score," +
+        " rev = suppliers.rev + 1",
       [
         supplier.id,
         supplier.name,
@@ -117,11 +477,16 @@ async function write(client, doc, full) {
         supplier.score || 0
       ]
     );
+    await writeOwner(client, "suppliers", supplier);
   }
 
   for (const rfq of doc.rfqs || []) {
     await client.query(
-      "insert into rfqs (id, product, qty, dest_fa, dest_en, buyer, due_in_days, matched, quotes, stage, source) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+      "insert into rfqs (id, product, qty, dest_fa, dest_en, buyer, due_in_days, matched, quotes, stage, source) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)" +
+        " on conflict (id) do update set product = excluded.product, qty = excluded.qty," +
+        " dest_fa = excluded.dest_fa, dest_en = excluded.dest_en, buyer = excluded.buyer," +
+        " due_in_days = excluded.due_in_days, matched = excluded.matched, quotes = excluded.quotes," +
+        " stage = excluded.stage, source = excluded.source, rev = rfqs.rev + 1",
       [
         rfq.id,
         rfq.product,
@@ -136,32 +501,253 @@ async function write(client, doc, full) {
         rfq.source || "manual"
       ]
     );
+    await writeOwner(client, "rfqs", rfq);
+  }
+
+  /* ---- the trade core, when the migration has made its tables ----
+     A case, its offers, an auction and the bids on it. The order below follows
+     the references: a case before the offers that point at it, the request and
+     the RFQ before the auction, the auction before its bids. Nothing here is
+     deleted and re-inserted: each row is an upsert on its own id, and the rows
+     this change no longer holds are pruned at the end of the transaction. */
+  if (tradeReady) {
+    for (const request of doc.requests || []) {
+      await client.query(
+        "insert into requests (id, code, buyer_id, product, qty, unit, quality, packing, origin_country, dest_country, incoterm, port, due_date, payment_terms, status, owner_role, note, updated_ms)" +
+          " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)" +
+          " on conflict (id) do update set code = excluded.code, buyer_id = excluded.buyer_id," +
+          " product = excluded.product, qty = excluded.qty, unit = excluded.unit," +
+          " quality = excluded.quality, packing = excluded.packing," +
+          " origin_country = excluded.origin_country, dest_country = excluded.dest_country," +
+          " incoterm = excluded.incoterm, port = excluded.port, due_date = excluded.due_date," +
+          " payment_terms = excluded.payment_terms, status = excluded.status," +
+          " owner_role = excluded.owner_role, note = excluded.note," +
+          " updated_ms = excluded.updated_ms, rev = requests.rev + 1",
+        [
+          String(request.id),
+          String(request.code || request.id),
+          request.buyerId || null,
+          String(request.product || ""),
+          request.qty === null || request.qty === undefined ? null : String(request.qty),
+          request.unit || null,
+          request.quality || null,
+          request.packing || null,
+          request.originCountry || null,
+          request.destCountry || null,
+          request.incoterm || null,
+          request.port || null,
+          requestSqlDate(request.dueDate),
+          request.paymentTerms || null,
+          String(request.status || "received"),
+          request.ownerRole || null,
+          requestNote(request),
+          Number(request.updatedAt || request.at || 0)
+        ]
+      );
+      await writeOwner(client, "requests", request);
+    }
+
+    for (const offer of doc.offers || []) {
+      await client.query(
+        "insert into offers (id, offer_no, request_id, supplier_id, side, price, currency, unit, qty, specs, quality, packing, incoterm, ready_days, transit_days, valid_until, payment_terms, documents, extra_cost, status, version, updated_ms)" +
+          " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)" +
+          " on conflict (id) do update set offer_no = excluded.offer_no," +
+          " request_id = excluded.request_id, supplier_id = excluded.supplier_id," +
+          " side = excluded.side, price = excluded.price, currency = excluded.currency," +
+          " unit = excluded.unit, qty = excluded.qty, specs = excluded.specs," +
+          " quality = excluded.quality, packing = excluded.packing, incoterm = excluded.incoterm," +
+          " ready_days = excluded.ready_days, transit_days = excluded.transit_days," +
+          " valid_until = excluded.valid_until, payment_terms = excluded.payment_terms," +
+          " documents = excluded.documents, extra_cost = excluded.extra_cost," +
+          " status = excluded.status, version = excluded.version," +
+          " updated_ms = excluded.updated_ms, rev = offers.rev + 1",
+        [
+          String(offer.id),
+          String(offer.no || offer.id),
+          String(offer.requestId),
+          offer.supplierId || null,
+          String(offer.side || "supplier"),
+          offer.price === null || offer.price === undefined ? null : Number(offer.price),
+          offer.currency || null,
+          offer.unit || null,
+          offer.qty === null || offer.qty === undefined ? null : String(offer.qty),
+          offer.specs || null,
+          offer.quality || null,
+          offer.packing || null,
+          offer.incoterm || null,
+          Number.isFinite(Number(offer.readyDays)) ? Number(offer.readyDays) : null,
+          Number.isFinite(Number(offer.transitDays)) ? Number(offer.transitDays) : null,
+          offer.validUntil || null,
+          offer.paymentTerms || null,
+          offer.documents || null,
+          Number(offer.extraCost || 0),
+          String(offer.status || "received"),
+          Number(offer.version || 1),
+          Number(offer.updatedAt || offer.at || 0)
+        ]
+      );
+      /* What the offer really costs beside its price: written only where the
+         proposed 004 has made the column, in the same transaction. An offer on a
+         database without it keeps its price, and its missing lines are named
+         missing rather than added as zero. */
+      if (tradeColumns.offerCost) {
+        await client.query("update offers set cost = $2 where id = $1",
+          [String(offer.id), JSON.stringify(costOf(offer.cost))]);
+      }
+      /* The offer table has no `owner_id` column: the account that made a
+         buyer-side offer is kept in the same payload the five lists use, in this
+         transaction, so the account reads its own offer after a restart. */
+      await writeOwner(client, "offers", offer);
+    }
+
+    for (const auction of doc.auctions || []) {
+      await client.query(
+        "insert into auctions (id, code, rfq_id, request_id, buyer_id, product, qty, unit, currency, incoterm, origin_country, dest_country, delivery_place, payment_terms, type, status, show_rank, rounds, opens_at_ms, closes_at_ms, mandatory, weights, chosen_bid_id, chosen_reason, owner_role, updated_ms)" +
+          " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)" +
+          " on conflict (id) do update set code = excluded.code, rfq_id = excluded.rfq_id," +
+          " request_id = excluded.request_id, buyer_id = excluded.buyer_id," +
+          " product = excluded.product, qty = excluded.qty, unit = excluded.unit," +
+          " currency = excluded.currency, incoterm = excluded.incoterm," +
+          " origin_country = excluded.origin_country, dest_country = excluded.dest_country," +
+          " delivery_place = excluded.delivery_place, payment_terms = excluded.payment_terms," +
+          " type = excluded.type, status = excluded.status, show_rank = excluded.show_rank," +
+          " rounds = excluded.rounds, opens_at_ms = excluded.opens_at_ms," +
+          " closes_at_ms = excluded.closes_at_ms, chosen_bid_id = excluded.chosen_bid_id," +
+          " chosen_reason = excluded.chosen_reason, owner_role = excluded.owner_role," +
+          " updated_ms = excluded.updated_ms, rev = auctions.rev + 1",
+        [
+          String(auction.id),
+          String(auction.code || auction.id),
+          String(auction.rfqId),
+          auction.requestId || null,
+          auction.buyerId || null,
+          String(auction.product || ""),
+          Number(auction.qty || 0),
+          auction.unit || null,
+          String(auction.currency || ""),
+          auction.incoterm || null,
+          auction.originCountry || null,
+          auction.destCountry || null,
+          auction.deliveryPlace || null,
+          auction.paymentTerms || null,
+          String(auction.type || "sealed"),
+          String(auction.status || "draft"),
+          Boolean(auction.showRank),
+          Number(auction.rounds || 0),
+          Number(auction.opensAt || 0),
+          Number(auction.closesAt || 0),
+          JSON.stringify(auction.mandatory || []),
+          JSON.stringify(auction.weights || {}),
+          auction.chosenBidId || null,
+          auction.chosenReason || null,
+          auction.ownerRole || null,
+          Number(auction.updatedAt || auction.at || 0)
+        ]
+      );
+    }
+
+    for (const participant of doc.participants || []) {
+      await client.query(
+        "insert into auction_participants (id, auction_id, supplier_id, status, invited_at_ms, accepted_at_ms, removed_reason, updated_ms)" +
+          " values ($1,$2,$3,$4,$5,$6,$7,$8)" +
+          " on conflict (id) do update set auction_id = excluded.auction_id," +
+          " supplier_id = excluded.supplier_id, status = excluded.status," +
+          " invited_at_ms = excluded.invited_at_ms, accepted_at_ms = excluded.accepted_at_ms," +
+          " removed_reason = excluded.removed_reason, updated_ms = excluded.updated_ms," +
+          " rev = auction_participants.rev + 1",
+        [
+          String(participant.id),
+          String(participant.auctionId),
+          String(participant.supplierId),
+          String(participant.status || "invited"),
+          Number(participant.invitedAt || 0),
+          participant.acceptedAt ? Number(participant.acceptedAt) : null,
+          participant.removedReason || null,
+          Number(participant.updatedAt || participant.invitedAt || 0)
+        ]
+      );
+    }
+
+    /* A bid is a row per version, never an overwrite: the version a supplier
+       gave earlier stays as it was, so nobody can quietly change a price that a
+       decision was made on. */
+    for (const bid of doc.bids || []) {
+      await client.query(
+        "insert into auction_bids (id, auction_id, supplier_id, participant_id, version, at_ms, price, currency, qty, unit, incoterm, ready_days, transit_days, freight, insurance, payment_terms, quality, valid_until_ms, documents, notes, request_key, status, updated_ms)" +
+          " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)" +
+          " on conflict (id) do update set auction_id = excluded.auction_id," +
+          " supplier_id = excluded.supplier_id, participant_id = excluded.participant_id," +
+          " version = excluded.version, at_ms = excluded.at_ms, price = excluded.price," +
+          " currency = excluded.currency, qty = excluded.qty, unit = excluded.unit," +
+          " incoterm = excluded.incoterm, ready_days = excluded.ready_days," +
+          " transit_days = excluded.transit_days, freight = excluded.freight," +
+          " insurance = excluded.insurance, payment_terms = excluded.payment_terms," +
+          " quality = excluded.quality, valid_until_ms = excluded.valid_until_ms," +
+          " documents = excluded.documents, notes = excluded.notes," +
+          " request_key = excluded.request_key, status = excluded.status," +
+          " updated_ms = excluded.updated_ms, rev = auction_bids.rev + 1",
+        [
+          String(bid.id),
+          String(bid.auctionId),
+          String(bid.supplierId),
+          String(bid.participantId || "PART-" + bid.auctionId + "-" + bid.supplierId),
+          Number(bid.version || 1),
+          Number(bid.at || 0),
+          Number(bid.price || 0),
+          String(bid.currency || ""),
+          Number(bid.qty || 0),
+          bid.unit || null,
+          bid.incoterm || null,
+          Number.isFinite(Number(bid.readyDays)) ? Number(bid.readyDays) : null,
+          Number.isFinite(Number(bid.transitDays)) ? Number(bid.transitDays) : null,
+          Number.isFinite(Number(bid.freight)) ? Number(bid.freight) : null,
+          Number.isFinite(Number(bid.insurance)) ? Number(bid.insurance) : null,
+          bid.paymentTerms || null,
+          bid.quality || null,
+          Number(bid.validUntil || 0),
+          bid.documents || null,
+          bid.notes || null,
+          bid.requestKey || null,
+          String(bid.status || "received"),
+          Number(bid.updatedAt || bid.at || 0)
+        ]
+      );
+    }
   }
 
   for (const deal of doc.deals || []) {
-    await client.query(
-      "insert into deals (id, product, buyer_company, supplier_name, value, commission, fee, stage) values ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [deal.id, deal.product, deal.buyerCompany, deal.supplierName, deal.value || 0, deal.commission || 0, deal.fee || 0, deal.stage]
-    );
+    await writeDeal(client, deal);
+    await writeOwner(client, "deals", deal);
   }
 
   for (const task of doc.tasks || []) {
     await client.query(
-      "insert into tasks (id, title, owner, due_in_days, status) values ($1,$2,$3,$4,$5)",
+      "insert into tasks (id, title, owner, due_in_days, status) values ($1,$2,$3,$4,$5)" +
+        " on conflict (id) do update set title = excluded.title, owner = excluded.owner," +
+        " due_in_days = excluded.due_in_days, status = excluded.status," +
+        " rev = tasks.rev + 1",
       [task.id, task.title, task.owner, task.dueInDays || 0, task.status || "open"]
     );
+    await writeOwner(client, "tasks", task);
   }
 
   for (const alert of doc.alerts || []) {
     await client.query(
-      "insert into alerts (id, level, fa, en, ref, age_minutes, done) values ($1,$2,$3,$4,$5,$6,$7)",
+      "insert into alerts (id, level, fa, en, ref, age_minutes, done) values ($1,$2,$3,$4,$5,$6,$7)" +
+        " on conflict (id) do update set level = excluded.level, fa = excluded.fa, en = excluded.en," +
+        " ref = excluded.ref, age_minutes = excluded.age_minutes, done = excluded.done," +
+        " rev = alerts.rev + 1",
       [alert.id, alert.level, alert.fa, alert.en, alert.ref, alert.age || 0, Boolean(alert.done)]
     );
+    await writeOwner(client, "alerts", alert);
   }
 
   for (const message of doc.messages || []) {
     await client.query(
-      "insert into messages (id, dir, at_ms, fa, en, buyer, read) values ($1,$2,$3,$4,$5,$6,$7)",
+      "insert into messages (id, dir, at_ms, fa, en, buyer, read) values ($1,$2,$3,$4,$5,$6,$7)" +
+        " on conflict (id) do update set dir = excluded.dir, at_ms = excluded.at_ms," +
+        " fa = excluded.fa, en = excluded.en, buyer = excluded.buyer, read = excluded.read," +
+        " rev = messages.rev + 1",
       [
         message.id,
         message.dir || "out",
@@ -172,13 +758,16 @@ async function write(client, doc, full) {
         Boolean(message.read)
       ]
     );
+    await writeOwner(client, "messages", message);
   }
 
   /* The address book: each name with its short title, so a message can be
      answered by the name on it from any device. */
   for (const contact of (doc.contacts || []).slice(0, 500)) {
     await client.query(
-      "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
+      "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)" +
+        " on conflict (id) do update set name = excluded.name, title = excluded.title," +
+        " channel = excluded.channel, at_ms = excluded.at_ms, rev = contacts.rev + 1",
       [
         contact.id || "C-" + String(contact.name || "").slice(0, 20),
         String(contact.name || "").slice(0, 120),
@@ -187,6 +776,7 @@ async function write(client, doc, full) {
         Number(contact.at) || 0
       ]
     );
+    await writeOwner(client, "contacts", contact);
   }
 
   /* The supplier intake: the two answers a supplier gives, its own private
@@ -195,9 +785,17 @@ async function write(client, doc, full) {
      added later is never lost by a column that does not exist yet. */
   for (const item of (doc.intake || []).slice(0, 500)) {
     await client.query(
-      "insert into suppliers_intake (id, code, product, country, category, description, status, company, contact, email, phone, at_ms, body) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+      "insert into suppliers_intake (id, code, product, country, category, description, status, company, contact, email, phone, at_ms, body) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)" +
+        " on conflict (id) do update set code = excluded.code, product = excluded.product," +
+        " country = excluded.country, category = excluded.category, description = excluded.description," +
+        " status = excluded.status, company = excluded.company, contact = excluded.contact," +
+        " email = excluded.email, phone = excluded.phone, at_ms = excluded.at_ms," +
+        " body = excluded.body, rev = suppliers_intake.rev + 1",
       [
-        String(item.id || "SUP-INT-" + Date.now()),
+        /* A record that arrives without its own id gets one from its time, not
+           from the moment it is written: the id is then the same on the next
+           change, so the row is found again instead of being replaced. */
+        String(item.id || "SUP-INT-" + (Number(item.at) || 0)),
         String(item.code || ""),
         String(item.product || ""),
         String(item.country || ""),
@@ -212,41 +810,63 @@ async function write(client, doc, full) {
         JSON.stringify(item)
       ]
     );
+    await writeOwner(client, "intake", {
+      id: String(item.id || "SUP-INT-" + (Number(item.at) || 0)),
+      ownerId: String(item.ownerId || "")
+    });
   }
 
+  /* A product keeps the id it carries: the id is not the place in the list, so
+     removing a product from the middle hands no product another one's id. A
+     record saved before ids existed still gets the id of its place. */
   const productList = doc.products || [];
   for (let p = 0; p < productList.length; p += 1) {
     const product = productList[p];
-    await client.query("insert into products (id, fa, en, grp, ord) values ($1,$2,$3,$4,$5)", [
-      "p" + pad(p),
+    await client.query("insert into products (id, fa, en, grp, ord) values ($1,$2,$3,$4,$5)" +
+      " on conflict (id) do update set fa = excluded.fa, en = excluded.en, grp = excluded.grp," +
+      " ord = excluded.ord, rev = products.rev + 1", [
+      productId(product, p),
       product.fa,
       product.en,
       product.group || null,
       p
     ]);
+    await writeOwner(client, "products", {
+      id: productId(product, p), ownerId: String(product.ownerId || "")
+    });
   }
 
   const channelList = doc.channels || [];
   for (let c = 0; c < channelList.length; c += 1) {
     const channel = channelList[c];
-    await client.query("insert into channels (id, fa, en, spend, leads, deals) values ($1,$2,$3,$4,$5,$6)", [
-      "c" + pad(c),
+    await client.query("insert into channels (id, fa, en, spend, leads, deals) values ($1,$2,$3,$4,$5,$6)" +
+      " on conflict (id) do update set fa = excluded.fa, en = excluded.en, spend = excluded.spend," +
+      " leads = excluded.leads, deals = excluded.deals, rev = channels.rev + 1", [
+      channelId(channel, c),
       channel.fa,
       channel.en,
       channel.spend || 0,
       channel.leads || 0,
       channel.deals || 0
     ]);
+    await writeOwner(client, "channels", {
+      id: channelId(channel, c), ownerId: String(channel.ownerId || "")
+    });
   }
 
   for (const kind of Object.keys(doc.seq || {})) {
-    await client.query("insert into seq (kind, value) values ($1,$2)", [kind, doc.seq[kind]]);
+    await client.query(
+      "insert into seq (kind, value) values ($1,$2) on conflict (kind) do update set value = excluded.value",
+      [kind, doc.seq[kind]]
+    );
   }
 
   /* The basket: each deleted record is kept whole, so it can always be put back
      exactly as it was. */
   for (const item of (doc.trash || []).slice(0, 120)) {
-    await client.query("insert into trash (id, kind, at_ms, body) values ($1,$2,$3,$4)", [
+    await client.query("insert into trash (id, kind, at_ms, body) values ($1,$2,$3,$4)" +
+      " on conflict (id) do update set kind = excluded.kind, at_ms = excluded.at_ms," +
+      " body = excluded.body, rev = trash.rev + 1", [
       item.id,
       item.kind || "buyer",
       item.at || Date.now(),
@@ -267,6 +887,82 @@ async function write(client, doc, full) {
       );
     }
   }
+
+  /* The audit trail: written in the same transaction as the change it records,
+     so a record and the note of who changed it are kept or lost together. The
+     rows are appended, never edited, and no API route writes this table. */
+  for (const entry of (Array.isArray(audit) ? audit : [])) {
+    if (!tradeReady) break;
+    await client.query(
+      "insert into audit_event (actor, role, action, source, record_table, record_id, request_id, request_key, result, before, after, ip_hash, note)" +
+        " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+      [
+        String(entry.actor || "owner").slice(0, 80),
+        String(entry.role || "owner").slice(0, 40),
+        String(entry.action || "change").slice(0, 60),
+        String(entry.source || "api").slice(0, 40),
+        entry.recordTable ? String(entry.recordTable).slice(0, 60) : null,
+        entry.recordId ? String(entry.recordId).slice(0, 120) : null,
+        entry.requestId ? String(entry.requestId).slice(0, 120) : null,
+        entry.requestKey ? String(entry.requestKey).slice(0, 120) : null,
+        String(entry.result || "ok").slice(0, 20),
+        entry.before === undefined ? null : JSON.stringify(entry.before),
+        entry.after === undefined ? null : JSON.stringify(entry.after),
+        entry.ipHash ? String(entry.ipHash).slice(0, 80) : null,
+        entry.note ? String(entry.note).slice(0, 300) : null
+      ]
+    );
+  }
+
+  /* The outbox: every message the server means to deliver, written in the same
+     transaction as the change that made it, so a crash after the commit loses
+     neither the message nor its record. The rows are appended and their status is
+     updated in place — never pruned, because an outbox that deletes its own
+     history is an outbox nobody can audit. The unique idempotency key is the
+     database's own guard against the same message being written twice. */
+  if (tradeReady) {
+    for (const row of (doc.outbox || []).slice(0, 500)) {
+      await client.query(
+        "insert into outbox (id, at_ms, channel, to_ref, request_id, message_id, body," +
+          " idempotency_key, status, attempts, last_error, next_try_ms, sent_at, updated_ms)" +
+          " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)" +
+          " on conflict (id) do update set at_ms = excluded.at_ms, channel = excluded.channel," +
+          " to_ref = excluded.to_ref, request_id = excluded.request_id," +
+          " message_id = excluded.message_id, body = excluded.body," +
+          " idempotency_key = excluded.idempotency_key, status = excluded.status," +
+          " attempts = excluded.attempts, last_error = excluded.last_error," +
+          " next_try_ms = excluded.next_try_ms, sent_at = excluded.sent_at," +
+          " updated_ms = excluded.updated_ms, rev = outbox.rev + 1",
+        [
+          String(row.id),
+          Number(row.at || 0),
+          String(row.channel || "internal"),
+          row.to ? String(row.to).slice(0, 120) : null,
+          row.requestId || null,
+          row.messageId || null,
+          String(row.body || ""),
+          String(row.idempotencyKey || ""),
+          String(row.status || "queued"),
+          Number(row.attempts || 0),
+          row.lastError ? String(row.lastError).slice(0, 300) : null,
+          row.nextTryAt ? Number(row.nextTryAt) : null,
+          row.sentAt ? new Date(Number(row.sentAt)) : null,
+          Number(row.sentAt || row.at || 0)
+        ]
+      );
+    }
+  }
+
+  /* The rows this change no longer holds are removed last, in the same
+     transaction: a row that is still in the document was updated in place and
+     keeps its id, its created_at and its revision, so a change no longer
+     deletes and re-inserts a table. A trade table that this database does not
+     have is not looked at: it holds nothing to prune. The outbox is not in this
+     list: its rows are a delivery record, not a list the document owns. */
+  const prune = tradeReady ? TABLES.concat(Object.keys(TRADE)) : TABLES;
+  for (const table of prune) {
+    await dropMissing(client, table, HOLD[table](doc));
+  }
 }
 
 async function seed(pool) {
@@ -283,6 +979,15 @@ async function seed(pool) {
   } finally {
     client.release();
   }
+}
+
+function readResultSets(results) {
+  return {
+    units: results[0], buyers: results[1], suppliers: results[2],
+    rfqs: results[3], messages: results[4], deals: results[5], tasks: results[6],
+    alerts: results[7], products: results[8], channels: results[9], activity: results[10],
+    trash: results[11], seq: results[12], contacts: results[13], intake: results[14]
+  };
 }
 
 async function read(pool) {
@@ -305,21 +1010,42 @@ async function read(pool) {
     pool.query("select * from suppliers_intake order by at_ms desc limit 500")
   ]);
 
-  const units = results[0];
-  const buyers = results[1];
-  const suppliers = results[2];
-  const messages = results[3];
-  const rfqs = results[4];
-  const deals = results[5];
-  const tasks = results[6];
-  const alerts = results[7];
-  const products = results[8];
-  const channels = results[9];
-  const activity = results[10];
-  const trash = results[11];
-  const seq = results[12];
-  const contacts = results[13];
-  const intake = results[14];
+  const mapped = readResultSets(results);
+  /* P1: the owner payload of the four lists, read with the document. */
+  const owners = await readOwnerIndex(pool);
+  const units = mapped.units;
+  const buyers = mapped.buyers;
+  const suppliers = mapped.suppliers;
+  const rfqs = mapped.rfqs;
+  const messages = mapped.messages;
+  const deals = mapped.deals;
+  const tasks = mapped.tasks;
+  const alerts = mapped.alerts;
+  const products = mapped.products;
+  const channels = mapped.channels;
+  const activity = mapped.activity;
+  const trash = mapped.trash;
+  const seq = mapped.seq;
+  const contacts = mapped.contacts;
+  const intake = mapped.intake;
+
+  /* The trade core, when its tables are there: the case, its offers, the auction
+     and the bids. A database that has not had the migration answers with empty
+     lists rather than a guess, and the health page says the trade core is not
+     available there. */
+  let trade = null;
+  if (tradeReady) {
+    trade = await Promise.all([
+      pool.query("select * from requests order by updated_ms desc limit 500"),
+      pool.query("select * from offers order by updated_ms desc limit 500"),
+      pool.query("select * from auctions order by updated_ms desc limit 200"),
+      pool.query("select * from auction_participants order by updated_ms desc limit 2000"),
+      pool.query("select * from auction_bids order by at_ms desc limit 1000"),
+      /* The newest of the outbox, with the status of each: the queue the owner
+         reads and the relay works from. An older row is still in the table. */
+      pool.query("select * from outbox order by at_ms desc limit 200")
+    ]);
+  }
 
   const doc = {
     version: 2,
@@ -335,7 +1061,8 @@ async function read(pool) {
         outputs: row.outputs,
         rate: row.rate,
         monthCost: row.month_cost,
-        last: row.last_minutes
+        last: row.last_minutes,
+        ownerId: owners["units:" + String(row.id)] || ""
       };
     }),
     messages: messages.rows.map(function (row) {
@@ -346,7 +1073,10 @@ async function read(pool) {
         fa: row.fa || "",
         en: row.en || "",
         buyer: row.buyer || "",
-        read: row.read
+        read: row.read,
+        /* The person who sent it (the proposed 005): a row saved before the column
+           existed carries none, and is read by the roles that read every row. */
+        ownerId: row.owner_id || owners["messages:" + String(row.id)] || ""
       };
     }),
     buyers: buyers.rows.map(function (row) {
@@ -362,7 +1092,8 @@ async function read(pool) {
         score: row.score,
         verified: row.verified,
         last: row.last_minutes,
-        email: row.email || ""
+        email: row.email || "",
+        ownerId: owners["buyers:" + String(row.id)] || ""
       };
     }),
     suppliers: suppliers.rows.map(function (row) {
@@ -374,7 +1105,8 @@ async function read(pool) {
         level: row.level,
         capacity: row.capacity || "",
         moq: row.moq || "",
-        score: row.score
+        score: row.score,
+        ownerId: owners["suppliers:" + String(row.id)] || ""
       };
     }),
     rfqs: rfqs.rows.map(function (row) {
@@ -388,19 +1120,29 @@ async function read(pool) {
         matched: row.matched,
         quotes: row.quotes,
         stage: row.stage,
-        source: row.source
+        source: row.source,
+        ownerId: owners["rfqs:" + String(row.id)] || ""
       };
     }),
     deals: deals.rows.map(function (row) {
+      const road = row.road && typeof row.road === "object" ? row.road : {};
       return {
         id: row.id,
+        requestId: row.request_id || "",
         product: row.product || "",
         buyerCompany: row.buyer_company || "",
         supplierName: row.supplier_name || "",
         value: row.value,
         commission: row.commission,
         fee: row.fee,
-        stage: row.stage
+        stage: row.stage,
+        /* The road's own state: a record saved before the column existed has
+           none of it, and that is an empty road, not a guessed one. */
+        status: road.status || "",
+        lostReason: road.lostReason || "",
+        qualified: Boolean(road.qualified),
+        history: Array.isArray(road.history) ? road.history : [],
+        ownerId: row.owner_id || owners["deals:" + String(row.id)] || ""
       };
     }),
     tasks: tasks.rows.map(function (row) {
@@ -409,7 +1151,8 @@ async function read(pool) {
         title: row.title,
         owner: row.owner || "",
         dueInDays: row.due_in_days,
-        status: row.status
+        status: row.status,
+        ownerId: row.owner_id || owners["tasks:" + String(row.id)] || ""
       };
     }),
     alerts: alerts.rows.map(function (row) {
@@ -420,14 +1163,20 @@ async function read(pool) {
         en: row.en || "",
         ref: row.ref || "",
         age: row.age_minutes,
-        done: row.done
+        done: row.done,
+        ownerId: owners["alerts:" + String(row.id)] || ""
       };
     }),
     products: products.rows.map(function (row) {
-      return { fa: row.fa || "", en: row.en || "", group: row.grp || "" };
+      return { id: row.id, fa: row.fa || "", en: row.en || "", group: row.grp || "",
+        ownerId: owners["products:" + String(row.id)] || "" };
     }),
     channels: channels.rows.map(function (row) {
-      return { fa: row.fa || "", en: row.en || "", spend: row.spend, leads: row.leads, deals: row.deals };
+      return {
+        id: row.id, fa: row.fa || "", en: row.en || "", spend: row.spend,
+        leads: row.leads, deals: row.deals,
+        ownerId: owners["channels:" + String(row.id)] || ""
+      };
     }),
     log: activity.rows.map(function (row) {
       return { at: Number(row.at_ms), fa: row.fa || "", en: row.en || "" };
@@ -439,21 +1188,117 @@ async function read(pool) {
     }),
     contacts: contacts.rows.map(function (row) {
       return { id: row.id, name: row.name, title: row.title || "",
-        channel: row.channel || "", at: Number(row.at_ms) };
+        channel: row.channel || "", at: Number(row.at_ms),
+        ownerId: row.owner_id || owners["contacts:" + String(row.id)] || "" };
     }),
     intake: intake.rows.map(function (row) {
       let whole = null;
       try { whole = JSON.parse(row.body || "null"); } catch (err) { whole = null; }
-      if (whole && whole.product) return whole;
+      const ownerId = owners["intake:" + String(row.id)] || "";
+      if (whole && whole.product) return Object.assign({}, whole, { ownerId: whole.ownerId || ownerId });
       return {
         id: row.id, code: row.code || "", product: row.product, country: row.country,
         category: row.category || "", description: row.description || "",
-        status: row.status, at: Number(row.at_ms),
+        status: row.status, at: Number(row.at_ms), ownerId: ownerId,
         private: { company: row.company || "", contact: row.contact || "",
           email: row.email || "", phone: row.phone || "" }
       };
     })
   };
+
+  /* A money column is numeric, and the driver hands it back as text; a date is
+     handed back as a date. Both are turned into the plain numbers and the plain
+     day this document keeps, so a page compares numbers with numbers. */
+  function money(value) {
+    if (value === null || value === undefined) return null;
+    const n = Number(value);
+    return isFinite(n) ? n : null;
+  }
+
+  function day(value) {
+    if (!value) return "";
+    const at = new Date(value);
+    return isNaN(at.getTime()) ? String(value) : at.toISOString().slice(0, 10);
+  }
+
+  doc.requests = trade ? trade[0].rows.map(requestFromRow) : [];
+
+  doc.offers = trade ? trade[1].rows.map(function (row) {
+    return {
+      id: row.id, no: row.offer_no, requestId: row.request_id,
+      supplierId: row.supplier_id || "", side: row.side, price: money(row.price),
+      currency: row.currency || "", unit: row.unit || "", qty: row.qty || "",
+      specs: row.specs || "", quality: row.quality || "", packing: row.packing || "",
+      incoterm: row.incoterm || "", readyDays: row.ready_days,
+      transitDays: row.transit_days, validUntil: day(row.valid_until),
+      paymentTerms: row.payment_terms || "", documents: row.documents || "",
+      extraCost: money(row.extra_cost) || 0, status: row.status,
+      /* The cost lines beside the price: a line the supplier did not give is not
+         in this object, so the comparison names it missing. */
+      cost: costOf(row.cost),
+      version: row.version, updatedAt: Number(row.updated_ms || 0),
+      /* The account that made a buyer-side offer: the table has no column, so it
+         comes from the one payload (D2-18), and a legacy offer has none. */
+      ownerId: owners["offers:" + String(row.id)] || ""
+    };
+  }) : [];
+
+  doc.auctions = trade ? trade[2].rows.map(function (row) {
+    return {
+      id: row.id, code: row.code, rfqId: row.rfq_id, requestId: row.request_id || "",
+      buyerId: row.buyer_id || "", product: row.product, qty: money(row.qty) || 0,
+      unit: row.unit || "", currency: row.currency, incoterm: row.incoterm || "",
+      originCountry: row.origin_country || "", destCountry: row.dest_country || "",
+      deliveryPlace: row.delivery_place || "", paymentTerms: row.payment_terms || "",
+      type: row.type, status: row.status, showRank: row.show_rank,
+      rounds: row.rounds, opensAt: Number(row.opens_at_ms || 0),
+      closesAt: Number(row.closes_at_ms || 0),
+      mandatory: row.mandatory || [], weights: row.weights || {},
+      chosenBidId: row.chosen_bid_id || "",
+      chosenReason: row.chosen_reason || "", ownerRole: row.owner_role || "",
+      updatedAt: Number(row.updated_ms || 0)
+    };
+  }) : [];
+
+  doc.participants = trade ? trade[3].rows.map(function (row) {
+    return {
+      id: row.id, auctionId: row.auction_id, supplierId: row.supplier_id,
+      status: row.status, invitedAt: Number(row.invited_at_ms || 0),
+      acceptedAt: Number(row.accepted_at_ms || 0), removedReason: row.removed_reason || "",
+      updatedAt: Number(row.updated_ms || 0)
+    };
+  }) : [];
+
+  doc.bids = trade ? trade[4].rows.map(function (row) {
+    return {
+      id: row.id, auctionId: row.auction_id, supplierId: row.supplier_id,
+      participantId: row.participant_id, version: row.version,
+      at: Number(row.at_ms || 0), price: money(row.price) || 0,
+      currency: row.currency, qty: money(row.qty) || 0, unit: row.unit || "",
+      incoterm: row.incoterm || "", readyDays: row.ready_days,
+      transitDays: row.transit_days, freight: money(row.freight),
+      insurance: money(row.insurance), paymentTerms: row.payment_terms || "",
+      quality: row.quality || "", validUntil: Number(row.valid_until_ms || 0),
+      documents: row.documents || "", notes: row.notes || "",
+      requestKey: row.request_key || "", status: row.status,
+      updatedAt: Number(row.updated_ms || 0)
+    };
+  }) : [];
+
+  /* The outbox, when the database has the table: a row per message, with what
+     became of it. A database without the table has none, and the health line says
+     the queue is in this process only. */
+  doc.outbox = trade ? trade[5].rows.map(function (row) {
+    return {
+      id: row.id, at: Number(row.at_ms || 0), channel: row.channel,
+      to: row.to_ref || "", requestId: row.request_id || "",
+      messageId: row.message_id || "", body: row.body || "",
+      idempotencyKey: row.idempotency_key, status: row.status,
+      attempts: Number(row.attempts || 0), lastError: row.last_error || "",
+      nextTryAt: Number(row.next_try_ms || 0),
+      sentAt: row.sent_at ? new Date(row.sent_at).getTime() : 0
+    };
+  }) : [];
 
   seq.rows.forEach(function (row) {
     doc.seq[row.kind] = row.value;
@@ -465,6 +1310,142 @@ async function read(pool) {
   return doc;
 }
 
+/* ---- the identity records ----
+   One JSON value per record under a namespaced key in `meta`: `irx:account:<id>` and
+   `irx:session:<id>`, written by server/accounts.js and read by nobody else. The meta
+   table is made by this file on every database, so an account does not wait for a
+   migration to be durable; the keys of the migration's own bookkeeping
+   (`irx:migration:*`, `irx:dev:fingerprint`) share the table and not the prefix. */
+async function readMeta(pool, prefix) {
+  const found = await pool.query(
+    "select key, value from meta where key like $1 order by key",
+    [String(prefix) + "%"]
+  );
+  return found.rows;
+}
+
+/* P1 — the owner payload of the four lists, read once per document read: row id to
+   account id, from `irx:own:<table>:<id>`. A row not in the index carries no owner
+   there (legacy rows stay unowned and are read by `records:all` only). */
+async function readOwnerIndex(pool) {
+  const out = {};
+  try {
+    const rows = await readMeta(pool, "irx:own:");
+    rows.forEach(function (row) {
+      try {
+        const one = JSON.parse(row.value);
+        if (one && one.table && one.id && one.ownerId) {
+          out[one.table + ":" + String(one.id)] = String(one.ownerId);
+        }
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+  } catch (err) { /* no meta table yet: legacy rows stay unowned */ }
+  return out;
+}
+
+async function writeMeta(pool, key, value) {
+  await pool.query(
+    "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+    [String(key), String(value)]
+  );
+}
+
+async function deleteMeta(pool, key) {
+  await pool.query("delete from meta where key = $1", [String(key)]);
+}
+
+/* One key claimed once, in the `meta` table every database has: the primary
+   key is the lock two processes share without a migration. The first writer
+   inserts it and gets true; the second conflicts (`do nothing`) and gets false,
+   so two registrations of one company at the same moment cannot both make a
+   record. */
+async function claimMeta(pool, key, value) {
+  const result = await pool.query(
+    "insert into meta (key, value) values ($1, $2) on conflict (key) do nothing",
+    [String(key), String(value === undefined ? "" : value)]);
+  if (!result) return false;
+  if (typeof result.rowCount === "number") return result.rowCount === 1;
+  return Array.isArray(result.rows) && result.rows.length === 1;
+}
+
+/* One line of the audit trail, on a client or a pool: the one statement every
+   writer of the trail uses, so no writer can write a column another one does not. */
+async function auditRow(client, entry) {
+  await client.query(
+    "insert into audit_event (actor, role, action, source, record_table, record_id, request_id, request_key, result, before, after, ip_hash, note)" +
+      " values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+    [
+      String(entry.actor || "owner").slice(0, 80),
+      String(entry.role || "owner").slice(0, 40),
+      String(entry.action || "change").slice(0, 60),
+      String(entry.source || "account").slice(0, 40),
+      entry.recordTable ? String(entry.recordTable).slice(0, 60) : null,
+      entry.recordId ? String(entry.recordId).slice(0, 120) : null,
+      entry.requestId ? String(entry.requestId).slice(0, 120) : null,
+      entry.requestKey ? String(entry.requestKey).slice(0, 120) : null,
+      String(entry.result || "ok").slice(0, 20),
+      entry.before === undefined ? null : JSON.stringify(entry.before),
+      entry.after === undefined ? null : JSON.stringify(entry.after),
+      entry.ipHash ? String(entry.ipHash).slice(0, 80) : null,
+      entry.note ? String(entry.note).slice(0, 300) : null
+    ]
+  );
+}
+
+/* An audit line for a change that is not a change to the document — an account, a
+   role, a session. It goes into the same table as the rest of the trail, in its own
+   transaction, so one screen shows everything that happened. A database without the
+   table keeps the line in the process and says so. */
+async function appendAudit(pool, entries) {
+  if (!pool || !tradeReady) return false;
+  for (const entry of (Array.isArray(entries) ? entries : [])) {
+    await auditRow(pool, entry);
+  }
+  return true;
+}
+
+/* A whole record and the line that says who changed it, in one transaction: the
+   cost file of a deal, and the note of the change, are kept or lost together. */
+async function writeMetaAudited(pool, key, value, entries) {
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query(
+      "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+      [String(key), String(value)]
+    );
+    for (const entry of (Array.isArray(entries) ? entries : [])) {
+      await auditRow(client, entry);
+    }
+    await client.query("commit");
+    return true;
+  } catch (err) {
+    await client.query("rollback");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/* The last notes of the audit trail, newest first, for the owner's own screen.
+   It only reads: nothing here can change a row. */
+async function readAudit(pool, limit) {
+  if (!pool || !tradeReady) return [];
+  const n = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const found = await pool.query(
+    "select id, at, actor, role, action, source, record_table, record_id, request_id, result, note" +
+      " from audit_event order by id desc limit " + n
+  );
+  return found.rows.map(function (row) {
+    return {
+      id: Number(row.id), at: row.at, actor: row.actor, role: row.role,
+      action: row.action, source: row.source,
+      table: row.record_table || "", recordId: row.record_id || "",
+      requestId: row.request_id || "", result: row.result, note: row.note || ""
+    };
+  });
+}
+
 module.exports = {
   ensure: ensure,
   isEmpty: isEmpty,
@@ -472,5 +1453,26 @@ module.exports = {
   read: read,
   write: write,
   readVersion: readVersion,
-  writeVersion: writeVersion
+  writeVersion: writeVersion,
+  readAudit: readAudit,
+  readMeta: readMeta,
+  writeMeta: writeMeta,
+  deleteMeta: deleteMeta,
+  claimMeta: claimMeta,
+  appendAudit: appendAudit,
+  writeMetaAudited: writeMetaAudited,
+  tradeReady: function () { return tradeReady; },
+  tradeColumns: function () { return tradeColumns; },
+  ownerReady: function () { return ownerReady; },
+  ownerIndexes: function () { return ownerIndexes; },
+  productId: productId,
+  channelId: channelId,
+  windowOf: windowOf,
+  requestNote: requestNote,
+  writeOwner: writeOwner,
+  readOwnerIndex: readOwnerIndex,
+  requestFromRow: requestFromRow,
+  requestSqlDate: requestSqlDate,
+  readResultSets: readResultSets,
+  dropMissing: dropMissing
 };

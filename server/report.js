@@ -56,7 +56,46 @@ function duplicateIds(rows) {
   return repeats;
 }
 
-function summary(doc, meta) {
+/* The commission truth of the deals in this report, as one flat block: how many
+   dealt from the cost file, from the deal record or had none; the two totals so a
+   reader can compare them; and how many disagree (`conflicts`). `source` is
+   `cost-file`, `deal-record`, `none`, or `mixed` when any deal differs — the report
+   names the difference and never replaces one number with the other. */
+function truthBlock(truths) {
+  const list_ = Array.isArray(truths) ? truths : [];
+  let costFile = 0;
+  let dealRecord = 0;
+  let none = 0;
+  let conflicts = 0;
+  let costFileTotal = 0;
+  let dealTotal = 0;
+  list_.forEach(function (one) {
+    if (!one) return;
+    if (one.source === "cost-file") costFile += 1;
+    else if (one.source === "deal-record") dealRecord += 1;
+    else none += 1;
+    if (one.source === "cost-file" && one.commission) {
+      costFileTotal += num(one.commission.value);
+    }
+    if (one.dealCommission !== null && one.dealCommission !== undefined) {
+      dealTotal += num(one.dealCommission);
+    }
+    if (one.differs === true) conflicts += 1;
+  });
+  return {
+    deals: list_.length,
+    fromCostFile: costFile,
+    fromDealRecord: dealRecord,
+    none: none,
+    conflicts: conflicts,
+    costFileTotal: costFileTotal,
+    dealRecordTotal: dealTotal,
+    source: conflicts ? "mixed"
+      : (costFile ? "cost-file" : (dealRecord ? "deal-record" : "none"))
+  };
+}
+
+function summary(doc, meta, truths) {
   const buyers = list(doc, "buyers");
   const suppliers = list(doc, "suppliers");
   const rfqs = list(doc, "rfqs");
@@ -99,6 +138,9 @@ function summary(doc, meta) {
       commission: sumBy(deals, "commission"),
       fee: sumBy(deals, "fee")
     },
+    /* The commission truth of the deals, counted apart from the raw record sum
+       above: the raw sum is shown for comparison and never silently replaced. */
+    commissionTruth: truthBlock(truths),
     tasks: {
       total: tasks.length,
       open: tasks.filter(function (task) { return String(task && task.status) === "open"; }).length,

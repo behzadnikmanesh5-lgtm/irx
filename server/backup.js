@@ -11,6 +11,7 @@
 const crypto = require("crypto");
 const { Pool } = require("pg");
 const db = require("./db.js");
+const store = require("./store.js");
 
 const SCHEMA_VERSION = 1;
 const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks",
@@ -132,6 +133,11 @@ function make(url) {
 }
 
 function liveUrl() {
+  /* A preview never reads the live database, and an invalid or contradicted
+     environment reads and writes nothing at all: a copy of live records in a test
+     is the same mistake as a write there, only quieter. Closed: no live connection. */
+  const env = store.environment();
+  if (env.sandboxed || env.blocked) return "";
   return clean(process.env.DATABASE_URL || "");
 }
 
@@ -141,6 +147,9 @@ function liveUrl() {
 let devOverride = "";
 
 function devUrl() {
+  /* An invalid environment opens no connection, development one included: a
+     blocked process has no database of any kind. */
+  if (store.environment().blocked) return "";
   return clean(devOverride || process.env.DATABASE_URL_DEV || "");
 }
 
@@ -148,6 +157,12 @@ function devUrl() {
    connection string, must not be the live database, and must answer. Only then
    does it become the development connection. */
 async function setDev(raw) {
+  /* A blocked environment opens nothing: not even a string typed for the dev
+     connection, because it would be a connection and a blocked environment has
+     none. */
+  if (store.environment().blocked) {
+    return { ok: false, error: "IRX_ENV is " + store.environment().mode + ": nothing is opened" };
+  }
   const value = clean(raw);
   if (!value) return { ok: false, error: "the string is empty" };
   if (!/^postgres(ql)?:\/\//i.test(value)) {
@@ -208,6 +223,15 @@ const LOOK_WHY = {
    string: a restore is refused when it is missing, when it cannot be parsed,
    or when it points at the same host as the live one. */
 function separate() {
+  /* A live process may not carry a development string at all: the two words
+     contradict each other, so the gate is closed before any host is compared,
+     and the reason says which contradiction it is rather than naming a setting
+     that is in fact set. */
+  if (store.environment().contradicted) {
+    return { ok: false, why: "IRX_ENV is production and DATABASE_URL_DEV is also set: " +
+      "the host is contradictory, so a live process has no separate development connection " +
+      "and a restore is refused" };
+  }
   const live = liveUrl();
   const dev = devUrl();
   if (!dev) return { ok: false, why: "DATABASE_URL_DEV is not set; no restore runs without a separate development connection" };
@@ -466,6 +490,21 @@ async function restore(pool, doc, by) {
   };
 }
 
+/* The visitor's answer: configuration only, no connection, no host, no lookup and
+   no ping. It says whether a restore could run and why not, and the same fields the
+   owner's status gives for those facts. */
+function quick() {
+  const pair = separate();
+  return {
+    separate: pair.ok,
+    why: pair.why,
+    schemaVersion: SCHEMA_VERSION,
+    liveConfigured: Boolean(liveUrl()),
+    devConfigured: Boolean(devUrl()),
+    signing: { ok: signing() }
+  };
+}
+
 async function status() {
   const pair = separate();
   const liveInfo = identify(liveUrl());
@@ -637,7 +676,7 @@ function last() {
   return lastTest || { ok: false, stage: "none", error: "no test has run yet" };
 }
 
-module.exports = { dump, restore, validate, status, separate, apart, counts, live, dev, hostOf, TABLES,
+module.exports = { dump, restore, validate, status, quick, separate, apart, counts, live, dev, hostOf, TABLES,
   identify, selftest, last, setDev, looks, checksum, signatureOf, signing, MIN_KEY, SCHEMA_VERSION,
   OPTIONAL, tablesFor, existing, orderForRestore };
 

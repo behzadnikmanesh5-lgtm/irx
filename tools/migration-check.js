@@ -44,7 +44,8 @@ const schemaText = read("server/db.js");
 /* Every proposed migration, in order, as one text: a table created in 002 can be
    referenced by a key added in 001 and the check sees both. */
 const files = ["docs/migrations/001-row-storage.sql", "docs/migrations/002-auction.sql",
-  "docs/migrations/003-market.sql"];
+  "docs/migrations/003-market.sql", "docs/migrations/004-deal-road.sql",
+  "docs/migrations/005-row-owner.sql"];
 const migration = files.map(read).join("\n");
 const backup = require("../server/backup.js");
 
@@ -147,6 +148,13 @@ ok("a missing optional table is left out of the backup",
   backup.tablesFor([]).length === backup.TABLES.length);
 ok("a present optional table is in the backup",
   backup.tablesFor(["requests"]).indexOf("requests") >= 0);
+
+/* The status a manager or an auditor may read must never widen to the whole meta
+   table: it holds the owner's password hashes, second-factor secrets and sessions. */
+const statusText = read("tools/migrate.js");
+ok("the migration status reads only its own keys",
+  statusText.indexOf("like 'irx:migration:%'") !== -1 &&
+  statusText.indexOf("like 'irx:%'") === -1);
 
 if (failures.length) {
   console.error("[irx] migration check FAILED: " + failures.join(" | "));

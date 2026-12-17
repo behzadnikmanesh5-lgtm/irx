@@ -190,7 +190,7 @@ function directoryDetail(view, id) {
 function productsPage() {
   const cards = SAMPLE.products.map(function (product) {
     return '<article class="prod-card">' +
-      '<div class="prod-img"><img src="' + product.image + '" alt="' + esc(L(product.name)) + '" loading="lazy" /></div>' +
+      '<div class="prod-img"><img src="' + product.image + '" alt="' + esc(L(product.name)) + '" loading="lazy" decoding="async" /></div>' +
       '<div class="prod-body"><small>' + esc(L(product.cat)) + "</small>" +
       "<strong>" + esc(L(product.name)) + "</strong>" +
       '<p>' + t("moq") + " " + esc(L(product.moq)) + " · " + product.suppliers + " " + t("suppliers") + "</p>" +

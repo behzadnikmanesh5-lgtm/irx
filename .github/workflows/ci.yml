@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    # stage-a/verify is the isolated branch for the Stage A suites: a push to it
+    # runs only this workflow (Pages deploys on push to main only, never here).
+    branches: [main, stage-a/verify]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm install --omit=dev --no-audit --no-fund
+      - name: Build the pages from content
+        run: node tools/pages.js
+      - name: Secret scan
+        run: node tools/secret-scan.js
+      - name: Site test
+        run: node tools/site-test.js
+      - name: Publish allowlist
+        run: node tools/publish-site.js --check
+      - name: Migration check
+        run: node tools/migration-check.js
+      - name: Matrix count
+        run: node tools/matrix-count.js
+      - name: Environment inventory
+        run: node tools/env-check.js
+      # The four Stage A suites, in order, on the same working tree and Node 22:
+      # each runs even when the one before it fails, and prints its own exit code,
+      # so one run gives the Node version and the result of all four. No database,
+      # no network and no key card: the stand-in database keeps its rows in a
+      # temporary file and the HTTP suite starts the server on 127.0.0.1 with no
+      # database URL. Nothing is published or deployed here.
+      - name: Stage A suites (Node 22, no database, each exit code)
+        if: ${{ !cancelled() }}
+        run: |
+          node --version
+          status=0
+          for suite in tools/selftest.js tools/store-test.js tools/http-test.js tools/stage-a-gap-test.js; do
+            echo "=== node $suite ==="
+            code=0
+            node "$suite" || code=$?
+            echo "=== EXIT CODE $suite: $code ==="
+            if [ "$code" -ne 0 ]; then status=1; fi
+          done
+          exit $status
+      - name: Outbox rules
+        if: ${{ !cancelled() }}
+        run: node tools/outbox-test.js
+      - name: Offline scenario
+        if: ${{ !cancelled() }}
+        run: node tools/offline-test.js

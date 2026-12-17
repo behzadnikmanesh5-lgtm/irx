@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — Accounts</title>
+<style>
+  :root { --navy:#0a1526; --panel:#0e1a2c; --gold:#d8b055; --gold2:#f0cf85;
+    --text:#e9eff8; --muted:#8497ae; --line:rgba(255,255,255,.1); --bad:#f0a0a0; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:18px; background:#070f1e; color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  main { max-width:760px; margin:0 auto; }
+  h1 { margin:0 0 4px; font-size:1.15rem; color:var(--gold2); }
+  h2 { margin:22px 0 6px; font-size:.95rem; color:var(--gold2); }
+  p { margin:0 0 10px; font-size:.78rem; color:var(--muted); line-height:1.6; }
+  .card { padding:16px; border:1px solid var(--line); border-radius:14px; background:var(--panel); }
+  input, select { width:100%; padding:10px 12px; margin-bottom:8px; border:1px solid var(--line);
+    border-radius:10px; background:rgba(255,255,255,.04); color:var(--text); font-size:.85rem; }
+  label { display:block; font-size:.72rem; color:var(--muted); margin-bottom:3px; }
+  button { padding:10px 14px; margin:0 6px 8px 0; border:0; border-radius:10px; font-weight:700;
+    background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; font-size:.8rem;
+    cursor:pointer; }
+  button.ghost { background:transparent; color:var(--gold2); border:1px solid var(--line); }
+  ul { list-style:none; margin:8px 0 0; padding:0; }
+  li { padding:9px 11px; margin-bottom:7px; border:1px solid var(--line); border-radius:10px;
+    font-size:.76rem; line-height:1.55; color:var(--muted); }
+  li b { color:var(--text); }
+  .tag { display:inline-block; padding:1px 7px; border-radius:999px; font-size:.66rem;
+    border:1px solid var(--line); color:var(--gold2); margin-inline-start:6px; }
+  .note { margin-top:8px; font-size:.75rem; color:var(--bad); min-height:16px; }
+  .ok { color:var(--gold2); }
+  code { font-size:.72rem; word-break:break-all; color:var(--text); }
+</style>
+<script src="/shared/lang.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>IRX — Accounts</h1>
+  <p>One account per person, with the role it acts with. An account starts from an
+     invitation: nobody chooses another person's password, and a role that can move money
+     or records cannot be used until its own authenticator is proved.</p>
+
+  <div class="card">
+    <p id="who" class="note">Reading…</p>
+  </div>
+
+  <h2>Invite a person</h2>
+  <div class="card">
+    <label for="name">Name</label>
+    <input id="name" autocomplete="off" placeholder="Full name" />
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="off" placeholder="name@company.com" />
+    <label for="role">Role</label>
+    <select id="role"></select>
+    <button id="invite" type="button">Create invitation</button>
+    <p class="note" id="link"></p>
+  </div>
+
+  <h2>People</h2>
+  <ul id="people"></ul>
+
+  <div class="card" id="codeBox" hidden>
+    <label for="codeInput">Second factor code for <span id="codeFor"></span></label>
+    <input id="codeInput" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code" />
+    <button id="codeConfirm" type="button">Confirm the code</button>
+    <button id="codeCancel" type="button" class="ghost">Cancel</button>
+  </div>
+
+  <h2>Open sessions</h2>
+  <p>A session that is ended here stops working on the next request, from any device.</p>
+  <ul id="sessions"></ul>
+
+  <p class="note" id="note"></p>
+</main>
+<script>
+var note = document.getElementById("note");
+var who = document.getElementById("who");
+var people = document.getElementById("people");
+var sessions = document.getElementById("sessions");
+var link = document.getElementById("link");
+var select = document.getElementById("role");
+var accounts = [];
+var pendingMfa = null;
+var codeBox = document.getElementById("codeBox");
+var codeFor = document.getElementById("codeFor");
+var codeInput = document.getElementById("codeInput");
+
+/* The code is checked on the server against the secret the page showed: a wrong code
+   is refused there, and the page only carries the words to it. */
+document.getElementById("codeConfirm").addEventListener("click", function () {
+  var code = codeInput.value.trim();
+  if (!pendingMfa) return;
+  if (!/^\d{6}$/.test(code)) { say("the code is six digits"); return; }
+  ask("/api/accounts", { method: "POST",
+    body: JSON.stringify({ action: "mfa-confirm", id: pendingMfa.id,
+      secret: pendingMfa.secret, code: code }) })
+    .then(function (done) {
+      if (!done.data.ok) { say(done.data.error); return; }
+      say("the second factor of " + pendingMfa.name + " is set", true);
+      pendingMfa = null;
+      codeBox.hidden = true;
+      load();
+    });
+});
+document.getElementById("codeCancel").addEventListener("click", function () {
+  pendingMfa = null;
+  codeBox.hidden = true;
+  codeInput.value = "";
+});
+
+function say(text, good) {
+  note.textContent = text || "";
+  note.className = good ? "note ok" : "note";
+}
+
+function ask(path, options) {
+  var opts = Object.assign({ headers: {} }, options || {});
+  opts.headers = Object.assign({ "Accept": "application/json", "x-irx-csrf": "1" }, opts.headers);
+  if (opts.body) opts.headers["content-type"] = "application/json";
+  return fetch(path, opts).then(function (res) {
+    return res.json().then(function (data) { return { status: res.status, data: data }; });
+  });
+}
+
+function tag(text) {
+  var span = document.createElement("span");
+  span.className = "tag";
+  span.textContent = text;
+  return span;
+}
+
+function row(text) {
+  var item = document.createElement("li");
+  var bold = document.createElement("b");
+  bold.textContent = text;
+  item.appendChild(bold);
+  return item;
+}
+
+function button(item, label, work, ghost) {
+  var b = document.createElement("button");
+  b.type = "button";
+  b.textContent = label;
+  if (ghost) b.className = "ghost";
+  b.addEventListener("click", function () {
+    b.disabled = true;
+    work().then(load).catch(function () {
+      say("the server was not reached");
+      b.disabled = false;
+    });
+  });
+  item.appendChild(b);
+  return b;
+}
+
+function render() {
+  people.textContent = "";
+  accounts.forEach(function (one) {
+    var item = row(one.name + " · " + one.email);
+    item.appendChild(tag(one.role));
+    if (one.pending) item.appendChild(tag("invitation not accepted"));
+    if (!one.active && !one.pending) item.appendChild(tag("suspended"));
+    if (one.mfaRequired && !one.mfa) item.appendChild(tag("needs a second factor"));
+    var facts = document.createElement("div");
+    facts.textContent = one.mfa ? "a second factor is proved" : "no second factor yet";
+    item.appendChild(facts);
+
+    var roles = document.createElement("select");
+    roles.setAttribute("aria-label", "role of " + one.name);
+    ALL_ROLES.forEach(function (name) {
+      var option = document.createElement("option");
+      option.value = name;
+      option.textContent = name;
+      if (name === one.role) option.selected = true;
+      roles.appendChild(option);
+    });
+    roles.addEventListener("change", function () {
+      ask("/api/accounts", { method: "POST",
+        body: JSON.stringify({ action: "role", id: one.id, role: roles.value }) })
+        .then(function (out) {
+          if (!out.data.ok) { say(out.data.error); roles.value = one.role; return; }
+          say("the role of " + one.name + " is now " + roles.value, true);
+          load();
+        });
+    });
+    item.appendChild(roles);
+
+    button(item, one.active ? "Suspend" : "Activate", function () {
+      return ask("/api/accounts", { method: "POST",
+        body: JSON.stringify({ action: "active", id: one.id, active: !one.active }) })
+        .then(function (out) {
+          if (!out.data.ok) say(out.data.error); else { say("changed", true); }
+        });
+    }, true);
+
+    button(item, one.mfa ? "Replace second factor" : "Enrol second factor", function () {
+      return ask("/api/accounts", { method: "POST",
+        body: JSON.stringify({ action: "mfa-start", id: one.id }) })
+        .then(function (out) {
+          if (!out.data.ok) { say(out.data.error); return; }
+          /* The secret is shown once, with the account, and the code is typed in the
+             code box below the list: not in a browser prompt that cannot be tested. */
+          pendingMfa = { id: one.id, name: one.name, secret: out.data.secret };
+          say("Give this secret to " + one.name + " for their authenticator, then type a code from it below: " +
+            out.data.secret + " — " + out.data.uri, true);
+          codeBox.hidden = false;
+          codeFor.textContent = one.name;
+          codeInput.value = "";
+          codeInput.focus();
+        });
+    }, true);
+
+    button(item, "Remove", function () {
+      return ask("/api/accounts", { method: "POST",
+        body: JSON.stringify({ action: "remove", id: one.id }) })
+        .then(function (out) {
+          if (!out.data.ok) say(out.data.error); else say("the account was removed", true);
+        });
+    }, true);
+
+    button(item, "End their sessions", function () {
+      return ask("/api/accounts/revoke", { method: "POST",
+        body: JSON.stringify({ uid: one.id }) })
+        .then(function (out) {
+          if (!out.data.ok) say(out.data.error);
+          else say("every session of " + one.name + " is ended", true);
+        });
+    }, true);
+
+    people.appendChild(item);
+  });
+}
+
+function renderSessions(list) {
+  sessions.textContent = "";
+  if (!list.length) {
+    var empty = document.createElement("li");
+    empty.textContent = "No session is open.";
+    sessions.appendChild(empty);
+    return;
+  }
+  list.forEach(function (one) {
+    var item = row(one.role + (one.uid ? " · " + one.uid : "") + " · from " + (one.address || "—"));
+    var at = document.createElement("div");
+    at.textContent = new Date(Number(one.last) || 0).toISOString().replace("T", " ").slice(0, 16);
+    item.appendChild(at);
+    button(item, "End this session", function () {
+      return ask("/api/accounts/revoke", { method: "POST",
+        body: JSON.stringify({ id: one.id }) })
+        .then(function (out) {
+          if (!out.data.ok) say(out.data.error); else say("the session is ended", true);
+        });
+    }, true);
+    sessions.appendChild(item);
+  });
+}
+
+function load() {
+  return ask("/api/accounts").then(function (out) {
+    if (!out.data || !out.data.ok) {
+      who.textContent = (out.data && out.data.error) || "The list could not be read; sign in first.";
+      who.className = "note";
+      return;
+    }
+    accounts = out.data.accounts || [];
+    ALL_ROLES = out.data.roles || [];
+    if (!select.options.length) {
+      ALL_ROLES.forEach(function (name) {
+        var option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        select.appendChild(option);
+      });
+    }
+    who.className = "note ok";
+    who.textContent = "Storage: " + out.data.storage +
+      (out.data.storage === "memory"
+        ? " — the accounts live in this process and a restart forgets them."
+        : " — accounts and sessions survive a restart.") +
+      " Seven roles sign in with one factor; " + (out.data.secondFactor || []).join(", ") +
+      " need a proved authenticator first.";
+    render();
+    return ask("/api/accounts/sessions").then(function (open) {
+      renderSessions((open.data && open.data.sessions) || []);
+    });
+  }).catch(function () {
+    who.textContent = "The server was not reached; is the preview open?";
+  });
+}
+
+var ALL_ROLES = [];
+
+document.getElementById("invite").addEventListener("click", function () {
+  var name = document.getElementById("name").value.trim();
+  var email = document.getElementById("email").value.trim();
+  link.textContent = "";
+  ask("/api/accounts", { method: "POST", body: JSON.stringify({ action: "invite",
+    name: name, email: email, role: select.value }) }).then(function (out) {
+    if (!out.data || !out.data.ok) {
+      link.textContent = (out.data && out.data.error) || "the invitation was refused";
+      return;
+    }
+    var url = location.origin + "/irx-invite.html?token=" + out.data.token;
+    link.textContent = "";
+    var text = document.createElement("span");
+    text.textContent = "One invitation for " + out.data.account.email + ", good for " +
+      Math.round((out.data.expires - Date.now()) / 3600000) + " hours. Pass it on once: ";
+    var anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.textContent = url;
+    link.appendChild(text);
+    link.appendChild(anchor);
+    document.getElementById("name").value = "";
+    document.getElementById("email").value = "";
+  }).catch(function () { link.textContent = "The server was not reached."; });
+});
+
+load();
+</script>
+</body>
+</html>

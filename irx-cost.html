@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — محاسبه‌گر مرکزی / Cost calculator</title>
+<style>
+  :root{--bg:#070f1e;--panel:#0e1a2c;--line:rgba(255,255,255,.09);--text:#e9eff8;
+    --muted:#8497ae;--gold:#d8b055;--gold2:#f0cf85;--green:#35c98a;--red:#e2566a;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);
+    font-size:15px;line-height:1.5}
+  header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;
+    border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(7,15,30,.96);
+    backdrop-filter:blur(6px);z-index:5}
+  header b{font-size:.95rem;letter-spacing:.06em;color:var(--gold2)}
+  header a{color:var(--muted);font-size:.78rem;text-decoration:none;margin-inline-start:auto}
+  main{padding:14px;display:flex;flex-direction:column;gap:14px;max-width:960px;margin:0 auto}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px}
+  h2{margin:0 0 10px;font-size:.82rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gold)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .row+.row{margin-top:8px}
+  .card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:9px;
+    background:rgba(255,255,255,.02)}
+  .name{font-weight:600}
+  small{color:var(--muted);font-size:.74rem}
+  .pill{font-size:.66rem;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .pill.ok{color:#8be0b6;border-color:rgba(53,201,138,.4)}
+  .pill.bad{color:var(--red);border-color:rgba(226,86,106,.4)}
+  .pill.gold{color:var(--gold2);border-color:rgba(216,176,85,.45)}
+  button{font:inherit;font-size:.8rem;padding:7px 11px;border-radius:9px;cursor:pointer;
+    background:rgba(240,207,133,.14);color:var(--gold2);border:1px solid rgba(240,207,133,.35)}
+  button.ghost{background:transparent;color:var(--muted);border-color:var(--line)}
+  input,select{font:inherit;font-size:.82rem;padding:7px 9px;border-radius:9px;width:100%;
+    background:#0b1628;color:var(--text);border:1px solid rgba(255,255,255,.16)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  @media (max-width:520px){.grid,.grid3{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:.8rem}
+  th,td{text-align:start;padding:6px 4px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:500;font-size:.7rem}
+  #note{font-size:.78rem;color:var(--red);min-height:18px}
+  .money{font-variant-numeric:tabular-nums}
+  .hidden{display:none}
+  .big{font-size:1.15rem;color:var(--gold2);font-variant-numeric:tabular-nums}
+</style>
+<script src="/shared/lang.js" defer></script>
+</head>
+<body>
+<header>
+  <b>IRX — محاسبه‌گر مرکزی / COST CALCULATOR</b>
+  <a href="/irx-trade.html">هستهٔ تجاری / Trade core</a>
+  <a href="/irx-command.html">مرکز فرمان / Command Center</a>
+</header>
+
+<main>
+  <div id="note"></div>
+
+  <section>
+    <h2>معامله / The deal</h2>
+    <div class="grid">
+      <select id="deal"></select>
+      <button id="load" type="button">باز کن / Open the file</button>
+    </div>
+    <div id="where" class="row" style="margin-top:8px"><small>…</small></div>
+  </section>
+
+  <section id="fileBox" class="hidden">
+    <h2>جمع / Totals</h2>
+    <div id="totals"></div>
+  </section>
+
+  <section id="addBox" class="hidden">
+    <h2>ردیف هزینه / A cost line</h2>
+    <div class="grid3">
+      <select id="category"></select>
+      <input id="amount" inputmode="decimal" placeholder="مبلغ / amount" />
+      <input id="currency" value="USD" placeholder="ارز / currency" />
+    </div>
+    <div class="grid3" style="margin-top:8px">
+      <select id="basis">
+        <option value="fixed">fixed — مبلغ ثابت</option>
+        <option value="per_unit">per_unit — به‌ازای واحد</option>
+        <option value="per_weight">per_weight — به‌ازای وزن</option>
+        <option value="per_volume">per_volume — به‌ازای حجم</option>
+        <option value="per_day">per_day — روزانه</option>
+        <option value="per_hour">per_hour — ساعتی</option>
+        <option value="percent">percent — درصدی از کالا</option>
+        <option value="per_km">per_km — به‌ازای کیلومتر</option>
+      </select>
+      <input id="quantity" inputmode="decimal" placeholder="مقدار / qty" />
+      <input id="unit" placeholder="واحد / unit" />
+    </div>
+    <div class="grid" style="margin-top:8px">
+      <input id="provider" placeholder="ارائه‌دهنده / provider" />
+      <input id="country" placeholder="کشور / country" />
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="description" placeholder="شرح خدمت / the service" />
+    </div>
+    <div class="row" style="margin-top:9px">
+      <button id="add" type="button">افزودن / Add (estimated)</button>
+      <small>هر ردیف تخمینی است تا کسی جز نویسندهٔ آن، با سند، تأییدش کند.</small>
+    </div>
+  </section>
+
+  <section id="linesBox" class="hidden">
+    <h2>ردیف‌ها / The lines</h2>
+    <div class="row" style="margin-bottom:8px">
+      <input id="documentId" placeholder="شمارهٔ سند / document id (برای تأیید ردیف)" />
+    </div>
+    <div id="lines"></div>
+  </section>
+
+  <section id="moreBox" class="hidden">
+    <h2>کمیسیون، سناریو، پیشنهاد نهایی / Commission, scenario, final offer</h2>
+    <div class="grid3">
+      <input id="commissionValue" inputmode="decimal" placeholder="کمیسیون / %" />
+      <input id="commissionCurrency" value="USD" placeholder="currency" />
+      <button id="commission" type="button" class="ghost">کمیسیون / Commission</button>
+    </div>
+    <div class="grid3" style="margin-top:8px">
+      <input id="offerCurrency" value="USD" placeholder="ارز پیشنهاد / offer currency" />
+      <input id="offerIncoterm" value="CIF" placeholder="incoterm" />
+      <input id="offerPrice" inputmode="decimal" placeholder="قیمت / price" />
+    </div>
+    <div class="grid3" style="margin-top:8px">
+      <input id="offerValid" placeholder="2026-12-31" />
+      <button id="final" type="button">پیشنهاد نهایی / Final offer</button>
+      <button id="scenario" type="button" class="ghost">سناریو / Scenario</button>
+    </div>
+    <div class="grid" style="margin-top:8px">
+      <input id="scenarioAmount" inputmode="decimal" placeholder="مبلغ تازه برای ردیف اول / new amount for the first line" />
+      <small style="align-self:center">سناریو تغییر را نشان می‌دهد و جمع رسمی را تغییر نمی‌دهد.</small>
+    </div>
+    <div id="result" style="margin-top:8px"></div>
+  </section>
+
+  <section id="serviceBox" class="hidden">
+    <h2>از استعلام خدمت / From a service request</h2>
+    <div class="grid">
+      <input id="serviceId" placeholder="SRV-…" />
+      <button id="serviceLine" type="button" class="ghost">افزودن ردیف / Add the line</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <small>فقط استعلامِ انتخاب‌شده ردیف می‌شود، ردیف تخمینی است، و به همان درخواست پیوند دارد.
+        Only an awarded request becomes a line: it is estimated, and it names the request.</small>
+    </div>
+  </section>
+
+  <section>
+    <h2>نرخ ارز / Rates</h2>
+    <div id="rates"><small>…</small></div>
+    <div class="grid3" style="margin-top:8px">
+      <input id="rateFrom" value="EUR" placeholder="from" />
+      <input id="rateTo" value="USD" placeholder="to" />
+      <input id="rateValue" inputmode="decimal" placeholder="rate" />
+    </div>
+    <div class="grid3" style="margin-top:8px">
+      <select id="rateKind">
+        <option value="market">market</option>
+        <option value="bank">bank</option>
+        <option value="agreed">agreed</option>
+        <option value="contract">contract</option>
+        <option value="manual">manual</option>
+      </select>
+      <input id="rateSource" placeholder="منبع / source" />
+      <button id="rateAdd" type="button" class="ghost">ثبت نرخ / Add rate</button>
+    </div>
+  </section>
+</main>
+<script>
+var state = { deals: [], dealId: "", file: null, totals: null, margin: null, storage: "" };
+
+function el(id) { return document.getElementById(id); }
+function say(text) { el("note").textContent = text || ""; }
+
+function ask(path, options) {
+  var opts = Object.assign({ headers: {} }, options || {});
+  opts.headers = Object.assign({ "Accept": "application/json", "x-irx-csrf": "1" }, opts.headers);
+  if (opts.body) opts.headers["content-type"] = "application/json";
+  return fetch(path, opts).then(function (res) {
+    return res.json().then(function (body) { return { status: res.status, body: body }; });
+  });
+}
+
+function esc(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function money(value, currency) {
+  return esc(value) + " " + esc(currency || "");
+}
+
+function pill(text, kind) {
+  return '<span class="pill ' + (kind || "") + '">' + esc(text) + "</span>";
+}
+
+function renderDeals() {
+  el("deal").innerHTML = state.deals.map(function (one) {
+    return '<option value="' + esc(one.id) + '">' + esc(one.id + " — " + (one.product || "")) +
+      (one.requestId ? " · " + esc(one.requestId) : "") + "</option>";
+  }).join("");
+  if (state.dealId) el("deal").value = state.dealId;
+}
+
+function renderRates(list) {
+  if (!list.length) {
+    el("rates").innerHTML = "<small>هنوز نرخی ثبت نشده / no rate yet: " +
+      "a conversion in another currency cannot be made without one.</small>";
+    return;
+  }
+  el("rates").innerHTML = "<table><thead><tr><th>from → to</th><th>rate</th><th>kind</th>" +
+    "<th>source</th><th>expires</th></tr></thead><tbody>" + list.map(function (one) {
+      return "<tr><td>" + esc(one.from) + " → " + esc(one.to) + "</td>" +
+        '<td class="money">' + esc(one.rate) + "</td><td>" + esc(one.kind) + "</td>" +
+        "<td><small>" + esc(one.source || "") + "</small></td>" +
+        "<td><small>" + (one.expires ? new Date(Number(one.expires)).toLocaleString() : "—") +
+        "</small></td></tr>";
+    }).join("") + "</tbody></table>";
+}
+
+function renderFile() {
+  var file = state.file;
+  el("fileBox").classList.toggle("hidden", !file);
+  el("addBox").classList.toggle("hidden", !file);
+  el("linesBox").classList.toggle("hidden", !file);
+  el("moreBox").classList.toggle("hidden", !file);
+  el("serviceBox").classList.toggle("hidden", !file);
+  el("where").innerHTML = pill("storage: " + (state.storage || "memory"),
+    state.storage === "postgres" ? "ok" : "") +
+    (file ? pill("version " + file.version) : pill("no file yet"));
+  if (!file) return;
+
+  var totals = state.totals || {};
+  var margin = state.margin;
+  el("totals").innerHTML =
+    '<div class="row"><span class="big">' + money((totals.verified || {}).value, totals.base) +
+    "</span>" + pill("verified") + "</div>" +
+    '<div class="row"><small>estimated</small><span class="money">' +
+    money((totals.estimated || {}).value, totals.base) + "</span>" +
+    ((totals.estimated || {}).complete ? "" : pill("not complete", "bad")) + "</div>" +
+    '<div class="row"><small>commission</small><span class="money">' +
+    money((totals.commission || {}).value, totals.base) + "</span>" + pill("IRX", "gold") + "</div>" +
+    (totals.perUnit ? '<div class="row"><small>per unit</small><span class="money">' +
+      money(totals.perUnit.value, totals.base) + " / " + esc(totals.perUnit.unit) + "</span></div>" : "") +
+    ((totals.unknown || []).length
+      ? '<div class="row">' + pill("نامعلوم: " + totals.unknown.map(function (one) {
+        return one.id + " (" + one.why + ")";
+      }).join(" · "), "bad") + "</div>" : "") +
+    ((totals.included || []).length
+      ? '<div class="row"><small>already in the price</small>' + totals.included.map(function (one) {
+        return pill(one.category + " · " + one.by, "gold");
+      }).join(" ") + "</div>" : "") +
+    (margin ? (margin.known
+      ? '<div class="row"><small>price</small><span class="money">' +
+        money(margin.price.value, margin.currency) + "</span><small>margin</small>" +
+        '<span class="money">' + money(margin.margin.value, margin.currency) + "</span></div>"
+      : '<div class="row"><small>' + esc(margin.why || "") + "</small></div>") : "");
+
+  el("lines").innerHTML = "<table><thead><tr><th>ردیف</th><th>دسته</th><th>مبلغ</th>" +
+    "<th>معادل</th><th>وضعیت</th><th></th></tr></thead><tbody>" +
+    (file.lines || []).map(function (one) {
+      var kind = one.status === "verified" ? "ok" : (one.status === "estimated" ? "" : "bad");
+      return "<tr><td><b>" + esc(one.id) + "</b><br><small>" + esc(one.description || "") +
+        " · " + esc(one.provider || "") +
+        (one.serviceId ? " · " + esc(one.serviceId) : "") + "</small></td><td>" +
+        esc(one.category) + "</td>" +
+        '<td class="money">' + money(one.amount, one.currency) + "</td>" +
+        '<td class="money">' + esc((one.cost || {}).value || "") + " " +
+        esc((one.cost || {}).currency || "") + "</td>" +
+        "<td>" + pill(one.status, kind) + (one.included ? pill("included", "gold") : "") + "</td>" +
+        "<td>" + (one.status === "verified" ? "" :
+          '<button class="ghost" data-verify="' + esc(one.id) + '">تأیید / verify</button>') +
+        "</td></tr>";
+    }).join("") + "</tbody></table>";
+}
+
+function loadFile() {
+  if (!state.dealId) return;
+  say("");
+  return ask("/api/cost?deal=" + encodeURIComponent(state.dealId)).then(function (out) {
+    if (out.status === 401) { say("برای دیدن این صفحه وارد شوید / sign in first"); return; }
+    if (!out.body || !out.body.ok) {
+      say((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")");
+      return;
+    }
+    state.file = out.body.file;
+    state.totals = out.body.totals;
+    state.margin = out.body.margin;
+    state.storage = out.body.storage;
+    renderFile();
+  }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
+}
+
+function act(payload) {
+  return ask("/api/cost", { method: "POST",
+    body: JSON.stringify(Object.assign({ dealId: state.dealId }, payload)) })
+    .then(function (out) {
+      if (!out.body || !out.body.ok) {
+        say((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")");
+        return null;
+      }
+      say("");
+      return loadFile();
+    });
+}
+
+document.getElementById("load").addEventListener("click", function () {
+  state.dealId = el("deal").value;
+  act({ action: "open" });
+});
+document.getElementById("add").addEventListener("click", function () {
+  act({ action: "line-add", line: {
+    category: el("category").value, description: el("description").value,
+    provider: el("provider").value, country: el("country").value,
+    basis: el("basis").value, amount: el("amount").value,
+    quantity: el("quantity").value, unit: el("unit").value,
+    currency: el("currency").value } });
+});
+document.getElementById("commission").addEventListener("click", function () {
+  act({ action: "commission", mode: "percent", value: el("commissionValue").value,
+    currency: el("commissionCurrency").value });
+});
+document.getElementById("serviceLine").addEventListener("click", function () {
+  var id = String(el("serviceId").value || "").trim();
+  if (!id) { say("شناسهٔ استعلام را بنویسید / name the service request"); return; }
+  act({ action: "service-line", serviceId: id });
+});
+document.getElementById("final").addEventListener("click", function () {
+  act({ action: "final", currency: el("offerCurrency").value,
+    incoterm: el("offerIncoterm").value, price: el("offerPrice").value,
+    validUntil: el("offerValid").value }).then(function () {
+    el("result").innerHTML = state.file && (state.file.versions || []).length
+      ? "<small>نسخه‌ها / versions: " + state.file.versions.map(function (one) {
+        return "#" + one.version + " " + esc(one.price) + " " + esc(one.currency) +
+          " (" + esc(one.validUntil) + ")";
+      }).join(" · ") + "</small>" : "";
+  });
+});
+document.getElementById("scenario").addEventListener("click", function () {
+  var line = (state.file && state.file.lines || [])[0];
+  if (!line) { say("برای سناریو یک ردیف لازم است / a line is needed"); return; }
+  var value = document.getElementById("scenarioAmount").value.trim();
+  if (!/^\d+(\.\d{1,4})?$/.test(value) || value === line.amount) {
+    say("مبلغ تازهٔ عددی، متفاوت از مبلغ فعلی، بنویسید / write a new positive number, different from the current amount");
+    return;
+  }
+  ask("/api/cost", { method: "POST",
+    body: JSON.stringify({ action: "scenario", dealId: state.dealId,
+      changes: [{ lineId: line.id, patch: { amount: value } }] }) })
+    .then(function (out) {
+      if (!out.body || !out.body.ok) { say((out.body && out.body.error) || "failed"); return; }
+      el("result").innerHTML = "<small>سناریو / scenario: official " +
+        esc(out.body.official.verified.value) + " → changed " +
+        esc(out.body.changed.verified.value) + " (" + esc(out.body.direction) + " " +
+        esc(out.body.difference) + ") — the official total did not change.</small>";
+    });
+});
+document.getElementById("rateAdd").addEventListener("click", function () {
+  ask("/api/rates", { method: "POST", body: JSON.stringify({ action: "add",
+    from: el("rateFrom").value, to: el("rateTo").value, rate: el("rateValue").value,
+    kind: el("rateKind").value, source: el("rateSource").value, at: Date.now() }) })
+    .then(function (out) {
+      if (!out.body || !out.body.ok) {
+        say((out.body && out.body.error) || "failed (" + out.status + ")");
+        return;
+      }
+      say("");
+      loadRates();
+      loadFile();
+    });
+});
+
+document.addEventListener("click", function (event) {
+  var target = event.target.closest ? event.target.closest("button") : null;
+  if (!target || !target.hasAttribute("data-verify")) return;
+  var id = target.getAttribute("data-verify");
+  var document_ = document.getElementById("documentId").value.trim();
+  if (!document_) { say("شمارهٔ سند را در کادر سند بنویسید / write the document id in the document box"); return; }
+  act({ action: "line-verify", lineId: id, documentId: document_,
+    source: "the document " + document_ });
+});
+
+function loadRates() {
+  return ask("/api/rates").then(function (out) {
+    renderRates((out.body && out.body.rates) || []);
+  }).catch(function () { renderRates([]); });
+}
+
+(function boot() {
+  el("category").innerHTML = ["goods", "packing", "handling", "loading", "freight",
+    "forwarding", "insurance", "inspection", "customs", "duty", "tax", "documents",
+    "storage", "agent", "mission", "banking", "fx", "other"].map(function (name) {
+    return '<option value="' + name + '">' + name + "</option>";
+  }).join("");
+  ask("/api/state").then(function (out) {
+    if (out.status === 401) { say("برای این صفحه وارد شوید / sign in first"); return; }
+    var data = (out.body && out.body.data) || {};
+    state.deals = (data.deals || []).slice(0, 200);
+    if (!state.deals.length) { say("معامله‌ای نیست / no deal yet"); return; }
+    state.dealId = state.deals[0].id;
+    renderDeals();
+    var withCase = state.deals.filter(function (one) { return one.requestId; })[0];
+    if (withCase) state.dealId = withCase.id;
+    renderDeals();
+    return Promise.all([loadFile(), loadRates()]);
+  }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
+})();
+</script>
+</body>
+</html>

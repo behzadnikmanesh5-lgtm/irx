@@ -40,8 +40,14 @@ const OFF = {
 };
 
 /* The answer the dashboard already expects: `{en, fa}`. A failure is thrown, so
-   the route answers 502 with the reason - never a made-up answer. */
-async function chat(text, history) {
+   the route answers 502 with the reason - never a made-up answer.
+
+   `hooks` is how the owner's ceiling and the usage ledger join the path: `allowed`
+   is asked before the model is called and, when it says no, no call is made and the
+   reason is thrown; `record` is given the answer of a call that succeeded, so its
+   cost is written down. Neither hook is a model and neither changes the answer. */
+async function chat(text, history, hooks) {
+  const hook = hooks && typeof hooks === "object" ? hooks : {};
   const clean = String(text || "").trim().slice(0, 2000);
   if (!clean) throw new Error("empty question");
 
@@ -60,6 +66,14 @@ async function chat(text, history) {
   });
   messages.push({ role: "user", content: clean });
 
+  if (typeof hook.allowed === "function") {
+    const permit = await hook.allowed();
+    if (!permit || permit.ok !== true) {
+      throw new Error("the AI budget refuses this call: " +
+        String((permit && permit.why) || "the ceiling of the period is reached"));
+    }
+  }
+
   /* One path for every model: the gateway chooses, checks the budget and the
      health of the provider, and counts the cost. */
   const answer = await ai.ask({
@@ -72,6 +86,14 @@ async function chat(text, history) {
   });
 
   if (answer.ok) {
+    if (typeof hook.record === "function") {
+      try {
+        await hook.record(answer);
+      } catch (err) {
+        /* the answer stands; a ledger that could not be written is said in the log */
+        console.error("[irx] the AI usage row was not written:", err.message);
+      }
+    }
     return { en: answer.text, fa: answer.text, model: answer.model,
       usd: answer.usd, tokensIn: answer.tokensIn, tokensOut: answer.tokensOut };
   }

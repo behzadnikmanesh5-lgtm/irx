@@ -25,11 +25,12 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Collect the static site
-        run: |
-          mkdir -p _site
-          cp index.html irx.html app.js content.js irx.js irx-data.js irx-labels.js styles.css irx.css _site/
-          touch _site/.nojekyll
+      - name: Build the site
+        # The same allowlist as the other host: the product pages, the sitemap and
+        # robots are built from content.js, and only the public files are copied.
+        # The product photos and the 3D library are part of the site, so they are
+        # in the list; nothing under docs/, tools/ or server/ ever is.
+        run: node tools/publish-site.js
 
       - name: Upload the site
         uses: actions/upload-pages-artifact@v3

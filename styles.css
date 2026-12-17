@@ -594,7 +594,10 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
     opacity: 1;
   }
 
-  .masthead-cta { text-align: center; border: 0; margin-top: 16px; background: var(--ink); color: var(--cream); }
+  /* The contact pill sits inside the menu, so `.masthead-nav a` (class and
+     element) would out-rank `.masthead-cta` alone and colour its label with the
+     page text: a dark label on the dark pill. The two names together win. */
+  .masthead-nav .masthead-cta { text-align: center; border: 0; margin-top: 16px; background: var(--ink); color: var(--cream); }
 
   .service,
   .steps li { border-inline-end: 0; padding-inline-end: 0; }

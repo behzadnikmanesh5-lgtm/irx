@@ -148,6 +148,24 @@
     "on_hold", "issue_dispute"];
   var CLOSED = ["lost", "cancelled", "completed"];
 
+  /* The names a record was given before the road had its twenty stages: the five
+     of the old flow, and the names of the buyer's own pipeline, with the stage
+     each one stands on here. A record saved under one of them still opens on its
+     step, so no record is stranded by the name it was written with. */
+  var LEGACY = { lead: "new_lead", verified: "buyer_qualification",
+    quoted: "offer_submitted", negotiation: "initial_negotiation",
+    deal: "final_negotiation", matching: "supplier_sourcing", contract: "contract",
+    inspection: "inspection", shipping: "shipment", closed: "completed" };
+
+  /* The stage a record is on, on the road: its own name, or the road's name for
+     an older one. A name that is neither stays unknown: an unknown stage is said
+     to be unknown, never guessed and never rounded to the first step. */
+  function onRoad(stage) {
+    var name = String(stage === null || stage === undefined ? "" : stage);
+    if (STAGES.indexOf(name) >= 0) return name;
+    return LEGACY[name] || "";
+  }
+
   function digest(text) {
     var hash = 5381;
     var value = String(text === null || text === undefined ? "" : text);
@@ -447,7 +465,8 @@
     rows: rows, review: review,
     score: score, move: move, key: key, message: message, compare: compare,
     within: within, addOrder: addOrder, profit: profit, lost: lost,
-    next: next, HELD: HELD, CLOSED: CLOSED, advance: advance, hold: hold,
+    next: next, LEGACY: LEGACY, onRoad: onRoad,
+    HELD: HELD, CLOSED: CLOSED, advance: advance, hold: hold,
     resume: resume, lose: lose, reopen: reopen, seal: seal, verify: verify };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

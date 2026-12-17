@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — شبکهٔ نمایندگان / Representatives</title>
+<style>
+  :root{--bg:#070f1e;--panel:#0e1a2c;--line:rgba(255,255,255,.09);--text:#e9eff8;
+    --muted:#8497ae;--gold:#d8b055;--gold2:#f0cf85;--green:#35c98a;--red:#e2566a;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:15px;line-height:1.5}
+  header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 14px;
+    border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(7,15,30,.96);
+    backdrop-filter:blur(6px);z-index:5}
+  header b{font-size:.95rem;letter-spacing:.06em;color:var(--gold2)}
+  header a{color:var(--muted);font-size:.78rem;text-decoration:none;margin-inline-start:auto}
+  main{padding:14px;display:flex;flex-direction:column;gap:14px;max-width:980px;margin:0 auto}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:13px}
+  h2{margin:0 0 10px;font-size:.82rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gold)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .row+.row{margin-top:8px}
+  .card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:9px;
+    background:rgba(255,255,255,.02)}
+  .name{font-weight:600}
+  small{color:var(--muted);font-size:.74rem}
+  .pill{font-size:.66rem;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+  .pill.run{color:#8be0b6;border-color:rgba(53,201,138,.4)}
+  .pill.bad{color:var(--red);border-color:rgba(226,86,106,.4)}
+  .pill.gold{color:var(--gold2);border-color:rgba(216,176,85,.45)}
+  button{font:inherit;font-size:.78rem;padding:6px 10px;border-radius:9px;cursor:pointer;
+    background:rgba(240,207,133,.14);color:var(--gold2);border:1px solid rgba(240,207,133,.35)}
+  button.ghost{background:transparent;color:var(--muted);border-color:var(--line)}
+  input,select,textarea{font:inherit;font-size:.82rem;padding:7px 9px;border-radius:9px;width:100%;
+    background:#0b1628;color:var(--text);border:1px solid rgba(255,255,255,.16)}
+  textarea{min-height:64px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  @media (max-width:560px){.grid,.grid3{grid-template-columns:1fr}}
+  #note{font-size:.78rem;color:var(--red);min-height:18px}
+  .hidden{display:none}
+  .money{font-variant-numeric:tabular-nums}
+</style>
+<script src="/shared/lang.js" defer></script>
+</head>
+<body>
+<header>
+  <b>IRX — شبکهٔ نمایندگان / INDEPENDENT REPRESENTATIVES</b>
+  <a href="/irx-command.html">مرکز فرمان / Command Center</a>
+  <a href="/irx-trade.html">هستهٔ تجاری / Trade core</a>
+  <a href="/irx-cost.html">هزینه و قیمت / Cost &amp; price</a>
+</header>
+
+<main>
+  <div id="note"></div>
+
+  <section>
+    <h2>جایگاه / Where</h2>
+    <div id="where" class="row"><small>…</small></div>
+  </section>
+
+  <section>
+    <h2>گزارش مدیریتی / Management report</h2>
+    <div id="summary"><small>…</small></div>
+    <div class="row" style="margin-top:8px">
+      <button id="report" type="button" class="ghost">گزارش کامل / Full report</button>
+      <small>هر عدد از رکوردهای همان لحظه شمرده می‌شود؛ رکوردی که جای ندارد نام‌برده می‌شود.</small>
+    </div>
+    <pre id="reportText" class="hidden" style="white-space:pre-wrap;font-size:.74rem;
+      color:var(--muted);max-height:380px;overflow:auto;margin-top:9px"></pre>
+  </section>
+
+  <section id="central" class="hidden">
+    <h2>مدیریت مرکزی / Central management</h2>
+    <div class="grid">
+      <input id="repName" placeholder="نام / name" />
+      <input id="repEmail" placeholder="ایمیل / email" />
+    </div>
+    <div class="grid3" style="margin-top:8px">
+      <input id="repCountry" placeholder="کد کشور / country (AE)" maxlength="2" />
+      <input id="repRegion" placeholder="منطقه / region" />
+      <button id="createRep" type="button">ایجاد نماینده / Create</button>
+    </div>
+    <div class="card" style="margin-top:10px">
+      <div class="name" style="margin-bottom:8px">عملیات روی نماینده / Actions on a representative</div>
+      <div class="grid3">
+        <input id="repReason" placeholder="دلیل تعلیق / suspension reason" />
+        <input id="repCustomer" placeholder="شناسهٔ مشتری / BUY-…" />
+        <input id="repPercent" inputmode="decimal" placeholder="کمیسیون % / commission %" />
+      </div>
+      <small>برای تعلیق، واگذاری مشتری یا تعیین کمیسیون، فیلد مربوط را پر کنید و دکمهٔ همان نماینده را بزنید.</small>
+    </div>
+    <div id="reps" style="margin-top:10px"></div>
+  </section>
+
+  <section id="mine" class="hidden">
+    <h2>پروندهٔ من / My record</h2>
+    <div id="myRep"></div>
+    <h2 style="margin-top:16px">کمیسیون و پرداخت من / My commission &amp; payments</h2>
+    <div id="myPay"></div>
+  </section>
+
+  <section id="serviceBox" class="hidden">
+    <h2>استعلام خدمات / Service requests</h2>
+    <div id="services"></div>
+    <div class="card" id="createBox">
+      <div class="name" style="margin-bottom:8px">درخواست تازه / A new request</div>
+      <div class="grid3">
+        <select id="svcKind">
+          <option value="freight_sea">freight_sea — حمل دریایی</option>
+          <option value="freight_air">freight_air — حمل هوایی</option>
+          <option value="freight_road">freight_road — حمل زمینی</option>
+          <option value="freight_rail">freight_rail — حمل ریلی</option>
+          <option value="customs">customs — ترخیص</option>
+          <option value="insurance">insurance — بیمه</option>
+          <option value="inspection">inspection — بازرسی</option>
+          <option value="sampling">sampling — نمونه‌گیری</option>
+          <option value="storage">storage — انبارداری</option>
+          <option value="packing">packing — بسته‌بندی</option>
+          <option value="documents">documents — اسناد</option>
+          <option value="local_rep">local_rep — نمایندگی محلی</option>
+          <option value="other">other — سایر</option>
+        </select>
+        <input id="svcTitle" placeholder="موضوع / subject" />
+        <input id="svcCase" placeholder="پرونده / REQ-…" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="svcOrigin" placeholder="مبدأ / origin" />
+        <input id="svcDest" placeholder="مقصد / destination" />
+        <input id="svcQty" placeholder="مقدار / quantity" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="svcUnit" placeholder="واحد / unit" />
+        <input id="svcIncoterm" value="CIF" placeholder="incoterm" />
+        <input id="svcDeadline" placeholder="2026-03-01" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="svcCurrency" value="USD" placeholder="currency" />
+        <input id="svcChannel" value="email" placeholder="email / telegram" />
+        <input id="svcProvider" placeholder="ارائه‌دهنده / provider" />
+      </div>
+      <div class="row" style="margin-top:9px">
+        <button id="createSvc" type="button">ثبت / Open (draft)</button>
+        <small>هیچ پیامی بدون تأیید مدیر ارسال نمی‌شود.</small>
+      </div>
+    </div>
+    <div class="card" id="decisionBox">
+      <div class="name" style="margin-bottom:8px">دلیل تصمیم / Reason for the decision</div>
+      <div class="row">
+        <input id="svcReason" placeholder="دلیل (برای تأیید، لغو یا انتخاب) / reason" />
+      </div>
+      <small>برای تأیید، لغو یا انتخاب برنده، دلیل را اینجا بنویسید؛ سرور آن را بررسی می‌کند.</small>
+    </div>
+    <div class="card hidden" id="answerBox">
+      <div class="name" style="margin-bottom:8px">پاسخ ارائه‌دهنده / Provider's answer</div>
+      <div class="grid3">
+        <input id="ansProvider" placeholder="ارائه‌دهنده / provider" />
+        <input id="ansPrice" placeholder="قیمت / price (مثلاً 1250.50)" inputmode="decimal" />
+        <input id="ansDays" placeholder="روز / transit days (عدد)" inputmode="numeric" />
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <input id="ansCurrency" value="USD" placeholder="currency (سه حرف)" maxlength="3" />
+        <input id="ansCase" placeholder="شناسهٔ درخواست / request id" readonly />
+      </div>
+      <div class="row" style="margin-top:9px">
+        <button id="saveAnswer" type="button">ثبت پاسخ / Record answer</button>
+        <button id="cancelAnswer" type="button" class="ghost">انصراف / Cancel</button>
+      </div>
+      <small>پاسخ ثبت‌شده هنوز «تأییدنشده» است تا هزینهٔ معامله آن را تأیید کند.</small>
+    </div>
+  </section>
+</main>
+
+<script>
+var state = { me: null, reps: [], services: [], pay: null, storage: "", rights: [] };
+
+function el(id) { return document.getElementById(id); }
+function say(text) { el("note").textContent = text || ""; }
+
+function esc(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function pill(text, kind) {
+  return '<span class="pill ' + (kind || "") + '">' + esc(text) + "</span>";
+}
+
+function ask(path, options) {
+  var opts = Object.assign({ headers: {} }, options || {});
+  opts.headers = Object.assign({ "Accept": "application/json", "x-irx-csrf": "1" }, opts.headers);
+  if (opts.body) opts.headers["content-type"] = "application/json";
+  return fetch(path, opts).then(function (res) {
+    return res.json().then(function (body) { return { status: res.status, body: body }; });
+  });
+}
+
+function may(right) { return state.rights.indexOf(right) !== -1; }
+
+function renderReps() {
+  var central = may("rep:write");
+  el("central").classList.toggle("hidden", !central);
+  el("mine").classList.toggle("hidden", central);
+  if (central) {
+    el("reps").innerHTML = state.reps.length ? state.reps.map(function (one) {
+      return '<div class="card"><div class="row"><span class="name">' + esc(one.name) +
+        "</span>" + pill(one.status, one.status === "active" ? "run" :
+          (one.status === "suspended" || one.status === "inactive" ? "bad" : "")) +
+        "<small style=\"margin-inline-start:auto\">" + esc(one.country + " · " + one.region) +
+        "</small></div><small>" + esc(one.email) + " · " + one.customers + " customer · " +
+        one.missions + " mission · " + esc(one.commission.mode) + " " +
+        esc(String(one.commission.value)) + " " + esc(one.commission.currency) +
+        "</small><div class=\"row\" style=\"margin-top:7px\">" +
+        ["under_review", "approved", "active"].map(function (step) {
+          return '<button class="ghost" data-status="' + esc(one.id) + "|" + step +
+            '">' + step + "</button>";
+        }).join("") +
+        '<button class="ghost" data-status="' + esc(one.id) + '|suspended">suspend</button>' +
+        '<button class="ghost" data-assign="' + esc(one.id) + '">assign customer</button>' +
+        '<button class="ghost" data-commission="' + esc(one.id) + '">commission</button>' +
+        "</div></div>";
+    }).join("") : "<small>هنوز نماینده‌ای نیست / no representative yet</small>";
+    return;
+  }
+  var own = state.reps[0];
+  el("myRep").innerHTML = own
+    ? '<div class="card"><div class="row"><span class="name">' + esc(own.name) + "</span>" +
+      pill(own.status, own.status === "active" ? "run" : "") +
+      "<small style=\"margin-inline-start:auto\">" + esc(own.country) + "</small></div>" +
+      "<small>" + esc(own.email) + " · " + own.customers + " customer · " +
+      own.missions + " mission</small></div>"
+    : "<small>این حساب به نماینده‌ای متصل نیست، یا همکاری پایان یافته است. / " +
+      "not linked to a representative, or the agreement has ended.</small>";
+}
+
+function renderServices() {
+  el("serviceBox").classList.toggle("hidden", !may("service:read"));
+  if (!may("service:read")) return;
+  el("services").innerHTML = state.services.length ? state.services.map(function (one) {
+    var answers = (one.responses || []).map(function (answer) {
+      return "<tr><td>" + esc(answer.provider || "") + '</td><td class="money">' +
+        esc(String(answer.price)) + " " + esc(answer.currency) + "</td><td>" +
+        esc(String(answer.days || "")) + "</td><td>" +
+        (may("service:award")
+          ? '<button class="ghost" data-award="' + esc(one.id) + "|" + esc(answer.id) +
+            '">award</button>' : "") + "</td></tr>";
+    }).join("");
+    var actions = "";
+    if (one.status === "draft") {
+      actions += '<button data-step="' + esc(one.id) + '|pending_approval">approval / تأیید</button>';
+    }
+    if (one.status === "pending_approval" && may("service:approve")) {
+      actions += '<button data-step="' + esc(one.id) + '|approved">approve / تأیید مدیر</button>';
+      actions += '<button class="ghost" data-step="' + esc(one.id) +
+        '|draft">back / بازگشت</button>';
+    }
+    if (one.status === "approved") {
+      actions += '<button data-step="' + esc(one.id) + '|queued">queue / صف ارسال</button>';
+    }
+    if (one.status === "queued") {
+      actions += '<button data-step="' + esc(one.id) + '|sent">sent / ارسال شد</button>';
+    }
+    if (one.status === "sent") {
+      actions += '<button class="ghost" data-answer="' + esc(one.id) + '">answer / پاسخ</button>';
+    }
+    if (one.status === "answered") {
+      actions += '<button data-compare="' + esc(one.id) + '">compare / مقایسه</button>';
+    }
+    return '<div class="card"><div class="row"><span class="name">' + esc(one.title) + "</span>" +
+      pill(one.status, one.status === "awarded" ? "run" : "") + pill(one.kind) +
+      "<small style=\"margin-inline-start:auto\">" + esc(one.destination || "") + "</small></div>" +
+      "<small>" + esc(one.requestId || "—") + " · " + esc(one.quantity + " " + one.unit) +
+      " · " + esc(one.currency) + " · " + esc(one.channel) +
+      (one.approvedBy ? " · approved by " + esc(one.approvedBy) : "") + "</small>" +
+      (answers ? "<table style=\"margin-top:7px\"><thead><tr><th>provider</th><th>price</th>" +
+        "<th>days</th><th></th></tr></thead><tbody>" + answers + "</tbody></table>" : "") +
+      '<div class="row" style="margin-top:7px">' + actions + "</div>" +
+      (one.awarded ? "<small>برنده / awarded: " + esc(one.awarded.provider) + " — " +
+        esc(one.awarded.reason) + "</small>" : "") + "</div>";
+  }).join("") : "<small>هنوز درخواستی نیست / no service request yet</small>";
+}
+
+/* The representative's commission and its payment: the share the owner approved,
+   the state (waiting for the settlement, eligible, awaiting the company deposit,
+   paid), when the conditions were met and the receipt of the real deposit. The
+   server computes every state and hands out only this account's rows; the page
+   shows what it read and never decides a state itself. */
+function renderPay() {
+  var box = el("myPay");
+  if (!box) return;
+  if (state.pay === null) {
+    box.innerHTML = "<small>پرداخت نمایندگی برای این حساب خواندنی نیست. / " +
+      "not available for this account.</small>";
+    return;
+  }
+  if (!state.pay.length) {
+    box.innerHTML = "<small>هنوز سهمی برای پرداخت ثبت نشده است. / " +
+      "no commission share yet.</small>";
+    return;
+  }
+  var labels = { waiting_settlement: "در انتظار تسویه معامله / Waiting for deal settlement",
+    eligible: "واجد شرایط پرداخت / Eligible for payment",
+    awaiting_deposit: "در انتظار واریز شرکت / Awaiting company deposit",
+    paid: "پرداخت‌شده / Paid" };
+  var methods = { exchange: "صرافی / exchange", remittance: "حواله / remittance",
+    bank: "حساب / bank", other: "روش دیگر / other" };
+  box.innerHTML = state.pay.map(function (one) {
+    var share = one.share || {};
+    var pay = one.payment;
+    var kind = one.status === "paid" ? "run" : (one.status === "waiting_settlement" ? "gold" : "");
+    return '<div class="card"><div class="row"><span class="name">' + esc(one.dealId) +
+      "</span>" + pill(labels[one.status] || one.status, kind) + "</div>" +
+      "<small>سهم من / my share: " + esc(String(share.minor)) + " " + esc(one.currency) +
+      " (" + esc(String((Number(share.bp) || 0) / 100)) + "%) · " +
+      esc(String(share.side || "")) + "</small>" +
+      (one.settledAt ? "<small> · شرایط پرداخت از / eligible since: " +
+        esc(one.settledAt) + "</small>" : "") +
+      (pay
+        ? '<div class="row" style="margin-top:6px">' +
+          pill("پرداخت‌شده / paid " + String(pay.amount) + " " + String(pay.currency), "run") +
+          pill(String(pay.paidAt || "")) + pill(methods[pay.method] || pay.method) + "</div>" +
+          "<small>مرجع / reference: " + esc(pay.ref) + " · " + esc(pay.by || "") + "</small>" +
+          '<div class="row" style="margin-top:6px"><a class="pill" target="_blank" rel="noopener" href="/api/rep-payments?receipt=' +
+          encodeURIComponent(pay.id) + '">فیش پرداخت / receipt image</a></div>'
+        : "<small>شرکت هنوز واریزی را ثبت نکرده است. / " +
+          "the company has not recorded the deposit yet.</small>") +
+      "</div>";
+  }).join("");
+}
+
+function render() {
+  el("where").innerHTML = pill("storage: " + (state.storage || "—"),
+    state.storage === "postgres" ? "run" : "") + pill("role: " + (state.me.role || "")) +
+    pill("repId: " + (state.me.repId || "—"), state.me.repId ? "gold" : "");
+  renderReps();
+  renderServices();
+  renderPay();
+}
+
+/* The numbers are counted by the server from the records of this caller: no number
+   is computed here, and a record that could not be placed is shown with its reason. */
+function renderSummary() {
+  return ask("/api/reps-summary").then(function (out) {
+    var data = out.body || {};
+    if (!out.body || out.body.ok !== true) {
+      el("summary").innerHTML = "<small>" +
+        esc(data.error || data.permission || "گزارش خوانده نشد") + "</small>";
+      return null;
+    }
+    var network = data.network || {};
+    var services = data.services || {};
+    var by = (network.by || {});
+    el("summary").innerHTML =
+      '<div class="row">' + pill("representatives " + network.total) +
+      pill("active " + network.active, "run") +
+      pill("registered " + (by.registered || 0)) +
+      pill("under review " + (by.under_review || 0)) +
+      pill("approved " + (by.approved || 0)) +
+      pill("suspended/ended " + network.suspended,
+        network.suspended ? "bad" : "") + "</div>" +
+      '<div class="row" style="margin-top:7px">' + pill("service requests " + services.total) +
+      pill("awaiting approval " + services.needsApproval,
+        services.needsApproval ? "gold" : "") +
+      pill("awaiting answer " + services.awaitingAnswer) +
+      pill("late " + services.late, services.late ? "bad" : "") +
+      pill("awarded " + services.awarded, services.awarded ? "run" : "") +
+      pill("cancelled " + services.cancelled) + "</div>" +
+      (((services.gaps || []).length || (data.orphanRequests || []).length)
+        ? '<div class="row" style="margin-top:7px">' +
+          pill("records that could not be placed: " +
+            ((services.gaps || []).length + (data.orphanRequests || []).length), "bad") +
+          "</div><small>" + esc((services.gaps || []).map(function (one) {
+            return one.id + " — " + one.why;
+          }).concat((data.orphanRequests || []).map(function (one) {
+            return one.id + " — its representative " + one.repId + " is not in the network";
+          })).join(" · ").slice(0, 300)) + "</small>" : "") +
+      (data.whole ? '<div class="row" style="margin-top:6px"><small>' +
+        "the report is a whole picture of the records this account may read" +
+        "</small></div>" : "");
+    return null;
+  }).catch(function () {
+    el("summary").innerHTML = "<small>سرور پاسخ نداد / the server did not answer</small>";
+  });
+}
+
+function load() {
+  return Promise.all([ask("/api/auth/me"), ask("/api/reps"), ask("/api/services"),
+    ask("/api/rep-payments"), renderSummary()])
+    .then(function (out) {
+      if (out[0].status === 401) { say("برای این صفحه وارد شوید / sign in first"); return; }
+      state.me = out[0].body || {};
+      state.rights = state.me.rights || [];
+      var reps_ = out[1].body || {};
+      var svc = out[2].body || {};
+      state.storage = reps_.storage || svc.storage || "";
+      if (!reps_.ok) {
+        state.reps = [];
+        if (reps_.error) say(reps_.error);
+      } else {
+        state.reps = reps_.representatives || [];
+      }
+      state.services = svc.ok ? (svc.requests || []) : [];
+      var pay = out[3].body || {};
+      state.pay = pay.ok && Array.isArray(pay.shares) ? pay.shares : null;
+      render();
+      return null;
+    }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
+}
+
+function act(payload, path) {
+  return ask(path || "/api/reps", { method: "POST", body: JSON.stringify(payload) })
+    .then(function (out) {
+      if (!out.body || !out.body.ok) {
+        say((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")");
+        return false;
+      }
+      say("");
+      return load().then(function () { return true; });
+    });
+}
+
+/* The answer form: opened for one request, filled by the owner or a representative
+   from the provider's reply, and sent to the same route as every other step. The
+   checks here only say what is wrong before a send; the server decides. */
+var answering = "";
+function openAnswer(id) {
+  answering = id;
+  el("ansCase").value = id;
+  el("ansProvider").value = "";
+  el("ansPrice").value = "";
+  el("ansDays").value = "";
+  el("ansCurrency").value = "USD";
+  el("answerBox").classList.remove("hidden");
+  el("ansProvider").focus();
+}
+
+function closeAnswer() {
+  answering = "";
+  el("answerBox").classList.add("hidden");
+}
+
+el("cancelAnswer").addEventListener("click", closeAnswer);
+el("saveAnswer").addEventListener("click", function () {
+  var provider = el("ansProvider").value.trim();
+  var price = el("ansPrice").value.trim();
+  var currency = el("ansCurrency").value.trim().toUpperCase();
+  var days = el("ansDays").value.trim();
+  if (!answering) { say("یک درخواست را انتخاب کنید / choose a request"); return; }
+  if (!provider) { say("نام ارائه‌دهنده لازم است / the provider is required"); return; }
+  if (!/^\d+(\.\d{1,4})?$/.test(price) || Number(price) <= 0) {
+    say("قیمت باید عددی مثبت باشد / the price must be a positive number");
+    return;
+  }
+  if (!/^[A-Z]{3}$/.test(currency)) { say("ارز سه حرفی لازم است / a three-letter currency is required"); return; }
+  if (days && !/^\d{1,3}$/.test(days)) { say("روز باید عدد باشد / the days must be a whole number"); return; }
+  act({ action: "step", id: answering, status: "answered", provider: provider,
+    price: price, currency: currency, days: days }, "/api/services")
+    .then(function (done) { if (done) closeAnswer(); });
+});
+
+el("createRep").addEventListener("click", function () {
+  act({ action: "create", name: el("repName").value, email: el("repEmail").value,
+    country: el("repCountry").value, region: el("repRegion").value });
+});
+el("createSvc").addEventListener("click", function () {
+  act({ action: "create", kind: el("svcKind").value, title: el("svcTitle").value,
+    requestId: el("svcCase").value, origin: el("svcOrigin").value,
+    destination: el("svcDest").value, quantity: el("svcQty").value,
+    unit: el("svcUnit").value, incoterm: el("svcIncoterm").value,
+    deadline: el("svcDeadline").value, currency: el("svcCurrency").value,
+    channel: el("svcChannel").value, providers: [el("svcProvider").value] }, "/api/services");
+});
+
+document.addEventListener("click", function (event) {
+  var target = event.target.closest ? event.target.closest("button") : null;
+  if (!target) return;
+  if (target.hasAttribute("data-status")) {
+    var bits = target.getAttribute("data-status").split("|");
+    var reason = "";
+    if (bits[1] === "suspended") {
+      reason = el("repReason").value.trim();
+      if (!reason) { say("دلیل تعلیق را در کادر بنویسید / write the suspension reason in the box"); return; }
+    }
+    act({ action: "status", id: bits[0], status: bits[1], reason: reason });
+    return;
+  }
+  if (target.hasAttribute("data-assign")) {
+    var id = target.getAttribute("data-assign");
+    var customer = el("repCustomer").value.trim();
+    if (!customer) { say("شناسهٔ مشتری را در کادر بنویسید / write the customer id in the box"); return; }
+    act({ action: "assign", id: id, kind: "customer", recordId: customer });
+    return;
+  }
+  if (target.hasAttribute("data-commission")) {
+    var one = target.getAttribute("data-commission");
+    var value = el("repPercent").value.trim();
+    if (!/^\d+(\.\d{1,4})?$/.test(value) || Number(value) > 100) {
+      say("درصد کمیسیون را عددی بین ۰ و ۱۰۰ بنویسید / write the commission as a number from 0 to 100");
+      return;
+    }
+    act({ action: "commission", id: one, mode: "percent", value: value, currency: "USD" });
+    return;
+  }
+  if (target.hasAttribute("data-step")) {
+    var halves = target.getAttribute("data-step").split("|");
+    var note = "";
+    if (halves[1] === "cancelled" || halves[1] === "approved") {
+      note = el("svcReason").value.trim();
+      if (!note) { say("دلیل را در کادر دلیل بنویسید / write the reason in the reason box"); return; }
+    }
+    act({ action: halves[1] === "approved" ? "approve" : "step", id: halves[0],
+      status: halves[1], note: note }, "/api/services");
+    return;
+  }
+  if (target.hasAttribute("data-answer")) {
+    openAnswer(target.getAttribute("data-answer"));
+    return;
+  }
+  if (target.hasAttribute("data-compare")) {
+    var onCase = target.getAttribute("data-compare");
+    ask("/api/services", { method: "POST",
+      body: JSON.stringify({ action: "compare", id: onCase }) }).then(function (out) {
+      if (!out.body || !out.body.ok) { say((out.body && out.body.error) || "failed"); return; }
+      say("");
+      var text = (out.body.offers || []).map(function (offer) {
+        return "rank " + offer.rank + " · " + (offer.complete
+          ? offer.total + " " + out.body.basis.currency
+          : "ناقص / not complete") + (offer.why ? " · " + offer.why : "");
+      }).join(" | ");
+      window.alert ? window.alert(text) : say(text);
+    });
+    return;
+  }
+  if (target.hasAttribute("data-award")) {
+    var bits2 = target.getAttribute("data-award").split("|");
+    var why = el("svcReason").value.trim();
+    if (!why) { say("دلیل را در کادر دلیل بنویسید / write the reason in the reason box"); return; }
+    act({ action: "award", id: bits2[0], status: "awarded", responseId: bits2[1],
+      note: why }, "/api/services");
+  }
+});
+
+/* The management report is the file itself, read through the owner's own route:
+   it is the one text, so a page never carries a second copy that could differ. */
+el("report").addEventListener("click", function () {
+  var box = el("reportText");
+  box.classList.remove("hidden");
+  box.textContent = "…";
+  ask("/api/reps-report").then(function (out) {
+    if (!out.body || !out.body.ok) {
+      box.textContent = (out.body && (out.body.error || out.body.permission)) ||
+        "گزارش خوانده نشد / the report could not be read";
+      return;
+    }
+    box.textContent = String(out.body.text || "");
+  }).catch(function () {
+    box.textContent = "سرور پاسخ نداد / the server did not answer";
+  });
+});
+
+load();
+</script>
+</body>
+</html>

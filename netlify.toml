@@ -1,23 +1,93 @@
-# Netlify: the site is plain files, served as they are from the repository root.
-
+# Netlify: the site is built into `_site`, and only the allowlist is published.
+# A file that is not named in tools/publish-site.js is never uploaded, so no URL —
+# a capital letter, an encoded slash, a doubled slash — can reach it. The rules
+# below are a second layer for the same paths, not the only one.
 [build]
-  publish = "."
+  publish = "_site"
+  command = "node tools/publish-site.js"
 
 # Keep the API code and the Dockerfile out of the public site.
 [[redirects]]
   from = "/server/*"
   to = "/"
   status = 404
+  force = true
+
+[[redirects]]
+  from = "/server"
+  to = "/"
+  status = 404
+  force = true
 
 [[redirects]]
   from = "/Dockerfile"
   to = "/"
   status = 404
+  force = true
 
 [[redirects]]
   from = "/package.json"
   to = "/"
   status = 404
+  force = true
+
+# The project's own notes are not part of the public site. The reports, the tools
+# and the workflow live in the repository, and the owner reads them through the
+# server's own routes with the owner's session. They are not in `_site` either;
+# these rules hold if the build is ever changed to copy more.
+[[redirects]]
+  from = "/docs"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/docs/*"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/tools"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/tools/*"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.github"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.github/*"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/REPORT.md"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/README.md"
+  to = "/"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/CREDITS.md"
+  to = "/"
+  status = 404
+  force = true
 
 [[headers]]
   for = "/*"

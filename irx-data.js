@@ -178,9 +178,18 @@ function irxSeedState() {
       return alert;
     }),
     tasks: clone(TASK_SEED),
-    channels: clone(CHANNEL_SEED),
+    /* Every channel and product carries an id of its own, the same `c01`… and
+       `p01`… the tables already hold, so one removed from the middle of the
+       list takes its own id with it instead of handing it to the next record. */
+    channels: clone(CHANNEL_SEED).map(function (channel, at) {
+      channel.id = channel.id || "c" + (at + 1 < 10 ? "0" + (at + 1) : String(at + 1));
+      return channel;
+    }),
     regions: clone(REGION_SEED),
-    products: clone(PRODUCT_SEED),
+    products: clone(PRODUCT_SEED).map(function (product, at) {
+      product.id = product.id || "p" + (at + 1 < 10 ? "0" + (at + 1) : String(at + 1));
+      return product;
+    }),
     log: clone(LOG_SEED).map(function (item) {
       return { at: Date.now() - item.minutes * 60000, fa: item.fa, en: item.en };
     })

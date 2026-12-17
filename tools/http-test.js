@@ -26,6 +26,84 @@ function wait(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
+async function blockedResetTest() {
+  const port = 8100;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: "postgresql://user:secret@ep-live-host.example/neondb?sslmode=require",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  delete env.IRX_ENV;
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askBlocked(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    return { status: res.status, headers: res.headers, text: await res.text() };
+  }
+
+  let up = false;
+  try {
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askBlocked("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) {
+      ok("the blocked-environment server starts without opening the configured database", false, log);
+      return;
+    }
+
+    const login = await askBlocked("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    ok("the blocked-environment owner signs in", login.status === 200 && cookie.indexOf("irx_session=") === 0,
+      "status " + login.status);
+
+    const headers = { cookie: cookie };
+    const before = await askBlocked("/api/state", { headers: headers });
+    let beforeState = {};
+    try { beforeState = JSON.parse(before.text); } catch (err) {}
+    const reset = await askBlocked("/api/reset", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: "{}"
+    });
+    let resetBody = {};
+    try { resetBody = JSON.parse(reset.text); } catch (err) {}
+    ok("a reset in a blocked environment returns 503", reset.status === 503 && resetBody.storage === true,
+      "status " + reset.status + ", body " + reset.text.slice(0, 100));
+
+    const after = await askBlocked("/api/state", { headers: headers });
+    let afterState = {};
+    try { afterState = JSON.parse(after.text); } catch (err) {}
+    ok("a blocked reset leaves the document and version unchanged",
+      before.status === 200 && after.status === 200 &&
+      JSON.stringify(beforeState.data) === JSON.stringify(afterState.data) &&
+      beforeState.version === afterState.version,
+      String(beforeState.version) + " to " + String(afterState.version));
+  } catch (err) {
+    ok("the blocked reset HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 /* A request that never follows a redirect and never throws on a status: the
    status itself is what is being tested. */
 async function ask(path, options) {
@@ -36,10 +114,1383 @@ async function ask(path, options) {
   return { status: res.status, headers: res.headers, text: text };
 }
 
+/* A live process with no identity: no owner password and no write key. Every
+   write route is closed, while the public site and the public form keep working.
+   A live process with no identity is closed to its own records as well: the document,
+   the supplier queue and the report answer 401, because a process nobody signed into
+   is a process that has not been set up, and its records are not for the public.
+   Nothing is written here, so the version must not move, and no database is opened. */
+async function productionOpenTest() {
+  const port = 8101;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "production",
+    OWNER_PASSWORD: "",
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askOpen(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    return { status: res.status, headers: res.headers, text: await res.text() };
+  }
+
+  let up = false;
+  try {
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askOpen("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) {
+      ok("the live process without an identity starts", false, log);
+      return;
+    }
+
+    const health = await askOpen("/api/health");
+    let healthBody = {};
+    try { healthBody = JSON.parse(health.text); } catch (err) {}
+    ok("the live process without an identity says it is open", healthBody.auth === false,
+      health.text.slice(0, 120));
+
+    const home = await askOpen("/");
+    ok("the public catalogue still answers", home.status === 200, "status " + home.status);
+
+    const showcase = await askOpen("/api/public/showcase");
+    ok("the public showcase still answers", showcase.status === 200, "status " + showcase.status);
+
+    const rfq = await askOpen("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ product: "pistachio", email: "buyer@example.com",
+        company: "Nordhandel", country: "Germany", quantity: "500 kg" })
+    });
+    ok("a live process with no database accepts no request from the public form",
+      rfq.status === 503 && rfq.text.indexOf('"storage":true') >= 0 &&
+      rfq.text.indexOf("no database") >= 0, "status " + rfq.status + " " + rfq.text.slice(0, 90));
+    ok("the refusal gives no request number", rfq.text.indexOf('"id":"RFQ-') === -1,
+      rfq.text.slice(0, 90));
+    ok("a public intake hands out no session",
+      !rfq.headers.get("set-cookie"), String(rfq.headers.get("set-cookie") || "none"));
+
+    const badRFQ = await askOpen("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ product: "pistachio", company: "Nordhandel", country: "Germany" })
+    });
+    ok("a request without an address is refused", badRFQ.status === 503,
+      "status " + badRFQ.status);
+
+    const weapons = await askOpen("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ product: "weapons", email: "buyer@example.com",
+        company: "Nordhandel", country: "Germany" })
+    });
+    ok("a weapons request is refused", weapons.status === 422, "status " + weapons.status);
+
+    const before = await askOpen("/api/state");
+    ok("the document is refused on a live process with no identity", before.status === 401,
+      "status " + before.status);
+    const healthBefore = await askOpen("/api/health");
+    let versionBefore = -1;
+    try { versionBefore = JSON.parse(healthBefore.text).version; } catch (err) {}
+
+    const write = await askOpen("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ type: "unit-toggle", id: "u01", requestId: "T-OPEN-1" })
+    });
+    ok("a change is refused on a live process with no identity", write.status === 401,
+      "status " + write.status + ", body " + write.text.slice(0, 100));
+
+    const reset = await askOpen("/api/reset", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: "{}"
+    });
+    ok("the seed reset is refused on a live process with no identity", reset.status === 401,
+      "status " + reset.status);
+
+    const intake = await askOpen("/api/intake");
+    ok("the supplier queue is refused on a live process with no identity", intake.status === 401,
+      "status " + intake.status);
+
+    const report = await askOpen("/api/report");
+    ok("the owner's report is refused on a live process with no identity", report.status === 401,
+      "status " + report.status);
+
+    const after = await askOpen("/api/state");
+    ok("the document is still refused after a refused write", after.status === 401,
+      "status " + after.status);
+    const healthAfter = await askOpen("/api/health");
+    let versionAfter = -2;
+    try { versionAfter = JSON.parse(healthAfter.text).version; } catch (err) {}
+    ok("a refused write on the open live process moves no version",
+      versionAfter === versionBefore && versionBefore > 0,
+      String(versionBefore) + " to " + String(versionAfter));
+  } catch (err) {
+    ok("the live process without an identity test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* A live process never serves its records from memory when the database it was
+   given is not reachable: a change accepted there would be lost on the next
+   restart and the page that made it would have been told it succeeded. This runs
+   one process against a closed port on this machine — no outside host is
+   contacted — and proves that it stops with the reason and serves nothing. */
+async function productionCutTest() {
+  const port = 8110;
+  const base = "http://127.0.0.1:" + port;
+  const CUT = "postgresql://user:offline@127.0.0.1:1/neondb";
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "production",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: CUT,
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  let exited = false;
+  let code = null;
+  child.on("exit", function (value) { exited = true; code = value; });
+  try {
+    let answered = false;
+    for (let i = 0; i < 40 && !exited; i += 1) {
+      try {
+        const res = await fetch(base + "/api/health");
+        if (res.status === 200) answered = true;
+      } catch (err) { /* the port is not open: the process is stopping */ }
+      await wait(250);
+    }
+    ok("a live process does not answer when its database is cut", answered === false);
+    ok("a live process stops when its database is cut", exited === true, "still running");
+    ok("the stop is not a success", code !== 0, "exit code " + String(code));
+    ok("the stop names the database", log.indexOf("database is not reachable") >= 0,
+      log.slice(0, 160));
+    ok("nothing is said to fall back to memory", log.indexOf("falling back to memory") === -1,
+      log.slice(0, 160));
+  } finally {
+    if (!exited) child.kill("SIGKILL");
+  }
+}
+
+/* A live process with no database: IRX_ENV=production and DATABASE_URL is not
+   set. It serves the sample records and says where they are, and it accepts no
+   change of the company's: a change kept in this process only would be lost on
+   the next restart and the page that made it would have been told it succeeded.
+   The seed reset stays closed with 403. Nothing is written, so the version does
+   not move. */
+async function productionNoDbTest() {
+  const port = 8111;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "production",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function askLive(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    return { status: res.status, headers: res.headers, text: text };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      if ((await askLive("/api/health")).status === 200) { up = true; break; }
+    } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the live process without a database starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const health = await askLive("/api/health");
+    ok("the live process without a database says where its records are",
+      health.text.indexOf('"storage":"memory"') >= 0 &&
+      health.text.indexOf('"pool":false') >= 0, health.text.slice(0, 160));
+    const login = await askLive("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    ok("the owner signs in to read the sample records", login.status === 200,
+      "status " + login.status);
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    const headers = { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+    const before = await askLive("/api/state", { headers: { cookie: cookie } });
+    let versionBefore = 0;
+    try { versionBefore = JSON.parse(before.text).version; } catch (err) {}
+    ok("the sample records are read on the live process",
+      before.status === 200 && versionBefore > 0, "status " + before.status);
+
+    const changes = [
+      ["/api/action", { type: "records", list: "contacts", requestId: "prod-nodb-1",
+        rows: [{ id: "C-PROD-NODB", name: "Never kept", title: "x", channel: "x" }] }],
+      ["/api/message", { fa: "پیام آزمایشی", en: "A test message", requestId: "prod-nodb-2" }],
+      ["/api/action", { type: "contact-create", requestId: "prod-nodb-3",
+        id: "C-PROD-NODB-2", name: "Never kept", title: "x", channel: "x" }],
+      ["/api/rates", { action: "add", from: "USD", to: "EUR", rate: "0.92" }],
+      ["/api/cost", { action: "open", dealId: "DEAL-000005" }],
+      ["/api/reps", { action: "create", name: "Never kept",
+        email: "never@example.com", country: "AE" }],
+      ["/api/services", { action: "create", kind: "freight_sea", title: "Never kept",
+        destination: "Hamburg", currency: "USD" }],
+      ["/api/public/rfq", { product: "pistachio", email: "buyer@example.com",
+        company: "Nordhandel", country: "Germany", quantity: "500 kg" }]
+    ];
+    for (const [path, body] of changes) {
+      const answer = await askLive(path, { method: "POST", headers: headers,
+        body: JSON.stringify(body) });
+      let parsed = {};
+      try { parsed = JSON.parse(answer.text); } catch (err) { parsed = {}; }
+      ok("a live process without a database accepts no change: " + path,
+        answer.status === 503 && parsed.ok === false && parsed.storage === true &&
+        String(parsed.error || "").indexOf("no database") >= 0,
+        "status " + answer.status + ", " + answer.text.slice(0, 120));
+    }
+    const liveReset = await askLive("/api/reset", { method: "POST", headers: headers,
+      body: "{}" });
+    let liveResetBody = {};
+    try { liveResetBody = JSON.parse(liveReset.text); } catch (err) {}
+    ok("the seed reset is refused on the live process",
+      liveReset.status === 403 && liveResetBody.closed === true,
+      "status " + liveReset.status + ", body " + liveReset.text.slice(0, 100));
+    const after = await askLive("/api/state", { headers: { cookie: cookie } });
+    let versionAfter = -1;
+    try { versionAfter = JSON.parse(after.text).version; } catch (err) {}
+    ok("no refused change moved the live document", versionAfter === versionBefore,
+      String(versionBefore) + " to " + String(versionAfter));
+  } catch (err) {
+    ok("the live process without a database test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The collection ledger over HTTP: only a signed-in role that reads every row
+   reaches it, a scoped account is refused whole (so naming another deal reads
+   nothing), a change needs the owner's session with the change header, the
+   second factor is asked where the role needs it, only the owner approves a
+   payable reward, and a repeated money event is refused, never counted twice. */
+async function collectionLedgerTest() {
+  const port = 8112;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function askC(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    return { status: res.status, headers: res.headers, text: text };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      if ((await askC("/api/health")).status === 200) { up = true; break; }
+    } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the collection ledger server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    ok("the ledger is refused without a session",
+      (await askC("/api/collections?deal=DEAL-000005")).status === 401);
+    const login = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+    ok("a ledger read names the deal",
+      (await askC("/api/collections", { headers: { cookie: cookie } })).status === 400);
+    ok("the owner reads an empty ledger",
+      (await askC("/api/collections?deal=DEAL-000005", { headers: { cookie: cookie } })).status === 200);
+    const due = await askC("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "due", dealId: "DEAL-000005", currency: "USD", due: 2500 }) });
+    ok("the commission due is recorded as a term", due.status === 200 &&
+      due.text.indexOf('"collected":0') >= 0, due.text.slice(0, 120));
+    ok("a change without the change header is refused",
+      (await askC("/api/collections", { method: "POST",
+        headers: { "content-type": "application/json", cookie: cookie },
+        body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "H-1",
+          amount: 1000, ref: "R-1" }) })).status === 401);
+    const collect = await askC("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "H-1",
+        amount: 1000, ref: "R-1", at: 1767225600000 }) });
+    ok("a collection is recorded with its receipt", collect.status === 200 &&
+      collect.text.indexOf('"collected":1000') >= 0, collect.text.slice(0, 140));
+    ok("the same money event twice is a conflict, not a second record",
+      (await askC("/api/collections", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "H-1",
+          amount: 1000, ref: "R-1" }) })).status === 409);
+    ok("an action nobody knows is refused",
+      (await askC("/api/collections", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "steal", dealId: "DEAL-000005" }) })).status === 400);
+    ok("a refund above what was collected is refused",
+      (await askC("/api/collections", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "refund", dealId: "DEAL-000005", id: "H-2",
+          amount: 5000, ref: "R-2" }) })).status === 400);
+    const reward = await askC("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reward", dealId: "DEAL-000005",
+        attributions: [{ repId: "REP-NONE", side: "buyer",
+          approvedAt: 1767225600000, evidenced: true }] }) });
+    ok("a reward for an unknown representative is refused",
+      reward.status === 400 && reward.text.indexOf("REP-NONE") >= 0, reward.text.slice(0, 120));
+
+    /* ---- OD-18: a company AI registered in the central registry earns no
+       representative commission, and a company id not in the registry is refused ---- */
+    const aiParty = await askC("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer",
+        company: "Khorasan AI Co", country: "IR", registeredBy: "ai" }) });
+    let aiPartyId = "";
+    try { aiPartyId = String(JSON.parse(aiParty.text).party.id || ""); } catch (err) {}
+    ok("a company is registered with who registered it", aiParty.status === 200 &&
+      aiParty.text.indexOf('"registeredBy":"ai"') >= 0, aiParty.text.slice(0, 140));
+    const aiRep = await askC("/api/reps", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Rehaneh Check",
+        email: "rehaneh.check@example.com", country: "DE" }) });
+    let aiRepId = "";
+    try { aiRepId = String(JSON.parse(aiRep.text).representative.id || ""); } catch (err) {}
+    ok("a representative is registered for the commission test", aiRep.status === 200 &&
+      aiRepId.indexOf("REP-") === 0, aiRep.text.slice(0, 120));
+    const aiReward = await askC("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+        eventId: "H-1", attributions: [{ repId: aiRepId, side: "buyer",
+          approvedAt: 1767225600000, evidenced: true, partyId: aiPartyId }] }) });
+    ok("a company registered by AI earns no representative commission",
+      aiReward.status === 400 && aiReward.text.indexOf("registered by ai") >= 0 &&
+      aiReward.text.indexOf('"ok":false') >= 0, aiReward.text.slice(0, 160));
+    ok("an attribution naming a company not in the registry is refused",
+      (await askC("/api/collections", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+          eventId: "H-1", attributions: [{ repId: aiRepId, side: "buyer",
+            approvedAt: 1767225600000, evidenced: true, partyId: "BUY-NOPE" }] }) })).status === 404);
+
+    /* A scoped account: invited as `sales`, it reads no ledger at all. */
+    const invited = await askC("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Sara Sales",
+        email: "sara.ledger@example.com", role: "sales" }) });
+    let token = "";
+    try { token = String(JSON.parse(invited.text).token || ""); } catch (err) {}
+    await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token, password: "ledger-check-9" }) });
+    const salesLogin = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "sara.ledger@example.com",
+        password: "ledger-check-9" }) });
+    const salesCookie = String(salesLogin.headers.get("set-cookie") || "").split(";")[0];
+    const salesHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: salesCookie };
+    const scoped = await askC("/api/collections?deal=DEAL-000005",
+      { headers: { cookie: salesCookie } });
+    ok("a scoped account reads no ledger, by its own deal id or another",
+      salesLogin.status === 200 && scoped.status === 403 &&
+      scoped.text.indexOf("records:all") >= 0, "status " + scoped.status);
+    ok("a scoped account changes no ledger",
+      (await askC("/api/collections", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "H-9",
+          amount: 100, ref: "R-9" }) })).status === 403);
+    ok("a scoped account cannot approve a reward",
+      (await askC("/api/collections", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "reward", dealId: "DEAL-000005",
+          ownerApproved: true, attributions: [] }) })).status === 403);
+    ok("a reward approval names the introduction it approves",
+      (await askC("/api/collections", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+          eventId: "H-1" }) })).status === 400);
+    ok("a scoped account records no reward approval",
+      (await askC("/api/collections", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+          eventId: "H-1", attributions: [] }) })).status === 403);
+
+    /* ---- the buyer/supplier registry, the party link, and the Document Center ---- */
+    const party = await askC("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Rafsanjan Union", country: "IR" }) });
+    let partyId = "";
+    try { partyId = String(JSON.parse(party.text).party.id || ""); } catch (err) {}
+    ok("a supplier party is registered over HTTP", party.status === 200 &&
+      partyId.indexOf("SUP-") === 0, party.text.slice(0, 120));
+    ok("the same company is not registered twice over HTTP",
+      (await askC("/api/parties", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "create", kind: "supplier",
+          company: "Rafsanjan Union", country: "IR" }) })).status === 409);
+    const linked = await askC("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "link", id: partyId, account: "USR-SUP-1",
+        dealId: "DEAL-000005" }) });
+    ok("a party is linked to its account and deal over HTTP", linked.status === 200 &&
+      linked.text.indexOf("USR-SUP-1") >= 0, linked.text.slice(0, 140));
+
+    const doc = await askC("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Bill of lading", kind: "certificate",
+        dealId: "DEAL-000005", fileName: "bol.pdf", mime: "application/pdf",
+        data: Buffer.from("hello").toString("base64") }) });
+    let docId = "";
+    try { docId = String(JSON.parse(doc.text).document.id || ""); } catch (err) {}
+    ok("a private document is attached to the deal over HTTP", doc.status === 200 &&
+      docId.indexOf("DOC-") === 0 && doc.text.indexOf("hello") < 0, doc.text.slice(0, 140));
+    const listing = await askC("/api/documents?deal=DEAL-000005", { headers: { cookie: cookie } });
+    ok("the document list carries its metadata and no bytes", listing.status === 200 &&
+      listing.text.indexOf("Bill of lading") >= 0 && listing.text.indexOf('"data"') < 0);
+    const bytes = await askC("/api/documents?raw=" + encodeURIComponent(docId),
+      { headers: { cookie: cookie } });
+    ok("the raw document is an attachment with no-store", bytes.status === 200 &&
+      bytes.text === "hello" &&
+      String(bytes.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(bytes.headers.get("cache-control") || "").indexOf("no-store") >= 0,
+      "status " + bytes.status);
+    ok("a role without doc:read is refused the documents",
+      (await askC("/api/documents?deal=DEAL-000005",
+        { headers: { cookie: salesCookie } })).status === 403);
+    const verified = await askC("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "verify", id: docId, status: "verified" }) });
+    ok("the owner verifies a document over HTTP", verified.status === 200 &&
+      verified.text.indexOf('"status":"verified"') >= 0, verified.text.slice(0, 120));
+
+    /* ---- a signed-in account opens its own request and reads only that one ---- */
+    const ask = await askC("/api/requests", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: "20 tons",
+        path: "export", destCountry: "DE" }) });
+    let caseId = "";
+    try { caseId = String(JSON.parse(ask.text).id || ""); } catch (err) {}
+    ok("a signed-in account opens its own request with its trade path",
+      ask.status === 200 && caseId.indexOf("REQ-ACCT-") === 0 &&
+      ask.text.indexOf('"path":"export"') >= 0, ask.text.slice(0, 160));
+    ok("the case of an account carries its name as buyer and no account id as buyerId",
+      ask.text.indexOf('"buyerId":""') >= 0 &&
+      ask.text.indexOf('"buyer":"Sara Sales"') >= 0, ask.text.slice(0, 220));
+    const refusedPath = await askC("/api/requests", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: "5 tons", path: "space" }) });
+    ok("a trade path that is not one of the four is refused", refusedPath.status === 400);
+    const mine = await askC("/api/requests", { headers: { cookie: salesCookie } });
+    let mineRows = [];
+    try { mineRows = JSON.parse(mine.text).requests || []; } catch (err) {}
+    ok("the account reads its own request only",
+      mine.status === 200 && mineRows.length === 1 && mineRows[0].id === caseId,
+      "rows " + mineRows.length);
+    const everyRequest = await askC("/api/requests", { headers: { cookie: cookie } });
+    ok("the owner reads the request the account opened", everyRequest.status === 200 &&
+      everyRequest.text.indexOf(caseId) >= 0);
+    ok("no request is answered without a session",
+      (await askC("/api/requests")).status === 401);
+    ok("the portal page is served to a visitor without the owner's session",
+      (await askC("/irx-portal.html")).status === 200);
+    const me = await askC("/api/auth/me", { headers: { cookie: salesCookie } });
+    ok("the signed-in account is told the party it acts for",
+      me.status === 200 && me.text.indexOf('"partyId"') >= 0, me.text.slice(0, 140));
+
+    /* ---- the matching engine and the acquisition register over HTTP ---- */
+    const product = await askC("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "product", id: partyId, product: "Pistachio kernels",
+        status: "verified" }) });
+    ok("the supplier party's product is verified apart from the company",
+      product.status === 200 && product.text.indexOf('"status":"verified"') >= 0,
+      product.text.slice(0, 140));
+    const match = await askC("/api/matching?request=" + encodeURIComponent(caseId),
+      { headers: { cookie: cookie } });
+    ok("the matching engine ranks the verified supplier for the buyer's request",
+      match.status === 200 && match.text.indexOf(partyId) >= 0 &&
+      match.text.indexOf("the product matches the request") >= 0, match.text.slice(0, 200));
+    ok("a scoped account cannot call the matching engine",
+      (await askC("/api/matching?request=" + encodeURIComponent(caseId),
+        { headers: { cookie: salesCookie } })).status === 403);
+
+    const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
+        country: "TR", product: "Pistachio kernels", source: "a public trade directory",
+        evidence: "the directory page" }) });
+    let leadId = "";
+    try { leadId = String(JSON.parse(lead.text).lead.id || ""); } catch (err) {}
+    ok("a lead is discovered with its source", lead.status === 200 &&
+      leadId.indexOf("LEAD-") === 0, lead.text.slice(0, 140));
+    ok("the same company is not discovered as a second lead over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Anadolu Nuts", country: "TR",
+          source: "another public directory", evidence: "a second page" }) })).status === 409);
+    ok("a lead with no source is refused", (await askC("/api/acquisition", { method: "POST",
+      headers: owner, body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "No Source Co", country: "TR", source: "" }) })).status === 400);
+    ok("a manual record with no evidence is refused", (await askC("/api/acquisition",
+      { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "No Evidence Co", country: "TR", source: "a directory" }) })).status === 400);
+    const reviewed = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: leadId }) });
+    ok("a person reviews the lead", reviewed.status === 200 &&
+      reviewed.text.indexOf('"status":"reviewed"') >= 0, reviewed.text.slice(0, 120));
+    const promoted = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "promote", id: leadId }) });
+    let newParty = "";
+    try { newParty = String(JSON.parse(promoted.text).party.id || ""); } catch (err) {}
+    ok("the reviewed lead becomes a party record, registered and unverified",
+      promoted.status === 200 && newParty.indexOf("SUP-") === 0 &&
+      promoted.text.indexOf('"status":"registered"') >= 0, promoted.text.slice(0, 180));
+    const leads = await askC("/api/acquisition", { headers: { cookie: cookie } });
+    ok("the promoted lead keeps its history and the party's id",
+      leads.status === 200 && leads.text.indexOf(newParty) >= 0 &&
+      leads.text.indexOf('"status":"promoted"') >= 0);
+
+    /* A discovered buyer lead promoted with a request: the new company is linked
+       to the case it was discovered for, and an unknown request leaves no party. */
+    const buyerLead = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "buyer", company: "Nordhandel GmbH",
+        country: "DE", product: "Pistachio kernels", source: "the buyer's public inquiry",
+        evidence: "the inquiry page" }) });
+    let buyerLeadId = "";
+    try { buyerLeadId = String(JSON.parse(buyerLead.text).lead.id || ""); } catch (err) {}
+    await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: buyerLeadId }) });
+    const badPromote = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "promote", id: buyerLeadId,
+        requestId: "REQ-NOT-THERE" }) });
+    ok("a promotion naming an unknown request makes no party",
+      badPromote.status === 404, "status " + badPromote.status);
+    const buyerPromote = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "promote", id: buyerLeadId, requestId: caseId }) });
+    ok("a promoted buyer lead is linked to the request it was discovered for",
+      buyerPromote.status === 200 && buyerPromote.text.indexOf(caseId) >= 0 &&
+      buyerPromote.text.indexOf('"kind":"buyer"') >= 0, buyerPromote.text.slice(0, 200));
+
+    /* ---- OD-18 over HTTP: the check before a registration, a probable
+       duplicate sent to the manager's review, the decision, the categories,
+       the scope, the validation and the representative's activity ---- */
+    const checked = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "check", company: "Rafsanjan Union",
+        country: "AE" }) });
+    ok("the check before a registration names a probable duplicate over HTTP",
+      checked.status === 200 && checked.text.indexOf('"state":"probable"') >= 0,
+      checked.text.slice(0, 160));
+    const waitLead = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Rafsanjan Union", country: "AE", source: "a public directory",
+        evidence: "the directory page" }) });
+    let waitReview = "";
+    try { waitReview = String(JSON.parse(waitLead.text).review.id || ""); } catch (err) {}
+    ok("a probable duplicate waits for the manager's review over HTTP",
+      waitLead.status === 202 && waitReview.indexOf("REVIEW-") === 0 &&
+      waitLead.text.indexOf('"ok":false') >= 0,
+      "status " + waitLead.status + " " + waitLead.text.slice(0, 140));
+    ok("only the manager or the owner decides a review over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "decide", id: waitReview,
+          decision: "approved" }) })).status === 403);
+    const decided = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "decide", id: waitReview, decision: "approved" }) });
+    ok("the owner approves the review", decided.status === 200 &&
+      decided.text.indexOf('"status":"approved"') >= 0, decided.text.slice(0, 160));
+    const byDecision = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Rafsanjan Union", country: "AE", source: "a public directory",
+        evidence: "the directory page", reviewId: waitReview, category: "forwarder" }) });
+    let decidedLeadId = "";
+    try { decidedLeadId = String(JSON.parse(byDecision.text).lead.id || ""); } catch (err) {}
+    ok("the approved review registers the lead, with its category",
+      byDecision.status === 200 && decidedLeadId.indexOf("LEAD-") === 0 &&
+      byDecision.text.indexOf('"category":"forwarder"') >= 0, byDecision.text.slice(0, 160));
+    ok("a used review registers no second record",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Rafsanjan Union", country: "AE", source: "a directory",
+          evidence: "the directory page", reviewId: waitReview }) })).status === 404);
+    ok("the owner adds a category over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "category", key: "rail_operator",
+          group: "transport", en: "Rail operator", fa: "اپراتور ریلی" }) })).status === 200);
+    const acqAll = await askC("/api/acquisition", { headers: { cookie: cookie } });
+    ok("the list carries the manager's category and the review",
+      acqAll.status === 200 && acqAll.text.indexOf('"key":"rail_operator"') >= 0 &&
+      acqAll.text.indexOf('"builtin":false') >= 0 && acqAll.text.indexOf(waitReview) >= 0,
+      acqAll.text.slice(0, 140));
+    ok("the owner sets a scope over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "scope", name: "Iran to Europe",
+          countries: ["IR", "DE"], categories: ["buyer", "rail_operator"] }) })).status === 200);
+    const actHttp = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "activity", partyId: partyId, repId: aiRepId,
+        note: "A second warehouse in Hamburg", source: "the company's news page" }) });
+    ok("an activity about a company in the registry is recorded, not an attribution",
+      actHttp.status === 200 && actHttp.text.indexOf("no commission") >= 0,
+      actHttp.text.slice(0, 140));
+    const flaggedHttp = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "validate", id: decidedLeadId,
+        status: "flagged", note: "the source page is old" }) });
+    ok("the owner flags an old source over HTTP", flaggedHttp.status === 200 &&
+      flaggedHttp.text.indexOf('"status":"flagged"') >= 0,
+      flaggedHttp.text.slice(0, 160));
+    const acqAfter = await askC("/api/acquisition", { headers: { cookie: cookie } });
+    ok("the list carries the scope and the activity",
+      acqAfter.status === 200 && acqAfter.text.indexOf("Iran to Europe") >= 0 &&
+      acqAfter.text.indexOf("A second warehouse in Hamburg") >= 0,
+      acqAfter.text.slice(0, 140));
+
+    /* ---- OD-19 over HTTP: the register of discovery sources, the owner's
+       approval, the page on the source's domain, the fetch reports, the
+       pause and resume, the recheck and the old records ---- */
+    const srcList = await askC("/api/acquisition?sources=1", { headers: { cookie: cookie } });
+    ok("the owner reads the source register over HTTP, every source proposed",
+      srcList.status === 200 && srcList.text.indexOf('"id":"wikidata"') >= 0 &&
+      srcList.text.indexOf('"status":"proposed"') >= 0 &&
+      srcList.text.indexOf('"needsOwnerApproval":true') >= 0 &&
+      srcList.text.indexOf('"needsOwnerApproval":false') >= 0, srcList.text.slice(0, 160));
+    ok("a scoped account reads the sources but adds none over HTTP",
+      (await askC("/api/acquisition?sources=1", { headers: { cookie: salesCookie } })).status === 200 &&
+      (await askC("/api/acquisition", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "source", key: "local_chamber", name: "Chamber",
+          domain: "chamber.example", groups: ["trade"], access: "free_open" }) })).status === 403);
+    const srcSaved = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "source", key: "local_chamber",
+        name: "Isfahan Chamber of Commerce", domain: "chamber.example",
+        countries: ["IR"], groups: ["trade", "service"], access: "free_open" }) });
+    ok("the owner adds a discovery source to the register over HTTP",
+      srcSaved.status === 200 && srcSaved.text.indexOf('"builtin":false') >= 0 &&
+      srcSaved.text.indexOf('"status":"proposed"') >= 0, srcSaved.text.slice(0, 160));
+    ok("a source that is not approved registers no lead over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Chamber Steel Co", country: "IR", sourceId: "local_chamber",
+          sourceUrl: "https://chamber.example/members/steel",
+          evidence: "the directory entry" }) })).status === 403);
+    ok("only the owner approves a source over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "source-approve", id: "local_chamber",
+          decision: "approved" }) })).status === 403);
+    const srcApproved = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "source-approve", id: "local_chamber",
+        decision: "approved" }) });
+    ok("the owner approves the source over HTTP",
+      srcApproved.status === 200 && srcApproved.text.indexOf('"status":"approved"') >= 0,
+      srcApproved.text.slice(0, 140));
+    ok("a page outside the domain of an approved source is refused over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Chamber Steel Co", country: "IR", sourceId: "local_chamber",
+          sourceUrl: "https://elsewhere.example/page",
+          evidence: "a page" }) })).status === 400);
+    ok("a page URL carrying sign-in is refused over HTTP, not quietly cleaned",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Sign In Page Co", country: "IR", sourceId: "local_chamber",
+          sourceUrl: "https://user:pass@chamber.example/private",
+          evidence: "a page" }) })).status === 400);
+    const srcLead = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Chamber Steel Co", country: "IR", sourceId: "local_chamber",
+        sourceUrl: "https://chamber.example/members/steel",
+        evidence: "the directory entry" }) });
+    let srcLeadId = "";
+    try { srcLeadId = String(JSON.parse(srcLead.text).lead.id || ""); } catch (err) {}
+    ok("a discovery from the approved source keeps its source, page and evidence over HTTP",
+      srcLead.status === 200 && srcLeadId.indexOf("LEAD-") === 0 &&
+      srcLead.text.indexOf('"sourceId":"local_chamber"') >= 0 &&
+      srcLead.text.indexOf("the directory entry") >= 0, srcLead.text.slice(0, 180));
+    const srcReport = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "source-report", id: "local_chamber", ok: false,
+        code: "403", note: "the site refused the robot" }) });
+    ok("a failed fetch is reported over HTTP with its code",
+      srcReport.status === 200 && srcReport.text.indexOf('"errorCount":1') >= 0 &&
+      srcReport.text.indexOf("403") >= 0, srcReport.text.slice(0, 160));
+    const srcPaused = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "source-state", id: "local_chamber",
+        decision: "paused", reason: "the robots file refused the robot" }) });
+    ok("the owner pauses the source over HTTP and resumes it",
+      srcPaused.status === 200 && srcPaused.text.indexOf('"status":"paused"') >= 0 &&
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "source-state", id: "local_chamber",
+          decision: "resumed" }) })).text.indexOf('"status":"approved"') >= 0,
+      srcPaused.text.slice(0, 140));
+    /* ---- OD-19, round 32: a manual entry is not a source discovery, a
+       recheck is a real fetch, and the statistics count only a record from
+       a source approved now ---- */
+    const manualLead = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Manual Entry Co", country: "OM", source: "the association's public list",
+        evidence: "the list page", registeredBy: "ai" }) });
+    let manualLeadId = "";
+    try { manualLeadId = String(JSON.parse(manualLead.text).lead.id || ""); } catch (err) {}
+    ok("a manual entry is no AI discovery and no representative's introduction over HTTP",
+      manualLead.status === 200 && manualLeadId.indexOf("LEAD-") === 0 &&
+      manualLead.text.indexOf('"origin":"manual"') >= 0 &&
+      manualLead.text.indexOf('"registeredBy":"manual"') >= 0 &&
+      manualLead.text.indexOf('"sourceId":""') >= 0, manualLead.text.slice(0, 200));
+    ok("a manual record cannot claim the source origin over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Claimed Source Co", country: "OM", source: "a directory",
+          evidence: "a page", origin: "source" }) })).status === 400);
+    ok("a source discovery cannot name another source in its text over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "discover", kind: "supplier",
+          company: "Chamber Steel Co", country: "IR", sourceId: "local_chamber",
+          source: "GLEIF LEI records", sourceUrl: "https://chamber.example/members/steel",
+          evidence: "the directory entry" }) })).status === 400);
+    const srcRecheck = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "recheck", id: srcLeadId,
+        sourceUrl: "https://members.chamber.example/steel" }) });
+    ok("a recheck refuses a name that is not public before any request, not a check",
+      srcRecheck.status === 200 && srcRecheck.text.indexOf('"checked":false') >= 0 &&
+      (srcRecheck.text.indexOf('"result":"unavailable"') >= 0 ||
+        srcRecheck.text.indexOf('"result":"timeout"') >= 0 ||
+        srcRecheck.text.indexOf('"result":"blocked"') >= 0) &&
+      srcRecheck.text.indexOf('"status":"unverified"') >= 0 &&
+      srcRecheck.text.indexOf('"status":"discovered"') >= 0 &&
+      srcRecheck.text.indexOf("s3cr3t") === -1, srcRecheck.text.slice(0, 240));
+    ok("a second fetch of the source in the minimum interval is refused over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "recheck", id: srcLeadId }) })).status === 429);
+    ok("a recheck of a manual record is refused over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "recheck", id: manualLeadId }) })).status === 400);
+    ok("a scoped account runs no recheck over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "recheck", id: srcLeadId }) })).status === 403);
+    ok("a scoped account runs no prepared candidate test over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "probe", sourceId: "local_chamber",
+          name: "Chamber" }) })).status === 403);
+    ok("the prepared test of a source the owner has not approved is refused over HTTP",
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "probe", sourceId: "wikidata",
+          name: "Maersk" }) })).status === 403);
+    const srcPaused2 = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "source-state", id: "local_chamber",
+        decision: "paused", reason: "a recheck must not fetch a paused source" }) });
+    ok("a paused source is not fetched by a recheck over HTTP",
+      srcPaused2.status === 200 &&
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "recheck", id: srcLeadId }) })).status === 403 &&
+      (await askC("/api/acquisition", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "source-state", id: "local_chamber",
+          decision: "resumed" }) })).status === 200, srcPaused2.text.slice(0, 140));
+    const srcStale = await askC("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "stale", days: 180,
+        now: Date.now() + 200 * 86400000 }) });
+    ok("the old records are listed over HTTP for a new check",
+      srcStale.status === 200 && srcStale.text.indexOf(srcLeadId) >= 0,
+      srcStale.text.slice(0, 140));
+    const acqSourcesAfter = await askC("/api/acquisition", { headers: { cookie: cookie } });
+    ok("the list carries the sources, the statistics and the origin of each record",
+      acqSourcesAfter.status === 200 && acqSourcesAfter.text.indexOf("local_chamber") >= 0 &&
+      acqSourcesAfter.text.indexOf('"id":"wikidata"') >= 0 &&
+      acqSourcesAfter.text.indexOf('"stats":{"total"') >= 0 &&
+      acqSourcesAfter.text.indexOf('"origin":"manual"') >= 0 &&
+      acqSourcesAfter.text.indexOf('"origin":"source"') >= 0 &&
+      acqSourcesAfter.text.indexOf('"manual":') >= 0,
+      acqSourcesAfter.text.slice(0, 200));
+
+    /* ---- the AI usage ledger and the governed assistant over HTTP ---- */
+    ok("the AI usage ledger is refused without a session",
+      (await askC("/api/ai-usage")).status === 401);
+    const spend = await askC("/api/ai-usage", { headers: { cookie: cookie } });
+    ok("the owner reads the AI ledger and the ceiling fails closed with no budget set",
+      spend.status === 200 && spend.text.indexOf('"budgetMicros":0') >= 0 &&
+      spend.text.indexOf('"allowed":false') >= 0, spend.text.slice(0, 160));
+    const assistantCall = await askC("/api/assistant", { method: "POST", headers: owner,
+      body: JSON.stringify({ text: "What is the pipeline worth?" }) });
+    ok("with no model key set the assistant answers from the prepared templates",
+      assistantCall.status === 200 && assistantCall.text.indexOf('"ok":true') >= 0,
+      "status " + assistantCall.status + " " + assistantCall.text.slice(0, 120));
+
+    /* ---- the logistics register over HTTP ---- */
+    const ship = await askC("/api/logistics", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", simulated: true }) });
+    let shipId = "";
+    try { shipId = String(JSON.parse(ship.text).shipment.id || ""); } catch (err) {}
+    ok("a shipment is booked for the deal and labelled simulated", ship.status === 200 &&
+      shipId.indexOf("SHP-") === 0 && ship.text.indexOf('"onlySimulated":true') >= 0,
+      ship.text.slice(0, 140));
+    ok("a shipment event without its label is refused",
+      (await askC("/api/logistics", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "event", id: shipId, code: "in_transit" }) })).status === 400);
+    const moved = await askC("/api/logistics", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit",
+        simulated: false }) });
+    ok("a recorded event moves the shipment and is counted apart",
+      moved.status === 200 && moved.text.indexOf('"status":"in_transit"') >= 0 &&
+      moved.text.indexOf('"recordedEvents":1') >= 0, moved.text.slice(0, 160));
+    const shipped = await askC("/api/logistics?deal=DEAL-000005", { headers: { cookie: cookie } });
+    ok("the deal's shipments are read back", shipped.status === 200 &&
+      shipped.text.indexOf(shipId) >= 0);
+    ok("no shipment is read without a session",
+      (await askC("/api/logistics?deal=DEAL-000005")).status === 401);
+
+    /* ---- the support centre over HTTP ---- */
+    const tck = await askC("/api/tickets", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "create", subject: "Question on a request",
+        message: "When is the quote expected?" }) });
+    let ticketId = "";
+    try { ticketId = String(JSON.parse(tck.text).ticket.id || ""); } catch (err) {}
+    ok("a signed-in account opens its own support ticket", tck.status === 200 &&
+      ticketId.indexOf("TCK-") === 0 && tck.text.indexOf('"status":"open"') >= 0,
+      tck.text.slice(0, 140));
+    const ownTickets = await askC("/api/tickets", { headers: { cookie: salesCookie } });
+    ok("the account reads its ticket", ownTickets.status === 200 &&
+      ownTickets.text.indexOf(ticketId) >= 0);
+    ok("closing a ticket needs its reason",
+      (await askC("/api/tickets", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "close", id: ticketId, reason: "" }) })).status === 400);
+    ok("no ticket is read without a session", (await askC("/api/tickets")).status === 401);
+
+    /* ---- the one commission truth of a deal ---- */
+    ok("the commission truth needs a deal id",
+      (await askC("/api/commission", { headers: { cookie: cookie } })).status === 400);
+    const truth = await askC("/api/commission?deal=DEAL-000005",
+      { headers: { cookie: cookie } });
+    ok("the commission truth names its source and carries the deal's commission",
+      truth.status === 200 && truth.text.indexOf('"dealId":"DEAL-000005"') >= 0 &&
+      truth.text.indexOf('"source"') >= 0, truth.text.slice(0, 160));
+    ok("a scoped account without cost:read is refused the commission truth",
+      (await askC("/api/commission?deal=DEAL-000005",
+        { headers: { cookie: salesCookie } })).status === 403);
+    const reportOut = await askC("/api/report", { headers: { cookie: cookie } });
+    ok("the report carries the commission truth of its deals, naming any difference",
+      reportOut.status === 200 && reportOut.text.indexOf('"commissionTruth"') >= 0 &&
+      reportOut.text.indexOf('"differs"') >= 0, reportOut.text.slice(0, 160));
+
+    /* ---- the invoice register over HTTP ---- */
+    ok("no invoice is read without a session", (await askC("/api/invoices")).status === 401);
+    const inv = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 2500, dueDate: "2026-03-01" }) });
+    let invId = "";
+    try { invId = String(JSON.parse(inv.text).invoice.id || ""); } catch (err) {}
+    ok("the owner drafts an invoice for a deal", inv.status === 200 &&
+      invId.indexOf("INV-") === 0 && inv.text.indexOf('"status":"draft"') >= 0,
+      inv.text.slice(0, 140));
+    const issuedInv = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invId }) });
+    ok("the invoice is issued", issuedInv.status === 200 &&
+      issuedInv.text.indexOf('"status":"issued"') >= 0, issuedInv.text.slice(0, 120));
+    ok("a seller cannot pay an invoice",
+      (await askC("/api/invoices", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ action: "pay", id: invId, paymentId: "I-1", amount: 100,
+          ref: "R-1", eventId: "H-1" }) })).status === 403);
+  } catch (err) {
+    ok("the collection ledger HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Two independent accounts over the four owner-scoped lists — deals, tasks,
+   messages and contacts: account A makes a record and reads it; account B cannot
+   read it or change it; the owner reads every row. A row with no owner (the
+   sample rows) is invisible to a scoped account. A deal made by a scoped account
+   needs an offer on a case of its own — offers hang on RFQ cases — so the deal
+   here is made by the owner and stamped with A's account. Nothing of this is a
+   database test: ownership after a restart is not provable without one. */
+async function ownerListsTest() {
+  const port = 8113;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", DATABASE_URL: "", DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function askL(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = {};
+    try { body = JSON.parse(text); } catch (err) { body = {}; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      if ((await askL("/api/health")).status === 200) { up = true; break; }
+    } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the owner-lists server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const ownerLogin = await askL("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(ownerLogin.headers.get("set-cookie") || "").split(";")[0] };
+
+    async function account(email, name, repId, role, supplierId) {
+      const invited = await askL("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "invite", name: name, email: email,
+          role: role || "sales", repId: repId || "", supplierId: supplierId || "" }) });
+      await askL("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: invited.body.token, password: "lists-pass-9" }) });
+      const login = await askL("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: email, password: "lists-pass-9" }) });
+      return { "content-type": "application/json", "x-irx-csrf": "1",
+        cookie: String(login.headers.get("set-cookie") || "").split(";")[0],
+        id: String((login.body && (login.body.account || login.body) || {}).id || "") };
+    }
+    const a = await account("lists.a@example.com", "Account A");
+    const b = await account("lists.b@example.com", "Account B");
+    ok("account A and account B sign in independently",
+      Boolean(a.cookie) && Boolean(b.cookie) && a.cookie !== b.cookie);
+
+    const aMsg = await askL("/api/message", { method: "POST", headers: a,
+      body: JSON.stringify({ fa: "پیام الف", en: "Message of A", requestId: "lists-msg-a" }) });
+    const aContact = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "contact-create", name: "A's own contact" }) });
+    const ownerState = await askL("/api/state", { headers: { cookie: owner.cookie } });
+    let buyerId = "";
+    try { buyerId = String((ownerState.body.data.buyers[0] || {}).id || ""); } catch (err) {}
+    const aTask = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "task-create", id: buyerId }) });
+    ok("account A makes a message, a contact and a task of its own",
+      aMsg.status === 200 && Boolean(aMsg.body.id) && aContact.status === 200 &&
+      Boolean(aContact.body.id) && aTask.status === 200 && Boolean(aTask.body.id),
+      [aMsg.status, aContact.status, aTask.status].join(","));
+
+    /* The owner makes one deal and stamps it with A's account: a scoped account
+       cannot make a deal itself (an offer hangs on an RFQ case, not on its own). */
+    const stamped = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "records", list: "deals", rows: [
+        { id: "DEAL-LISTS-A", requestId: "", offerId: "", supplierId: "",
+          supplierName: "", product: "Pistachio", buyerCompany: "", value: 0,
+          commission: 0, fee: 0, stage: "offer_evaluation", ownerId: a.id },
+        { id: "DEAL-LISTS-NONE", requestId: "", offerId: "", supplierId: "",
+          supplierName: "", product: "Saffron", buyerCompany: "", value: 0,
+          commission: 0, fee: 0, stage: "offer_evaluation", ownerId: "" }
+      ] }) });
+    ok("the owner makes a deal stamped with A and one with no owner",
+      stamped.status === 200 && Boolean(a.id), "status " + stamped.status);
+
+    const aState = await askL("/api/state", { headers: { cookie: a.cookie } });
+    const bState = await askL("/api/state", { headers: { cookie: b.cookie } });
+    const ownerAll = await askL("/api/state", { headers: { cookie: owner.cookie } });
+    const ids = function (answer, list) {
+      try { return (answer.body.data[list] || []).map(function (one) { return one.id; }); }
+      catch (err) { return []; }
+    };
+    ok("account A reads its own message and no sample message",
+      ids(aState, "messages").length === 1 && ids(aState, "messages")[0] === aMsg.body.id,
+      String(ids(aState, "messages").join(",")));
+    ok("account B reads none of A's messages, contacts, tasks or deals",
+      ids(bState, "messages").length === 0 && ids(bState, "contacts").length === 0 &&
+      ids(bState, "tasks").length === 0 && ids(bState, "deals").length === 0,
+      [ids(bState, "messages").length, ids(bState, "contacts").length,
+        ids(bState, "tasks").length, ids(bState, "deals").length].join(","));
+    ok("account A reads its own contact and task",
+      ids(aState, "contacts").length === 1 && ids(aState, "contacts")[0] === aContact.body.id &&
+      ids(aState, "tasks").length === 1 && ids(aState, "tasks")[0] === aTask.body.id);
+    ok("a deal with no owner is invisible to a scoped account",
+      ids(aState, "deals").length === 1 && ids(aState, "deals")[0] === "DEAL-LISTS-A",
+      ids(aState, "deals").join(","));
+    ok("the owner reads every row: A's and the unowned deal",
+      ids(ownerAll, "deals").indexOf("DEAL-LISTS-A") >= 0 &&
+      ids(ownerAll, "deals").indexOf("DEAL-LISTS-NONE") >= 0 &&
+      ids(ownerAll, "messages").indexOf(aMsg.body.id) >= 0 &&
+      ids(ownerAll, "contacts").indexOf(aContact.body.id) >= 0 &&
+      ids(ownerAll, "tasks").indexOf(aTask.body.id) >= 0);
+
+    const attack = async function (path, type, id) {
+      return askL(path, { method: "POST", headers: b,
+        body: JSON.stringify({ type: type, id: id, requestId: "lists-attack-" + type }) });
+    };
+    ok("account B cannot advance or lose account A's deal",
+      (await attack("/api/action", "deal-advance", "DEAL-LISTS-A")).status === 403 &&
+      (await attack("/api/action", "deal-advance", "DEAL-LISTS-NONE")).status === 403 &&
+      (await attack("/api/action", "deal-lost", "DEAL-LISTS-A")).status === 403);
+    ok("account B cannot move account A's contact or message to the trash",
+      (await attack("/api/action", "contact-delete", aContact.body.id)).status === 403 &&
+      (await attack("/api/action", "message-delete", aMsg.body.id)).status === 403 &&
+      (await attack("/api/action", "task-done", aTask.body.id)).status === 403);
+    ok("account A changes its own records",
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "deal-advance", id: "DEAL-LISTS-A" }) })).status === 200 &&
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "task-done", id: aTask.body.id }) })).status === 200 &&
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "contact-delete", id: aContact.body.id }) })).status === 200);
+    ok("the owner keeps the right of every row",
+      (await askL("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify({ type: "message-delete", id: aMsg.body.id,
+          requestId: "lists-owner-delete-1" }) })).status === 200);
+
+    /* Delete and restore in the basket: a trashed row is a whole copy of the row
+       it was, so its person is the `ownerId` inside the copy. A reads the basket
+       for its own items and restores only those; B reads none of it and restores
+       none of A's; an item with no owner stays out of both baskets. */
+    const bare = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [
+        { id: "C-LISTS-NONE", name: "No owner", title: "", channel: "", at: 1 }
+      ], requestId: "lists-bare-contact" }) });
+    const bareGone = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "contact-delete", id: "C-LISTS-NONE",
+        requestId: "lists-bare-delete" }) });
+    ok("the owner deletes a contact with no owner",
+      bare.status === 200 && bareGone.status === 200, bareGone.text.slice(0, 120));
+    const basketA = await askL("/api/state", { headers: { cookie: a.cookie } });
+    const basketB = await askL("/api/state", { headers: { cookie: b.cookie } });
+    const basketAll = await askL("/api/state", { headers: { cookie: owner.cookie } });
+    const trashA = (basketA.body.data && basketA.body.data.trash) || [];
+    const trashB = (basketB.body.data && basketB.body.data.trash) || [];
+    const trashAll = (basketAll.body.data && basketAll.body.data.trash) || [];
+    const trContact = trashA.filter(function (one) { return one.kind === "contact"; })[0] || {};
+    const trMessage = trashA.filter(function (one) { return one.kind === "message"; })[0] || {};
+    const trBare = trashAll.filter(function (one) {
+      return one.record && one.record.id === "C-LISTS-NONE";
+    })[0] || {};
+    ok("account A reads the basket of its own two deleted items",
+      trashA.length === 2 && Boolean(trContact.record) &&
+      trContact.record.id === aContact.body.id &&
+      Boolean(trMessage.record) && trMessage.record.id === aMsg.body.id &&
+      trContact.record.ownerId === a.id, trashA.length + "");
+    ok("account B reads no item of account A's basket and no item with no owner",
+      trashB.length === 0, trashB.length + "");
+    ok("the owner reads the whole basket, the item with no owner included",
+      trashAll.length === 3 && Boolean(trBare.id), trashAll.length + "");
+    ok("account A restores its own contact from the basket",
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "contact-back", id: trContact.id,
+          requestId: "lists-back-own-1" }) })).status === 200);
+    ok("account B cannot restore account A's message or an item with no owner",
+      (await askL("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "message-back", id: trMessage.id,
+          requestId: "lists-back-b-1" }) })).status === 403 &&
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "contact-back", id: trBare.id,
+          requestId: "lists-back-bare-1" }) })).status === 403);
+
+    /* D2-18: a scoped account opens its own request, makes a buyer-side offer
+       on it and the deal on that offer; another account touches neither. */
+    const ownRequest = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 100, unit: "kg",
+        currency: "USD" }) });
+    const ownRequestId = String(ownRequest.body.id || "");
+    ok("account A opens its own request", ownRequest.status === 200 &&
+      ownRequestId.indexOf("REQ-ACCT-") === 0, ownRequest.text.slice(0, 120));
+    /* The database's `requests.buyer_id` points at a row of `buyers`: the account id
+       is the owner of the case and never the buyer id, or the database refuses the
+       case ("a link to a record that is not there") and only the memory copy keeps
+       it. The buyer the page shows is the name the session acts with. */
+    const ownCase = ownRequest.body.request || {};
+    ok("the case an account opens keeps the account as owner and no buyer row id as buyer",
+      String(ownCase.ownerId || "") === a.id && String(ownCase.buyerId || "") === "" &&
+      String(ownCase.buyer || "") === "Account A",
+      [ownCase.ownerId, ownCase.buyerId, ownCase.buyer].join("|"));
+    const unknownBuyer = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, buyerId: "USR-NOT-A-BUYER",
+        requestId: "lists-own-buyer-unknown" }) });
+    ok("a buyer id that names no buyer row is refused",
+      unknownBuyer.status === 404, unknownBuyer.text.slice(0, 120));
+    const ownOffer = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "offer-create", caseId: ownRequestId,
+        side: "buyer", price: "1200", currency: "USD",
+        requestId: "lists-own-offer-1" }) });
+    const ownOfferId = String(ownOffer.body.id || "");
+    ok("account A makes a buyer-side offer on its own request",
+      ownOffer.status === 200 && ownOfferId.indexOf("OFF-") === 0,
+      ownOffer.text.slice(0, 120));
+    ok("account B cannot make an offer on account A's request",
+      (await askL("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "offer-create", caseId: ownRequestId,
+          side: "buyer", price: "1100", currency: "USD",
+          requestId: "lists-own-offer-b" }) })).status === 403);
+    const ownDeal = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "deal-create", caseId: ownRequestId,
+        offerId: ownOfferId, requestId: "lists-own-deal-1" }) });
+    const ownDealId = String(ownDeal.body.id || "");
+    ok("account A makes the deal on the offer of its own request",
+      ownDeal.status === 200 && ownDealId.indexOf("DEAL-") === 0,
+      ownDeal.text.slice(0, 120));
+    ok("account B cannot advance account A's own deal",
+      (await askL("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "deal-advance", id: ownDealId,
+          requestId: "lists-own-adv-b" }) })).status === 403);
+    ok("account A advances its own deal",
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "deal-advance", id: ownDealId,
+          requestId: "lists-own-adv-a" }) })).status === 200);
+    const afterOwn = await askL("/api/state", { headers: { cookie: a.cookie } });
+    const bAfterOwn = await askL("/api/state", { headers: { cookie: b.cookie } });
+    ok("account A reads its own request, offer and deal",
+      ids(afterOwn, "requests").indexOf(ownRequestId) >= 0 &&
+      ids(afterOwn, "offers").indexOf(ownOfferId) >= 0 &&
+      ids(afterOwn, "deals").indexOf(ownDealId) >= 0,
+      ids(afterOwn, "deals").join(","));
+    ok("account B reads none of A's request, offer or deal",
+      ids(bAfterOwn, "requests").indexOf(ownRequestId) === -1 &&
+      ids(bAfterOwn, "offers").indexOf(ownOfferId) === -1 &&
+      ids(bAfterOwn, "deals").indexOf(ownDealId) === -1,
+      ids(bAfterOwn, "deals").join(","));
+
+    /* ---- the representative's commission payment: the share the owner approved,
+       the four states, the real deposit with its receipt, and who reads it ---- */
+    const repA = await askL("/api/reps", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Payout Rep A",
+        email: "payout.a@example.com", country: "DE" }) });
+    const repAId = String((repA.body.representative || {}).id || "");
+    ok("a representative is created for the payment test", repA.status === 200 &&
+      repAId.indexOf("REP-") === 0, repA.text.slice(0, 120));
+    for (const step of ["under_review", "approved", "active"]) {
+      await askL("/api/reps", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "status", id: repAId, status: step }) });
+    }
+    const repLinked = await account("lists.rep.a@example.com", "Rep A", repAId);
+    const repOther = await account("lists.rep.b@example.com", "Rep B", "REP-NOT-A-REP");
+    const trader = await account("lists.trade@example.com", "Trader", "", "trade");
+    ok("the representative's account is linked to its representative",
+      Boolean(repLinked.cookie) && Boolean(repOther.cookie) && Boolean(trader.cookie));
+    const payDeal = "DEAL-PAY-1";
+    await askL("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "due", dealId: payDeal, currency: "USD", due: 1000 }) });
+    await askL("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: payDeal, id: "PC-1", amount: 600,
+        ref: "R-1", currency: "USD", at: Date.now() - 5000 }) });
+    const payApproved = await askL("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reward-approve", dealId: payDeal, eventId: "PC-1",
+        attributions: [{ repId: repAId, side: "buyer", approvedAt: Date.now() - 9000,
+          evidenced: true }] }) });
+    ok("the owner's approval names the share for the representative",
+      payApproved.status === 200 && payApproved.body.approval &&
+      payApproved.body.approval.rewards[0].minor === 90, payApproved.text.slice(0, 120));
+    const payList1 = await askL("/api/rep-payments", { headers: repLinked });
+    ok("the representative reads its share as waiting for settlement, never as paid",
+      payList1.status === 200 && payList1.body.shares.length === 1 &&
+      payList1.body.shares[0].status === "waiting_settlement" &&
+      payList1.body.shares[0].payment === null, payList1.text.slice(0, 160));
+    const slip = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+9nAAAAABJRU5ErkJggg==";
+    const payEarly = await askL("/api/rep-payments", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", repId: repAId, dealId: payDeal, eventId: "PC-1",
+        amount: 90, currency: "USD", paidAt: "2026-12-16", method: "bank", ref: "TX-1",
+        receipt: { fileName: "slip.png", mime: "image/png", data: slip } }) });
+    ok("a payment is refused before the deal is fully settled with IRX",
+      payEarly.status === 409 && payEarly.text.indexOf("not fully settled") >= 0,
+      payEarly.status + " " + payEarly.text.slice(0, 120));
+    await askL("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: payDeal, id: "PC-2", amount: 400,
+        ref: "R-2", currency: "USD" }) });
+    const payList2 = await askL("/api/rep-payments", { headers: repLinked });
+    ok("after settlement the share awaits the company's deposit and is not paid yet",
+      payList2.status === 200 && payList2.body.shares[0].status === "awaiting_deposit" &&
+      payList2.body.shares[0].payment === null, payList2.text.slice(0, 160));
+    ok("another representative reads no row of it and a scoped account no ledger",
+      (await askL("/api/rep-payments", { headers: repOther })).body.shares.length === 0 &&
+      (await askL("/api/collections", { headers: repLinked })).status === 403);
+    ok("a trade account records no payment: only the owner or finance does",
+      (await askL("/api/rep-payments", { method: "POST", headers: trader,
+        body: JSON.stringify({ action: "pay", repId: repAId, dealId: payDeal, eventId: "PC-1",
+          amount: 90, currency: "USD", method: "bank", ref: "TX-1",
+          receipt: { fileName: "slip.png", mime: "image/png", data: slip } }) })).status === 403);
+    const payWrong = await askL("/api/rep-payments", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", repId: repAId, dealId: payDeal, eventId: "PC-1",
+        amount: 85, currency: "USD", method: "bank", ref: "TX-1",
+        receipt: { fileName: "slip.png", mime: "image/png", data: slip } }) });
+    ok("a paid amount other than the approved share is refused, naming the share",
+      payWrong.status === 400 && payWrong.text.indexOf("90 USD") >= 0, payWrong.text.slice(0, 120));
+    ok("a payment without a real receipt image is refused",
+      (await askL("/api/rep-payments", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "pay", repId: repAId, dealId: payDeal, eventId: "PC-1",
+          amount: 90, currency: "USD", method: "bank", ref: "TX-1" }) })).status === 400);
+    const payDone = await askL("/api/rep-payments", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", repId: repAId, dealId: payDeal, eventId: "PC-1",
+        amount: 90, currency: "USD", paidAt: "2026-12-16", method: "exchange",
+        ref: "TX-9001", receipt: { fileName: "slip.png", mime: "image/png", data: slip } }) });
+    const payId = String((payDone.body.payment || {}).id || "");
+    ok("the owner records the real deposit with its receipt, linked to rep, deal and payment",
+      payDone.status === 200 && payId.indexOf("PAY-") === 0 &&
+      payDone.body.payment.repId === repAId && payDone.body.payment.dealId === payDeal &&
+      payDone.body.payment.eventId === "PC-1" && payDone.body.payment.amount === 90 &&
+      payDone.body.payment.ref === "TX-9001" &&
+      payDone.body.payment.receipt.fileName === "slip.png" &&
+      payDone.body.payment.receipt.data === undefined, payDone.text.slice(0, 160));
+    const payList3 = await askL("/api/rep-payments", { headers: repLinked });
+    ok("the representative now reads it as paid, with amount, date and receipt",
+      payList3.status === 200 && payList3.body.shares[0].status === "paid" &&
+      payList3.body.shares[0].payment.amount === 90 &&
+      payList3.body.shares[0].payment.paidAt === "2026-12-16" &&
+      payList3.body.shares[0].payment.receipt.fileName === "slip.png",
+      payList3.text.slice(0, 160));
+    ok("the same share is not recorded as paid twice",
+      (await askL("/api/rep-payments", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "pay", repId: repAId, dealId: payDeal, eventId: "PC-1",
+          amount: 90, currency: "USD", method: "bank", ref: "TX-2",
+          receipt: { fileName: "slip2.png", mime: "image/png",
+            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" } }) })).status === 409);
+    const payReceiptMine = await askL(
+      "/api/rep-payments?receipt=" + encodeURIComponent(payId), { headers: repLinked });
+    ok("the representative reads the receipt image of its own payment as an attachment",
+      payReceiptMine.status === 200 &&
+      String(payReceiptMine.headers.get("content-type")) === "image/png" &&
+      String(payReceiptMine.headers.get("cache-control")) === "no-store" &&
+      String(payReceiptMine.headers.get("content-disposition")).indexOf("attachment") === 0 &&
+      payReceiptMine.text.length > 0, "status " + payReceiptMine.status);
+    ok("another representative reads no receipt, the owner does, and a visitor nothing",
+      (await askL("/api/rep-payments?receipt=" + encodeURIComponent(payId),
+        { headers: repOther })).status === 403 &&
+      (await askL("/api/rep-payments?receipt=" + encodeURIComponent(payId),
+        { headers: { cookie: owner.cookie, "x-irx-csrf": "1" } })).status === 200 &&
+      (await askL("/api/rep-payments")).status === 401);
+    const sup = await account("lists.sup@example.com", "Supplier S", "", "supplier", "SUP-000001");
+    const supOffer = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "offer-create", rfqId: "RFQ-000001",
+        supplierId: "SUP-000001", side: "supplier", price: "500", currency: "USD" }) });
+    ok("the owner records an offer for the supplier", supOffer.status === 200 &&
+      String(supOffer.body.id || "").indexOf("OFF-") === 0, supOffer.text.slice(0, 120));
+    const supState = await askL("/api/state", { headers: sup });
+    ok("the supplier reads its own offer only and no other row of the company",
+      supState.status === 200 && supState.body.data.offers.length === 1 &&
+      supState.body.data.offers[0].supplierId === "SUP-000001" &&
+      supState.body.data.offers[0].id === supOffer.body.id &&
+      (supState.body.data.requests || []).length === 0,
+      supState.text.slice(0, 160));
+    const supPlain = await account("lists.sup2@example.com", "Supplier unlinked", "", "supplier", "");
+    const supShips = await askL("/api/logistics", { headers: sup });
+    ok("the supplier reads its own shipment register only, scoped, and the page is open",
+      supShips.status === 200 && supShips.body.scoped === true &&
+      Array.isArray(supShips.body.shipments) && supShips.body.shipments.length === 0 &&
+      (await askL("/api/logistics", { headers: supPlain })).status === 403 &&
+      (await askL("/api/logistics", { headers: trader })).status === 200 &&
+      (await askL("/irx-supplier.html")).status === 200,
+      supShips.text.slice(0, 120));
+    ok("a supplier records no shipment and no event of a shipment it does not own",
+      (await askL("/api/logistics", { method: "POST", headers: sup,
+        body: JSON.stringify({ action: "create", dealId: "DEAL-000001" }) })).status === 403 &&
+      (await askL("/api/logistics", { method: "POST", headers: supPlain,
+        body: JSON.stringify({ action: "event", id: "SHIP-NOPE" }) })).status === 403 &&
+      (await askL("/api/logistics", { method: "POST", headers: sup,
+        body: JSON.stringify({ action: "event", id: "SHIP-NOPE", code: "in_transit",
+          simulated: false }) })).status === 404);
+
+    /* ---- P4: the meeting room, the schedule and the free translation substitute ---- */
+    const mtgPeople = [];
+    for (let i = 1; i <= 10; i += 1) {
+      mtgPeople.push({ name: "Guest " + i, tz: i % 2 ? "Europe/Berlin" : "Asia/Tehran" });
+    }
+    const mtgMade = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "P4 room", dealId: "DEAL-000001",
+        startsAt: Date.now() + 86400000, timezone: "Asia/Tehran", sourceLang: "en",
+        targetLang: "fa", participants: mtgPeople }) });
+    const mtgId = String((mtgMade.body.meeting || {}).id || "");
+    ok("a meeting is created with at least ten participants, its time zone and its case",
+      mtgMade.status === 200 && mtgId.indexOf("MTG-") === 0 &&
+      mtgMade.body.meeting.participants.length === 11 &&
+      mtgMade.body.meeting.dealId === "DEAL-000001" &&
+      String(mtgMade.body.meeting.participants[1].localTime).length === 16,
+      mtgMade.text.slice(0, 160));
+    const mtgRemind = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remind", id: mtgId }) });
+    ok("the reminder marks the invited participants once",
+      mtgRemind.status === 200 && mtgRemind.body.reminded === 10 &&
+      mtgRemind.body.meeting.participants.filter(function (one) {
+        return one.remindedAt;
+      }).length === 10, mtgRemind.text.slice(0, 120));
+    ok("another account reads no meeting by its id and no list of it",
+      (await askL("/api/meetings?id=" + encodeURIComponent(mtgId),
+        { headers: a })).status === 403 &&
+      (await askL("/api/meetings", { headers: a })).body.meetings.length === 0);
+    ok("a meeting keeps no private contact detail in its answer",
+      mtgMade.text.indexOf("@example.com") === -1 && mtgMade.text.indexOf("lists.") === -1);
+    const mtgSlots = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "propose", zones: ["Asia/Tehran", "Europe/Berlin"],
+        from: Date.now(), days: 2 }) });
+    ok("the schedule proposes slots inside each participant's working hours",
+      mtgSlots.status === 200 && Array.isArray(mtgSlots.body.slots) &&
+      mtgSlots.body.slots.length > 0, mtgSlots.text.slice(0, 120));
+    const mtgTr = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "translate", from: "en", to: "fa",
+        text: "price and delivery" }) });
+    ok("the free translation substitute answers with its method and limit named",
+      mtgTr.status === 200 && mtgTr.body.method === "glossary" &&
+      mtgTr.body.text.indexOf("قیمت") >= 0 && mtgTr.body.note.length > 0);
+    const mtgCancelNo = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cancel", id: mtgId }) });
+    const mtgCancel = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cancel", id: mtgId, reason: "P4 test" }) });
+    const mtgTwice = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cancel", id: mtgId, reason: "again" }) });
+    ok("a cancelled meeting needs its reason and is cancelled once",
+      mtgCancelNo.status === 400 && mtgCancel.status === 200 && mtgTwice.status === 409,
+      [mtgCancelNo.status, mtgCancel.status, mtgTwice.status].join(","));
+  } catch (err) {
+    ok("the owner-lists HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 async function main() {
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: Object.assign({}, process.env, {
       PORT: String(PORT),
+      /* This process is a preview with no database of its own: it keeps the
+         sample records in memory and never reads the live one. Memory is written
+         only in a non-production process, so this is the one mode the routes
+         below are tested in; the live process is tested apart (see
+         productionNoDbTest, productionOpenTest and productionCutTest). */
+      IRX_ENV: "preview",
       OWNER_PASSWORD: PASSWORD,
       OWNER_PASSWORD_HASH: "",
       DATABASE_URL: "",
@@ -109,6 +1560,13 @@ async function main() {
       publicStatus.text.slice(0, 120));
     ok("the public backup status says whether a restore could run",
       publicStatus.text.indexOf('"separate":') >= 0, publicStatus.text.slice(0, 120));
+    /* A visitor's answer is configuration only: no live or dev objects, no ping, no
+       DNS lookup, no counts. The owner's answer is the one that has them. */
+    const publicBody = JSON.parse(publicStatus.text || "{}");
+    ok("the public backup status is the limited answer",
+      publicBody.limited === true && publicBody.live === undefined && publicBody.dev === undefined &&
+      publicBody.mainCounts === undefined && publicBody.devCounts === undefined,
+      publicStatus.text.slice(0, 160));
 
     const translate = await ask("/api/translate", {
       method: "POST",
@@ -141,10 +1599,77 @@ async function main() {
     const readiness = await ask("/api/readiness");
     ok("the readiness report is refused without a session", readiness.status === 401,
       "status " + readiness.status);
+    const p1cReport = await ask("/api/p1c");
+    ok("the guard report is refused without a session", p1cReport.status === 401,
+      "status " + p1cReport.status);
+    const p1FinalReport = await ask("/api/p1-final");
+    ok("the P1 final report is refused without a session", p1FinalReport.status === 401,
+      "status " + p1FinalReport.status);
+    const incidentReport = await ask("/api/incident");
+    ok("the incident report is refused without a session", incidentReport.status === 401,
+      "status " + incidentReport.status);
+    const surfacesReport = await ask("/api/surfaces");
+    ok("the surfaces report is refused without a session", surfacesReport.status === 401,
+      "status " + surfacesReport.status);
+    const allowlistReport = await ask("/api/allowlist");
+    ok("the allowlist report is refused without a session", allowlistReport.status === 401,
+      "status " + allowlistReport.status);
+    const twoRepoReport = await ask("/api/two-repo");
+    ok("the two-repo design is refused without a session", twoRepoReport.status === 401,
+      "status " + twoRepoReport.status);
+    const validationReport = await ask("/api/validation");
+    ok("the validation report is refused without a session", validationReport.status === 401,
+      "status " + validationReport.status);
+    const environmentReport = await ask("/api/environment");
+    ok("the environment report is refused without a session", environmentReport.status === 401,
+      "status " + environmentReport.status);
+    const auditRunReport = await ask("/api/audit-run");
+    ok("the run report is refused without a session", auditRunReport.status === 401,
+      "status " + auditRunReport.status);
+    const envReviewReport = await ask("/api/env-review");
+    ok("the isolation review is refused without a session", envReviewReport.status === 401,
+      "status " + envReviewReport.status);
+    const networkReport = await ask("/api/network");
+    ok("the representative network is refused without a session", networkReport.status === 401,
+      "status " + networkReport.status);
+    const serviceIntelReport = await ask("/api/service-intel");
+    ok("the service intelligence report is refused without a session",
+      serviceIntelReport.status === 401, "status " + serviceIntelReport.status);
+    const trafficReport = await ask("/api/traffic");
+    ok("the traffic report is refused without a session", trafficReport.status === 401,
+      "status " + trafficReport.status);
+    const statusAuditReport = await ask("/api/status-audit");
+    ok("the project status report is refused without a session",
+      statusAuditReport.status === 401, "status " + statusAuditReport.status);
+    const recoveryReport = await ask("/api/recovery");
+    ok("the recovery report is refused without a session", recoveryReport.status === 401,
+      "status " + recoveryReport.status);
+    const ownershipReport = await ask("/api/ownership");
+    ok("the ownership report is refused without a session", ownershipReport.status === 401,
+      "status " + ownershipReport.status);
+    const runResultReport = await ask("/api/run-result");
+    ok("the validation result is refused without a session", runResultReport.status === 401,
+      "status " + runResultReport.status);
+    const techStatusReport = await ask("/api/tech-status");
+    ok("the technical status report is refused without a session",
+      techStatusReport.status === 401, "status " + techStatusReport.status);
 
     /* ---- the private folders stay private ---- */
-    const docs = await ask("/docs/BACKUP.md");
-    ok("/docs/ is not served", docs.status === 404, "status " + docs.status);
+    /* ---- the private folders stay private, in every spelling ----
+       A rule on a URL misses a capital letter, an encoded slash and a doubled
+       slash, so the server is asked for all three, not only the plain path. */
+    const privatePaths = ["/docs/BACKUP.md", "/docs/P1C-REPORT.md", "/docs/P1-FINAL-REPORT.md",
+      "/docs/", "/docs",
+      "/tools/pages.js", "/tools/", "/server/index.js", "/server/",
+      "/.github/workflows/pages.yml", "/.github/", "/README.md", "/REPORT.md",
+      "/CREDITS.md", "/netlify.toml", "/Dockerfile", "/package.json",
+      "/Docs/BACKUP.md", "/docs%2FBACKUP.md", "//docs//BACKUP.md"];
+    for (const path_ of privatePaths) {
+      const res = await ask(path_);
+      ok(path_ + " is not served", res.status !== 200, "status " + res.status);
+      ok(path_ + " returns no document", res.text.indexOf("# IRX") === -1 &&
+        res.text.indexOf("publish-site") === -1, res.text.slice(0, 40));
+    }
     const serverFile = await ask("/server/index.js");
     ok("/server/ is not served", serverFile.status === 404, "status " + serverFile.status);
 
@@ -173,6 +1698,43 @@ async function main() {
     ok("the sign-in sets a session cookie", cookie.indexOf("irx_session=") === 0);
     ok("the cookie is HttpOnly", String(right.headers.get("set-cookie") || "").indexOf("HttpOnly") >= 0);
 
+    /* ---- the seed reset is closed on the live process ----
+       That rule is asserted by productionNoDbTest: on a live process no change is
+       accepted at all, and the seed reset is refused with 403 and closed. */
+
+    /* ---- a list written from a page that read an older version ----
+       The page sends the version it read with its list. The first write is
+       accepted and moves the version; the second, sent with the version the
+       page still holds, is refused as a conflict instead of writing its list
+       over the rows the first write made current. */
+    const listState = await ask("/api/state", { headers: { cookie: cookie } });
+    let listVersion = 0;
+    let buyersNow = [];
+    try {
+      const parsed = JSON.parse(listState.text);
+      listVersion = Number(parsed.version) || 0;
+      buyersNow = (parsed.data && parsed.data.buyers) || [];
+    } catch (err) {}
+    const listWrite = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "buyers", rows: buyersNow, at: listVersion })
+    });
+    ok("a list written from the page it was read on is accepted", listWrite.status === 200,
+      "status " + listWrite.status + ", body " + listWrite.text.slice(0, 100));
+
+    const staleWrite = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ type: "records", list: "buyers", rows: buyersNow, at: listVersion })
+    });
+    let staleBody = {};
+    try { staleBody = JSON.parse(staleWrite.text); } catch (err) {}
+    ok("a list written from an older page is refused as a conflict", staleWrite.status === 409,
+      "status " + staleWrite.status + ", body " + staleWrite.text.slice(0, 100));
+    ok("the conflict names the data that changed", staleBody.conflict === true,
+      staleWrite.text.slice(0, 100));
+
     /* ---- the owner still gets everything: the guard did not break the app ---- */
     const ownMessages = await ask("/api/messages", { headers: { cookie: cookie } });
     ok("the owner reads the inbox", ownMessages.status === 200, "status " + ownMessages.status);
@@ -200,6 +1762,154 @@ async function main() {
     ok("the migration review is the document itself",
       ownMigration.text.indexOf("بازبینی طرح مرحلهٔ ۳ و ۴") >= 0,
       ownMigration.text.slice(0, 80));
+
+    /* The guard report is the file itself: its own sentence is what proves the
+       route read docs/P1C-REPORT.md and not a second copy kept in the page. */
+    const ownP1c = await ask("/api/p1c",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the guard report", ownP1c.status === 200,
+      "status " + ownP1c.status);
+    ok("the guard report is the document itself",
+      ownP1c.text.indexOf("NOT VERIFIED") >= 0, ownP1c.text.slice(0, 80));
+
+    /* The P1 final report is the file itself: the closed stage, the evidence and
+       the defects found and fixed, read by the owner from its own route. */
+    const ownP1Final = await ask("/api/p1-final",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the P1 final report", ownP1Final.status === 200,
+      "status " + ownP1Final.status);
+    ok("the P1 final report is the document itself",
+      ownP1Final.text.indexOf("P1 FINAL REPORT") >= 0 &&
+      ownP1Final.text.indexOf("Runtime + Database Verified") >= 0,
+      ownP1Final.text.slice(0, 80));
+
+    const ownIncident = await ask("/api/incident",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the incident report", ownIncident.status === 200,
+      "status " + ownIncident.status);
+    ok("the incident report is the document itself",
+      ownIncident.text.indexOf("network connection was lost") >= 0,
+      ownIncident.text.slice(0, 80));
+
+    const ownSurfaces = await ask("/api/surfaces",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the surfaces report", ownSurfaces.status === 200,
+      "status " + ownSurfaces.status);
+    ok("the surfaces report is the document itself",
+      ownSurfaces.text.indexOf("CDN") >= 0, ownSurfaces.text.slice(0, 80));
+
+    const ownAllowlist = await ask("/api/allowlist",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the allowlist report", ownAllowlist.status === 200,
+      "status " + ownAllowlist.status);
+    ok("the allowlist report is the document itself",
+      ownAllowlist.text.indexOf("NOT VERIFIED") >= 0, ownAllowlist.text.slice(0, 80));
+
+    const ownTwoRepo = await ask("/api/two-repo",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the two-repo design", ownTwoRepo.status === 200,
+      "status " + ownTwoRepo.status);
+    ok("the two-repo design is the document itself",
+      ownTwoRepo.text.indexOf("irx-site") >= 0, ownTwoRepo.text.slice(0, 80));
+
+    const ownValidation = await ask("/api/validation",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the validation report", ownValidation.status === 200,
+      "status " + ownValidation.status);
+    ok("the validation report is the document itself",
+      ownValidation.text.indexOf("bazaar-export-8a2u--preview") >= 0,
+      ownValidation.text.slice(0, 80));
+
+    /* ---- the owner's session without the page's own header: refused, and the
+       reason names what is missing instead of asking him to sign in again ---- */
+    const ownNoHeader = await ask("/api/p1c", { headers: { cookie: cookie } });
+    ok("the owner without the change header is refused", ownNoHeader.status === 403,
+      "status " + ownNoHeader.status);
+    ok("the refusal names the missing header",
+      ownNoHeader.text.indexOf("x-irx-csrf") >= 0, ownNoHeader.text.slice(0, 80));
+    ok("a signed-in owner is not told to sign in again",
+      ownNoHeader.text.indexOf("sign in as the owner first") === -1,
+      ownNoHeader.text.slice(0, 80));
+
+    const ownEnvironment = await ask("/api/environment",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the environment report", ownEnvironment.status === 200,
+      "status " + ownEnvironment.status);
+    ok("the environment report is the document itself",
+      ownEnvironment.text.indexOf("IRX_ENV") >= 0, ownEnvironment.text.slice(0, 80));
+
+    const ownAuditRun = await ask("/api/audit-run",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the run report", ownAuditRun.status === 200,
+      "status " + ownAuditRun.status);
+    ok("the run report is the document itself",
+      ownAuditRun.text.indexOf("NOT VERIFIED") >= 0, ownAuditRun.text.slice(0, 80));
+
+    const ownEnvReview = await ask("/api/env-review",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the isolation review", ownEnvReview.status === 200,
+      "status " + ownEnvReview.status);
+    ok("the isolation review is the document itself",
+      ownEnvReview.text.indexOf("IRX_ENV") >= 0, ownEnvReview.text.slice(0, 80));
+
+    const ownNetwork = await ask("/api/network",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the representative network", ownNetwork.status === 200,
+      "status " + ownNetwork.status);
+    ok("the representative network is the document itself",
+      ownNetwork.text.indexOf("نمایندگان") >= 0, ownNetwork.text.slice(0, 80));
+
+    const ownServiceIntel = await ask("/api/service-intel",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the service intelligence report", ownServiceIntel.status === 200,
+      "status " + ownServiceIntel.status);
+    ok("the service intelligence report is the document itself",
+      ownServiceIntel.text.indexOf("ServiceRecommendation") >= 0,
+      ownServiceIntel.text.slice(0, 80));
+
+    const ownTraffic = await ask("/api/traffic",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the traffic report", ownTraffic.status === 200,
+      "status " + ownTraffic.status);
+    ok("the traffic report is the document itself",
+      ownTraffic.text.indexOf("TrafficWindow") >= 0, ownTraffic.text.slice(0, 80));
+
+    const ownStatusAudit = await ask("/api/status-audit",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the project status report", ownStatusAudit.status === 200,
+      "status " + ownStatusAudit.status);
+    ok("the project status report is the document itself",
+      ownStatusAudit.text.indexOf("EXISTS & VERIFIED") >= 0,
+      ownStatusAudit.text.slice(0, 80));
+
+    const ownRecovery = await ask("/api/recovery",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the recovery report", ownRecovery.status === 200,
+      "status " + ownRecovery.status);
+    ok("the recovery report is the document itself",
+      ownRecovery.text.indexOf("CONTROLLED-RECOVERY") >= 0 ||
+      ownRecovery.text.indexOf("وضعیت واقعی Git") >= 0, ownRecovery.text.slice(0, 80));
+
+    const ownOwnership = await ask("/api/ownership",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the ownership report", ownOwnership.status === 200,
+      "status " + ownOwnership.status);
+    ok("the ownership report is the document itself",
+      ownOwnership.text.indexOf("NOT VERIFIED") >= 0, ownOwnership.text.slice(0, 80));
+
+    const ownRunResult = await ask("/api/run-result",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the validation result", ownRunResult.status === 200,
+      "status " + ownRunResult.status);
+    ok("the validation result is the document itself",
+      ownRunResult.text.indexOf("node tools/selftest.js") >= 0, ownRunResult.text.slice(0, 80));
+
+    const ownTechStatus = await ask("/api/tech-status",
+      { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    ok("the owner reads the technical status report", ownTechStatus.status === 200,
+      "status " + ownTechStatus.status);
+    ok("the technical status report is the document itself",
+      ownTechStatus.text.indexOf("FINAL TECHNICAL STATUS") >= 0, ownTechStatus.text.slice(0, 80));
 
     /* ---- the owner's report: numbers counted from the records, read-only ---- */
     const beforeReport = await ask("/api/state", { headers: { cookie: cookie } });
@@ -583,8 +2293,9 @@ async function main() {
       otherDeal = (data.deals || []).filter(function (item) { return item.id === secondDeal; })[0];
       lostTask = (data.tasks || []).filter(function (item) { return item.id === taskId; })[0];
     } catch (err) { lostDeal = null; }
-    ok("the deal is lost", Boolean(lostDeal) && lostDeal.stage === "lost",
-      lostDeal && lostDeal.stage);
+    ok("the deal is lost, and keeps the stage it was on", Boolean(lostDeal) &&
+      lostDeal.status === "lost" && lostDeal.stage !== "lost",
+      lostDeal && (String(lostDeal.status) + " / " + String(lostDeal.stage)));
     ok("the deal keeps its reason", Boolean(lostDeal) &&
       String(lostDeal.lostReason).indexOf("another supplier") >= 0,
       lostDeal && lostDeal.lostReason);
@@ -593,8 +2304,8 @@ async function main() {
       lostDeal && lostDeal.history && lostDeal.history.length);
     ok("the tied task is settled, not left open", Boolean(lostTask) &&
       lostTask.status === "cancelled", lostTask && lostTask.status);
-    ok("the other deal is untouched", Boolean(otherDeal) && otherDeal.stage !== "lost",
-      otherDeal && otherDeal.stage);
+    ok("the other deal is untouched", Boolean(otherDeal) && otherDeal.status !== "lost",
+      otherDeal && otherDeal.status);
     ok("no deal is lost by counting", (function () {
       try {
         return JSON.parse(afterLost.text).data.deals.length === dealsInState;
@@ -727,6 +2438,52 @@ async function main() {
     ok("the ceiling is the one the server names", accepted <= 120, "accepted " + accepted);
     ok("a change past the ceiling is refused", refused === 429, "refused " + refused);
 
+    /* ---- the database screen: a read is refused, a string is never echoed,
+       and a refused string changes nothing. A marker stands in for a secret, so
+       the test proves the answer carries it nowhere. ---- */
+    const setupGet = await ask("/api/setup/database");
+    ok("the database screen refuses a read", setupGet.status === 405, "status " + setupGet.status);
+
+    const stateBeforeSetup = await ask("/api/state", { headers: { cookie: cookie } });
+    const versionBeforeSetup = JSON.parse(stateBeforeSetup.text).version;
+
+    const marker = "mark-" + Date.now();
+    const setupLive = await ask("/api/setup/database", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ url: marker })
+    });
+    ok("a string that is not a connection string is refused", setupLive.status === 400,
+      "status " + setupLive.status);
+    ok("the live refusal does not echo the string", setupLive.text.indexOf(marker) === -1,
+      setupLive.text.slice(0, 60));
+
+    const setupDev = await ask("/api/setup/database", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: JSON.stringify({ url: marker, dev: true })
+    });
+    ok("a dev string that is not a connection string is refused", setupDev.status === 400,
+      "status " + setupDev.status);
+    ok("the dev refusal does not echo the string", setupDev.text.indexOf(marker) === -1,
+      setupDev.text.slice(0, 60));
+
+    const afterSetup = await ask("/api/state", { headers: { cookie: cookie } });
+    ok("a refused connection string changes nothing",
+      afterSetup.status === 200 && JSON.parse(afterSetup.text).version === versionBeforeSetup,
+      "status " + afterSetup.status);
+
+    /* ---- the sign-in record belongs to the owner: the owner reads the last
+       attempts, and each one says what happened ---- */
+    const meOwner = await ask("/api/auth/me", { headers: { cookie: cookie } });
+    let meOwnerData = {};
+    try { meOwnerData = JSON.parse(meOwner.text); } catch (err) { meOwnerData = {}; }
+    ok("the owner reads the sign-in record",
+      meOwner.status === 200 && meOwnerData.signedIn === true, "status " + meOwner.status);
+    ok("the owner sees the last attempts",
+      Array.isArray(meOwnerData.recent) && meOwnerData.recent.length > 0 &&
+      typeof (meOwnerData.recent[0] || {}).kind === "string");
+
     /* ---- signing out ends the session ---- */
     const out = await ask("/api/auth/logout", {
       method: "POST",
@@ -756,6 +2513,78 @@ async function main() {
         body.indexOf("npg_") === -1 && body.indexOf(PASSWORD) === -1;
       ok(name + " carries no connection string and no key", clean, body.slice(0, 60));
     }
+
+    /* The health counters are numbers a reader can check: what was kept, what
+       reached the database, and whether a connection exists. No host, no string. */
+    const counters = await ask("/api/health");
+    ok("health counts what was kept and what was written",
+      counters.text.indexOf('"saves":') >= 0 && counters.text.indexOf('"writes":') >= 0,
+      counters.text.slice(0, 120));
+    ok("health says whether a pool exists",
+      counters.text.indexOf('"pool":') >= 0, counters.text.slice(0, 120));
+    ok("this test's server has no database and writes nothing",
+      counters.text.indexOf('"writes":0') >= 0 && counters.text.indexOf('"pool":false') >= 0,
+      counters.text.slice(0, 120));
+
+    /* ---- the last restore test, read by a visitor: it says whether a test ran,
+       never a key, a connection string or a record ---- */
+    const lastRun = await ask("/api/backup/selftest/last");
+    ok("the last restore test is readable without a session", lastRun.status === 200,
+      "status " + lastRun.status);
+    ok("the last restore test holds no key and no string",
+      lastRun.text.indexOf("postgresql://") === -1 &&
+      lastRun.text.indexOf("BACKUP_SIGNING_KEY") === -1, lastRun.text.slice(0, 60));
+    ok("the last restore test names its stage",
+      lastRun.text.indexOf('"stage"') >= 0, lastRun.text.slice(0, 60));
+    const lastPost = await ask("/api/backup/selftest/last", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}"
+    });
+    ok("the last restore test is not writable", lastPost.status === 405, "status " + lastPost.status);
+
+    /* ---- the database screen and the sign-in record, as a visitor ---- */
+    const anonMarker = "mark-anon-" + Date.now();
+    const setupAnon = await ask("/api/setup/database", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: anonMarker })
+    });
+    ok("the database screen is refused without a session", setupAnon.status === 401,
+      "status " + setupAnon.status);
+    ok("the refusal echoes no part of the string",
+      setupAnon.text.indexOf(anonMarker) === -1 && setupAnon.text.indexOf("-anon-") === -1,
+      setupAnon.text.slice(0, 60));
+
+    const meAnon = await ask("/api/auth/me");
+    let meAnonData = {};
+    try { meAnonData = JSON.parse(meAnon.text); } catch (err) { meAnonData = {}; }
+    ok("a visitor is told it is not signed in",
+      meAnon.status === 200 && meAnonData.signedIn === false, "status " + meAnon.status);
+    ok("a visitor is told no name", !meAnonData.user, String(meAnonData.user || ""));
+    ok("a visitor is not shown the sign-in record",
+      Array.isArray(meAnonData.recent) && meAnonData.recent.length === 0,
+      String(meAnonData.recent && meAnonData.recent.length));
+    ok("a visitor is told how many attempts there were",
+      Number(meAnonData.recentCount) > 0, String(meAnonData.recentCount));
+
+    /* ---- the sign-in record is a read: another method is refused and the one
+       that works is named, while a GET answers as it did ---- */
+    const meGate = await ask("/api/auth/me", { headers: { Accept: "application/json" } });
+    ok("the dashboard's own request reads the sign-in record", meGate.status === 200,
+      "status " + meGate.status);
+    const mePost = await ask("/api/auth/me", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}"
+    });
+    ok("the sign-in record is not writable", mePost.status === 405, "status " + mePost.status);
+    ok("the refusal names the only method",
+      String(mePost.headers.get("allow") || "") === "GET",
+      String(mePost.headers.get("allow") || ""));
+    const meDelete = await ask("/api/auth/me", { method: "DELETE" });
+    ok("a delete of the sign-in record is refused", meDelete.status === 405,
+      "status " + meDelete.status);
 
     /* ---- the hard rule: a weapons request is refused, a real one is taken ---- */
     const weapons = await ask("/api/public/rfq", {
@@ -799,12 +2628,2128 @@ async function main() {
     child.kill("SIGKILL");
   }
 
+  await blockedResetTest();
+  await productionOpenTest();
+  await productionCutTest();
+  await productionNoDbTest();
+  await collectionLedgerTest();
+  await ownerListsTest();
+  await tradeCoreTest();
+  await requestIntakeTest();
+  await stageAControlTest();
+  await securityTest();
+  await identityTest();
+  await costTest();
+  await scopeTest();
+  await repsTest();
+  await servicesTest();
+
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));
     process.exit(1);
   }
 
   console.log("[irx] http test: " + passed + " checks passed");
+}
+
+/* The trade core over HTTP, on a real server with no database (memory mode):
+   the public request becomes a case, an offer is recorded once, the reverse
+   auction runs its whole chain - invitation, acceptance, round, sealed bid,
+   award - and the audit trail answers only the owner. It proves the routes and
+   the rules join up. The tables are the migration's and a database is not
+   opened here, so this is not a database test and is not claimed as one. */
+async function tradeCoreTest() {
+  const port = 8102;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    /* A preview with no database of its own keeps everything in this process
+       and never reads the live one: that is the mode this test runs in. */
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askTrade(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askTrade("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the trade-core server starts in memory mode", false, log); return; }
+
+    const health = await askTrade("/api/health");
+    ok("a process with no database says so, and says the trade core is in memory",
+      health.body && health.body.storage === "memory" && health.body.trade === false,
+      health.text.slice(0, 120));
+
+    const login = await askTrade("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    const write = { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+    ok("the owner signs in for the trade chain", login.status === 200 &&
+      cookie.indexOf("irx_session=") === 0, "status " + login.status);
+
+    const rfq = await askTrade("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", message: "500 kg to Hamburg",
+        company: "Test Buyer", email: "buyer@example.com", country: "Germany",
+        quantity: "500 kg", unit: "kg", incoterm: "CIF" })
+    });
+    ok("a public request is taken", rfq.status === 200 && rfq.body && rfq.body.ok === true,
+      "status " + rfq.status);
+    const rfqId = rfq.body && rfq.body.id;
+
+    /* The trade chain needs one RFQ and its own case. Public repeat, quantity, race and
+       rejection behavior is covered independently by requestIntakeTest(). */
+    const state1 = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const supplied = (state1.body && state1.body.data && state1.body.data.suppliers) || [];
+    ok("the case is opened with the request itself",
+      ((state1.body && state1.body.data && state1.body.data.requests) || []).length === 1,
+      String(((state1.body && state1.body.data && state1.body.data.requests) || []).length));
+    ok("there are suppliers to answer", supplied.length >= 2, String(supplied.length));
+
+    const one = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "offer-create", rfqId: rfqId,
+        supplierId: supplied[0].id, price: "1200", currency: "USD", unit: "kg",
+        incoterm: "CIF", qty: "500",
+        cost: { freight: 40, insurance: 10, packingCost: 5, handling: 5, documentsCost: 5 } }) });
+    ok("an offer is recorded on the case", one.status === 200 && one.body && one.body.ok === true,
+      "status " + one.status + " " + one.text.slice(0, 100));
+
+    const twin = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "offer-create", rfqId: rfqId,
+        supplierId: supplied[0].id, price: "1100", currency: "USD", unit: "kg",
+        incoterm: "CIF", qty: "500" }) });
+    ok("a second price from one supplier on one case is refused", twin.status === 400,
+      "status " + twin.status + " " + twin.text.slice(0, 140));
+    const second = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "offer-create", rfqId: rfqId,
+        supplierId: supplied[1].id, price: "1180", currency: "USD", unit: "kg",
+        incoterm: "CIF", qty: "500",
+        cost: { freight: 40, insurance: 10, packingCost: 5, handling: 5, documentsCost: 5 } }) });
+    ok("a second supplier joins the same case", second.status === 200, "status " + second.status);
+
+    const made = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-create", rfqId: rfqId, currency: "USD",
+        qty: "500", minutes: "60" }) });
+    ok("the reverse auction is created on the request",
+      made.status === 200 && made.body && made.body.answer &&
+      made.body.answer.status === "draft",
+      "status " + made.status + " " + made.text.slice(0, 120));
+    const auctionId = made.body && made.body.id;
+
+    const early = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
+        supplierId: supplied[0].id, price: "1150" }) });
+    ok("no bid is taken before a supplier accepted the rules", early.status === 400,
+      "status " + early.status);
+
+    const invited = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-invite", auctionId: auctionId,
+        supplierId: supplied[0].id }) });
+    ok("the owner invites a supplier", invited.status === 200, "status " + invited.status);
+    const accepted = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-accept", auctionId: auctionId,
+        supplierId: supplied[0].id }) });
+    ok("the supplier's acceptance is recorded", accepted.status === 200, "status " + accepted.status);
+    const opened = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-open", auctionId: auctionId }) });
+    ok("the owner opens the round", opened.status === 200 &&
+      opened.body && opened.body.answer && opened.body.answer.status === "running",
+      "status " + opened.status);
+
+    const bid = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
+        supplierId: supplied[0].id, price: "1150", currency: "USD", requestKey: "B-1" }) });
+    ok("a sealed bid is taken", bid.status === 200 && bid.body && bid.body.answer &&
+      bid.body.answer.version === 1,
+      "status " + bid.status + " " + bid.text.slice(0, 120));
+    const again = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
+        supplierId: supplied[0].id, price: "1140", currency: "USD", requestKey: "B-1" }) });
+    ok("the same bid twice is one bid", again.status === 200 &&
+      again.body && again.body.answer && again.body.answer.repeated === true,
+      "status " + again.status);
+    const next = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
+        supplierId: supplied[0].id, price: "1130", currency: "USD", requestKey: "B-2" }) });
+    ok("a new price is a new version", next.status === 200 && next.body && next.body.answer &&
+      next.body.answer.version === 2, "status " + next.status);
+
+    const noReason = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-award", auctionId: auctionId,
+        bidId: bid.body && bid.body.id }) });
+    ok("an award without a reason is refused", noReason.status === 400, "status " + noReason.status);
+
+    const awarded = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-award", auctionId: auctionId,
+        bidId: bid.body && bid.body.id, reason: "best total cost and transit" }) });
+    ok("the owner awards with a reason", awarded.status === 200, "status " + awarded.status);
+    const twice = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-award", auctionId: auctionId,
+        bidId: next.body && next.body.id, reason: "a second choice" }) });
+    ok("the chosen bid is never overwritten", twice.status === 400, "status " + twice.status);
+
+    /* ---- the offers on the case compared, and the deal made from one ---- */
+    const compareAnon = await askTrade("/api/quote-compare?request=REQ-" + rfqId);
+    ok("the comparison is not readable without the session", compareAnon.status === 401,
+      "status " + compareAnon.status);
+    const comparedOffers = await askTrade("/api/quote-compare?request=REQ-" + rfqId,
+      { headers: { cookie: cookie } });
+    const comparison = (comparedOffers.body && comparedOffers.body) || {};
+    ok("the offers are compared on the case's own basis",
+      comparedOffers.status === 200 && comparison.compared === true &&
+      comparison.basis && comparison.basis.unit === "kg" &&
+      comparison.basis.incoterm === "CIF",
+      "status " + comparedOffers.status + " " + comparedOffers.text.slice(0, 180));
+    const firstRank = (comparison.offers || []).filter(function (row) {
+      return row.rank === 1;
+    })[0] || {};
+    const dearer = (comparison.offers || []).filter(function (row) {
+      return row.id === (one.body && one.body.id);
+    })[0] || {};
+    ok("the cheaper offer ranks first and the difference is named",
+      comparison.cheapest === 1245 && firstRank.id === (second.body && second.body.id) &&
+      dearer.overCheapest === 20,
+      String(comparison.cheapest) + " / " + String(firstRank.id) + " / " +
+        String(dearer.overCheapest));
+    ok("the comparison chooses nobody", comparison.choice === null,
+      String(comparison.choice));
+
+    /* The deal is made on the offer the owner names, once per case, and it walks
+       the twenty stages of shared/p1.js - not a second list in the page. */
+    const dealNoOffer = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "deal-create", caseId: "REQ-" + rfqId }) });
+    ok("a deal is not made without the offer the owner chose", dealNoOffer.status === 400,
+      "status " + dealNoOffer.status);
+    const dealMade = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "deal-create", caseId: "REQ-" + rfqId,
+        offerId: one.body && one.body.id, requestId: "deal-made-1" }) });
+    ok("a deal is made from the case on one offer",
+      dealMade.status === 200 && dealMade.body && dealMade.body.answer &&
+      dealMade.body.answer.stage === "offer_evaluation",
+      "status " + dealMade.status + " " + dealMade.text.slice(0, 160));
+    const dealId = dealMade.body && dealMade.body.id;
+    const dealTwice = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "deal-create", caseId: "REQ-" + rfqId,
+        offerId: second.body && second.body.id, requestId: "deal-made-2" }) });
+    ok("a case has one deal, not two", dealTwice.status === 400, "status " + dealTwice.status);
+    const dealMoved = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "deal-advance", id: dealId }) });
+    ok("the deal moves one stage forward", dealMoved.status === 200 &&
+      dealMoved.body && dealMoved.body.answer &&
+      dealMoved.body.answer.stage === "offer_submitted",
+      "status " + dealMoved.status + " " + dealMoved.text.slice(0, 160));
+    const lostWithout = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "deal-lost", id: dealId }) });
+    ok("a lost deal without a reason is refused", lostWithout.status === 400,
+      "status " + lostWithout.status);
+    const dealLost = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "deal-lost", id: dealId,
+        reason: "the buyer went elsewhere" }) });
+    ok("the deal is lost with its reason", dealLost.status === 200,
+      "status " + dealLost.status + " " + dealLost.text.slice(0, 120));
+
+    const audit = await askTrade("/api/audit", { headers: { cookie: cookie, "x-irx-csrf": "1" } });
+    const trail = (audit.body && audit.body.trail) || [];
+    ok("the audit trail records the whole chain", audit.status === 200 && trail.length >= 6 &&
+      trail.some(function (row) { return row.action === "auction.award"; }),
+      "status " + audit.status + ", " + trail.length + " rows, " + audit.text.slice(0, 140));
+    ok("the deal's own moves are on the audit trail",
+      ["deal.create", "deal.advance", "deal.lost"].every(function (name) {
+        return trail.some(function (row) { return row.action === name; });
+      }), trail.map(function (row) { return row.action; }).join(","));
+    const anonymous = await askTrade("/api/audit");
+    ok("the audit trail is not readable without the session", anonymous.status === 401,
+      "status " + anonymous.status);
+
+    const final = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const data = (final.body && final.body.data) || {};
+    const row = (data.auctions || [])[0] || {};
+    ok("the awarded auction is kept with its bid and its reason",
+      row.chosenBidId === (bid.body && bid.body.id) && row.status === "awarded" &&
+      row.chosenReason === "best total cost and transit",
+      String(row.status) + " " + String(row.chosenBidId));
+    ok("the bid history keeps both versions",
+      (data.bids || []).filter(function (one) { return one.supplierId === supplied[0].id; })
+        .length === 2, String((data.bids || []).length));
+    const lostRow = (data.deals || []).filter(function (one) { return one.id === dealId; })[0] || {};
+    ok("the deal is kept with its case, its offer and its reason",
+      lostRow.requestId === "REQ-" + rfqId && lostRow.offerId === (one.body && one.body.id) &&
+      lostRow.status === "lost" && lostRow.stage === "offer_submitted",
+      String(lostRow.status) + " / " + String(lostRow.stage) + " / " +
+        String(lostRow.requestId));
+  } catch (err) {
+    ok("the trade-core HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Public RFQ intake runs on its own memory-only server so its records and request
+   limiter cannot interfere with the trade-chain, security or identity scenarios. */
+async function requestIntakeTest() {
+  const port = 8109;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askRFQ(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  function stateData(response) {
+    return response && response.body && response.body.data ? response.body.data : {};
+  }
+
+  function recordsFor(data, id, company) {
+    return {
+      rfqs: (data.rfqs || []).filter(function (row) { return row.id === id; }),
+      cases: (data.requests || []).filter(function (row) { return row.id === "REQ-" + id; }),
+      buyers: (data.buyers || []).filter(function (row) { return row.company === company; }),
+      tasks: (data.tasks || []).filter(function (row) { return String(row.title || "").indexOf(id) >= 0; }),
+      alerts: (data.alerts || []).filter(function (row) { return row.ref === id; })
+    };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askRFQ("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the isolated RFQ server starts in memory mode", false, log); return; }
+
+    const health = await askRFQ("/api/health");
+    ok("the isolated RFQ server has no database", health.body && health.body.storage === "memory" &&
+      health.body.pool === false, health.text.slice(0, 120));
+    const login = await askRFQ("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    ok("the RFQ test owner signs in", login.status === 200 && cookie.indexOf("irx_session=") === 0,
+      "status " + login.status);
+
+    const initial = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    const initialData = stateData(initial);
+    const rfqCount = (initialData.rfqs || []).length;
+    const caseCount = (initialData.requests || []).length;
+    const marker = "HTTP RFQ Buyer " + Date.now();
+    const payload = { product: "pistachio", message: "500 kg to Hamburg",
+      company: marker, email: "buyer@example.com", country: "Germany",
+      quantity: "500 kg", unit: "kg", incoterm: "CIF", deliveryWindow: "June",
+      readyDays: "12", transitDays: "8" };
+    const first = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    const rfqId = first.body && first.body.id;
+    ok("a valid public request is accepted with a new id", first.status === 200 &&
+      first.body && first.body.ok === true && Boolean(rfqId),
+      "status " + first.status + " " + first.text.slice(0, 120));
+    ok("a new intake returns its linked case id", first.body &&
+      first.body.caseId === "REQ-" + rfqId,
+      String(first.body && first.body.caseId));
+    ok("a new intake keeps the existing response shape", first.body &&
+      !Object.prototype.hasOwnProperty.call(first.body, "repeated"), first.text.slice(0, 100));
+
+    const firstState = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    const firstData = stateData(firstState);
+    const original = recordsFor(firstData, rfqId, marker);
+    const originalCase = original.cases[0] || {};
+    ok("one RFQ opens exactly its own case, buyer, task and alert",
+      original.rfqs.length === 1 && original.cases.length === 1 &&
+      original.buyers.length === 1 && original.tasks.length === 1 && original.alerts.length === 1,
+      JSON.stringify({ rfq: original.rfqs.length, cases: original.cases.length,
+        buyers: original.buyers.length, tasks: original.tasks.length, alerts: original.alerts.length }));
+    ok("the case identity and opening history belong to this RFQ",
+      originalCase.id === first.body.caseId && originalCase.history &&
+      originalCase.history.length === 1 && originalCase.history[0].to === "received",
+      String(originalCase.id) + " / " + String(originalCase.history && originalCase.history.length));
+    ok("the case preserves the request's commercial basis, timing and buyer note",
+      originalCase.destCountry === "Germany" && originalCase.unit === "kg" &&
+      originalCase.incoterm === "CIF" && originalCase.buyerMessage === payload.message &&
+      originalCase.deliveryWindow === "June" && originalCase.readyDays === "12" &&
+      originalCase.transitDays === "8",
+      JSON.stringify({ destination: originalCase.destCountry, unit: originalCase.unit,
+        incoterm: originalCase.incoterm, deliveryWindow: originalCase.deliveryWindow,
+        readyDays: originalCase.readyDays, transitDays: originalCase.transitDays,
+        note: originalCase.buyerMessage }));
+    const originalRecords = JSON.stringify(original);
+
+    const repeat = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    ok("an exact repeat is identified and returns the existing RFQ and case",
+      repeat.status === 200 && repeat.body && repeat.body.repeated === true &&
+      repeat.body.id === rfqId && repeat.body.caseId === first.body.caseId &&
+      repeat.body.duplicateReason === "normalized_same_buyer_and_request_terms_within_7_days",
+      "status " + repeat.status + " " + repeat.text.slice(0, 160));
+    const afterRepeat = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    ok("a repeat adds no RFQ, case, buyer, task, alert or case-history line",
+      JSON.stringify(recordsFor(stateData(afterRepeat), rfqId, marker)) === originalRecords,
+      "the related records changed after a repeat");
+    const repeatAudit = await askRFQ("/api/audit", { headers: {
+      cookie: cookie, "x-irx-csrf": "1"
+    } });
+    const duplicateEvent = (repeatAudit.body && repeatAudit.body.trail || []).filter(function (row) {
+      return row.action === "rfq.duplicate" && row.recordId === rfqId;
+    })[0];
+    ok("the duplicate reason is retained in the audit trail",
+      repeatAudit.status === 200 && Boolean(duplicateEvent) &&
+      duplicateEvent.requestId === first.body.caseId &&
+      String(duplicateEvent.note || "").indexOf(repeat.body.duplicateReason) >= 0,
+      repeatAudit.text.slice(0, 180));
+
+    const beforeInvalid = afterRepeat;
+    const invalid = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.assign({}, payload, { email: "not-an-email" })) });
+    const afterInvalid = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    ok("invalid intake is refused", invalid.status === 400 && invalid.body && invalid.body.ok === false,
+      "status " + invalid.status);
+    ok("validation failure leaves all records and the version unchanged",
+      JSON.stringify(stateData(beforeInvalid)) === JSON.stringify(stateData(afterInvalid)) &&
+      beforeInvalid.body.version === afterInvalid.body.version,
+      String(beforeInvalid.body && beforeInvalid.body.version) + " to " +
+        String(afterInvalid.body && afterInvalid.body.version));
+
+    const otherQty = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.assign({}, payload, { quantity: "900 kg", message: "900 kg to Hamburg" })) });
+    ok("the same buyer and product with a different quantity is a new RFQ and case",
+      otherQty.status === 200 && otherQty.body && otherQty.body.ok === true &&
+      !Object.prototype.hasOwnProperty.call(otherQty.body, "repeated") &&
+      otherQty.body.id !== rfqId, "status " + otherQty.status + " " + otherQty.text.slice(0, 120));
+    const afterOtherQty = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    const afterOtherData = stateData(afterOtherQty);
+    ok("the distinct quantity adds one RFQ and one RFQ-bound case",
+      (afterOtherData.rfqs || []).length === rfqCount + 2 &&
+      (afterOtherData.requests || []).length === caseCount + 2 &&
+      recordsFor(afterOtherData, otherQty.body && otherQty.body.id, marker).cases.length === 1,
+      String((afterOtherData.rfqs || []).length) + " RFQs / " +
+        String((afterOtherData.requests || []).length) + " cases");
+
+    const otherDestination = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.assign({}, payload, { country: "Netherlands" })) });
+    ok("a changed destination stays a distinct RFQ and case",
+      otherDestination.status === 200 && otherDestination.body &&
+      otherDestination.body.id !== rfqId && otherDestination.body.caseId ===
+        "REQ-" + otherDestination.body.id,
+      "status " + otherDestination.status + " " + otherDestination.text.slice(0, 120));
+
+    const otherPayment = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.assign({}, payload, { paymentTerms: "LC at sight" })) });
+    ok("changed payment terms stay a distinct RFQ and case",
+      otherPayment.status === 200 && otherPayment.body && otherPayment.body.id !== rfqId &&
+      otherPayment.body.caseId === "REQ-" + otherPayment.body.id,
+      "status " + otherPayment.status + " " + otherPayment.text.slice(0, 120));
+
+    const otherUnit = await askRFQ("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.assign({}, payload, { unit: "MT" })) });
+    ok("a changed unit stays a distinct RFQ and case",
+      otherUnit.status === 200 && otherUnit.body && otherUnit.body.id !== rfqId &&
+      otherUnit.body.caseId === "REQ-" + otherUnit.body.id,
+      "status " + otherUnit.status + " " + otherUnit.text.slice(0, 120));
+    const afterChangedTerms = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    const paymentRfq = (stateData(afterChangedTerms).rfqs || []).filter(function (row) {
+      return row.id === otherPayment.body.id;
+    })[0] || {};
+    const paymentCase = recordsFor(stateData(afterChangedTerms), otherPayment.body.id, marker).cases[0] || {};
+    ok("the RFQ and its case retain the changed payment terms and destination",
+      paymentRfq.paymentTerms === "LC at sight" && paymentRfq.destCountry === "Germany" &&
+      paymentCase.paymentTerms === "LC at sight" && paymentCase.destination === "Germany",
+      JSON.stringify({ rfq: paymentRfq.paymentTerms, case: paymentCase.paymentTerms,
+        destination: paymentCase.destination }));
+
+    const concurrentCompany = "Concurrent RFQ Buyer " + Date.now();
+    const concurrentPayload = { product: "saffron", message: "5 kg to Berlin",
+      company: concurrentCompany, email: "race@example.com", country: "Germany",
+      quantity: "5 kg", unit: "kg", incoterm: "CIF" };
+    const concurrent = await Promise.all([0, 1, 2, 3].map(function () {
+      return askRFQ("/api/public/rfq", { method: "POST",
+        headers: { "content-type": "application/json" }, body: JSON.stringify(concurrentPayload) });
+    }));
+    const ids = concurrent.map(function (result) { return result.body && result.body.id; });
+    const repeatCount = concurrent.filter(function (result) {
+      return result.body && result.body.repeated === true;
+    }).length;
+    ok("concurrent identical submissions all resolve to one accepted RFQ",
+      concurrent.every(function (result) { return result.status === 200 && result.body && result.body.ok; }) &&
+      new Set(ids).size === 1 && repeatCount === 3,
+      concurrent.map(function (result) { return result.status + ":" +
+        (result.body && result.body.id) + ":" + Boolean(result.body && result.body.repeated); }).join(","));
+    const afterConcurrent = await askRFQ("/api/state", { headers: { cookie: cookie } });
+    const concurrentData = stateData(afterConcurrent);
+    const concurrentRecords = recordsFor(concurrentData, ids[0], concurrentCompany);
+    ok("the concurrent intake writes one RFQ-bound case and one set of related records",
+      (concurrentData.rfqs || []).length === rfqCount + 6 &&
+      (concurrentData.requests || []).length === caseCount + 6 &&
+      concurrentRecords.rfqs.length === 1 && concurrentRecords.cases.length === 1 &&
+      concurrentRecords.buyers.length === 1 && concurrentRecords.tasks.length === 1 &&
+      concurrentRecords.alerts.length === 1 && concurrentRecords.cases[0].history.length === 1,
+      JSON.stringify({ rfqs: concurrentRecords.rfqs.length, cases: concurrentRecords.cases.length,
+        buyers: concurrentRecords.buyers.length, tasks: concurrentRecords.tasks.length,
+        alerts: concurrentRecords.alerts.length }));
+  } catch (err) {
+    ok("the isolated RFQ HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Stage A over HTTP: the four actions of the command center and the row they
+   own, on a real server with two accounts and the owner, in memory mode (no
+   database is opened, so nothing here is a database test). The buyer a case
+   names belongs to the account that names it; a trash item is restored only
+   into the list it came from; an RFQ writes its buyer, case, task, alert and
+   audit line together; and a message writes its outbox row and its audit line
+   with it, never handed to a channel outside the company. A persistence
+   failure on a database and a restart are not provable here and are not
+   claimed. */
+async function stageAControlTest() {
+  const port = 8114;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "", DATABASE_URL: "", DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askStage(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  function stateOf(body) {
+    return body && body.data ? body.data : {};
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try { if ((await askStage("/api/health")).status === 200) { up = true; break; } }
+      catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the Stage A server starts in memory mode", false, log); return; }
+
+    const login = await askStage("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    ok("the owner signs in for the Stage A test", login.status === 200 &&
+      owner.cookie.indexOf("irx_session=") === 0, "status " + login.status);
+
+    async function account(email, name) {
+      const invited = await askStage("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "invite", name: name, email: email, role: "sales" }) });
+      await askStage("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: invited.body.token, password: "stage-a-pass-9" }) });
+      const signin = await askStage("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: email, password: "stage-a-pass-9" }) });
+      return { "content-type": "application/json", "x-irx-csrf": "1",
+        cookie: String(signin.headers.get("set-cookie") || "").split(";")[0],
+        id: String((signin.body && (signin.body.account || signin.body) || {}).id || "") };
+    }
+    const a = await account("stage.a@example.com", "Stage Account A");
+    const b = await account("stage.b@example.com", "Stage Account B");
+    ok("two independent accounts sign in for the Stage A test",
+      Boolean(a.cookie) && Boolean(b.cookie) && a.cookie !== b.cookie && Boolean(a.id),
+      a.id + " / " + b.id);
+
+    /* ---- the buyer a case names belongs to the account that names it ---- */
+    const aBuyer = await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "buyer-create", company: "A's buyer",
+        country: "Germany", requestId: "stage-a-buyer-a" }) });
+    const aBuyerId = String(aBuyer.body && aBuyer.body.id || "");
+    ok("account A makes its own buyer",
+      aBuyer.status === 200 && aBuyerId.indexOf("BUY-") === 0,
+      "status " + aBuyer.status + " " + aBuyer.text.slice(0, 120));
+    const all = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    const legacyBuyer = (stateOf(all.body).buyers || []).filter(function (one) {
+      return one && !one.ownerId && one.id !== aBuyerId;
+    })[0] || {};
+    ok("the state names a sample buyer with no owner", Boolean(legacyBuyer.id),
+      all.text.slice(0, 100));
+
+    const ownCase = await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "request-create", id: "REQ-FORGED-1",
+        buyerId: aBuyerId, product: "Pistachio kernels", qty: 500,
+        requestId: "stage-a-case-a-1" }) });
+    ok("account A opens a case on its own buyer, and the id it sent is ignored",
+      ownCase.status === 200 && String(ownCase.body.id || "").indexOf("REQ-") === 0 &&
+      ownCase.body.id !== "REQ-FORGED-1",
+      "status " + ownCase.status + " " + ownCase.text.slice(0, 120));
+    const secondCase = await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "request-create", id: "REQ-FORGED-2",
+        buyerId: aBuyerId, product: "Saffron", qty: 20,
+        requestId: "stage-a-case-a-2" }) });
+    ok("two cases of one account take two numbers from the sequence",
+      secondCase.status === 200 && secondCase.body.id !== ownCase.body.id &&
+      String(secondCase.body.id).indexOf("REQ-FORGED") === -1,
+      String(ownCase.body && ownCase.body.id) + " / " + String(secondCase.body && secondCase.body.id));
+    ok("account B cannot open a case on account A's buyer",
+      (await askStage("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "request-create", buyerId: aBuyerId,
+          product: "Pistachio", qty: 1, requestId: "stage-a-case-b-1" }) })).status === 400);
+    ok("a sample buyer with no owner is refused to a scoped account",
+      (await askStage("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "request-create", buyerId: legacyBuyer.id,
+          product: "Pistachio", qty: 1, requestId: "stage-a-case-a-legacy" }) })).status === 400 &&
+      (await askStage("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "request-create", buyerId: legacyBuyer.id,
+          product: "Pistachio", qty: 1, requestId: "stage-a-case-b-legacy" }) })).status === 400);
+    ok("a buyer that names no buyer row is refused",
+      (await askStage("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "request-create", buyerId: "BUY-NOT-THERE",
+          product: "Pistachio", qty: 1, requestId: "stage-a-case-a-missing" }) })).status === 400);
+    const ownerCase = await askStage("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "request-create", buyerId: legacyBuyer.id,
+        product: "Pistachio", qty: 12, requestId: "stage-a-case-owner-legacy" }) });
+    ok("the owner opens a case on a sample buyer",
+      ownerCase.status === 200 && String(ownerCase.body.id || "").indexOf("REQ-") === 0,
+      "status " + ownerCase.status);
+
+    /* ---- a trash item comes back only into the list it came from ---- */
+    const aContact = await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "contact-create", name: "A's contact",
+        title: "buyer", channel: "email", requestId: "stage-a-contact-1" }) });
+    const aContactId = String(aContact.body && aContact.body.id || "");
+    const aNote = await askStage("/api/message", { method: "POST", headers: a,
+      body: JSON.stringify({ fa: "یادداشت", en: "a note", requestId: "stage-a-note-1" }) });
+    const aNoteId = String(aNote.body && aNote.body.id || "");
+    ok("account A makes a contact and a note",
+      aContact.status === 200 && Boolean(aContactId) && aNote.status === 200 && Boolean(aNoteId),
+      [aContact.status, aNote.status].join(","));
+    await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "contact-delete", id: aContactId,
+        requestId: "stage-a-contact-del" }) });
+    await wait(10);
+    await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "message-delete", id: aNoteId,
+        requestId: "stage-a-note-del" }) });
+    const aState = await askStage("/api/state", { headers: { cookie: a.cookie } });
+    const trashA = stateOf(aState.body).trash || [];
+    const contactTrash = trashA.filter(function (one) { return one.kind === "contact"; })[0] || {};
+    const noteTrash = trashA.filter(function (one) { return one.kind === "message"; })[0] || {};
+    ok("the trash of account A holds its own contact and its own note",
+      Boolean(contactTrash.id) && Boolean(noteTrash.id), String(trashA.length));
+
+    ok("account A cannot restore its note as a contact",
+      (await askStage("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "contact-back", id: noteTrash.id,
+          requestId: "stage-a-wrong-kind-1" }) })).status === 403);
+    const afterWrong = await askStage("/api/state", { headers: { cookie: a.cookie } });
+    ok("the refused restore leaves the note in the trash and no contact in the book",
+      (stateOf(afterWrong.body).trash || []).some(function (one) { return one.id === noteTrash.id; }) &&
+      !(stateOf(afterWrong.body).contacts || []).some(function (one) { return one.id === aNoteId; }),
+      afterWrong.text.slice(0, 100));
+    ok("account B cannot restore account A's contact",
+      (await askStage("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "contact-back", id: contactTrash.id,
+          requestId: "stage-a-wrong-owner-1" }) })).status === 403);
+    ok("account A restores its own contact, with its own id",
+      (await askStage("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "contact-back", id: contactTrash.id,
+          requestId: "stage-a-right-back-1" }) })).status === 200);
+    const afterRight = await askStage("/api/state", { headers: { cookie: a.cookie } });
+    ok("the restored contact is back in the book and out of the trash",
+      (stateOf(afterRight.body).contacts || []).some(function (one) { return one.id === aContactId; }) &&
+      !(stateOf(afterRight.body).trash || []).some(function (one) { return one.id === contactTrash.id; }));
+    ok("the owner also refuses to restore a note as a contact",
+      (await askStage("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify({ type: "contact-back", id: noteTrash.id,
+          requestId: "stage-a-wrong-kind-owner" }) })).status === 400);
+
+    /* ---- rfq-create: the RFQ and every record it names, in one change ---- */
+    const beforeRfq = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    const beforeRfqData = stateOf(beforeRfq.body);
+    const counts = { rfqs: (beforeRfqData.rfqs || []).length,
+      buyers: (beforeRfqData.buyers || []).length,
+      requests: (beforeRfqData.requests || []).length,
+      tasks: (beforeRfqData.tasks || []).length,
+      alerts: (beforeRfqData.alerts || []).length,
+      version: beforeRfq.body && beforeRfq.body.version };
+    const rfqPayload = { product: "Walnuts", qty: 250, company: "Stage A Walnut Buyer",
+      country: "Germany", path: "export" };
+    const rfqNoEmail = await askStage("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify(Object.assign({ type: "rfq-create",
+        requestId: "stage-a-rfq-missing" }, rfqPayload)) });
+    ok("rfq-create refuses an RFQ without its email",
+      rfqNoEmail.status === 400, "status " + rfqNoEmail.status);
+    const afterBadRfq = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    ok("the refused RFQ adds no RFQ, buyer, case, task or alert, and moves no version",
+      (stateOf(afterBadRfq.body).rfqs || []).length === counts.rfqs &&
+      (stateOf(afterBadRfq.body).buyers || []).length === counts.buyers &&
+      (stateOf(afterBadRfq.body).requests || []).length === counts.requests &&
+      (stateOf(afterBadRfq.body).tasks || []).length === counts.tasks &&
+      (stateOf(afterBadRfq.body).alerts || []).length === counts.alerts &&
+      afterBadRfq.body && afterBadRfq.body.version === counts.version,
+      afterBadRfq.text.slice(0, 120));
+    const rfqMade = await askStage("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify(Object.assign({ type: "rfq-create", email: "walnut@example.com",
+        requestId: "stage-a-rfq-1" }, rfqPayload)) });
+    const rfqAnswer = rfqMade.body && rfqMade.body.answer || {};
+    ok("rfq-create answers with its RFQ id and the case it opened",
+      rfqMade.status === 200 && String(rfqAnswer.id || "").indexOf("RFQ-") === 0 &&
+      rfqAnswer.caseId === "REQ-" + rfqAnswer.id,
+      "status " + rfqMade.status + " " + rfqMade.text.slice(0, 160));
+    const afterRfq = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    const afterRfqData = stateOf(afterRfq.body);
+    const rfqCase = (afterRfqData.requests || []).filter(function (one) {
+      return one.id === rfqAnswer.caseId;
+    })[0] || {};
+    ok("one RFQ, one buyer, one case, one task and one alert were added together",
+      (afterRfqData.rfqs || []).length === counts.rfqs + 1 &&
+      (afterRfqData.buyers || []).length === counts.buyers + 1 &&
+      (afterRfqData.requests || []).length === counts.requests + 1 &&
+      (afterRfqData.tasks || []).length === counts.tasks + 1 &&
+      (afterRfqData.alerts || []).length === counts.alerts + 1,
+      JSON.stringify({ rfqs: (afterRfqData.rfqs || []).length,
+        buyers: (afterRfqData.buyers || []).length,
+        requests: (afterRfqData.requests || []).length,
+        tasks: (afterRfqData.tasks || []).length,
+        alerts: (afterRfqData.alerts || []).length }));
+    ok("the RFQ's case is the case it names, with its buyer and its first step",
+      rfqCase.id === rfqAnswer.caseId &&
+      String(rfqCase.buyerId || "").indexOf("BUY-") === 0 &&
+      Array.isArray(rfqCase.history) && rfqCase.history.length === 1,
+      JSON.stringify([rfqCase.id, rfqCase.buyerId,
+        rfqCase.history && rfqCase.history.length]));
+    const rfqAudit = await askStage("/api/audit", { headers: { cookie: owner.cookie } });
+    ok("the RFQ's audit line is in the trail, naming who asked for it",
+      rfqAudit.status === 200 && (rfqAudit.body.trail || []).some(function (one) {
+        return one.action === "rfq.create" && one.recordId === rfqAnswer.id &&
+          one.actor === "owner" && one.source === "action";
+      }), rfqAudit.text.slice(0, 160));
+    const rfqRepeat = await askStage("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify(Object.assign({ type: "rfq-create", email: "walnut@example.com",
+        requestId: "stage-a-rfq-2" }, rfqPayload)) });
+    ok("the same RFQ again is a repeat and answers with the first RFQ",
+      rfqRepeat.status === 200 && rfqRepeat.body && rfqRepeat.body.answer &&
+      rfqRepeat.body.answer.repeated === true &&
+      rfqRepeat.body.answer.id === rfqAnswer.id,
+      "status " + rfqRepeat.status + " " + rfqRepeat.text.slice(0, 140));
+    const afterRepeatRfq = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    ok("the repeated RFQ adds no RFQ, buyer, case, task or alert",
+      (stateOf(afterRepeatRfq.body).rfqs || []).length === counts.rfqs + 1 &&
+      (stateOf(afterRepeatRfq.body).buyers || []).length === counts.buyers + 1 &&
+      (stateOf(afterRepeatRfq.body).requests || []).length === counts.requests + 1 &&
+      (stateOf(afterRepeatRfq.body).tasks || []).length === counts.tasks + 1 &&
+      (stateOf(afterRepeatRfq.body).alerts || []).length === counts.alerts + 1);
+
+    /* ---- message-create: the message, its outbox row and its audit line ---- */
+    const beforeMsg = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    const msgCounts = { messages: (stateOf(beforeMsg.body).messages || []).length,
+      outbox: (stateOf(beforeMsg.body).outbox || []).length };
+    const msgMade = await askStage("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "message-create", fa: "سلام", en: "hello from the action",
+        buyer: "Stage A", to: "12345", channel: "internal",
+        requestId: "stage-a-message-1" }) });
+    const msgAnswer = msgMade.body && msgMade.body.answer || {};
+    ok("message-create answers with its message, its outbox row and its audit line",
+      msgMade.status === 200 && String(msgAnswer.id || "").indexOf("MSG-") === 0 &&
+      msgAnswer.queued === true && String(msgAnswer.outbox || "").indexOf("OUT-") === 0 &&
+      Array.isArray(msgAnswer.audit) && msgAnswer.audit[0].action === "message.create",
+      "status " + msgMade.status + " " + msgMade.text.slice(0, 160));
+    const box = await askStage("/api/outbox", { headers: { cookie: owner.cookie } });
+    const boxRow = (box.body && box.body.rows || []).filter(function (one) {
+      return one.id === msgAnswer.outbox;
+    })[0] || {};
+    ok("the outbox row waits, queued, for a channel inside the company",
+      boxRow.messageId === msgAnswer.id && boxRow.status === "queued" &&
+      boxRow.channel === "internal" && boxRow.attempts === 0,
+      "status " + box.status + " " + box.text.slice(0, 160));
+    const msgAudit = await askStage("/api/audit", { headers: { cookie: owner.cookie } });
+    ok("the message's audit line is in the trail",
+      (msgAudit.body && msgAudit.body.trail || []).some(function (one) {
+        return one.action === "message.create" && one.recordId === msgAnswer.id;
+      }), msgAudit.text.slice(0, 140));
+    const msgAgain = await askStage("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "message-create", fa: "سلام", en: "hello from the action",
+        buyer: "Stage A", to: "12345", channel: "internal",
+        requestId: "stage-a-message-1" }) });
+    ok("the same message request again is a repeat and answers with the first message",
+      msgAgain.status === 200 && msgAgain.body && msgAgain.body.repeated === true &&
+      msgAgain.body.id === msgAnswer.id,
+      "status " + msgAgain.status + " " + msgAgain.text.slice(0, 120));
+    const afterMsg = await askStage("/api/state", { headers: { cookie: owner.cookie } });
+    ok("the message and its outbox row are one each after the repeat",
+      (stateOf(afterMsg.body).messages || []).length === msgCounts.messages + 1 &&
+      (stateOf(afterMsg.body).outbox || []).length === msgCounts.outbox + 1,
+      String((stateOf(afterMsg.body).messages || []).length) + " / " +
+        String((stateOf(afterMsg.body).outbox || []).length));
+
+    const aMessage = await askStage("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "message-create", fa: "پیام الف", en: "A's message",
+        to: "ops@example.com", channel: "internal",
+        requestId: "stage-a-message-a" }) });
+    ok("account A records a message of its own through the action",
+      aMessage.status === 200 && Boolean(aMessage.body && aMessage.body.id),
+      "status " + aMessage.status + " " + aMessage.text.slice(0, 140));
+    const aStateAfter = await askStage("/api/state", { headers: { cookie: a.cookie } });
+    const bStateAfter = await askStage("/api/state", { headers: { cookie: b.cookie } });
+    ok("account A reads its message and account B reads none of it",
+      (stateOf(aStateAfter.body).messages || []).some(function (one) {
+        return one.id === aMessage.body.id;
+      }) && !(stateOf(bStateAfter.body).messages || []).some(function (one) {
+        return one.id === aMessage.body.id;
+      }));
+  } catch (err) {
+    ok("the Stage A control HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The second factor, the read-only role and the outbox, over HTTP: a preview with
+   no database, so nothing here is a database test. A password alone is not a
+   sign-in once OWNER_MFA_SECRET is set; the read key reads and cannot write; a
+   message with a recipient becomes one outbox row, and the relay says it is waiting
+   instead of claiming a delivery it did not make. */
+async function securityTest() {
+  const port = 8103;
+  const base = "http://127.0.0.1:" + port;
+  /* RFC 6238's own secret, so the code can be computed here as the app would. */
+  const SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const READ = "build-check-read-key-not-a-real-one";
+  const mfa = require("../server/mfa.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: SECRET,
+    IRX_READ_KEY: READ,
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askS(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askS("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the security server starts", false, log); return; }
+
+    const health = await askS("/api/health");
+    ok("a process with no database says the outbox is not durable there",
+      Boolean(health.body && health.body.outbox) && health.body.outbox.durable === false,
+      health.text.slice(0, 160));
+
+    /* ---- the password alone is not a sign-in ---- */
+    const passwordOnly = await askS("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    ok("a password alone is refused once a second factor is set",
+      passwordOnly.status === 401 && passwordOnly.body && passwordOnly.body.mfa === true,
+      "status " + passwordOnly.status + " " + passwordOnly.text.slice(0, 120));
+
+    const wrongCode = await askS("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD, code: "000000" })
+    });
+    ok("a wrong code is refused", wrongCode.status === 401,
+      "status " + wrongCode.status + " " + wrongCode.text.slice(0, 120));
+
+    const login = await askS("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD, code: mfa.code(SECRET, Date.now()) })
+    });
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    ok("the password with the code signs the owner in",
+      login.status === 200 && cookie.indexOf("irx_session=") === 0 &&
+      login.body && login.body.role === "owner" && login.body.mfa === true,
+      "status " + login.status + " " + login.text.slice(0, 140));
+
+    const me = await askS("/api/auth/me", { headers: { cookie: cookie } });
+    ok("the session says which role it carries and that a code was given",
+      me.status === 200 && me.body && me.body.role === "owner" && me.body.mfa === true &&
+      Array.isArray(me.body.rights) && me.body.rights.indexOf("records:write") >= 0,
+      me.text.slice(0, 180));
+    const meVisitor = await askS("/api/auth/me");
+    ok("a visitor is told a second factor is set and is given no rights",
+      meVisitor.status === 200 && meVisitor.body && meVisitor.body.mfa === true &&
+      meVisitor.body.role === "" && meVisitor.body.rights.length === 0,
+      meVisitor.text.slice(0, 160));
+
+    /* ---- the read key reads, and cannot write ---- */
+    const readState = await askS("/api/state", { headers: { "x-irx-read-key": READ } });
+    ok("the read key reads the document", readState.status === 200, "status " + readState.status);
+    const readReport = await askS("/api/report", { headers: { "x-irx-read-key": READ } });
+    ok("the read key reads the report", readReport.status === 200, "status " + readReport.status);
+    const readAudit = await askS("/api/audit", { headers: { "x-irx-read-key": READ } });
+    ok("the read key reads the audit trail", readAudit.status === 200, "status " + readAudit.status);
+    const readWrite = await askS("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-read-key": READ, "x-irx-csrf": "1" },
+      body: JSON.stringify({ type: "buyer-advance", id: "BUY-000001" })
+    });
+    ok("the read key cannot change a record", readWrite.status === 401,
+      "status " + readWrite.status);
+    const noKey = await askS("/api/state");
+    ok("a caller with no session and no key is refused the document", noKey.status === 401,
+      "status " + noKey.status);
+    const wrongKey = await askS("/api/state", { headers: { "x-irx-read-key": "not-the-key" } });
+    ok("a wrong read key is not a reader", wrongKey.status === 401, "status " + wrongKey.status);
+
+    /* ---- the outbox: one message, one row, and no delivery claimed ---- */
+    const before = await askS("/api/state", { headers: { cookie: cookie } });
+    const messagesBefore = ((before.body.data || {}).messages || []).length;
+    const write = { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+    const sent = await askS("/api/message", {
+      method: "POST", headers: write,
+      body: JSON.stringify({ fa: "سلام", en: "hello from the build", chat: "12345",
+        requestId: "build-send-1" })
+    });
+    ok("a message with a recipient is accepted and queued",
+      sent.status === 200 && sent.body && sent.body.ok === true && sent.body.queued === true &&
+      String(sent.body.outbox || "").indexOf("OUT-") === 0,
+      "status " + sent.status + " " + sent.text.slice(0, 160));
+
+    const again = await askS("/api/message", {
+      method: "POST", headers: write,
+      body: JSON.stringify({ fa: "سلام", en: "hello from the build", chat: "12345",
+        requestId: "build-send-1" })
+    });
+    ok("the same request twice writes nothing and says so",
+      again.status === 200 && again.body && again.body.repeated === true,
+      "status " + again.status + " " + again.text.slice(0, 140));
+
+    const box = await askS("/api/outbox", { headers: { cookie: cookie } });
+    ok("the owner reads one waiting row",
+      box.status === 200 && box.body && box.body.rows.length === 1 &&
+      box.body.rows[0].status === "queued" && box.body.rows[0].channel === "telegram",
+      "status " + box.status + " " + box.text.slice(0, 180));
+    ok("the outbox says it is not durable without a database",
+      box.body && box.body.durable === false && box.body.stats.queued === 1,
+      box.text.slice(0, 160));
+
+    const relay = await askS("/api/outbox/relay", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
+      body: "{}"
+    });
+    ok("the relay says it is waiting when no channel is set, and claims nothing",
+      relay.status === 200 && relay.body && relay.body.sent === 0 &&
+      relay.body.waiting === 1,
+      "status " + relay.status + " " + relay.text.slice(0, 180));
+
+    const after = await askS("/api/outbox", { headers: { cookie: cookie } });
+    ok("the waiting message keeps its place and its count",
+      after.body && after.body.rows[0].status === "queued" && after.body.rows[0].attempts === 0,
+      after.text.slice(0, 180));
+    const boxAnon = await askS("/api/outbox");
+    ok("the outbox is not readable without a session", boxAnon.status === 401,
+      "status " + boxAnon.status);
+    const queueAnon = await askS("/api/outbox", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ action: "test" })
+    });
+    ok("a test row cannot be queued without a session", queueAnon.status === 401,
+      "status " + queueAnon.status);
+    const relayRead = await askS("/api/outbox/relay", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-read-key": READ, "x-irx-csrf": "1" },
+      body: "{}"
+    });
+    ok("the read key cannot run the relay", relayRead.status === 401,
+      "status " + relayRead.status);
+
+    /* The restart proof needs the process start: a changed value says it was replaced. */
+    const started = await askS("/api/health");
+    ok("health names when this process started", started.body && typeof started.body.started === "string" &&
+      started.body.started.length >= 20, started.text.slice(0, 120));
+
+    const stillOne = await askS("/api/state", { headers: { cookie: cookie } });
+    ok("the two sends left one new message and one outbox row in the document",
+      ((stillOne.body.data.messages || []).length) === messagesBefore + 1 &&
+      (stillOne.body.data.outbox || []).length === 1,
+      "messages " + ((stillOne.body.data.messages || []).length) + " from " + messagesBefore +
+        ", outbox " + ((stillOne.body.data.outbox || []).length));
+  } catch (err) {
+    ok("the security HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Accounts over HTTP, on a real server with no database: the owner invites a person,
+   the person sets a password and proves an authenticator (the role needs one), the
+   account signs in with its own password and its own code, its session carries its
+   role, the permission table refuses it what its role may not do, and ending its
+   sessions ends the access at once. No database is opened, so nothing here is a
+   database test; that is said rather than claimed. */
+async function identityTest() {
+  const port = 8104;
+  const base = "http://127.0.0.1:" + port;
+  const OWNER_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const mfa = require("../server/mfa.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: OWNER_SECRET,
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askI(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askI("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the identity server starts", false, log); return; }
+
+    const health = await askI("/api/health");
+    ok("a process with no database says the accounts are in it only",
+      health.body && health.body.storage === "memory", health.text.slice(0, 120));
+
+    /* ---- the owner signs in, and is an account like everybody else ---- */
+    const owner = await askI("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD,
+        code: mfa.code(OWNER_SECRET, Date.now()) })
+    });
+    const ownerCookie = String(owner.headers.get("set-cookie") || "").split(";")[0];
+    ok("the owner signs in with a password and a code, and gets a session",
+      owner.status === 200 && ownerCookie.indexOf("irx_session=") === 0 &&
+      owner.body && owner.body.role === "owner" && String(owner.body.session || "").length > 8,
+      "status " + owner.status + " " + owner.text.slice(0, 140));
+
+    const list = await askI("/api/accounts", { headers: { cookie: ownerCookie } });
+    ok("the owner reads the accounts, and the owner is one of them",
+      list.status === 200 && list.body && list.body.accounts.length === 1 &&
+      list.body.accounts[0].role === "owner" &&
+      list.body.accounts[0].email === "owner@example.com",
+      "status " + list.status + " " + list.text.slice(0, 200));
+    ok("a visitor cannot read the accounts",
+      (await askI("/api/accounts")).status === 401, "status 401 expected");
+
+    /* ---- the owner invites a person whose role needs a second factor ---- */
+    const ownerWrite = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: ownerCookie };
+    const invited = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ action: "invite", name: "Sara Ahmadi",
+        email: "sara@example.com", role: "manager" }) });
+    const token = invited.body && invited.body.token;
+    ok("the owner invites a manager, and gets one single-use invitation",
+      invited.status === 200 && String(token).length >= 32 &&
+      invited.body.account.pending === true,
+      "status " + invited.status + " " + invited.text.slice(0, 140));
+
+    const weak = await askI("/api/accounts/accept", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token, password: "short" }) });
+    ok("the invited person's short password is refused", weak.status === 400,
+      "status " + weak.status);
+
+    const first = await askI("/api/accounts/accept", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token, password: "copper-kettle-9" }) });
+    ok("a manager's invitation answers with an authenticator secret, not an account",
+      first.status === 428 && first.body && first.body.step === "mfa" &&
+      String(first.body.secret).length >= 10, "status " + first.status);
+    const secret = first.body && first.body.secret;
+
+    const wrongCode = await askI("/api/accounts/accept", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token, password: "copper-kettle-9",
+        mfaSecret: secret, code: "000000" }) });
+    ok("a wrong code does not activate the account", wrongCode.status === 401,
+      "status " + wrongCode.status);
+
+    const done = await askI("/api/accounts/accept", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token, password: "copper-kettle-9",
+        mfaSecret: secret, code: mfa.code(secret, Date.now()) }) });
+    ok("the account is active once its own authenticator is proved",
+      done.status === 200 && done.body && done.body.account.active === true &&
+      done.body.account.mfa === true, "status " + done.status + " " + done.text.slice(0, 140));
+    ok("an invitation cannot be used twice",
+      (await askI("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: token, password: "copper-kettle-9" }) })).status === 404);
+
+    /* ---- the person signs in with their own password and their own code ---- */
+    const alone = await askI("/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "sara@example.com", password: "copper-kettle-9" }) });
+    ok("a manager's password alone is not a sign-in",
+      alone.status === 401 && alone.body && alone.body.mfa === true,
+      "status " + alone.status + " " + alone.text.slice(0, 120));
+
+    const mine = await askI("/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "sara@example.com", password: "copper-kettle-9",
+        code: mfa.code(secret, Date.now()) }) });
+    const saraCookie = String(mine.headers.get("set-cookie") || "").split(";")[0];
+    ok("the account signs in with its own password and its own code, as a manager",
+      mine.status === 200 && mine.body && mine.body.role === "manager" &&
+      mine.body.mfa === true && saraCookie.indexOf("irx_session=") === 0,
+      "status " + mine.status + " " + mine.text.slice(0, 160));
+
+    const me = await askI("/api/auth/me", { headers: { cookie: saraCookie } });
+    ok("the session says the manager's role and that a code was given",
+      me.status === 200 && me.body && me.body.role === "manager" && me.body.mfa === true &&
+      me.body.user === "Sara Ahmadi", me.text.slice(0, 200));
+    ok("the manager's role carries its rights, from the one table",
+      me.body && me.body.rights.indexOf("records:write") >= 0 &&
+      me.body.rights.indexOf("account:write") === -1,
+      String(me.body && me.body.rights));
+
+    /* ---- the permission table, on a real session of a real role ---- */
+    const managerState = await askI("/api/state", { headers: { cookie: saraCookie } });
+    ok("the manager reads the records it is responsible for", managerState.status === 200,
+      "status " + managerState.status);
+    const managerAccounts = await askI("/api/accounts", { headers: { cookie: saraCookie } });
+    ok("the manager reads the account list but cannot change it",
+      managerAccounts.status === 200 &&
+      (await askI("/api/accounts", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: saraCookie },
+        body: JSON.stringify({ action: "active", id: "USR-OWNER", active: false }) })).status === 403,
+      "status " + managerAccounts.status);
+
+    /* A role that needs no second factor signs in with one, and is refused what it
+       may not do — the table, not the page. */
+    const salesInvite = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ action: "invite", name: "Reza Karimi",
+        email: "reza@example.com", role: "sales" }) });
+    const salesAccept = await askI("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: salesInvite.body.token, password: "cotton-market-7" }) });
+    ok("a sales role is active from its password alone, without a second factor",
+      salesAccept.status === 200 && salesAccept.body.account.mfaRequired === false,
+      "status " + salesAccept.status + " " + salesAccept.text.slice(0, 140));
+    const rezaLogin = await askI("/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "reza@example.com", password: "cotton-market-7" }) });
+    const rezaCookie = String(rezaLogin.headers.get("set-cookie") || "").split(";")[0];
+    ok("the sales account signs in with one factor", rezaLogin.status === 200 &&
+      rezaLogin.body.role === "sales", "status " + rezaLogin.status);
+    const rezaSystem = await askI("/api/system", { headers: { cookie: rezaCookie } });
+    ok("the sales role is refused the services map its role does not have",
+      rezaSystem.status === 403 && rezaSystem.body &&
+      rezaSystem.body.permission === "system:read",
+      "status " + rezaSystem.status + " " + rezaSystem.text.slice(0, 140));
+    const rezaWrite = await askI("/api/action", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: rezaCookie },
+      body: JSON.stringify({ type: "unit-toggle", id: "u01" }) });
+    ok("a change to a record this account does not own is refused, by the one scope table",
+      rezaWrite.status === 403 && rezaWrite.body &&
+      rezaWrite.body.permission === "records:own",
+      "status " + rezaWrite.status + " " + rezaWrite.text.slice(0, 140));
+
+    /* ---- ending the sessions of one account ends its access at once ---- */
+    const sessions = await askI("/api/accounts/sessions", { headers: { cookie: ownerCookie } });
+    ok("the owner reads the sessions of the company",
+      sessions.status === 200 && sessions.body.sessions.length >= 3,
+      "status " + sessions.status + " " + sessions.text.slice(0, 140));
+    const stillIn = await askI("/api/auth/me", { headers: { cookie: saraCookie } });
+    ok("a session that was not ended still reads", stillIn.body && stillIn.body.signedIn === true,
+      stillIn.text.slice(0, 140));
+    const ended = await askI("/api/accounts/revoke", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ uid: salesAccept.body.account.id }) });
+    ok("the owner ends every session of the sales account", ended.status === 200 &&
+      ended.body.ok === true, "status " + ended.status);
+    const after = await askI("/api/auth/me", { headers: { cookie: rezaCookie } });
+    ok("the ended session is refused on its very next request",
+      after.status === 200 && after.body && after.body.signedIn === false &&
+      (await askI("/api/state", { headers: { cookie: rezaCookie } })).status === 401,
+      "status " + after.status + " " + after.text.slice(0, 140));
+
+    /* ---- ten wrong passwords lock one account, whatever address they use ---- */
+    let locked = null;
+    for (let i = 0; i < 10; i += 1) {
+      locked = await askI("/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: "sara@example.com", password: "wrong-" + i }) });
+    }
+    ok("ten wrong passwords lock the account, not just the address",
+      (await askI("/api/auth/login", {
+        method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: "sara@example.com", password: "copper-kettle-9",
+          code: mfa.code(secret, Date.now()) }) })).status === 429,
+      "status " + locked.status);
+  } catch (err) {
+    ok("the identity HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The money of a deal over HTTP, on a real server with no database: the owner
+   opens the cost file of a deal, a line is added and a second person verifies it
+   against its document, the manager makes the final offer as a version, and the
+   roles are refused what the one table does not give them — a seller reads no
+   cost, a trade operator sees no margin and verifies nothing, and a rate is
+   written by the owner only. Nothing is opened in a database, so this is not a
+   database test. */
+async function costTest() {
+  const port = 8105;
+  const base = "http://127.0.0.1:" + port;
+  const mfa = require("../server/mfa.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askC(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askC("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the cost server starts", false, log); return; }
+
+    const login = await askC("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const ownerCookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    const ownerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: ownerCookie };
+    ok("the owner signs in for the money", login.status === 200 &&
+      ownerCookie.indexOf("irx_session=") === 0, "status " + login.status);
+
+    /* A second identity for a role whose rights are different: an invite, a password
+       of their own, and an authenticator where the role needs one. */
+    async function signInAs(name, email, role, password) {
+      const invited = await askC("/api/accounts", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "invite", name: name, email: email, role: role }) });
+      const token = invited.body && invited.body.token;
+      let first = await askC("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: token, password: password }) });
+      let secret = "";
+      if (first.status === 428) {
+        secret = first.body.secret;
+        first = await askC("/api/accounts/accept", { method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ token: token, password: password, mfaSecret: secret,
+            code: mfa.code(secret, Date.now()) }) });
+      }
+      const signed = await askC("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: email, password: password,
+          code: secret ? mfa.code(secret, Date.now()) : undefined }) });
+      return { status: signed.status, cookie: String(signed.headers.get("set-cookie") || "").split(";")[0],
+        body: signed.body, secret: secret, accepted: first.status };
+    }
+
+    const manager = await signInAs("Reza Ahmadi", "reza@example.com", "manager", "copper-kettle-9");
+    ok("a manager account signs in with a password and a code", manager.status === 200 &&
+      manager.body && manager.body.role === "manager", "status " + manager.status);
+    const managerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: manager.cookie };
+    const trade = await signInAs("Sara Karimi", "sara@example.com", "trade", "cotton-market-7");
+    ok("a trade account signs in with its password alone", trade.status === 200 &&
+      trade.body && trade.body.role === "trade" && !trade.secret, "status " + trade.status);
+    const tradeHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: trade.cookie };
+    const sales = await signInAs("Nima Rad", "nima@example.com", "sales", "silver-lining-3");
+    const salesHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: sales.cookie };
+
+    /* The deal the money belongs to: one of the seeded deals. */
+    const state = await askC("/api/state", { headers: { cookie: ownerCookie } });
+    const deals = (state.body && state.body.data && state.body.data.deals) || [];
+    const deal = deals.filter(function (one) {
+      return one.id === "DEAL-000005";
+    })[0] || deals[0] || {};
+    ok("the records name a deal to price", Boolean(deal.id), String(deal.id));
+
+    /* ---- a seller reads no cost at all ---- */
+    const refusedSales = await askC("/api/cost?deal=" + encodeURIComponent(deal.id),
+      { headers: { cookie: sales.cookie } });
+    ok("a seller is refused the cost of a deal, by the one table",
+      refusedSales.status === 403 && refusedSales.body &&
+      refusedSales.body.permission === "cost:read",
+      "status " + refusedSales.status + " " + refusedSales.text.slice(0, 120));
+
+    /* ---- the owner opens the file and adds a line ---- */
+    const opened = await askC("/api/cost", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "open", dealId: deal.id, baseCurrency: "USD" }) });
+    ok("the owner opens the cost file of a deal", opened.status === 200 &&
+      opened.body && opened.body.file && opened.body.file.dealId === deal.id,
+      "status " + opened.status + " " + opened.text.slice(0, 140));
+
+    const added = await askC("/api/cost", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "line-add", dealId: deal.id,
+        line: { category: "freight", description: "sea freight to Hamburg",
+          provider: "A forwarder", country: "DE", basis: "fixed", amount: "1850",
+          currency: "USD" } }) });
+    ok("a trade account adds a cost line, kept as estimated",
+      added.status === 200 && added.body && added.body.line &&
+      added.body.line.status === "estimated",
+      "status " + added.status + " " + added.text.slice(0, 160));
+    const lineId = added.body && added.body.line && added.body.line.id;
+
+    const twin = await askC("/api/cost", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "line-add", dealId: deal.id,
+        line: { category: "freight", description: "sea freight to Hamburg",
+          provider: "A forwarder", country: "DE", basis: "fixed", amount: "1850",
+          currency: "USD" } }) });
+    ok("the same cost written twice is refused", twin.status === 409,
+      "status " + twin.status);
+
+    /* ---- a trade operator sees no margin and verifies nothing ---- */
+    const second = await askC("/api/cost", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "line-add", dealId: deal.id,
+        line: { category: "customs", description: "clearing at Hamburg",
+          provider: "A broker", country: "DE", basis: "fixed", amount: "300",
+          currency: "USD" } }) });
+    ok("a second cost line is added, on the same file", second.status === 200 &&
+      second.body && second.body.line && second.body.line.id !== lineId,
+      "status " + second.status + " " + second.text.slice(0, 140));
+    const secondId = second.body && second.body.line && second.body.line.id;
+
+    const tradeRead = await askC("/api/cost?deal=" + encodeURIComponent(deal.id),
+      { headers: { cookie: trade.cookie } });
+    ok("a trade account reads the cost but is given no margin",
+      tradeRead.status === 200 && tradeRead.body && tradeRead.body.margin === null &&
+      tradeRead.body.totals && tradeRead.body.totals.estimated.value === "98150.00",
+      "status " + tradeRead.status + " " + (tradeRead.body &&
+        tradeRead.body.totals && tradeRead.body.totals.estimated.value));
+    const tradeVerify = await askC("/api/cost", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "line-verify", dealId: deal.id, lineId: lineId,
+        documentId: "DOC-1" }) });
+    ok("a trade operator is refused the verification of its own line",
+      tradeVerify.status === 403 && tradeVerify.body &&
+      tradeVerify.body.permission === "cost:verify",
+      "status " + tradeVerify.status + " " + tradeVerify.text.slice(0, 120));
+
+    /* ---- another person verifies them against their documents, and a document
+       id that is not a real document of this deal is refused ---- */
+    const freightDoc = await askC("/api/documents", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Freight invoice", kind: "invoice",
+        dealId: deal.id, fileName: "freight-invoice.pdf", mime: "application/pdf",
+        data: Buffer.from("freight invoice").toString("base64") }) });
+    const freightDocId = String((freightDoc.body && freightDoc.body.document &&
+      freightDoc.body.document.id) || "");
+    const clearingDoc = await askC("/api/documents", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Clearing invoice", kind: "invoice",
+        dealId: deal.id, fileName: "clearing-invoice.pdf", mime: "application/pdf",
+        data: Buffer.from("clearing invoice").toString("base64") }) });
+    const clearingDocId = String((clearingDoc.body && clearingDoc.body.document &&
+      clearingDoc.body.document.id) || "");
+    ok("the invoices the costs are verified against are real documents of the deal",
+      freightDoc.status === 200 && clearingDoc.status === 200 &&
+      freightDocId.indexOf("DOC-") === 0 && clearingDocId.indexOf("DOC-") === 0,
+      freightDoc.text.slice(0, 120));
+    const fakeDoc = await askC("/api/cost", { method: "POST", headers: managerHeaders,
+      body: JSON.stringify({ action: "line-verify", dealId: deal.id, lineId: secondId,
+        documentId: "DOC-NOT-REAL" }) });
+    ok("a fabricated document id verifies no cost line", fakeDoc.status === 400 &&
+      fakeDoc.text.indexOf("Document Center") >= 0, "status " + fakeDoc.status);
+    const verified = await askC("/api/cost", { method: "POST", headers: managerHeaders,
+      body: JSON.stringify({ action: "line-verify", dealId: deal.id, lineId: lineId,
+        documentId: freightDocId, source: "the forwarder's offer" }) });
+    ok("a manager verifies the line against its document", verified.status === 200 &&
+      verified.body && verified.body.line && verified.body.line.status === "verified",
+      "status " + verified.status + " " + verified.text.slice(0, 160));
+    const verifiedTwo = await askC("/api/cost", { method: "POST", headers: managerHeaders,
+      body: JSON.stringify({ action: "line-verify", dealId: deal.id, lineId: secondId,
+        documentId: clearingDocId }) });
+    ok("the second line is verified as well", verifiedTwo.status === 200,
+      "status " + verifiedTwo.status + " " + verifiedTwo.text.slice(0, 140));
+
+    /* ---- a rate, and who may write one ---- */
+    const deniedRate = await askC("/api/rates", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "add", from: "EUR", to: "USD", rate: "1.08",
+        kind: "market", source: "a bank", at: Date.now() }) });
+    ok("a trade operator is refused a rate", deniedRate.status === 403 &&
+      deniedRate.body && deniedRate.body.permission === "rate:write",
+      "status " + deniedRate.status);
+    const madeRate = await askC("/api/rates", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "add", from: "EUR", to: "USD", rate: "1.08",
+        kind: "market", source: "a bank", at: Date.now() }) });
+    ok("the owner records a rate with its source and its kind", madeRate.status === 200 &&
+      madeRate.body && madeRate.body.rate && madeRate.body.rate.kind === "market",
+      "status " + madeRate.status + " " + madeRate.text.slice(0, 140));
+    const rateList = await askC("/api/rates", { headers: { cookie: manager.cookie } });
+    ok("the rate is in the list a conversion reads",
+      rateList.status === 200 && rateList.body && rateList.body.rates.length === 1,
+      "status " + rateList.status);
+
+    /* ---- the final offer: a version of its own, once ---- */
+    const earlyFinal = await askC("/api/cost", { method: "POST", headers: managerHeaders,
+      body: JSON.stringify({ action: "final", dealId: deal.id, currency: "USD",
+        incoterm: "CIF", validUntil: "2026-12-31", price: "100000" }) });
+    ok("a final offer is made once every line is verified", earlyFinal.status === 200 &&
+      earlyFinal.body && earlyFinal.body.offer && earlyFinal.body.offer.version === 1,
+      "status " + earlyFinal.status + " " + earlyFinal.text.slice(0, 180));
+    const tradeFinal = await askC("/api/cost", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "final", dealId: deal.id, currency: "USD",
+        incoterm: "CIF", validUntil: "2027-01-31", price: "101000" }) });
+    ok("a trade operator is refused the final offer", tradeFinal.status === 403 &&
+      tradeFinal.body && tradeFinal.body.permission === "cost:final",
+      "status " + tradeFinal.status);
+
+    /* The margin is the manager's to see, and a CIF price does not carry the
+       freight beside it a second time. */
+    const managerRead = await askC("/api/cost?deal=" + encodeURIComponent(deal.id),
+      { headers: { cookie: manager.cookie } });
+    ok("the manager reads the margin of the price, and CIF is not the freight twice",
+      managerRead.status === 200 && managerRead.body && managerRead.body.margin &&
+      managerRead.body.margin.known === true &&
+      managerRead.body.totals.verified.value === "96300.00" &&
+      managerRead.body.margin.build.value === "96300.00" &&
+      managerRead.body.margin.margin.value === "3700.00",
+      managerRead.body && JSON.stringify(managerRead.body.margin).slice(0, 160) + " / " +
+        (managerRead.body && managerRead.body.totals && managerRead.body.totals.verified.value));
+
+    /* ---- a scenario changes no official number ---- */
+    const scenario = await askC("/api/cost", { method: "POST", headers: managerHeaders,
+      body: JSON.stringify({ action: "scenario", dealId: deal.id,
+        changes: [{ lineId: secondId, patch: { amount: "400" } }] }) });
+    ok("a scenario is computed beside the official total",
+      scenario.status === 200 && scenario.body && scenario.body.ok === true &&
+      scenario.body.official.verified.value === "96300.00" &&
+      scenario.body.changed.verified.value === "96400.00" &&
+      scenario.body.difference === "100.00",
+      scenario.body && JSON.stringify(scenario.body).slice(0, 200));
+    const afterScenario = await askC("/api/cost?deal=" + encodeURIComponent(deal.id),
+      { headers: { cookie: manager.cookie } });
+    ok("the official total and the version are the same after a scenario",
+      afterScenario.body && afterScenario.body.totals.verified.value === "96300.00",
+      afterScenario.body && afterScenario.body.totals.verified.value);
+
+    /* The audit trail records the money, and it is the owner's to read. */
+    const audit = await askC("/api/audit", { headers: { cookie: ownerCookie,
+      "x-irx-csrf": "1" } });
+    const trail = (audit.body && audit.body.trail) || [];
+    ok("the cost acts are on the audit trail",
+      ["cost.open", "cost.line", "cost.verify", "cost.final"].every(function (name) {
+        return trail.some(function (row) { return row.action === name; });
+      }), trail.map(function (row) { return row.action; }).join(",").slice(0, 200));
+    ok("a seller is refused the audit trail as well",
+      (await askC("/api/audit", { headers: { cookie: sales.cookie } })).status === 403);
+  } catch (err) {
+    ok("the cost HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Record-level access over HTTP, on a real server with no database: two offers on
+   one case belong to two suppliers, and the account invited for one supplier reads
+   its own offer and never the other one. What it may not read is not in the answer
+   at all, and what was withheld is named with its reason. A seller (a role with
+   records:write but not records:all) is refused a change to a list whose rows do
+   not carry their person yet. No database is opened, so this is not a database
+   test. */
+async function scopeTest() {
+  const port = 8106;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askS(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askS("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the scope server starts", false, log); return; }
+
+    const login = await askS("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const ownerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+
+    /* One public request (one case), and one offer from each of two suppliers. */
+    const rfq = await askS("/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", message: "500 kg",
+        company: "Scope Buyer", email: "scope@example.com", country: "Germany",
+        quantity: "500 kg", unit: "kg", incoterm: "CIF" }) });
+    const rfqId = rfq.body && rfq.body.id;
+    const state = await askS("/api/state", { headers: { cookie: ownerHeaders.cookie } });
+    const suppliers = ((state.body && state.body.data && state.body.data.suppliers) || [])
+      .slice(0, 2);
+    ok("two suppliers are there to be invited", suppliers.length === 2,
+      String(suppliers.length));
+    const offerA = await askS("/api/action", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ type: "offer-create", rfqId: rfqId,
+        supplierId: suppliers[0].id, price: "1200", currency: "USD" }) });
+    const offerB = await askS("/api/action", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ type: "offer-create", rfqId: rfqId,
+        supplierId: suppliers[1].id, price: "1100", currency: "USD" }) });
+    ok("the owner sees both offers", offerA.status === 200 && offerB.status === 200,
+      offerA.status + "/" + offerB.status);
+
+    /* An account for the first supplier, invited and activated with its own password. */
+    const invited = await askS("/api/accounts", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "invite", name: "Ali Rahimi",
+        email: "ali@example.com", role: "supplier",
+        supplierId: suppliers[0].id }) });
+    ok("the account is invited for one supplier", invited.status === 200 &&
+      invited.body && invited.body.account &&
+      invited.body.account.supplierId === suppliers[0].id,
+      "status " + invited.status + " " + invited.text.slice(0, 120));
+    const accepted = await askS("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invited.body.token, password: "supplier-pass-9" }) });
+    ok("the supplier's own account is active from its password",
+      accepted.status === 200 && accepted.body.account.active === true,
+      "status " + accepted.status + " " + accepted.text.slice(0, 120));
+    const supplierLogin = await askS("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "ali@example.com", password: "supplier-pass-9" })
+    });
+    const supplierCookie = String(supplierLogin.headers.get("set-cookie") || "").split(";")[0];
+    ok("the supplier signs in", supplierLogin.status === 200 &&
+      supplierLogin.body.role === "supplier", "status " + supplierLogin.status);
+
+    /* ---- the supplier reads its own offer, and never the other one ---- */
+    const mine = await askS("/api/state", { headers: { cookie: supplierCookie } });
+    const myOffers = (mine.body && mine.body.data && mine.body.data.offers) || [];
+    ok("the supplier reads its own offer and only that one",
+      mine.status === 200 && myOffers.length === 1 &&
+      myOffers[0].supplierId === suppliers[0].id,
+      "status " + mine.status + " " + String(myOffers.length));
+    ok("the other supplier's offer is nowhere in the answer",
+      offerB.body && offerB.body.id && mine.text.indexOf(offerB.body.id) === -1,
+      mine.text.slice(0, 160));
+    ok("the company's buyers, suppliers and requests are absent for the supplier account",
+      mine.body && Array.isArray(mine.body.data.buyers) && mine.body.data.buyers.length === 0 &&
+      Array.isArray(mine.body.data.suppliers) && mine.body.data.suppliers.length === 0 &&
+      Array.isArray(mine.body.data.requests) && mine.body.data.requests.length === 0 &&
+      Array.isArray(mine.body.data.rfqs) && mine.body.data.rfqs.length === 0 &&
+      Array.isArray(mine.body.withheld),
+      JSON.stringify((mine.body && mine.body.withheld) || []).slice(0, 200));
+    const whole = await askS("/api/state", { headers: { cookie: ownerHeaders.cookie } });
+    ok("the owner reads every offer and nothing is withheld",
+      whole.body && whole.body.data.offers.length === 2 &&
+      Array.isArray(whole.body.withheld) && whole.body.withheld.length === 0,
+      String(whole.body && whole.body.data.offers.length));
+
+    /* A seller may write a record but is given no row of the company: the change to
+       a list without its person is refused, by the same one table. */
+    const sellerInvite = await askS("/api/accounts", { method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ action: "invite", name: "Sina Seller",
+        email: "sina@example.com", role: "sales" }) });
+    const sellerId = sellerInvite.body && sellerInvite.body.account && sellerInvite.body.account.id;
+    const seededContacts = await askS("/api/action", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ type: "records", list: "contacts", rows: [
+        { id: "SCOPE-CONTACT-OWN", name: "Own record", email: "seller-private@example.test",
+          ownerId: sellerId },
+        { id: "SCOPE-CONTACT-OTHER", name: "Other record", email: "other-private@example.test",
+          ownerId: "USR-OTHER" }
+      ] }) });
+    ok("the test owner creates isolated synthetic contact rows",
+      seededContacts.status === 200 && Boolean(sellerId), "status " + seededContacts.status);
+    await askS("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: sellerInvite.body.token, password: "seller-pass-9" }) });
+    const seller = await askS("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "sina@example.com", password: "seller-pass-9" }) });
+    const sellerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(seller.headers.get("set-cookie") || "").split(";")[0] };
+    const sellerState = await askS("/api/state", { headers: { cookie: sellerHeaders.cookie } });
+    ok("a seller reads only the account-owned contact rows",
+      sellerState.status === 200 && sellerState.body &&
+      sellerState.body.data.contacts.length === 1 &&
+      sellerState.body.data.contacts[0].id === "SCOPE-CONTACT-OWN" &&
+      sellerState.text.indexOf("other-private@example.test") === -1 &&
+      !("fixedCost" in sellerState.body.data) && !("regions" in sellerState.body.data),
+      "status " + sellerState.status + " " + sellerState.text.slice(0, 180));
+    const foreignDelete = await askS("/api/action", { method: "POST", headers: sellerHeaders,
+      body: JSON.stringify({ type: "contact-delete", id: "SCOPE-CONTACT-OTHER" }) });
+    ok("a seller cannot mutate another account's contact",
+      foreignDelete.status === 403 && foreignDelete.body &&
+      foreignDelete.body.permission === "records:own", "status " + foreignDelete.status);
+    const ownDelete = await askS("/api/action", { method: "POST", headers: sellerHeaders,
+      body: JSON.stringify({ type: "contact-delete", id: "SCOPE-CONTACT-OWN" }) });
+    ok("a seller can mutate its own contact and the action response stays scoped",
+      ownDelete.status === 200 && ownDelete.text.indexOf("other-private@example.test") === -1 &&
+      ownDelete.text.indexOf("SCOPE-CONTACT-OTHER") === -1,
+      "status " + ownDelete.status + " " + ownDelete.text.slice(0, 180));
+    const sellerChange = await askS("/api/action", { method: "POST", headers: sellerHeaders,
+      body: JSON.stringify({ type: "records", list: "buyers", rows: [] }) });
+    ok("a scoped seller cannot replace a whole list",
+      sellerChange.status === 403 && sellerChange.body &&
+      sellerChange.body.permission === "records:own",
+      "status " + sellerChange.status + " " + sellerChange.text.slice(0, 160));
+    ok("an anonymous caller reads no rows at all",
+      (await askS("/api/state")).status === 401);
+  } catch (err) {
+    ok("the scope HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The independent representatives over HTTP, on a real server with no database: the
+   owner creates one, walks its status along the one road, gives it a customer, and an
+   account invited for that representative reads its own record and never another's —
+   the repId in a request body does not widen it. A manager reads the network and
+   does not set the commission. Nothing is opened in a database, so this is not a
+   database test. */
+async function repsTest() {
+  const port = 8107;
+  const base = "http://127.0.0.1:" + port;
+  const mfa = require("../server/mfa.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askR(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askR("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the representative server starts", false, log); return; }
+
+    const login = await askR("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const ownerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+
+    /* ---- the owner creates two representatives ---- */
+    const first = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", name: "Karim Haddad",
+        email: "karim@example.com", country: "AE", region: "Gulf",
+        languages: ["ar", "en"] }) });
+    ok("the owner creates a representative, registered", first.status === 200 &&
+      first.body && first.body.representative &&
+      first.body.representative.status === "registered",
+      "status " + first.status + " " + first.text.slice(0, 140));
+    const firstId = first.body && first.body.representative && first.body.representative.id;
+    const second = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", name: "Laila Nasser",
+        email: "laila@example.com", country: "TR", region: "Anatolia" }) });
+    const secondId = second.body && second.body.representative && second.body.representative.id;
+    ok("a second representative is created", second.status === 200 && Boolean(secondId),
+      "status " + second.status);
+
+    /* ---- the status walks the one road ---- */
+    const straight = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "status", id: firstId, status: "active" }) });
+    ok("a representative is not taken straight to active", straight.status === 400,
+      "status " + straight.status);
+    for (const status of ["under_review", "approved", "active"]) {
+      const step = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "status", id: firstId, status: status }) });
+      ok("the status walks to " + status, step.status === 200 && step.body &&
+        step.body.representative && step.body.representative.status === status,
+        "status " + step.status + " " + step.text.slice(0, 120));
+    }
+    const suspended = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "status", id: secondId, status: "suspended" }) });
+    ok("a suspension without its reason is refused", suspended.status === 400,
+      "status " + suspended.status);
+
+    /* ---- a customer belongs to one representative ---- */
+    const given = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "assign", id: firstId, kind: "customer",
+        recordId: "BUY-000001", title: "Nordhandel" }) });
+    ok("an active representative is given a customer", given.status === 200 &&
+      given.body.representative.customers === 1,
+      "status " + given.status + " " + given.text.slice(0, 140));
+    const twice = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "assign", id: firstId, kind: "customer",
+        recordId: "BUY-000001" }) });
+    ok("the same customer twice is one assignment, refused", twice.status === 409,
+      "status " + twice.status);
+    const stolen = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "assign", id: secondId, kind: "customer",
+        recordId: "BUY-000001" }) });
+    ok("a customer of one representative is not given to another",
+      stolen.status === 400 || stolen.status === 409, "status " + stolen.status);
+
+    /* ---- an account invited for one representative reads its own record ---- */
+    const invited = await askR("/api/accounts", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "invite", name: "Karim Haddad",
+        email: "karim.rep@example.com", role: "sales", repId: firstId }) });
+    ok("the account is invited for one representative", invited.status === 200 &&
+      invited.body.account.repId === firstId, "status " + invited.status);
+    await askR("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invited.body.token, password: "rep-password-9" }) });
+    const repLogin = await askR("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "karim.rep@example.com",
+        password: "rep-password-9" }) });
+    const repCookie = String(repLogin.headers.get("set-cookie") || "").split(";")[0];
+    const repHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: repCookie };
+    ok("the representative signs in", repLogin.status === 200 &&
+      repLogin.body.role === "sales", "status " + repLogin.status);
+
+    const mine = await askR("/api/reps", { headers: { cookie: repCookie } });
+    ok("the representative reads its own record and only that one",
+      mine.status === 200 && mine.body.representatives.length === 1 &&
+      mine.body.representatives[0].id === firstId,
+      "status " + mine.status + " " + mine.text.slice(0, 160));
+    ok("another representative is nowhere in its answer",
+      mine.text.indexOf(secondId) === -1, mine.text.slice(0, 160));
+    const other = await askR("/api/reps?rep=" + encodeURIComponent(secondId),
+      { headers: { cookie: repCookie } });
+    ok("a repId in the request does not widen what it reads",
+      other.status === 200 && other.body.representatives.length === 1 &&
+      other.body.representatives[0].id === firstId);
+    const itsChange = await askR("/api/reps", { method: "POST", headers: repHeaders,
+      body: JSON.stringify({ action: "status", id: firstId, status: "suspended",
+        reason: "the representative asked" }) });
+    ok("a representative does not change the network",
+      itsChange.status === 403 && itsChange.body.permission === "rep:write",
+      "status " + itsChange.status);
+    const itsCommission = await askR("/api/reps", { method: "POST", headers: repHeaders,
+      body: JSON.stringify({ action: "commission", id: firstId, mode: "percent",
+        value: "10", currency: "USD" }) });
+    ok("a representative does not set its own commission",
+      itsCommission.status === 403, "status " + itsCommission.status);
+    const itsPerformance = await askR("/api/reps", { method: "POST", headers: repHeaders,
+      body: JSON.stringify({ action: "performance", id: firstId }) });
+    ok("it reads its own performance", itsPerformance.status === 200 &&
+      itsPerformance.body.ok === true && itsPerformance.body.customers === 1,
+      "status " + itsPerformance.status + " " + itsPerformance.text.slice(0, 140));
+
+    /* ---- the owner's commission, and an ending that stops the access ---- */
+    const paid = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "commission", id: firstId, mode: "percent",
+        value: "5", currency: "USD" }) });
+    ok("the owner sets the commission", paid.status === 200 &&
+      paid.body.representative.commission.value === 5, "status " + paid.status);
+    const ended = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "status", id: firstId, status: "inactive",
+        reason: "the agreement ended" }) });
+    ok("the owner ends the representative with its reason", ended.status === 200 &&
+      ended.body.representative.status === "inactive", "status " + ended.status);
+    const after = await askR("/api/reps", { headers: { cookie: repCookie } });
+    ok("an account that is not linked to an active network reads nothing of it",
+      after.status === 200 && after.body.representatives.length === 0,
+      "status " + after.status + " " + after.text.slice(0, 140));
+    ok("the owner reads the whole network",
+      (await askR("/api/reps", { headers: { cookie: ownerHeaders.cookie } }))
+        .body.representatives.length === 2);
+  } catch (err) {
+    ok("the representative HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The service request over HTTP, on a real server with no database: the request is
+   opened, its message waits for an approval, the one who opened it does not approve
+   it, the approval is a person's, the send is one outbox row and not a delivery,
+   the outbox says it is waiting because no channel is configured, and the answers
+   are recorded and compared. Nothing is opened in a database, so this is not a
+   database test. */
+async function servicesTest() {
+  const port = 8108;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askX(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askX("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the service server starts", false, log); return; }
+
+    const login = await askX("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const write = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+
+    /* A representative, active, with an account of its own: it opens the request,
+       and the owner -- another person -- approves it. */
+    const rep = await askX("/api/reps", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "create", name: "Karim Haddad",
+        email: "karim@example.com", country: "AE", region: "Gulf" }) });
+    const repId = rep.body.representative.id;
+    for (const status of ["under_review", "approved", "active"]) {
+      await askX("/api/reps", { method: "POST", headers: write,
+        body: JSON.stringify({ action: "status", id: repId, status: status }) });
+    }
+    const invite = await askX("/api/accounts", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "invite", name: "Karim Haddad",
+        email: "karim.rep@example.com", role: "sales", repId: repId }) });
+    await askX("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invite.body.token, password: "rep-password-9" }) });
+    const repLogin = await askX("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "karim.rep@example.com", password: "rep-password-9" }) });
+    const repCookie = String(repLogin.headers.get("set-cookie") || "").split(";")[0];
+    const repWrite = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: repCookie };
+    ok("the representative signs in", repLogin.status === 200 &&
+      repLogin.body.role === "sales", "status " + repLogin.status);
+
+    const made = await askX("/api/services", { method: "POST", headers: repWrite,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Sea freight to Hamburg", requestId: "REQ-RFQ-000001",
+        origin: "Bandar Abbas", destination: "Hamburg", quantity: "20", unit: "t",
+        incoterm: "CIF", deadline: "2026-03-01", currency: "USD", channel: "email",
+        providers: ["A forwarder"] }) });
+    ok("the representative opens a service request for its own case",
+      made.status === 200 && made.body.request.status === "draft" &&
+      made.body.request.repId === repId &&
+      made.body.request.requestId === "REQ-RFQ-000001",
+      "status " + made.status + " " + made.text.slice(0, 160));
+    const id = made.body.request.id;
+
+    const early = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "step", id: id, status: "approved" }) });
+    ok("a request that did not ask for approval is not approved", early.status === 400,
+      "status " + early.status);
+    const pending = await askX("/api/services", { method: "POST", headers: repWrite,
+      body: JSON.stringify({ action: "step", id: id, status: "pending_approval" }) });
+    ok("the message is composed for the approval and waits",
+      pending.status === 200 && String(pending.body.request.message).indexOf("Hamburg") >= 0,
+      "status " + pending.status + " " + pending.text.slice(0, 140));
+    const repApproves = await askX("/api/services", { method: "POST", headers: repWrite,
+      body: JSON.stringify({ action: "approve", id: id, note: "the rep approves itself" }) });
+    ok("a representative does not approve the request", repApproves.status === 403,
+      "status " + repApproves.status);
+    const approved = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "approve", id: id, note: "checked against the case" }) });
+    ok("another person approves it, and the approval carries the name",
+      approved.status === 200 && approved.body.request.status === "approved" &&
+      Boolean(approved.body.request.approvedBy),
+      "status " + approved.status + " " + approved.text.slice(0, 140));
+    const queued = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "step", id: id, status: "queued" }) });
+    ok("the approved request is queued as one message", queued.status === 200 &&
+      queued.body.request.status === "queued" &&
+      Boolean(queued.body.request.outboxId),
+      "status " + queued.status + " " + queued.text.slice(0, 160));
+    const outbox = await askX("/api/outbox", { headers: { cookie: write.cookie } });
+    const rows = (outbox.body && outbox.body.rows) || [];
+    ok("the message is one row in the outbox, and it is not claimed as sent",
+      outbox.status === 200 && rows.length >= 1 &&
+      rows.every(function (row) { return row.status !== "sent"; }),
+      outbox.text.slice(0, 180));
+    const sent = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "step", id: id, status: "sent" }) });
+    ok("the request is sent only with the message the outbox holds",
+      sent.status === 200 && sent.body.request.status === "sent",
+      "status " + sent.status + " " + sent.text.slice(0, 140));
+    const answered = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "step", id: id, status: "answered",
+        provider: "A forwarder", price: "1850", currency: "USD", unit: "t",
+        days: "24", validUntil: "2026-03-01" }) });
+    ok("the provider's answer is recorded against the request",
+      answered.status === 200 && answered.body.request.responses.length === 1,
+      "status " + answered.status + " " + answered.text.slice(0, 140));
+    await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "step", id: id, status: "answered",
+        provider: "A second forwarder", price: "2100", currency: "USD", unit: "t",
+        days: "18" }) });
+    const compared = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "compare", id: id }) });
+    ok("the answers are compared on the request's basis, and nobody is chosen",
+      compared.status === 200 && compared.body.ok === true &&
+      compared.body.offers.length === 2 && compared.body.choice === null,
+      "status " + compared.status + " " + compared.text.slice(0, 160));
+    const noReason = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "award", id: id,
+        responseId: answered.body.request.responses[0].id }) });
+    ok("an award without its reason is refused", noReason.status === 400,
+      "status " + noReason.status);
+    const awarded = await askX("/api/services", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "award", id: id,
+        responseId: answered.body.request.responses[0].id,
+        note: "the best transit and price" }) });
+    ok("the owner awards with its reason", awarded.status === 200 &&
+      awarded.body.request.status === "awarded",
+      "status " + awarded.status + " " + awarded.text.slice(0, 200) + " / choose " +
+        (answered.body && answered.body.request &&
+          answered.body.request.responses.map(function (one) { return one.id; }).join(",")));
+
+    /* The representative reads its own request, and never another's. */
+    const mineList = await askX("/api/services", { headers: { cookie: repCookie } });
+    ok("the representative reads its own service request and only that one",
+      mineList.status === 200 && mineList.body.requests.length === 1 &&
+      mineList.body.requests[0].repId === repId,
+      "status " + mineList.status + " " + mineList.text.slice(0, 160));
+    const summary = await askX("/api/reps-summary", { headers: { cookie: write.cookie } });
+    ok("the management report is counted from the records",
+      summary.status === 200 && summary.body.network.total === 1 &&
+      summary.body.services.total === 1 &&
+      summary.body.services.awarded === 1,
+      "status " + summary.status + " " + summary.text.slice(0, 160));
+    const repSummary = await askX("/api/reps-summary", { headers: { cookie: repCookie } });
+    ok("the representative's own report holds its own record only",
+      repSummary.status === 200 && repSummary.body.network.total === 1 &&
+      repSummary.body.services.total === 1,
+      "status " + repSummary.status + " " + repSummary.text.slice(0, 140));
+
+    /* The award becomes one estimated line of the deal's cost, linked to the
+       request; the deal's verified cost is not changed by it. */
+    const costLine = await askX("/api/cost", { method: "POST", headers: write,
+      body: JSON.stringify({ action: "service-line", dealId: "DEAL-000005",
+        serviceId: id }) });
+    ok("the award is one estimated line of the deal's cost, linked to the request",
+      costLine.status === 200 && costLine.body.line.serviceId === id &&
+      costLine.body.line.status === "estimated",
+      "status " + costLine.status + " " + costLine.text.slice(0, 160));
+    const dealCost = await askX("/api/cost?deal=DEAL-000005",
+      { headers: { cookie: write.cookie } });
+    ok("the deal's verified cost is not changed by an award",
+      dealCost.status === 200 && dealCost.body.totals.verified.value === "96000.00" &&
+      dealCost.body.totals.estimated.value === "97850.00",
+      dealCost.body && dealCost.body.totals &&
+        (dealCost.body.totals.verified.value + " / " +
+          dealCost.body.totals.estimated.value));
+  } catch (err) {
+    ok("the service HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
 }
 
 main().catch(function (err) {

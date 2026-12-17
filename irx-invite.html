@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX — Accept an invitation</title>
+<style>
+  :root { --gold:#d8b055; --gold2:#f0cf85; --text:#e9eff8; --muted:#8497ae;
+    --line:rgba(255,255,255,.1); --bad:#f0a0a0; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100dvh; display:flex; align-items:center; justify-content:center;
+    padding:18px; background:#070f1e; color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  main { width:min(94vw,380px); padding:22px; border:1px solid var(--line);
+    border-radius:16px; background:#0e1a2c; }
+  h1 { margin:0 0 4px; font-size:1.05rem; color:var(--gold2); }
+  p { margin:0 0 12px; font-size:.76rem; color:var(--muted); line-height:1.6; }
+  input { width:100%; padding:11px 12px; margin-bottom:9px; border:1px solid var(--line);
+    border-radius:10px; background:rgba(255,255,255,.04); color:var(--text); font-size:.9rem; }
+  button { width:100%; padding:11px; border:0; border-radius:10px; font-weight:700;
+    background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; font-size:.85rem;
+    cursor:pointer; }
+  .note { margin-top:10px; font-size:.75rem; color:var(--bad); min-height:16px; }
+  code { word-break:break-all; color:var(--text); font-size:.72rem; }
+  a { color:var(--gold2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>IRX — accept your invitation</h1>
+  <p>Choose your own password. Nobody at IRX knows it, and nothing is sent to you in an
+     email: this page and the invitation link are the whole of it.</p>
+  <input id="password" type="password" autocomplete="new-password" placeholder="New password (12 characters or more)" />
+  <input id="again" type="password" autocomplete="new-password" placeholder="The same password again" />
+  <div id="mfaBox" hidden>
+    <p>Your role needs a second factor. Add this secret to an authenticator app, then type
+       the six digits it shows:</p>
+    <p><code id="secret"></code></p>
+    <p><code id="uri"></code></p>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Six-digit code" />
+  </div>
+  <button id="go" type="button">Accept and set my password</button>
+  <p class="note" id="note"></p>
+  <p><a href="/irx-command.html">Sign in</a> when the account is ready.</p>
+</main>
+<script>
+var note = document.getElementById("note");
+var token = (location.search.match(/[?&]token=([^&]+)/) || [])[1] || "";
+var mfaBox = document.getElementById("mfaBox");
+var secretValue = "";
+
+function say(text, good) {
+  note.textContent = text || "";
+  note.style.color = good ? "var(--gold2)" : "var(--bad)";
+}
+
+if (!token) {
+  say("This page needs the invitation link itself: open the whole address you were given.");
+}
+
+document.getElementById("go").addEventListener("click", function () {
+  var password = document.getElementById("password").value;
+  var again = document.getElementById("again").value;
+  if (!token) { say("the invitation link is missing"); return; }
+  if (password !== again) { say("the two passwords are not the same"); return; }
+  say("Setting the password…");
+  fetch("/api/accounts/accept", {
+    method: "POST",
+    headers: { "content-type": "application/json", "Accept": "application/json" },
+    body: JSON.stringify({ token: token, password: password,
+      mfaSecret: secretValue, code: document.getElementById("code").value })
+  }).then(function (res) {
+    return res.json().then(function (data) { return { status: res.status, data: data }; });
+  }).then(function (out) {
+    var data = out.data || {};
+    /* 428 is not a refusal: it is the second step. The secret comes back once and
+       the account is not usable until a code from it arrives with this call. */
+    if (out.status === 428 && data.step === "mfa") {
+      secretValue = data.secret;
+      document.getElementById("secret").textContent = data.secret;
+      document.getElementById("uri").textContent = data.uri || "";
+      mfaBox.hidden = false;
+      say("Add the secret, then type a code from the app.", true);
+      return;
+    }
+    if (!data.ok) { say(data.error || "the invitation was refused"); return; }
+    say("Your account is ready. You can sign in with your own password" +
+      (data.account && data.account.mfa ? " and your authenticator code." : "."), true);
+    mfaBox.hidden = true;
+  }).catch(function () { say("The server was not reached; is the preview open?"); });
+});
+</script>
+</body>
+</html>

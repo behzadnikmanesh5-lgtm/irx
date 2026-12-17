@@ -400,8 +400,9 @@ function dealsTableHTML(list) {
       '<td class="hide-sm">' + esc(deal.supplierName) + "</td>" +
       '<td class="num">' + money(deal.value) + "</td>" +
       '<td class="num">' + money(deal.commission) + "</td>" +
-      "<td>" + stageTag(deal.stage) + "</td>" +
-      '<td class="num"><button class="btn btn-mini" data-action="deal-advance" data-id="' + deal.id + '"' + (deal.stage === "closed" ? " disabled" : "") + ">" + t("advance") + "</button></td>" +
+      "<td>" + stageTag((window.IRX_P1 && IRX_P1.onRoad(deal.stage)) || deal.stage) + "</td>" +
+      '<td class="num"><button class="btn btn-mini" data-action="deal-advance" data-id="' + deal.id + '"' +
+      (!window.IRX_P1 || !IRX_P1.next(IRX_P1.onRoad(deal.stage)) ? " disabled" : "") + ">" + t("advance") + "</button></td>" +
       "</tr>";
   }).join("");
 
@@ -1038,7 +1039,6 @@ function runCommand(text) {
 
 /* ---------------- actions ---------------- */
 
-const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 
 function onAction(event) {
@@ -1451,10 +1451,21 @@ function onAction(event) {
 
   if (action === "deal-advance") {
     const deal = state.deals.find(function (item) { return item.id === id; });
-    if (!deal || deal.stage === "closed") return;
-    const index = DEAL_FLOW.indexOf(deal.stage);
-    deal.stage = DEAL_FLOW[Math.min(index === -1 ? 0 : index + 1, DEAL_FLOW.length - 1)];
-    pushLog("معامله " + deal.id + " به مرحله " + L(STAGE[deal.stage]) + " رفت", "Deal " + deal.id + " moved to " + STAGE[deal.stage].en);
+    if (!deal) return;
+    /* The twenty stages are shared/p1.js's, the same rule the server applies to
+       the same record: this page keeps no stage list of its own. Without the
+       engine nothing is moved, rather than a second list deciding it. */
+    if (!window.IRX_P1) {
+      toast(t("toastAdvance"));
+      return;
+    }
+    const moved = IRX_P1.advance(deal, "");
+    if (!moved.ok) {
+      if (moved.error) toast(moved.error);
+      return;
+    }
+    pushLog("معامله " + deal.id + " به مرحله " + IRX_P1.label(moved.stage, true) + " رفت",
+      "Deal " + deal.id + " moved to " + IRX_P1.label(moved.stage, false));
     saveState();
     render();
     toast(t("toastAdvance"));

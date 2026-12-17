@@ -5,9 +5,19 @@
 const RISK = require("./risk.js");
 const showcase = require("./showcase.js");
 const p1 = require("../shared/p1.js");
+/* The reverse auction's rules are here and only here: this file keeps what the
+   engine says and writes it down, so a rule cannot differ between the page, the
+   test and the database. */
+const auctionEngine = require("./auction.js");
+/* The case's steps are one list, in server/request.js: the case a request opens
+   here takes its first step and its status from it, so no second list of steps lives
+   in this file. */
+const requestEngine = require("./request.js");
+const outbox = require("./outbox.js");
+const scope = require("./scope.js");
+const rbac = require("./rbac.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
-const DEAL_FLOW = ["negotiation", "contract", "inspection", "shipping", "closed"];
 
 function ok() {
   return { ok: true };
@@ -76,6 +86,185 @@ function applyAction(doc, action) {
   const type = action && action.type;
   const id = action && action.id;
   const text = action && action.text;
+
+  /* The ordinary creates of the core lists: stamped with the signed-in account by
+     server/scope.js and written in the same transaction as the change. */
+  if (type === "buyer-create") {
+    const company = cleanText(action && action.company, 120);
+    if (company.length < 2) return fail("a buyer needs its company name");
+    const country = cleanText(action && action.country, 80);
+    const row = { id: nextId(doc, "buy", "BUY"), company: company,
+      country: { fa: country, en: country }, city: cleanText(action && action.city, 80),
+      industry: { fa: "", en: "" }, product: cleanText(action && action.product, 120),
+      stage: "lead", value: 0, score: 40, verified: false, last: 0,
+      email: cleanText(action && action.email, 160).toLowerCase() };
+    doc.buyers = Array.isArray(doc.buyers) ? doc.buyers : [];
+    doc.buyers.unshift(row);
+    logBoth(doc, "خریدار " + company + " ثبت شد", "Buyer " + company + " registered");
+    return { ok: true, id: row.id };
+  }
+
+  if (type === "supplier-create") {
+    const name = cleanText(action && action.name, 120);
+    if (name.length < 2) return fail("a supplier needs its name");
+    const city = cleanText(action && action.city, 80);
+    const row = { id: nextId(doc, "sup", "SUP"), name: name,
+      city: { fa: city, en: city }, product: cleanText(action && action.product, 120),
+      level: 0, capacity: cleanText(action && action.capacity, 120),
+      moq: cleanText(action && action.moq, 80), score: 40 };
+    doc.suppliers = Array.isArray(doc.suppliers) ? doc.suppliers : [];
+    doc.suppliers.unshift(row);
+    logBoth(doc, "تأمین‌کننده " + name + " ثبت شد", "Supplier " + name + " registered");
+    return { ok: true, id: row.id };
+  }
+
+  /* The command center's RFQ is the site's own validated intake, through the one
+     rule (see `createRFQ`): the RFQ, its buyer, the case with its first step,
+     the task, the alert and the audit line are all written into this one change,
+     so a refusal leaves none of them and no half a request. */
+  if (type === "rfq-create") {
+    const person = action && action.person;
+    return createRFQ(doc, action, {
+      actor: cleanText(person && person.id, 80) || "owner",
+      role: cleanText(person && person.role, 40) || "owner",
+      source: "action",
+      note: "a validated RFQ and its linked records were created from the command action"
+    });
+  }
+
+  if (type === "request-create") {
+    const product = cleanText(action && action.product, 120);
+    if (product.length < 2) return fail("a request needs its product");
+    const buyerId = cleanText(action && action.buyerId, 80);
+    const buyer = findById(doc.buyers, buyerId);
+    if (!buyerId || !buyer) return fail("a request needs an existing buyer");
+    const buyerAccess = scope.buyerLink(action && action.person, buyer);
+    if (!buyerAccess.ok) return fail(buyerAccess.error);
+    const person = action && action.person;
+    const opened = requestEngine.open(doc, {
+      buyerId: buyer.id,
+      buyer: cleanText(buyer.company, 120),
+      product: product,
+      qty: cleanText(action && action.qty, 40),
+      unit: cleanText(action && action.unit, 20),
+      path: cleanText(action && action.path, 20).toLowerCase(),
+      destCountry: cleanText(action && (action.destCountry || action.country), 80),
+      paymentTerms: cleanText(action && action.paymentTerms, 120),
+      source: "action",
+      owner: cleanText(person && person.id, 80) || "owner",
+      ownerRole: cleanText(person && person.role, 40) || "owner"
+    });
+    if (!opened.ok) return fail(opened.error);
+    const row = opened.record;
+    logBoth(doc, "درخواست " + row.id + " ساخته شد", "Request " + row.id + " opened");
+    return { ok: true, id: row.id, audit: [{
+      action: "request.create", recordTable: "requests", recordId: row.id,
+      requestId: cleanText(action && action.requestId, 120),
+      actor: cleanText(person && person.id, 80) || "owner",
+      role: cleanText(person && person.role, 40) || "owner",
+      after: { code: row.code, buyerId: row.buyerId, product: row.product, qty: row.qty },
+      note: "a request was opened from the command action"
+    }] };
+  }
+
+  if (type === "alert-create") {
+    const fa = cleanText(action && action.fa, 200);
+    const en = cleanText(action && action.en, 200);
+    if (fa.length < 2 && en.length < 2) return fail("an alert needs its text");
+    const row = { id: nextId(doc, "alert", "AL"),
+      level: cleanText(action && action.level, 20) || "info", fa: fa, en: en,
+      ref: cleanText(action && action.ref, 80), age: 0, done: false };
+    doc.alerts = Array.isArray(doc.alerts) ? doc.alerts : [];
+    doc.alerts.unshift(row);
+    logBoth(doc, "هشدار تازه ثبت شد", "Alert added");
+    return { ok: true, id: row.id };
+  }
+
+  /* A message of the command center: the message, the outbox row it needs to be
+     delivered and the audit line that says who wrote it are written into this one
+     change, so after the commit there is never a message without its row, never
+     a row without its message and never one without its audit line. A message
+     with a recipient is also a delivery, so its outbox row is made here; a
+     message with nobody to deliver it to is only a note and gets no row it could
+     never send. The row's idempotency key is the request's own when the caller
+     gave one, so a resent command after a restart is still one message, not two. */
+  if (type === "message-create") {
+    const body = action || {};
+    const fa = cleanText(body.fa, 4000);
+    const en = cleanText(body.en, 4000);
+    if (!fa && !en) return fail("a message needs its text");
+    if (RISK.isRisky([fa, en, body.buyer])) {
+      return fail("suspicious request: weapons or other dangerous goods are never " +
+        "sent in wartime; the manager decides");
+    }
+    const person = body.person;
+    const at = Date.now();
+    const message = {
+      id: nextId(doc, "message", "MSG"),
+      dir: "out",
+      at: at,
+      fa: fa,
+      en: en,
+      buyer: cleanText(body.buyer, 160),
+      read: true
+    };
+    /* The message is stamped with the account that wrote it, so it is theirs to
+       read and every other account's book stays its own. */
+    scope.stamp(person, "messages", message);
+    doc.messages = Array.isArray(doc.messages) ? doc.messages : [];
+    doc.messages.unshift(message);
+    doc.messages = doc.messages.slice(0, 80);
+    const to = cleanText(body.chat || body.to, 120);
+    const requestId = cleanText(body.requestId, 120);
+    const queued = to
+      ? outbox.queue(doc, {
+        /* A command names its channel; when it names none the row is kept for
+           the internal channel, never handed to a channel outside the company. */
+        channel: cleanText(body.channel, 20) || "internal",
+        to: to,
+        body: message.en || message.fa,
+        messageId: message.id,
+        at: at,
+        key: requestId ? ("REQ:" + requestId).slice(0, 64) : "MSG:" + message.id
+      })
+      : null;
+    if (queued && queued.ok === false) {
+      return fail(queued.error || "the outbox refused the message");
+    }
+    logBoth(doc, "پیام ثبت شد" + (queued ? " و در صف ارسال قرار گرفت" : ""),
+      "Message recorded" + (queued ? " and queued for delivery" : ""));
+    return { ok: true, id: message.id, at: at,
+      outbox: queued && queued.entry ? queued.entry.id : "",
+      queued: Boolean(queued && queued.entry && !queued.repeated),
+      audit: [{
+        action: "message.create", recordTable: "messages", recordId: message.id,
+        actor: cleanText(person && person.id, 80) || "owner",
+        role: cleanText(person && person.role, 40) || "owner",
+        source: "action",
+        after: { buyer: message.buyer,
+          outbox: queued && queued.entry ? queued.entry.id : "" },
+        note: queued ? "a message and its outbox row were recorded together"
+          : "a message was recorded with no recipient to deliver it to"
+      }] };
+  }
+
+  if (type === "request-delete") return moveTrash(doc, "requests", "request", id);
+  if (type === "request-back") return restoreTrash(doc, "requests", "request", id);
+  if (type === "offer-delete") return moveTrash(doc, "offers", "offer", id);
+  if (type === "offer-back") return restoreTrash(doc, "offers", "offer", id);
+  if (type === "deal-delete") return moveTrash(doc, "deals", "deal", id);
+  if (type === "deal-back") return restoreTrash(doc, "deals", "deal", id);
+  if (type === "task-delete") return moveTrash(doc, "tasks", "task", id);
+  if (type === "task-back") return restoreTrash(doc, "tasks", "task", id);
+  if (type === "request-archive" || type === "request-unarchive") {
+    const row = findById(doc.requests, id);
+    if (!row) return fail("unknown request");
+    row.archived = type === "request-archive";
+    row.archivedAt = row.archived ? Date.now() : 0;
+    logBoth(doc, row.archived ? "درخواست بایگانی شد" : "درخواست از بایگانی بازگشت",
+      row.archived ? "Request archived" : "Request restored from archive");
+    return ok();
+  }
 
   if (type === "unit-toggle") {
     const unit = findById(doc.units, id);
@@ -146,13 +335,109 @@ function applyAction(doc, action) {
     return ok();
   }
 
+  /* ---- the deal: the twenty-stage road of shared/p1.js, and no second list ----
+
+     A deal is made from a case: the owner names the offer it is made on, so the
+     case, that offer and the deal are one file and the price the deal was made on
+     is kept in it. It is made once per case. Every move after that is the
+     engine's - one stage forward, a side state with its reason, a lost deal that
+     keeps its reason - and each move is written to the audit trail, in the same
+     transaction as the record it changed. A record saved under one of the road's
+     older names still opens on its step. */
+
+  if (type === "deal-create") {
+    const cases = list(doc, "requests");
+    /* The case is named by `caseId` (or `id`), never by `requestId`: that key is
+       a repeat's own key (see store.act), so a case named there would make the
+       second deal on the case look like a repeat of the first instead of the
+       refusal it is. */
+    const named = cleanText((action && action.caseId) || id, 80);
+    if (!named) return fail("a deal is made from a case");
+    const request = [named, named.indexOf("REQ-") === 0 ? named : "REQ-" + named]
+      .map(function (key) { return findById(cases, key); })
+      .filter(Boolean)[0];
+    if (!request) return fail("unknown case");
+    const twin = (doc.deals || []).filter(function (one) {
+      return one.requestId === request.id;
+    })[0];
+    if (twin) return fail("this case already has its deal (" + twin.id + ")");
+    const offer = findById(doc.offers, cleanText(action && action.offerId, 80));
+    if (!offer) return fail("a deal is made on the offer the owner chose");
+    if (offer.requestId !== request.id) return fail("that offer is on another case");
+    if (offer.status === "withdrawn") return fail("a withdrawn offer is not the one a deal is made on");
+    const supplier = offer.supplierId ? findById(doc.suppliers, offer.supplierId) : null;
+    const rfq = findById(doc.rfqs, rfqOf(request.id));
+    const buyer = request.buyerId ? findById(doc.buyers, request.buyerId) : null;
+    const at = Date.now();
+    /* The case reached its comparison: the owner has read the offers and chosen
+       one, so the deal starts where the case really is — not on its first stage,
+       which would claim a road nobody walked. */
+    const stage = "offer_evaluation";
+    const record = {
+      id: nextId(doc, "deal", "DEAL"),
+      requestId: request.id,
+      offerId: offer.id,
+      supplierId: offer.supplierId || "",
+      product: request.product || (rfq ? rfq.product : ""),
+      buyerCompany: (buyer && buyer.company) || (rfq && rfq.buyer) || "",
+      supplierName: supplier ? supplier.name : "",
+      value: amountOf(offer.price) || 0,
+      /* The commission and the fee are the owner's terms: nothing here invents
+         them, and they stay empty until the owner writes them. */
+      commission: 0,
+      fee: 0,
+      stage: stage,
+      status: "",
+      qualified: true,
+      lostReason: "",
+      history: [{ at: at, from: "", to: stage,
+        note: "made from " + request.id + " on offer " + (offer.no || offer.id) }],
+      at: at,
+      updatedAt: at
+    };
+    p1.seal(record);
+    const deals = list(doc, "deals");
+    deals.unshift(record);
+    doc.deals = deals.slice(0, 500);
+    /* The offer the deal was made on is marked, so the case shows which price was
+       chosen; the other offers are left exactly as they were. */
+    offer.status = "chosen";
+    offer.chosenAt = at;
+    offer.updatedAt = at;
+    logBoth(doc, "معاملهٔ " + record.id + " از پروندهٔ " + request.id + " ساخته شد",
+      "Deal " + record.id + " made from case " + request.id);
+    return { ok: true, id: record.id, stage: record.stage, audit: [{
+      action: "deal.create", recordTable: "deals", recordId: record.id,
+      requestId: request.id,
+      after: { stage: record.stage, offer: offer.id, supplier: offer.supplierId || "" },
+      note: "deal " + record.id + " on case " + request.id
+    }] };
+  }
+
   if (type === "deal-advance") {
     const deal = findById(doc.deals, id);
-    if (!deal || deal.stage === "closed") return ok();
-    const index = DEAL_FLOW.indexOf(deal.stage);
-    deal.stage = DEAL_FLOW[Math.min(index === -1 ? 0 : index + 1, DEAL_FLOW.length - 1)];
-    logBoth(doc, "معامله " + deal.id + " به مرحله " + stageName(deal.stage, "fa") + " رفت", "Deal " + deal.id + " moved to " + stageName(deal.stage, "en"));
-    return ok();
+    if (!deal) return fail("unknown deal");
+    const road = p1.onRoad(deal.stage);
+    if (!road) {
+      return fail("this deal is on a stage the road does not have (" + String(deal.stage || "") + ")");
+    }
+    const why = cleanText(action && action.note, 200) || "moved by the owner";
+    const before = deal.stage;
+    /* An older name is put on the road before the move, so the record is written
+       with the stage the page shows. A refusal is never saved: the change is made
+       on a copy and the copy reaches the records only when the rule agrees. */
+    deal.stage = road;
+    const moved = p1.advance(deal, why);
+    if (!moved.ok) return fail(moved.error);
+    deal.updatedAt = Date.now();
+    logBoth(doc, "معاملهٔ " + deal.id + " به مرحلهٔ " + p1.label(moved.stage, true) + " رفت",
+      "Deal " + deal.id + " moved to " + p1.label(moved.stage, false));
+    return { ok: true, id: deal.id, stage: moved.stage, from: before,
+      history: moved.history, audit: [{
+        action: "deal.advance", recordTable: "deals", recordId: deal.id,
+        requestId: deal.requestId || "", before: { stage: before },
+        after: { stage: moved.stage }, note: why
+      }] };
   }
 
   /* A deal that was lost keeps the reason it was lost for, and the tasks that
@@ -165,8 +450,14 @@ function applyAction(doc, action) {
   if (type === "deal-lost") {
     const deal = findById(doc.deals, id);
     if (!deal) return fail("unknown deal");
-    if (deal.stage === "lost") return fail("this deal is already lost");
-    if (deal.stage === "closed") return fail("a completed deal is not lost afterwards");
+    if (deal.status === "lost" || deal.stage === "lost") return fail("this deal is already lost");
+    if (deal.status === "completed" || p1.onRoad(deal.stage) === "completed") {
+      return fail("a completed deal is not lost afterwards");
+    }
+    const road = p1.onRoad(deal.stage);
+    if (!road) {
+      return fail("this deal is on a stage the road does not have (" + String(deal.stage || "") + ")");
+    }
     const reason = cleanText(action && action.reason, 200);
     if (!reason) return fail("a lost deal needs its reason");
     const named = Array.isArray(action && action.tasks) ? action.tasks.slice(0, 20) : [];
@@ -183,7 +474,10 @@ function applyAction(doc, action) {
     /* Nothing above this line has changed the deal or a task: a refusal leaves
        the document exactly as it was. */
     const before = deal.stage;
-    p1.lost(deal, reason);
+    deal.stage = road;
+    const gone = p1.lose(deal, reason);
+    if (!gone.ok) return fail(gone.error);
+    deal.updatedAt = Date.now();
     settle.forEach(function (task) {
       task.status = "cancelled";
     });
@@ -192,7 +486,13 @@ function applyAction(doc, action) {
         (settle.length ? " و " + settle.length + " وظیفهٔ وابسته لغو شد" : ""),
       "Deal " + deal.id + " lost (" + reason + ")" +
         (settle.length ? " and " + settle.length + " tied task(s) cancelled" : ""));
-    return { ok: true, id: deal.id, stage: before, tasks: settle.length };
+    return { ok: true, id: deal.id, stage: before, status: "lost",
+      tasks: settle.length, audit: [{
+        action: "deal.lost", recordTable: "deals", recordId: deal.id,
+        requestId: deal.requestId || "", before: { stage: before, status: "" },
+        after: { stage: road, status: "lost", reason: reason },
+        note: reason
+      }] };
   }
 
   if (type === "alert-resolve") {
@@ -246,12 +546,30 @@ function applyAction(doc, action) {
     doc.trash = doc.trash || [];
     const at = doc.trash.findIndex(function (item) { return item.id === id; });
     if (at < 0) return fail("unknown trash item");
+    if (!doc.trash[at] || doc.trash[at].kind !== "message") {
+      return fail("this trash item is not a message");
+    }
     const back = doc.trash.splice(at, 1)[0];
     doc.messages = doc.messages || [];
     doc.messages.unshift(back.record || {});
     doc.messages = doc.messages.slice(0, 80);
     logBoth(doc, "پیام از سطل آشغال برگشت", "Message restored from the trash");
     return ok();
+  }
+
+  /* A contact of the account's own address book: the row is stamped with the
+     account that made it by server/scope.js, so two accounts' books do not mix. */
+  if (type === "contact-create") {
+    const name = cleanText(action && action.name, 120);
+    if (name.length < 2) return fail("a contact needs its name");
+    const row = { id: nextId(doc, "contact", "C"), name: name,
+      title: cleanText(action && action.title, 80),
+      channel: cleanText(action && action.channel, 40), at: Date.now() };
+    doc.contacts = Array.isArray(doc.contacts) ? doc.contacts : [];
+    doc.contacts.unshift(row);
+    doc.contacts = doc.contacts.slice(0, 500);
+    logBoth(doc, "مخاطب " + name + " افزوده شد", "Contact " + name + " added");
+    return { ok: true, id: row.id };
   }
 
   /* A contact is moved to the trash whole, so it can be put back exactly as it
@@ -290,6 +608,15 @@ function applyAction(doc, action) {
     doc.trash = doc.trash || [];
     const at = doc.trash.findIndex(function (item) { return item.id === id; });
     if (at < 0) return fail("unknown trash item");
+    /* A trash item is restored only into the list it came from: a message put
+       back here as a contact would sit in the address book as one, and the trash
+       row would be spent. The check is the action's own, as it is for a message
+       and for every restore of the generic path: the owner reaches this action
+       without a scope check and is refused here, while a scoped account is
+       refused the wrong kind by server/scope.js before the action is applied. */
+    if (!doc.trash[at] || doc.trash[at].kind !== "contact") {
+      return fail("this trash item is not a contact");
+    }
     const back = doc.trash.splice(at, 1)[0];
     const record = back.record && typeof back.record === "object" ? back.record : {};
     doc.contacts = Array.isArray(doc.contacts) ? doc.contacts : [];
@@ -339,6 +666,342 @@ function applyAction(doc, action) {
     return ok();
   }
 
+  /* ---- the trade core: the case, its offers, the reverse auction, its bids ----
+
+     Every rule below is about what must not happen. An offer never rewrites an
+     earlier price; a bid is a new row, not an overwrite; no bid is taken after
+     the round closes; an auction is awarded once, with a reason and by a person;
+     and a supplier never sees another supplier's number. The decision is the
+     owner's: nothing here chooses a winner on its own, and the assistant only
+     reads.
+
+     A case is made once per RFQ, from the RFQ's own fields, so the RFQ the site
+     took and the case the offers hang on cannot drift apart. */
+
+  if (type === "offer-create") {
+    /* `requestId` is the key of a repeat (see store.act), so the case a change
+       is about is named by `rfqId` for an RFQ and `caseId` for a case an
+       account opened itself: the second offer on one case is a second offer,
+       not a repeat of the first. */
+    let request = findById(doc.requests, cleanText(action && action.caseId, 80));
+    let rfq = request ? null
+      : findById(doc.rfqs, (action && action.rfqId) || id || (action && action.requestId));
+    if (!request && !rfq) return fail("unknown request");
+    const side = action && action.side === "buyer" ? "buyer" : "supplier";
+    const supplier = findById(doc.suppliers, action && action.supplierId);
+    /* A buyer-side offer on a case names its price only: no supplier stands
+       behind it. A supplier-side offer names the supplier it is made for. */
+    if (!supplier && side === "supplier") return fail("unknown supplier");
+    const price = amountOf(action && action.price);
+    if (!(price > 0)) return fail("an offer needs its price");
+    const currency = cleanText(action && action.currency, 8).toUpperCase();
+    if (!currency) return fail("an offer needs its currency");
+    const supplierId = supplier ? supplier.id : "";
+    const offers = list(doc, "offers");
+    const caseKey = request ? request.id : "REQ-" + rfq.id;
+    const twin = offers.filter(function (one) {
+      return one.requestId === caseKey && (one.supplierId || "") === supplierId &&
+        one.side === side && one.status !== "withdrawn";
+    })[0];
+    if (twin) {
+      return fail("this supplier already has an offer on the case (" + twin.no + "); revise that one");
+    }
+
+    if (!request) {
+      request = ensureCase(doc, rfq);
+      if (!request) return fail("the case for this request could not be opened");
+    }
+    const at = Date.now();
+    const record = {
+      id: nextId(doc, "offer", "OFF"),
+      requestId: request.id,
+      supplierId: supplierId,
+      side: side,
+      price: price,
+      currency: currency,
+      unit: cleanText(action && action.unit, 20) || "MT",
+      qty: cleanText(action && action.qty, 40) ||
+        String((request && request.qty) || (rfq && rfq.qty) || ""),
+      specs: cleanText(action && action.specs, 300),
+      quality: cleanText(action && action.quality, 120),
+      packing: cleanText(action && action.packing, 120),
+      incoterm: cleanText(action && action.incoterm, 12).toUpperCase(),
+      readyDays: numberOf(action && action.readyDays),
+      transitDays: numberOf(action && action.transitDays),
+      validUntil: cleanText(action && action.validUntil, 10),
+      paymentTerms: cleanText(action && action.paymentTerms, 120),
+      documents: cleanText(action && action.documents, 300),
+      extraCost: amountOf(action && action.extraCost) || 0,
+      /* The cost lines beside the price, as the supplier gives them: a line it
+         did not give is left out, so the comparison names it missing instead of
+         reading a zero nobody quoted. */
+      cost: costLines(action && action.cost),
+      status: "received",
+      version: 1,
+      at: at,
+      updatedAt: at
+    };
+    /* A buyer-side offer a scoped account made on its own case is the account's
+       book: `ownerId` names the account that made it, so no other account can
+       read it and the same account makes its deal on it. */
+    const maker = action && action.person && String(action.person.id || "");
+    if (side === "buyer" && maker) record.ownerId = maker;
+    record.no = record.id;
+    offers.unshift(record);
+    doc.offers = offers.slice(0, 500);
+    logBoth(doc, "پیشنهاد " + record.no + " برای " + caseKey + " ثبت شد",
+      "Offer " + record.no + " recorded for " + caseKey);
+    return { ok: true, id: record.id, no: record.no, audit: [{
+      action: "offer.create", recordTable: "offers", recordId: record.id,
+      requestId: request.id, requestKey: cleanText(action && action.requestKey, 120),
+      after: { price: record.price, currency: record.currency, supplier: supplierId },
+      note: "offer " + record.no + " on " + caseKey
+    }] };
+  }
+
+  if (type === "offer-revise") {
+    const offer = findById(doc.offers, id || (action && action.offerId));
+    if (!offer) return fail("unknown offer");
+    if (offer.status === "withdrawn") return fail("a withdrawn offer is not revised");
+    const price = amountOf(action && action.price);
+    if (!(price > 0)) return fail("a revision needs its price");
+    const before = { price: offer.price, currency: offer.currency };
+    offer.price = price;
+    if (action && action.currency) offer.currency = cleanText(action.currency, 8).toUpperCase();
+    ["unit", "qty", "quality", "packing", "incoterm", "paymentTerms", "documents", "validUntil"].forEach(function (field) {
+      if (action && action[field] !== undefined) offer[field] = cleanText(action[field], 300);
+    });
+    if (action && action.extraCost !== undefined) offer.extraCost = amountOf(action.extraCost) || 0;
+    if (action && action.cost !== undefined) offer.cost = costLines(action.cost);
+    offer.version = (Number(offer.version) || 1) + 1;
+    offer.status = "received";
+    offer.updatedAt = Date.now();
+    logBoth(doc, "پیشنهاد " + offer.no + " بازنگری شد (نسخهٔ " + offer.version + ")",
+      "Offer " + offer.no + " revised (version " + offer.version + ")");
+    return { ok: true, id: offer.id, version: offer.version, audit: [{
+      action: "offer.revise", recordTable: "offers", recordId: offer.id,
+      requestId: offer.requestId, before: before,
+      after: { price: offer.price, currency: offer.currency, version: offer.version },
+      note: "revision " + offer.version
+    }] };
+  }
+
+  if (type === "offer-withdraw") {
+    const offer = findById(doc.offers, id || (action && action.offerId));
+    if (!offer) return fail("unknown offer");
+    if (offer.status === "withdrawn") return fail("this offer is already withdrawn");
+    offer.status = "withdrawn";
+    offer.updatedAt = Date.now();
+    logBoth(doc, "پیشنهاد " + offer.no + " پس گرفته شد", "Offer " + offer.no + " withdrawn");
+    return { ok: true, id: offer.id, audit: [{
+      action: "offer.withdraw", recordTable: "offers", recordId: offer.id,
+      requestId: offer.requestId, before: { status: "received" }, after: { status: "withdrawn" },
+      note: cleanText(action && action.reason, 200)
+    }] };
+  }
+
+  /* ---- the reverse auction: the rules are server/auction.js and this file only
+     keeps them and writes them down. There is one rule engine, so the page, the
+     test and the database cannot come to a different answer.
+
+     The chain is the product's: the owner opens a round, the owner invites the
+     suppliers, a supplier accepts the rules, and only then may it bid. A
+     competitor's price is never shown to another supplier, and no winner is
+     chosen by the system: the owner chooses, and says why. ---- */
+
+  if (type === "auction-create") {
+    const rfq = findById(doc.rfqs, id || (action && action.rfqId));
+    if (!rfq) return fail("unknown request");
+    const auctions = list(doc, "auctions");
+    const busy = auctions.filter(function (one) {
+      return one.rfqId === rfq.id &&
+        ["draft", "scheduled", "running"].indexOf(one.status) !== -1;
+    })[0];
+    if (busy) return fail("this request already has an auction (" + busy.code + ")");
+    const minutes = numberOf(action && action.minutes) || 24 * 60;
+    /* A round is at most a week and at least five minutes: a window nobody can
+       watch is not a control, and an open-ended one is not a round. */
+    const span = Math.min(Math.max(minutes, 5), 7 * 24 * 60);
+    const at = Date.now();
+    const request = ensureCase(doc, rfq);
+    if (!request) return fail("the case for this request could not be opened");
+    const made = auctionEngine.create({
+      rfqId: rfq.id,
+      buyerId: cleanText(action && action.buyerId, 80) || "owner",
+      product: rfq.product,
+      qty: numberOf(action && action.qty) || numberOf(String(rfq.qty || "").replace(/[^0-9.]/g, "")),
+      unit: cleanText(action && action.unit, 20) || "MT",
+      currency: cleanText(action && action.currency, 8).toUpperCase(),
+      incoterm: cleanText(action && action.incoterm, 12).toUpperCase(),
+      type: action && action.mode === "live" ? "live" : "sealed",
+      opensAt: at,
+      closesAt: at + span * 60 * 1000,
+      now: at
+    });
+    if (!made.ok) return fail(made.error);
+    const record = made.record;
+    record.id = nextId(doc, "auction", "AUC");
+    record.code = record.id;
+    record.requestId = request.id;
+    record.destCountry = record.destination || (rfq.dest && rfq.dest.en) || "";
+    record.originCountry = "";
+    record.ownerRole = "owner";
+    record.updatedAt = at;
+    auctions.unshift(record);
+    doc.auctions = auctions.slice(0, 200);
+    logBoth(doc, "حراج معکوس " + record.code + " برای " + rfq.id + " ساخته شد",
+      "Reverse auction " + record.code + " created for " + rfq.id);
+    return { ok: true, id: record.id, code: record.code, status: record.status,
+      closesAt: record.closesAt, audit: [{
+        action: "auction.create", recordTable: "auctions", recordId: record.id,
+        requestId: request.id, after: { rfq: rfq.id, type: record.type, status: record.status },
+        note: "auction " + record.code
+      }] };
+  }
+
+  /* The owner invites a supplier, and a supplier accepts the rules. Both are the
+     engine's, and only an accepted supplier may bid. */
+  if (type === "auction-invite" || type === "auction-accept") {
+    const row = findById(doc.auctions, id || (action && action.auctionId));
+    if (!row) return fail("unknown auction");
+    const supplier = findById(doc.suppliers, action && action.supplierId);
+    if (!supplier) return fail("unknown supplier");
+    const at = Date.now();
+    const view = auctionView(doc, row);
+    const done = type === "auction-invite"
+      ? auctionEngine.invite(view, supplier.id, at)
+      : auctionEngine.accept(view, supplier.id, at);
+    if (!done.ok) return fail(done.error);
+    saveParticipants(doc, row.id, view, at);
+    row.updatedAt = at;
+    logBoth(doc,
+      (type === "auction-invite" ? "دعوت به " : "پذیرش قواعد توسط ") + supplier.name + " (" + row.code + ")",
+      (type === "auction-invite" ? "Invited " : "Rules accepted by ") + supplier.name + " (" + row.code + ")");
+    return { ok: true, id: row.id, supplierId: supplier.id, audit: [{
+      action: type === "auction-invite" ? "auction.invite" : "auction.accept",
+      recordTable: "auction_participants", recordId: "PART-" + row.id + "-" + supplier.id,
+      requestId: row.requestId, after: { supplier: supplier.id, auction: row.id },
+      note: row.code
+    }] };
+  }
+
+  /* Only the owner opens the round, and only when a supplier has accepted the
+     rules: a round nobody may join is not a round. */
+  if (type === "auction-open") {
+    const row = findById(doc.auctions, id || (action && action.auctionId));
+    if (!row) return fail("unknown auction");
+    const at = Date.now();
+    const view = auctionView(doc, row);
+    const opened = auctionEngine.open(view, at);
+    if (!opened.ok) return fail(opened.error);
+    row.status = view.status;
+    row.updatedAt = at;
+    logBoth(doc, "دور " + row.code + " باز شد", "Round " + row.code + " opened");
+    return { ok: true, id: row.id, status: row.status, audit: [{
+      action: "auction.open", recordTable: "auctions", recordId: row.id,
+      requestId: row.requestId, before: { status: "draft" }, after: { status: row.status }
+    }] };
+  }
+
+  if (type === "auction-bid") {
+    const row = findById(doc.auctions, id || (action && action.auctionId));
+    if (!row) return fail("unknown auction");
+    const supplier = findById(doc.suppliers, action && action.supplierId);
+    if (!supplier) return fail("unknown supplier");
+    const at = Date.now();
+    const view = auctionView(doc, row);
+    const placed = auctionEngine.place(view, {
+      /* The id is the auction's and the version's, so two auctions that close at
+         the same millisecond cannot hand out one id for two bids. */
+      id: "BID-" + row.id + "-" + (view.bids.reduce(function (most, one) {
+        return Math.max(most, Number(one.version) || 0);
+      }, 0) + 1),
+      participantId: supplier.id,
+      price: amountOf(action && action.price),
+      currency: cleanText(action && action.currency, 8).toUpperCase() || row.currency,
+      qty: numberOf(action && action.qty) || row.qty,
+      unit: cleanText(action && action.unit, 20) || row.unit,
+      incoterm: cleanText(action && action.incoterm, 12).toUpperCase() || row.incoterm,
+      readyDays: numberOf(action && action.readyDays),
+      transitDays: numberOf(action && action.transitDays),
+      freight: numberOf(action && action.freight),
+      insurance: numberOf(action && action.insurance),
+      payment: cleanText(action && action.paymentTerms, 120),
+      quality: cleanText(action && action.quality, 120),
+      validUntil: Number(row.closesAt) || 0,
+      documents: cleanText(action && action.documents, 300),
+      notes: cleanText(action && action.notes, 300),
+      requestId: cleanText(action && action.requestKey, 120)
+    }, at);
+    if (!placed.ok) return fail(placed.error);
+    row.updatedAt = at;
+    if (placed.repeated) {
+      return { ok: true, id: placed.bid.id, version: placed.bid.version, repeated: true };
+    }
+    const rows = saveBids(doc, row.id, view, at);
+    const record = rows.filter(function (one) { return one.id === placed.bid.id; })[0];
+    /* The log names the auction and the version only: the other bidders are never
+       named beside a price. */
+    logBoth(doc, "پیشنهاد تازه در " + row.code + " ثبت شد (نسخهٔ " + record.version + ")",
+      "A new sealed bid arrived on " + row.code + " (version " + record.version + ")");
+    return { ok: true, id: record.id, version: record.version, audit: [{
+      action: "auction.bid", recordTable: "auction_bids", recordId: record.id,
+      requestId: row.requestId, requestKey: record.requestKey,
+      after: { price: record.price, currency: record.currency, version: record.version },
+      note: "sealed bid on " + row.code
+    }] };
+  }
+
+  if (type === "auction-close") {
+    const row = findById(doc.auctions, id || (action && action.auctionId));
+    if (!row) return fail("unknown auction");
+    if (row.status === "awarded") return fail("an awarded auction is not closed again");
+    if (row.status === "closed") return fail("this auction is already closed");
+    if (row.status !== "running") return fail("this auction is " + row.status);
+    row.status = "closed";
+    row.closesAt = Math.min(Number(row.closesAt) || Date.now(), Date.now());
+    row.updatedAt = Date.now();
+    logBoth(doc, "حراج " + row.code + " بسته شد", "Auction " + row.code + " closed");
+    return { ok: true, id: row.id, audit: [{
+      action: "auction.close", recordTable: "auctions", recordId: row.id,
+      requestId: row.requestId, before: { status: "running" }, after: { status: "closed" }
+    }] };
+  }
+
+  /* The award is the one commercial act in this file, and it is a person's: the
+     engine refuses it without a reason, it refuses a bid that is not on this
+     auction, and it refuses a second award - the chosen bid is never overwritten.
+     Nothing is signed and no deal is opened here. */
+  if (type === "auction-award") {
+    const row = findById(doc.auctions, id || (action && action.auctionId));
+    if (!row) return fail("unknown auction");
+    const at = Date.now();
+    const view = auctionView(doc, row);
+    const chosen = auctionEngine.award(view,
+      { bidId: cleanText(action && action.bidId, 80),
+        reason: cleanText(action && action.reason, 300) },
+      cleanText(action && action.actor, 80) || "owner", at);
+    if (!chosen.ok) return fail(chosen.error);
+    row.status = view.status;
+    row.chosenBidId = view.chosen.bidId;
+    row.chosenReason = view.chosen.reason;
+    row.awardedAt = at;
+    row.updatedAt = at;
+    const bid = findById(doc.bids, view.chosen.bidId);
+    if (bid) {
+      bid.status = "chosen";
+      bid.updatedAt = at;
+    }
+    logBoth(doc, "برندهٔ " + row.code + " انتخاب شد: " + row.chosenReason,
+      "Auction " + row.code + " awarded: " + row.chosenReason);
+    return { ok: true, id: row.id, bidId: row.chosenBidId, audit: [{
+      action: "auction.award", recordTable: "auctions", recordId: row.id,
+      requestId: row.requestId,
+      before: { chosenBidId: "" }, after: { chosenBidId: row.chosenBidId, reason: row.chosenReason },
+      note: "awarded by the owner"
+    }] };
+  }
+
   return fail("unknown action: " + type);
 }
 
@@ -346,13 +1009,213 @@ function cleanText(value, max) {
   return String(value == null ? "" : value).trim().slice(0, max || 160);
 }
 
-function submitRFQ(doc, payload) {
+/* A price or a quantity arrives as a number or as text with a unit in it; the
+   number in it is what is kept, and anything else is null, not zero. */
+function amountOf(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(String(value).replace(/[^0-9.\-]/g, ""));
+  return isFinite(n) ? n : null;
+}
+
+function numberOf(value) {
+  const n = amountOf(value);
+  return n === null ? null : n;
+}
+
+/* The cost lines a supplier gives beside its price — freight, insurance, the cost
+   of packing, handling and the cost of the documents — as one object: a line it
+   did not give is left out, so a reader knows it is missing and never reads it
+   as a zero. The packing description and the list of documents are the offer's
+   own fields and are not these lines. */
+function costLines(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const out = {};
+  ["freight", "insurance", "packingCost", "handling", "documentsCost"]
+    .forEach(function (line) {
+      const value = amountOf(body[line]);
+      if (value !== null) out[line] = value;
+    });
+  return out;
+}
+
+/* A list that a change may be the first to use: a document read from a database
+   that has never held an offer has no `offers` in it at all. */
+function list(doc, key) {
+  if (!Array.isArray(doc[key])) doc[key] = [];
+  return doc[key];
+}
+
+/* A row moved whole to the trash keeps every field, its owner included, so the
+   same account restores exactly what it deleted and no other account reads it. */
+function moveTrash(doc, listKey, kind, id) {
+  const rows = Array.isArray(doc[listKey]) ? doc[listKey] : [];
+  const at = rows.findIndex(function (item) { return item.id === id; });
+  if (at < 0) return fail("unknown " + kind);
+  const gone = rows.splice(at, 1)[0];
+  doc.trash = Array.isArray(doc.trash) ? doc.trash : [];
+  doc.trash.unshift({ id: "TR-" + Date.now() + "-" + kind, kind: kind,
+    at: Date.now(), record: gone });
+  doc.trash = doc.trash.slice(0, 120);
+  logBoth(doc, kind + " به سطل آشغال رفت", kind + " moved to the trash");
+  return ok();
+}
+
+function restoreTrash(doc, listKey, kind, id) {
+  doc.trash = Array.isArray(doc.trash) ? doc.trash : [];
+  const at = doc.trash.findIndex(function (item) { return item.id === id; });
+  if (at < 0) return fail("unknown trash item");
+  const back = doc.trash[at];
+  if (back.kind !== kind) return fail("this trash item is not a " + kind);
+  const record = back.record && typeof back.record === "object" ? back.record : {};
+  doc.trash.splice(at, 1);
+  const rows = list(doc, listKey);
+  const twin = rows.filter(function (item) {
+    return item && record.id && item.id === record.id;
+  })[0];
+  if (!twin) rows.unshift(record);
+  return ok();
+}
+
+/* The case a request's offers and auction hang on. It is made once per RFQ and
+   named after it, so the RFQ the site took and the case in the trade core are
+   the same thing without a second column to keep in step. */
+function rfqOf(requestId) {
+  return String(requestId || "").replace(/^REQ-/, "");
+}
+
+/* The case a request's offers and auction hang on. It is made by the one engine,
+   server/request.js, so the number, the first step and the history come from the rule
+   file and not from a second copy here. A request the engine refuses leaves no case:
+   `null` is returned and the caller says why, rather than writing half a case.
+
+   The case is named after its RFQ and is resolved by that name and nothing else:
+   `offer-create` and `deal-create` reach a case through the RFQ they name, so returning
+   a different request's file here would hang an offer on the wrong case. A request that
+   repeats one already here is refused before an RFQ is made (see `submitRFQ`), which is
+   where the engine's own duplicate rule is asked. */
+function ensureCase(doc, rfq) {
+  const id = "REQ-" + rfq.id;
+  const found = findById(doc.requests, id);
+  if (found) return found;
+  const made = requestEngine.open(doc, {
+    id: id,
+    buyerId: rfq.buyerId || "",
+    buyer: rfq.buyer || "",
+    product: rfq.product,
+    qty: rfq.qty,
+    unit: rfq.unit || "",
+    quality: rfq.quality || "",
+    packing: rfq.packing || "",
+    currency: rfq.currency || "",
+    originCountry: rfq.originCountry || "",
+    destCountry: rfq.destCountry || (rfq.dest && rfq.dest.en) || (rfq.dest && rfq.dest.fa) || "",
+    port: rfq.port || "",
+    incoterm: rfq.incoterm || "",
+    deliveryPlace: rfq.deliveryPlace || "",
+    deliveryWindow: rfq.deliveryWindow || "",
+    readyDays: rfq.readyDays || "",
+    transitDays: rfq.transitDays || "",
+    dueDate: rfq.dueDate || "",
+    specs: rfq.specs || "",
+    targetPrice: rfq.targetPrice || "",
+    budget: rfq.budget || "",
+    paymentTerms: rfq.paymentTerms || "",
+    documents: rfq.documents || [],
+    buyerMessage: rfq.message || "",
+    source: rfq.source || "website",
+    path: rfq.path || "",
+    owner: "owner",
+    ownerRole: "owner"
+  }, { id: id });
+  return made.ok ? made.record : null;
+}
+
+/* The engine's view of one auction: the row, with the participants and the bids
+   read from the two tables they are kept in. The engine never writes to the
+   document itself, so this file stays the only place that writes it down. */
+function auctionView(doc, row) {
+  const view = Object.assign({}, row);
+  view.participants = (doc.participants || []).filter(function (one) {
+    return one.auctionId === row.id;
+  }).map(function (one) {
+    return { id: one.supplierId, status: one.status, at: one.invitedAt,
+      acceptedAt: one.acceptedAt || 0 };
+  });
+  view.bids = (doc.bids || []).filter(function (one) {
+    return one.auctionId === row.id;
+  }).map(function (one) {
+    return { id: one.id, requestId: one.requestKey || "", participantId: one.supplierId,
+      version: one.version, at: one.at, price: one.price, currency: one.currency,
+      qty: one.qty, unit: one.unit, incoterm: one.incoterm, readyDays: one.readyDays,
+      transitDays: one.transitDays, freight: one.freight, insurance: one.insurance,
+      payment: one.paymentTerms || "", validUntil: one.validUntil && Number(one.validUntil),
+      quality: one.quality, documents: one.documents, notes: one.notes };
+  });
+  view.events = [];
+  return view;
+}
+
+/* The participants the engine changed are written back: the invitation, the
+   acceptance and a removal all keep the supplier's own row, so a supplier that
+   accepted the rules is never asked again. */
+function saveParticipants(doc, auctionId, view, at) {
+  const all = list(doc, "participants");
+  const kept = all.filter(function (one) { return one.auctionId !== auctionId; });
+  const rows = view.participants.map(function (one) {
+    return { id: "PART-" + auctionId + "-" + one.id, auctionId: auctionId,
+      supplierId: one.id, status: one.status, invitedAt: Number(one.at) || at,
+      acceptedAt: Number(one.acceptedAt) || 0, removedReason: "", updatedAt: at };
+  });
+  doc.participants = rows.concat(kept).slice(0, 2000);
+  return rows;
+}
+
+/* Only the bids the engine added are written: a version that was there stays as
+   it was, so a price a decision was made on is never changed underneath it. */
+function saveBids(doc, auctionId, view, at) {
+  const all = list(doc, "bids");
+  const known = {};
+  all.forEach(function (one) { known[one.id] = true; });
+  const added = view.bids.filter(function (one) { return !known[one.id]; })
+    .map(function (one) {
+      return { id: one.id, auctionId: auctionId, supplierId: one.participantId,
+        participantId: "PART-" + auctionId + "-" + one.participantId,
+        version: one.version, at: Number(one.at) || at, price: one.price,
+        currency: one.currency, qty: one.qty, unit: one.unit || "",
+        incoterm: one.incoterm || "", readyDays: one.readyDays,
+        transitDays: one.transitDays, freight: one.freight, insurance: one.insurance,
+        paymentTerms: one.payment || "", quality: one.quality || "",
+        validUntil: Number(one.validUntil) || 0, documents: one.documents || "",
+        notes: one.notes || "", requestKey: one.requestId || "", status: "received",
+        updatedAt: at };
+    });
+  doc.bids = added.concat(all).slice(0, 1000);
+  return added;
+}
+
+/* The one validated RFQ intake: the site's public form and the command center's
+   `rfq-create` action make the same records by the same rule, so the request the
+   site took and the request the owner opened cannot differ in their validation,
+   their number or their audit line. The RFQ, the buyer it names, the case with
+   its first step, the task, the alert and the audit line are written into the
+   draft document together and the caller commits them once: a refusal leaves none
+   of them, never half a request. */
+function createRFQ(doc, payload, origin) {
   const body = payload && typeof payload === "object" ? payload : {};
+  const who = origin && typeof origin === "object" ? origin : {};
+  const actor = cleanText(who.actor, 80) || "public";
+  const role = cleanText(who.role, 40) || "anonymous";
+  const source = cleanText(who.source, 40) || "public-rfq";
+  const note = cleanText(who.note, 300) ||
+    "a validated public RFQ and its linked records were created";
+  const from = source === "action"
+    ? { fa: "مرکز فرمان", en: "the command center" }
+    : { fa: "وب‌سایت", en: "the website" };
   const product = cleanText(body.product, 120);
   const email = cleanText(body.email, 160);
   const company = cleanText(body.company || body.name, 120);
-  const country = cleanText(body.country, 80);
-  const quantity = cleanText(body.quantity, 40);
+  const country = cleanText(body.country || body.destCountry || body.destination, 80);
+  const quantity = cleanText(body.quantity !== undefined ? body.quantity : body.qty, 40);
   const message = cleanText(body.message, 1200);
 
   if (product.length < 2) return fail("product is required");
@@ -362,29 +1225,100 @@ function submitRFQ(doc, payload) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("a valid email is required");
   if (company.length < 2) return fail("company or name is required");
   if (!country) return fail("country or city is required");
+  const path = cleanText(body.path, 20).toLowerCase();
+  if (path && ["domestic", "export", "import", "service"].indexOf(path) === -1) {
+    return fail("the trade path is domestic, export, import or service");
+  }
 
-  const id = nextId(doc, "rfq", "RFQ");
-
-  doc.rfqs.unshift({
-    id: id,
+  const at = Date.now();
+  const intake = Object.assign({}, body, {
+    buyerId: "",
+    buyer: company,
     product: product,
     qty: quantity || "to be confirmed",
+    country: country,
+    destCountry: country,
+    destination: country,
+    dest: { fa: country, en: country },
+    email: email,
+    buyerEmail: email,
+    message: message
+  });
+  const duplicate = requestEngine.findDuplicate(list(doc, "rfqs"), intake, at);
+  if (duplicate) {
+    const twin = duplicate.record;
+    const caseId = (doc.requests || []).filter(function (one) {
+      return one && one.id === "REQ-" + twin.id;
+    }).map(function (one) { return one.id; })[0] || twin.caseId || "";
+    logBoth(doc, "درخواست تکراری برای " + twin.id + " — مشخصات درخواست یکسان است",
+      "Repeated RFQ " + twin.id + " — normalized buyer and request terms match");
+    return { ok: true, id: twin.id, caseId: caseId, repeated: true,
+      duplicateReason: duplicate.reason, audit: [{
+        action: "rfq.duplicate", recordTable: "rfqs", recordId: twin.id,
+        requestId: caseId, actor: actor, role: role, source: source,
+        result: "repeated",
+        after: { rfqId: twin.id, caseId: caseId, reason: duplicate.reason,
+          matchedFields: duplicate.fields },
+        note: "duplicate reason: " + duplicate.reason
+      }] };
+  }
+
+  const id = nextId(doc, "rfq", "RFQ");
+  const buyerId = nextId(doc, "buy", "BUY");
+  const documents = Array.isArray(body.documents)
+    ? body.documents.map(function (one) { return cleanText(one, 60); }).filter(Boolean)
+    : (body.documents ? String(body.documents).split(/[,;]/)
+      .map(function (one) { return cleanText(one, 60); }).filter(Boolean) : []);
+  const request = {
+    id: id,
+    buyerId: buyerId,
+    product: product,
+    qty: quantity || "to be confirmed",
+    unit: cleanText(body.unit, 20),
+    quality: cleanText(body.quality, 120),
+    packing: cleanText(body.packing, 120),
+    specs: cleanText(body.specs || body.specifications, 300),
+    currency: cleanText(body.currency, 8).toUpperCase(),
+    originCountry: cleanText(body.originCountry || body.origin, 80),
+    destCountry: country,
+    port: cleanText(body.port, 80),
+    incoterm: cleanText(body.incoterm, 20).toUpperCase(),
+    deliveryPlace: cleanText(body.deliveryPlace, 80),
+    deliveryWindow: cleanText(body.deliveryWindow, 120),
+    dueDate: cleanText(body.dueDate || body.deliveryDate, 40),
+    readyDays: cleanText(body.readyDays, 40),
+    transitDays: cleanText(body.transitDays, 40),
+    paymentTerms: cleanText(body.paymentTerms, 120),
+    targetPrice: cleanText(body.targetPrice, 80),
+    budget: cleanText(body.budget, 80),
+    documents: documents,
+    buyerEmail: email,
+    message: message,
     dest: { fa: country, en: country },
     buyer: company,
     dueInDays: 14,
     matched: 0,
     quotes: 0,
     stage: "new",
-    source: "website"
-  });
+    at: at,
+    createdAt: at,
+    source: source === "action" ? "action" : "website",
+    path: path
+  };
+  /* The case is opened with the request, so an offer has something to hang on from
+     the first minute and no step has to be remembered later. A request whose case
+     cannot be opened is refused whole: no request is left without its case. */
+  const caseRecord = ensureCase(doc, request);
+  if (!caseRecord) return fail("the case for this request could not be opened");
+  list(doc, "rfqs").unshift(request);
 
-  const buyerId = nextId(doc, "buy", "BUY");
-  doc.buyers.unshift({
+  list(doc, "buyers").unshift({
     id: buyerId,
     company: company,
     country: { fa: country, en: country },
     city: "—",
-    industry: { fa: "درخواست وب‌سایت", en: "Website inquiry" },
+    industry: { fa: source === "action" ? "درخواست مرکز فرمان" : "درخواست وب‌سایت",
+      en: source === "action" ? "Command center request" : "Website inquiry" },
     product: product,
     stage: "lead",
     value: 0,
@@ -395,32 +1329,45 @@ function submitRFQ(doc, payload) {
   });
 
   const taskId = nextId(doc, "task", "TASK");
-  doc.tasks.unshift({
+  list(doc, "tasks").unshift({
     id: taskId,
-    title: "بررسی درخواست جدید وب‌سایت " + id,
+    title: "بررسی درخواست جدید " + from.fa + " " + id,
     owner: "u08",
     dueInDays: 0,
     status: "open"
   });
 
   const alertId = nextId(doc, "alert", "AL");
-  doc.alerts.unshift({
+  list(doc, "alerts").unshift({
     id: alertId,
     level: "critical",
-    fa: "درخواست خرید جدید از وب‌سایت: " + product,
-    en: "New RFQ from the website: " + product,
+    fa: "درخواست خرید جدید از " + from.fa + ": " + product,
+    en: "New RFQ from " + from.en + ": " + product,
     ref: id,
     age: 0,
     done: false
   });
 
-  logBoth(doc, "درخواست خرید جدید از وب‌سایت: " + id + " — " + product, "New RFQ from the website: " + id + " — " + product);
+  logBoth(doc, "درخواست خرید جدید از " + from.fa + ": " + id + " — " + product,
+    "New RFQ from " + from.en + ": " + id + " — " + product);
 
   if (message) {
-    logBoth(doc, "توضیح خریدار برای " + id + ": " + message, "Buyer note for " + id + ": " + message);
+    logBoth(doc, "توضیح خریدار برای " + id + ": " + message,
+      "Buyer note for " + id + ": " + message);
   }
 
-  return { ok: true, id: id };
+  return { ok: true, id: id, caseId: caseRecord.id, audit: [{
+    action: "rfq.create", recordTable: "rfqs", recordId: id,
+    requestId: caseRecord.id, actor: actor, role: role, source: source,
+    after: { buyerId: buyerId, caseId: caseRecord.id, product: product, qty: request.qty },
+    note: note
+  }] };
+}
+
+function submitRFQ(doc, payload) {
+  return createRFQ(doc, payload, { actor: "public", role: "anonymous",
+    source: "public-rfq",
+    note: "a validated public RFQ and its linked records were created" });
 }
 
 module.exports = {

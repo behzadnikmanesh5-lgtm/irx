@@ -170,7 +170,12 @@ function convert(value, from, to, rates) {
 }
 
 /* The total a buyer really pays: the goods, and every cost line that is known.
-   A line that is unknown stays unknown - it is never added as zero. */
+   A line that is unknown stays unknown - it is never added as zero.
+   `packing` is the packing *description* and `documents` is the list of
+   documents a buyer asked for; both are compared by `comparable`. What a buyer
+   pays for them is its own line, `packingCost` and `documentsCost`, because a
+   description read as money would add a number nobody quoted ("25 kg bags" is
+   not 25). */
 function totalCost(quote, rates, base) {
   const target = base || {};
   const unknown = [];
@@ -178,7 +183,8 @@ function totalCost(quote, rates, base) {
     target.currency, rates);
   if (!goods.ok) unknown.push("price");
   let total = goods.ok ? goods.value : 0;
-  ["freight", "insurance", "packing", "handling", "documents"].forEach(function (line) {
+  ["freight", "insurance", "packingCost", "handling", "documentsCost"]
+    .forEach(function (line) {
     const raw = quote && quote[line];
     if (raw === null || raw === undefined || raw === "") {
       unknown.push(line);
