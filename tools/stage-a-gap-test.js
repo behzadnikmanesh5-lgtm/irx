@@ -180,24 +180,25 @@ function main() {
         refused.value.send.ok === false && refused.value.send.storage === true &&
         refused.value.send.writes === 0,
         JSON.stringify(refused.value.send));
+      const dbKeys = ["messages", "outbox", "audit", "rfqs", "requests", "buyers", "tasks", "alerts"];
+      const docKeys = ["messages", "outbox", "rfqs", "requests", "buyers", "tasks", "alerts"];
       ok("the refusals leave the document, the version and the rows exactly as they were",
         refused.value.refused.sameDoc === true &&
         refused.value.refused.versionAfter === refused.value.refused.versionBefore &&
-        refused.value.refused.db.rfqs === 0 && refused.value.refused.db.requests === 0 &&
-        refused.value.refused.db.messages === 0 && refused.value.refused.db.outbox === 0 &&
-        refused.value.refused.db.audit === 0 &&
-        refused.value.refused.doc.rfqs === 0 && refused.value.refused.doc.requests === 0 &&
-        refused.value.refused.doc.messages === 0 && refused.value.refused.doc.outbox === 0,
+        dbKeys.every(function (key) {
+          return refused.value.refused.db[key] === refused.value.afterBuyer.dbBefore[key];
+        }) &&
+        docKeys.every(function (key) {
+          return refused.value.refused.doc[key] === refused.value.afterBuyer.dbBefore[key];
+        }),
         JSON.stringify(refused.value.refused));
       ok("a change that writes no trade row is still kept, and writes nothing of the trade tables",
         refused.value.buyer.ok === true &&
         refused.value.afterBuyer.db.buyers === refused.value.afterBuyer.dbBefore.buyers + 1 &&
         refused.value.afterBuyer.doc.buyers === refused.value.afterBuyer.dbBefore.buyers + 1 &&
-        refused.value.afterBuyer.db.audit === 0 &&
-        refused.value.afterBuyer.db.outbox === 0 &&
-        refused.value.afterBuyer.db.rfqs === 0 &&
-        refused.value.afterBuyer.db.requests === 0 &&
-        refused.value.afterBuyer.db.messages === 0,
+        ["messages", "outbox", "audit", "rfqs", "requests", "tasks", "alerts"].every(function (key) {
+          return refused.value.afterBuyer.db[key] === refused.value.afterBuyer.dbBefore[key];
+        }),
         JSON.stringify(refused.value.afterBuyer));
     }
 
@@ -215,7 +216,8 @@ function main() {
       Boolean(fileCheck) && (fileCheck.rows.buyers || []).some(function (row) {
         return refused.ok && row.id === refused.value.buyer.id;
       }) &&
-      (fileCheck.rows.rfqs || []).length === 0 &&
+      (fileCheck.rows.buyers || []).length === refused.value.afterBuyer.dbBefore.buyers + 1 &&
+      (fileCheck.rows.rfqs || []).length === refused.value.afterBuyer.dbBefore.rfqs &&
       (fileCheck.rows.requests || []).length === 0 &&
       (fileCheck.rows.messages || []).length === 0 &&
       (fileCheck.rows.outbox || []).length === 0 &&
