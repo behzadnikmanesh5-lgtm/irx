@@ -3387,7 +3387,7 @@ async function stageAControlTest() {
     ok("the RFQ's audit line is in the trail, naming who asked for it",
       rfqAudit.status === 200 && (rfqAudit.body.trail || []).some(function (one) {
         return one.action === "rfq.create" && one.recordId === rfqAnswer.id &&
-          one.actor === "owner" && one.source === "action";
+          one.actor === "USR-OWNER" && one.role === "owner" && one.source === "action";
       }), rfqAudit.text.slice(0, 160));
     const rfqRepeat = await askStage("/api/action", { method: "POST", headers: owner,
       body: JSON.stringify(Object.assign({ type: "rfq-create", email: "walnut@example.com",

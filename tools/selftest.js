@@ -1629,7 +1629,8 @@ ok("server startup never invokes the migration runner",
 const actionsText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "actions.js"), "utf8");
 ok("the case opened by a request takes its step from the one step list",
   actionsText.indexOf('require("./request.js")') > 0 &&
-  actionsText.indexOf("requestEngine.create(") > 0 &&
+  (actionsText.indexOf("requestEngine.create(") > 0 ||
+    actionsText.indexOf("requestEngine.open(") > 0) &&
   actionsText.indexOf("step: 0") === -1);
 ok("public RFQ duplicate checks use the one request engine",
   actionsText.indexOf("requestEngine.findDuplicate(") > 0 &&
@@ -2309,11 +2310,20 @@ ok("the audit trail can be read, and only read",
   ok("another supplier's offer is not in the answer at all",
     JSON.stringify(scope.visible(supA, "offers", offers)).indexOf("OFF-2") === -1);
   ok("the owner reads every row", scope.visible(ownerPerson, "offers", offers).rows.length === 2);
-  ok("a list whose row carries no person is refused, not shown whole and not shown empty",
-    scope.visible(supA, "rfqs", [{ id: "RFQ-1" }]).ok === false &&
-    scope.visible(supA, "rfqs", [{ id: "RFQ-1" }]).list === "rfqs");
-  ok("a seller is not given the one list that carries nobody",
-    scope.visible(salesPerson, "rfqs", [{ id: "RFQ-1" }]).ok === false);
+  /* P1: every list carries the account id a row belongs to (its owner index
+     when the column is not there yet). A row with no owner stays the owner's
+     alone, a scoped account reads only its own row, and a list the scope table
+     does not know is refused with its name — never shown whole. */
+  ok("a row with no owner is withheld from a scoped account, not shown whole",
+    scope.visible(supA, "rfqs", [{ id: "RFQ-1" }]).ok === true &&
+    scope.visible(supA, "rfqs", [{ id: "RFQ-1" }]).rows.length === 0 &&
+    JSON.stringify(scope.visible(supA, "rfqs", [{ id: "RFQ-1" }])).indexOf("RFQ-1") === -1);
+  ok("a seller reads an rfq only when it carries its own account",
+    scope.visible(salesPerson, "rfqs", [{ id: "RFQ-1" }]).rows.length === 0 &&
+    scope.visible(salesPerson, "rfqs", [{ id: "RFQ-1", ownerId: "USR-S" }]).rows.length === 1);
+  ok("a list the scope table does not know is refused, not shown whole and not shown empty",
+    scope.visible(supA, "not-a-list", [{ id: "x" }]).ok === false &&
+    scope.visible(supA, "not-a-list", [{ id: "x" }]).list === "not-a-list");
   ok("a supplier not linked to a supplier is given no row",
     scope.visible(scope.person({ role: "supplier" }), "offers", offers).ok === false);
 

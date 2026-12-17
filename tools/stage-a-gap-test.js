@@ -191,8 +191,8 @@ function main() {
         JSON.stringify(refused.value.refused));
       ok("a change that writes no trade row is still kept, and writes nothing of the trade tables",
         refused.value.buyer.ok === true &&
-        refused.value.afterBuyer.db.buyers === refused.value.dbBefore.buyers + 1 &&
-        refused.value.afterBuyer.doc.buyers === refused.value.dbBefore.buyers + 1 &&
+        refused.value.afterBuyer.db.buyers === refused.value.afterBuyer.dbBefore.buyers + 1 &&
+        refused.value.afterBuyer.doc.buyers === refused.value.afterBuyer.dbBefore.buyers + 1 &&
         refused.value.afterBuyer.db.audit === 0 &&
         refused.value.afterBuyer.db.outbox === 0 &&
         refused.value.afterBuyer.db.rfqs === 0 &&
