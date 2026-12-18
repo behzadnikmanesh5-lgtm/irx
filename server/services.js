@@ -350,7 +350,11 @@ async function step(input, who, sender) {
     if (price === null || price <= 0) return { ok: false, error: "an answer needs its price" };
     if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, error: "the answer needs its currency" };
     record.responses.unshift({
-      id: "ANS-" + nowMs().toString(36).toUpperCase(),
+      /* A second answer in the same millisecond is a second answer, not the
+         first one again: the id carries its own random part, so an award that
+         names the first answer never finds the second one beside it. */
+      id: "ANS-" + nowMs().toString(36).toUpperCase() + "-" +
+        crypto.randomBytes(2).toString("hex").toUpperCase(),
       provider: text(body.provider, 120),
       price: price,
       currency: currency,

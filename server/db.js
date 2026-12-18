@@ -1192,10 +1192,18 @@ async function read(pool) {
         ownerId: row.owner_id || owners["contacts:" + String(row.id)] || "" };
     }),
     intake: intake.rows.map(function (row) {
+      /* `body` is a jsonb column: the driver hands it back as the object it was
+         given, while an older row or another client's copy may arrive as text.
+         Both are read the same way, or a restart loses the levels, the answers
+         and the history a supplier file carries. */
       let whole = null;
-      try { whole = JSON.parse(row.body || "null"); } catch (err) { whole = null; }
+      try {
+        whole = typeof row.body === "string" ? JSON.parse(row.body || "null") : row.body;
+      } catch (err) { whole = null; }
       const ownerId = owners["intake:" + String(row.id)] || "";
-      if (whole && whole.product) return Object.assign({}, whole, { ownerId: whole.ownerId || ownerId });
+      if (whole && typeof whole === "object" && !Array.isArray(whole) && whole.product) {
+        return Object.assign({}, whole, { ownerId: whole.ownerId || ownerId });
+      }
       return {
         id: row.id, code: row.code || "", product: row.product, country: row.country,
         category: row.category || "", description: row.description || "",
