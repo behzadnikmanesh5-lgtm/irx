@@ -1354,9 +1354,13 @@ async function main() {
     ok("the edited case reads back after the restart with both history values",
       caseStill.status === 200 && caseRow.qty === "25 tons" &&
       caseRow.incoterm === "CIF" && caseRow.path === "export" &&
-      caseRow.history && caseRow.history[0] && caseRow.history[0].changed &&
-      caseRow.history[0].changed.qty.before === "20 tons" &&
-      caseRow.history[0].changed.qty.after === "25 tons",
+      caseRow.history && caseRow.history.some(function (one) {
+        return one && one.changed && one.changed.qty &&
+          one.changed.qty.before === "20 tons" && one.changed.qty.after === "25 tons";
+      }) &&
+      caseRow.history.some(function (one) {
+        return one && String(one.note || "").indexOf("supplier SUP-1 taken off") >= 0;
+      }),
       JSON.stringify(caseRow).slice(0, 200));
     const legacyList = await ask(port2, "/api/requests", { headers: { cookie: ownerCookie } });
     const legacyRow = ((legacyList.body && legacyList.body.requests) || []).filter(function (one) {

@@ -1716,6 +1716,8 @@ async function round40Test() {
     const salesCase = await askR("/api/requests", { method: "POST", headers: sales,
       body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg", path: "export" }) });
     const salesCaseId = String((salesCase.body && salesCase.body.id) || "");
+    const salesSup = await askR("/api/requests", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "supplier-add", id: salesCaseId, supplierId: "SUP-1" }) });
     const negOpen = await askR("/api/negotiations", { method: "POST", headers: sales,
       body: JSON.stringify({ action: "open", requestId: salesCaseId,
         supplierId: "SUP-1" }) });
@@ -1725,7 +1727,7 @@ async function round40Test() {
       body: JSON.stringify({ action: "open", requestId: salesCaseId,
         supplierId: "SUP-1" }) });
     ok("a negotiation opens once per case and supplier over HTTP",
-      salesCase.status === 200 && negOpen.status === 200 &&
+      salesSup.status === 200 && salesCase.status === 200 && negOpen.status === 200 &&
       negOpen.body.repeated === false && Boolean(negId) &&
       negOpenAgain.status === 200 && negOpenAgain.body.repeated === true &&
       negOpenAgain.body.negotiation.id === negId,
