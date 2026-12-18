@@ -6945,6 +6945,26 @@ ok("the audit trail can be read, and only read",
     negRules.sees({ supplierId: "SUP-1", ownerId: "USR-A" },
       { id: "USR-X", role: "sales" }) === false);
 
+  const sanRules = require("../server/sanctions.js");
+  const sanList = [
+    { id: "SAN-1", name: "Rafsanjan Pistachio Union", list: "EU consolidated",
+      country: "IR", aliases: ["rafsanjan pistachio"] },
+    { id: "SAN-2", name: "Gulf Foods Trading", list: "National list",
+      country: "AE", aliases: ["gulf foods", "gulf food"] }
+  ];
+  ok("a sanctions name is compared in its normal form, with the letters unified",
+    sanRules.normal("  شركت  رفسنجان ") === sanRules.normal("شرکت رفسنجان") &&
+    sanRules.normal("Rafsanjan-Pistachio Union") === "rafsanjan pistachio union");
+  const sanHit = sanRules.match(sanList, { name: "شركت رفسنجان پسته",
+    aliases: ["Rafsanjan Pistachio Union"], country: "IR" });
+  const sanAliasHit = sanRules.match(sanList, { name: "Gulf Food" });
+  const sanMiss = sanRules.match(sanList, { name: "Nordhandel GmbH", country: "DE" });
+  ok("a sanctions name or its alias is a hit, another name is none, and the country is named",
+    sanHit.length === 1 && sanHit[0].id === "SAN-1" && sanHit[0].list === "EU consolidated" &&
+    sanHit[0].sameCountry === true && sanAliasHit.length === 1 &&
+    sanAliasHit[0].id === "SAN-2" && sanAliasHit[0].sameCountry === false &&
+    sanMiss.length === 0 && sanRules.match(sanList, { name: " " }).length === 0);
+
   (async function () {
     try {
       const negotiations = negRules;

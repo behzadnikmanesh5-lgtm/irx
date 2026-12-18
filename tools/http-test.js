@@ -1774,6 +1774,65 @@ async function round40Test() {
       JSON.stringify([negClosed.status, negClosedTwice.status, negAfterClose.status,
         (negListBuyer.body.negotiations || []).length]).slice(0, 160));
 
+    /* ---- the sanctions register: the owner's own list and the screening ---- */
+    const sanEntry = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", name: "Rafsanjan Pistachio Union",
+        list: "EU consolidated", sourceUrl: "https://example.europa.eu/list",
+        country: "IR", aliases: "rafsanjan pistachio" }) });
+    const sanId = String((sanEntry.body && sanEntry.body.entry &&
+      sanEntry.body.entry.id) || "");
+    const sanDup = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", name: "rafsanjan-pistachio union",
+        list: "EU consolidated" }) });
+    const sanBadUrl = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", name: "Other Name", list: "National",
+        sourceUrl: "not-a-url" }) });
+    ok("the owner adds an entry to the sanctions register over HTTP and the same name twice is 409",
+      sanEntry.status === 200 && sanId.indexOf("SAN-") === 0 &&
+      sanDup.status === 409 && sanBadUrl.status === 400,
+      JSON.stringify([sanEntry.status, sanDup.status, sanBadUrl.status]));
+    const sanAddSales = await askR("/api/sanctions", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "add", name: "Sales Added", list: "EU" }) });
+    const sanScreenSales = await askR("/api/sanctions", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "screen", name: "Rafsanjan Pistachio Union" }) });
+    const sanScreenHit = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "screen", name: "شركت رفسنجان پيستاچيو",
+        aliases: ["Rafsanjan Pistachio Union"], kind: "supplier", id: "SUP-1",
+        country: "IR" }) });
+    const sanScreenMiss = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "screen", name: "Nordhandel GmbH", country: "DE" }) });
+    ok("a name or its alias that matches the register is a hit, another is none, and the sales role cannot screen",
+      sanAddSales.status === 403 && sanScreenSales.status === 403 &&
+      sanScreenHit.status === 200 && sanScreenHit.body.hit === true &&
+      sanScreenHit.body.matches && sanScreenHit.body.matches.length === 1 &&
+      sanScreenHit.body.matches[0].id === sanId &&
+      sanScreenHit.body.matches[0].sameCountry === true &&
+      sanScreenHit.body.screening && sanScreenHit.body.screening.listSize === 1 &&
+      sanScreenHit.body.screening.id.indexOf("SCR-") === 0 &&
+      sanScreenHit.body.screening.note.indexOf("not a legal clearance") >= 0 &&
+      sanScreenMiss.status === 200 && sanScreenMiss.body.hit === false &&
+      sanScreenMiss.body.matches.length === 0 &&
+      sanScreenMiss.body.screening.listSize === 1,
+      JSON.stringify([sanAddSales.status, sanScreenSales.status,
+        sanScreenHit.body.hit, sanScreenMiss.body.hit]).slice(0, 160));
+    const sanListSeller = await askR("/api/sanctions", { headers: { cookie: sales.cookie } });
+    ok("the sales role reads the list and no screening record",
+      sanListSeller.status === 200 &&
+      (sanListSeller.body.entries || []).some(function (one) { return one.id === sanId; }) &&
+      sanListSeller.body.screenings === undefined,
+      JSON.stringify([sanListSeller.status, (sanListSeller.body.entries || []).length])
+        .slice(0, 120));
+    const sanGone = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: sanId }) });
+    const sanAfter = await askR("/api/sanctions", { headers: { cookie: owner.cookie } });
+    ok("the owner takes the entry off and the screening record keeps the hit it read",
+      sanGone.status === 200 &&
+      (sanAfter.body.entries || []).every(function (one) { return one.id !== sanId; }) &&
+      (sanAfter.body.screenings || []).some(function (one) {
+        return one.hit === true && one.matches.indexOf(sanId) >= 0;
+      }),
+      JSON.stringify([sanGone.status, (sanAfter.body.entries || []).length]).slice(0, 140));
+
     /* ---- an image document is kept without its metadata ---- */
     const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
       Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);

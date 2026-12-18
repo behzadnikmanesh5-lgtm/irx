@@ -28,6 +28,7 @@ const invoices = require("./invoices.js");
 const payments = require("./payments.js");
 const meetings = require("./meetings.js");
 const negotiations = require("./negotiations.js");
+const sanctions = require("./sanctions.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
@@ -196,6 +197,7 @@ async function init() {
       await payments.attach(pool);
       await meetings.attach(pool);
       await negotiations.attach(pool);
+      await sanctions.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -270,6 +272,7 @@ async function init() {
   if (!pool) await payments.attach(null);
   if (!pool) await meetings.attach(null);
   if (!pool) await negotiations.attach(null);
+  if (!pool) await sanctions.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -2032,6 +2035,31 @@ async function negotiationRead(input) {
   return negotiations.read(body, body.who || {});
 }
 
+/* ---- the sanctions register: the owner's own list of a named public source,
+   and the reading of a name against it. Every rule (only the owner adds or
+   takes off an entry, only the owner, the manager or compliance screens a name,
+   the normal form of a name and the size of the list at that moment) is in
+   server/sanctions.js; this file only hands it the caller. ---- */
+async function sanctionList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return sanctions.read(body, body.who || {});
+}
+
+async function sanctionAdd(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return sanctions.add(body, body.who || {});
+}
+
+async function sanctionRemove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return sanctions.remove(body, body.who || {});
+}
+
+async function sanctionScreen(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return sanctions.screen(body, body.who || {});
+}
+
 /* ---- the buyers and the suppliers: one company each, its verification and the
    verification of each of its products apart. The registry is server/parties.js
    and this file only hands it the caller's role, so a page never decides who may
@@ -2303,6 +2331,10 @@ module.exports = {
   negotiationPost: guarded(negotiationPost),
   negotiationClose: guarded(negotiationClose),
   negotiationRead: negotiationRead,
+  sanctionList: sanctionList,
+  sanctionAdd: guarded(sanctionAdd),
+  sanctionRemove: guarded(sanctionRemove),
+  sanctionScreen: guarded(sanctionScreen),
   partyList: partyList,
   partyCheck: partyCheck,
   partyCreate: guarded(partyCreate),

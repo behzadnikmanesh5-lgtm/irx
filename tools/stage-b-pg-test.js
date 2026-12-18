@@ -1119,6 +1119,61 @@ async function main() {
       JSON.stringify([jpegDoc.status, jpegDoc.body.document &&
         jpegDoc.body.document.file]).slice(0, 180));
 
+    /* ---- 6d. The sanctions register and its screening on Postgres ---- */
+    const sanEntry = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "add", name: "PG Sanctioned Trading Co",
+        list: "PG national list", sourceUrl: "https://example.gov/pg-list",
+        country: "IR", aliases: ["pg sanctioned trading"] }) });
+    const sanId = String((sanEntry.body && sanEntry.body.entry &&
+      sanEntry.body.entry.id) || "");
+    const sanDup = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "add", name: "pg-sanctioned trading co",
+        list: "PG national list" }) });
+    ok("the owner adds a sanctions entry to Postgres and the same name on the list is 409",
+      sanEntry.status === 200 && sanId.indexOf("SAN-") === 0 &&
+      sanDup.status === 409, JSON.stringify([sanEntry.status, sanDup.status]));
+    const sanAddB = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "add", name: "B Added Entry", list: "PG list" }) });
+    const sanScreenB = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "screen", name: "PG Sanctioned Trading Co" }) });
+    const sanScreenHit = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "screen", name: "PG Sanctioned Trading Co",
+        kind: "supplier", id: "SUP-1", country: "IR" }) });
+    const sanScreenMiss = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "screen", name: "PG Clean Company",
+        country: "DE" }) });
+    const sanHitId = String((sanScreenHit.body && sanScreenHit.body.screening &&
+      sanScreenHit.body.screening.id) || "");
+    const sanMissId = String((sanScreenMiss.body && sanScreenMiss.body.screening &&
+      sanScreenMiss.body.screening.id) || "");
+    ok("a name on the register is a hit, another is none, and a sales account is refused the screening",
+      sanAddB.status === 403 && sanScreenB.status === 403 &&
+      sanScreenHit.status === 200 && sanScreenHit.body.hit === true &&
+      sanScreenHit.body.matches.length === 1 &&
+      sanScreenHit.body.matches[0].id === sanId &&
+      sanScreenHit.body.matches[0].sameCountry === true &&
+      sanScreenHit.body.screening.listSize === 1 &&
+      sanScreenMiss.status === 200 && sanScreenMiss.body.hit === false &&
+      sanScreenMiss.body.screening.listSize === 1 &&
+      sanHitId.indexOf("SCR-") === 0 && sanMissId.indexOf("SCR-") === 0 &&
+      sanScreenMiss.body.screening.note.indexOf("not a legal clearance") >= 0,
+      JSON.stringify([sanAddB.status, sanScreenB.status, sanScreenHit.body.hit,
+        sanScreenMiss.body.hit]).slice(0, 160));
+    const sanMeta = await one("select value from meta where key = $1", ["irx:sanction:" + sanId]);
+    const scrMeta = await one("select value from meta where key = $1",
+      ["irx:sanctionscreen:" + sanHitId]);
+    ok("the sanctions entry and its screening are rows in Postgres meta",
+      Boolean(sanMeta) && String(sanMeta.value).indexOf("PG Sanctioned Trading Co") >= 0 &&
+      Boolean(scrMeta) && String(scrMeta.value).indexOf('"hit":true') >= 0 &&
+      String(scrMeta.value).indexOf('"listSize":1') >= 0,
+      JSON.stringify([Boolean(sanMeta), Boolean(scrMeta)]));
+
     /* ---- 7. The audit rows and the count of them ---- */
     const auditRows = await pool.query(
       "select action, record_table, record_id, actor, role from audit_event order by id");
@@ -1273,6 +1328,17 @@ async function main() {
       negStill.body.negotiation.events[1].side === "buyer" &&
       negStill.body.negotiation.events[1].account === "@pg_buyer",
       negStill.text.slice(0, 160));
+    const sanStill = await ask(port2, "/api/sanctions", { headers: { cookie: ownerCookie } });
+    ok("the sanctions entry and its screening records survive the restart",
+      sanStill.status === 200 &&
+      (sanStill.body.entries || []).some(function (one) { return one.id === sanId; }) &&
+      (sanStill.body.screenings || []).some(function (one) {
+        return one.id === sanHitId && one.hit === true &&
+        one.matches.indexOf(sanId) >= 0 && one.listSize === 1;
+      }) &&
+      (sanStill.body.screenings || []).some(function (one) {
+        return one.id === sanMissId && one.hit === false && one.matches.length === 0;
+      }), sanStill.text.slice(0, 160));
     const jpegStill = await ask(port2,
       "/api/documents?raw=" + encodeURIComponent(jpegDocId),
       { headers: { cookie: ownerCookie } });

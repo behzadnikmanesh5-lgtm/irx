@@ -1436,6 +1436,59 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the sanctions register: the owner's own list of a named public source,
+     and the reading of a party or a person against it. Only the owner adds or
+     takes off an entry; only the owner, the manager and compliance screen a
+     name; every screening is written once with its list size and is never shown
+     as a legal clearance. ---- */
+  if (pathname === "/api/sanctions") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const sanWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.sanctionList({ who: sanWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the sanctions register could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the sanctions register could not be read" });
+      }
+      return;
+    }
+    let sanBody = null;
+    try {
+      const rawSan = await readBody(req);
+      sanBody = rawSan ? JSON.parse(rawSan) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const sanAction = String((sanBody && sanBody.action) || "");
+    if (["add", "remove", "screen"].indexOf(sanAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be add, remove or screen" });
+      return;
+    }
+    const sanShared = Object.assign({}, sanBody, { who: sanWho });
+    try {
+      let made = null;
+      if (sanAction === "add") made = await store.sanctionAdd(sanShared);
+      else if (sanAction === "remove") made = await store.sanctionRemove(sanShared);
+      else made = await store.sanctionScreen(sanShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the sanctions register could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the sanctions register could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the representative's commission payment: what a representative is owed
      and the real deposit that settles it (server/payments.js). A representative
      reads its own rows and its own receipt; the company roles that read money
