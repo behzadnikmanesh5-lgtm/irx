@@ -486,7 +486,8 @@ async function main() {
         return one && one.kind === "contact" && one.record && one.record.id === contactId;
       })[0] || null;
     ok("the channel is taken off, then the contact goes to the trash",
-      channelOff.status === 200 && channelOff.body.channel === "telegram" &&
+      channelOff.status === 200 && channelOff.body.ok === true &&
+      channelOff.body.answer && channelOff.body.answer.channel === "telegram" &&
       contactTrash.status === 200 && Boolean(contactTrashRow) &&
       ((stateContactTrash.body.data.contacts) || []).every(function (one) {
         return one.id !== contactId;

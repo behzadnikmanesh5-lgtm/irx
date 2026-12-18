@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
 <title>IRX Command Center</title>
 <style>
   :root {
@@ -361,11 +362,11 @@
     body { font-size:13px; }
     .wrap { padding:10px; gap:9px; }
     /* The phone dashboard is the two panels the owner acts from (what is waiting
-       on you, and the trade core's doors) under the five figures: the globe, the
-       charts, the assistant card and the channel table stay for the desk or
-       their own views, so the phone does not scroll through them to reach a
-       button. */
-    .dash-wide, .dash-charts, .dash-comm { display:none; }
+       on you, and the trade core's doors) under the five figures: the pipeline
+       strip, the globe, the charts, the assistant card and the channel table
+       stay for the desk or their own views, so the phone does not scroll
+       through them to reach a button. */
+    .dash-wide, .dash-charts, .dash-comm, .dash-strip { display:none; }
     .kpi { padding:9px 8px; gap:6px; border-radius:11px; }
     .kpi i { width:26px; height:26px; border-radius:8px; }
     .kpi svg { width:14px; height:14px; }
@@ -384,7 +385,7 @@
   .devswitch { display:flex; gap:2px; padding:3px; border:1px solid var(--line);
     border-radius:9px; background:rgba(255,255,255,.03); }
   .devswitch button { border:0; border-radius:7px; background:none; color:var(--muted);
-    font-size:.62rem; padding:5px 8px; cursor:pointer; }
+    font-size:.62rem; padding:5px 8px; min-height:24px; cursor:pointer; }
   .devswitch button.on { background:var(--gold); color:#142038; font-weight:700; }
   html[data-device="mobile"] .side { position:fixed; top:0; bottom:0;
     inset-inline-start:0; height:auto; width:252px; transform:translateX(-100%);
@@ -2066,7 +2067,7 @@
       "<a class='btn' href='/irx-accounts.html'>" +
       esc(pick({ fa: "حساب‌ها و دسترسی", en: "Accounts and access" })) + "</a>" +
       "</div></section>" +
-      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) + esc(t("pipeline")) +
+      "<section class='panel dash-strip'><div class='head'><h2>" + icon(I_CHECK) + esc(t("pipeline")) +
       "</h2><a class='btn mini' href='#/reports'>" + esc(t("openPage")) + "</a></div>" +
       "<div class='chips'>" + strip + "</div></section>" +
       "<section class='row3 dash-wide'>" +
@@ -5182,6 +5183,18 @@
     if (!box || !window.THREE) return;
     /* A globe in a section the phone hides is not drawn behind the page. */
     if (!box.getClientRects().length) return;
+    /* A device with no WebGL shows the photograph fallback instead: the probe
+       answers before the renderer can fail, so no error line is printed for a
+       drawing the device was never going to make. */
+    var probe = document.createElement("canvas");
+    var probeGl = null;
+    try { probeGl = probe.getContext("webgl") || probe.getContext("webgl2"); }
+    catch (err) { probeGl = null; }
+    if (!probeGl) return;
+    try {
+      var lose = probeGl.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+    } catch (err) {}
 
     var renderer;
     try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }

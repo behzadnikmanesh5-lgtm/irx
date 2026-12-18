@@ -491,7 +491,19 @@ async function commandScenario(page, viewport) {
   const opened = await page.goto("/irx-command.html");
   ok(label + ": the server's owner gate loads for a signed-out visitor", opened &&
     await page.waitFor("document.getElementById('p') !== null", 8000));
-  await layout(page, label + " gate");
+  const gate = await page.ev("(function(){return {inner:window.innerWidth," +
+    "scroll:document.documentElement.scrollHeight,width:document.documentElement.scrollWidth," +
+    "bodyW:document.body.scrollWidth,lang:document.documentElement.lang," +
+    "dir:document.documentElement.dir,title:document.title," +
+    "viewport:Boolean(document.querySelector('meta[name=viewport]'))};})()");
+  ok(label + ": the server's owner gate is RTL, declares its viewport and has no overflow",
+    gate && gate.viewport === true && Boolean(gate.title) && gate.lang === "fa" &&
+    gate.dir === "rtl" && gate.width <= gate.inner + 1 && gate.bodyW <= gate.inner + 1,
+    JSON.stringify(gate));
+  /* The gate itself is answered 401 with the sign-in page, which the browser
+     logs as one failed document; only the dashboard's own errors are counted. */
+  await wait(150);
+  page.errors.length = 0;
   await page.setValue("#p", OWNER_PASS);
   await page.submit("#f");
   const ready = await page.waitFor("document.getElementById('view') !== null && " +
@@ -523,23 +535,22 @@ async function commandScenario(page, viewport) {
   ok(label + ": the dashboard declares language, direction and viewport", m &&
     m.viewport === true && Boolean(m.title) && m.lang === "en" && m.dir === "ltr",
     JSON.stringify(m));
+  const scan = await page.ev("(function(){var issues=[];" +
+    "function visible(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+    "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+    "var count=0;Array.prototype.forEach.call(document.querySelectorAll('input,select,textarea,button')," +
+    "function(el){if(!visible(el))return;count+=1;var name='';" +
+    "if(el.tagName==='BUTTON'){name=String(el.textContent||'').trim()||" +
+    "el.getAttribute('aria-label')||'';}else{name=el.getAttribute('aria-label')||" +
+    "el.getAttribute('title')||'';if(!name&&el.labels&&el.labels.length){" +
+    "name=String(el.labels[0].textContent||'').trim();}}" +
+    "if(!name)issues.push('no name: '+el.tagName+'#'+el.id);" +
+    "var r=el.getBoundingClientRect();if(r.height<24||r.width<24)issues.push(" +
+    "'small target: '+(el.id||el.tagName)+' '+Math.round(r.width)+'x'+Math.round(r.height));});" +
+    "return {issues:issues,count:count};})()");
   ok(label + ": every visible control has a name and a target size of 24 px or more",
-    await (async function () {
-      const out = await page.ev("(function(){var issues=[];" +
-        "function visible(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
-        "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
-        "var count=0;Array.prototype.forEach.call(document.querySelectorAll('input,select,textarea,button')," +
-        "function(el){if(!visible(el))return;count+=1;var name='';" +
-        "if(el.tagName==='BUTTON'){name=String(el.textContent||'').trim()||" +
-        "el.getAttribute('aria-label')||'';}else{name=el.getAttribute('aria-label')||" +
-        "el.getAttribute('title')||'';if(!name&&el.labels&&el.labels.length){" +
-        "name=String(el.labels[0].textContent||'').trim();}}" +
-        "if(!name)issues.push('no name: '+el.tagName+'#'+el.id);" +
-        "var r=el.getBoundingClientRect();if(r.height<24||r.width<24)issues.push(" +
-        "'small target: '+(el.id||el.tagName)+' '+Math.round(r.width)+'x'+Math.round(r.height));});" +
-        "return {issues:issues,count:count};})()");
-      return out && out.issues.length === 0 && out.count > 0;
-    })(), "dashboard controls");
+    scan && scan.issues.length === 0 && scan.count > 0,
+    scan ? scan.issues.join(" | ") + " (controls " + scan.count + ")" : "no answer");
   if (viewport.name === "phone") {
     ok(label + ": the phone dashboard fits in two screens", m && m.screens <= 2,
       "screens " + (m && m.screens) + " height " + (m && m.scroll));
