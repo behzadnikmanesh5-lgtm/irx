@@ -563,6 +563,25 @@ async function commandScenario(page, viewport, contactData) {
       "panels " + (m && m.panels) + " cols " + (m && m.kpiCols));
   }
   await page.shot("command-" + viewport.name);
+  /* Every sample row carries its own label: the buyers view holds the nine seed
+     buyers, each marked Sample, and the buyer added for the 360 page has no
+     sample mark. */
+  await page.ev("location.hash = '#/buyers'");
+  const sampleReady = await page.waitFor("document.querySelectorAll('#view table tbody tr').length >= 10 && " +
+    "document.querySelectorAll('#view .sampleRow').length >= 9", 8000);
+  const sampleView = await page.ev("(function(){var trs=document.querySelectorAll('#view table tbody tr');" +
+    "var marks=document.querySelectorAll('#view .sampleRow');var texts=[];" +
+    "for(var i=0;i<marks.length;i++){texts.push(String(marks[i].textContent||'').trim());}" +
+    "var inRows=0;for(var j=0;j<marks.length;j++){if(marks[j].closest('tr'))inRows+=1;}" +
+    "return {rows:trs.length,marks:marks.length,inRows:inRows," +
+    "allSample:texts.length>0&&texts.every(function(x){return x==='Sample';})," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": every sample row on the buyers page carries its own Sample label and the added buyer none",
+    sampleReady && sampleView && sampleView.rows >= 10 && sampleView.marks === 9 &&
+    sampleView.inRows === 9 && sampleView.allSample === true &&
+    sampleView.width <= sampleView.inner + 1, JSON.stringify(sampleView));
+  await page.ev("location.hash = '#/'");
+  await page.waitFor("document.querySelectorAll('#view .kpis .kpi').length >= 5", 8000);
   if (viewport.name === "phone") await page.click("#burger");
   await page.click("#lang [data-lang='fa']");
   const fa = await page.waitFor("document.documentElement.lang === 'fa'", 5000);
@@ -580,6 +599,19 @@ async function commandScenario(page, viewport, contactData) {
       faM && faM.screens <= 2 && faM.panels <= 2,
       "screens " + (faM && faM.screens) + " panels " + (faM && faM.panels));
   }
+  await page.ev("location.hash = '#/buyers'");
+  const faSampleReady = await page.waitFor("document.querySelectorAll('#view table tbody tr').length >= 10 && " +
+    "document.querySelectorAll('#view .sampleRow').length >= 9", 8000);
+  const faSample = await page.ev("(function(){var marks=document.querySelectorAll('#view .sampleRow');" +
+    "var texts=[];for(var i=0;i<marks.length;i++){texts.push(String(marks[i].textContent||'').trim());}" +
+    "return {marks:marks.length,allFa:texts.length>0&&texts.every(function(x){return x==='نمونه';})," +
+    "dir:document.documentElement.dir,width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the Persian sample row label is نمونه and the RTL buyers page does not overflow",
+    faSampleReady && faSample && faSample.marks === 9 && faSample.allFa === true &&
+    faSample.dir === "rtl" && faSample.width <= faSample.inner + 1, JSON.stringify(faSample));
+  await page.ev("location.hash = '#/'");
+  await page.waitFor("document.querySelectorAll('#view .kpis .kpi').length >= 5", 8000);
   await page.shot("command-fa-" + viewport.name);
   await page.click("#lang [data-lang='en']");
   await page.waitFor("document.documentElement.lang === 'en'", 5000);
@@ -589,6 +621,30 @@ async function commandScenario(page, viewport, contactData) {
       "document.body.textContent.indexOf(" + JSON.stringify(contactData.contactName) + ") >= 0 && " +
       "document.body.textContent.indexOf(" + JSON.stringify(contactData.contactEmail) + ") >= 0", 8000);
     ok(label + ": the contacts view lists the full card with its email", listed);
+    const chats = await page.ev("(function(){var rows=document.querySelectorAll('tr[data-open]');" +
+      "for(var i=0;i<rows.length;i++){if((rows[i].getAttribute('data-open')||'').indexOf('contact|')===0){" +
+      "var found=rows[i].querySelectorAll('[data-openchat]');var out=[];" +
+      "for(var j=0;j<found.length;j++){var r=found[j].getBoundingClientRect();" +
+      "out.push({chat:String(found[j].getAttribute('data-openchat')||'')," +
+      "label:String(found[j].getAttribute('aria-label')||''),w:Math.round(r.width)," +
+      "h:Math.round(r.height)});}return out;}}return [];})()");
+    ok(label + ": the contact shows its two channel accounts as buttons with a name and a target size",
+      chats && chats.length === 2 &&
+      chats.some(function (one) { return one.chat.indexOf("telegram|Browser_Buyer|") === 0; }) &&
+      chats.some(function (one) { return one.chat.indexOf("whatsapp|+98 912 000 5678|") === 0; }) &&
+      chats.every(function (one) {
+        return one.label.indexOf(one.chat.split("|")[1]) >= 0 && one.w >= 24 && one.h >= 24;
+      }), JSON.stringify(chats));
+    const chatClicked = await page.ev("(function(){var rows=document.querySelectorAll('tr[data-open]');" +
+      "for(var i=0;i<rows.length;i++){if((rows[i].getAttribute('data-open')||'').indexOf('contact|')===0){" +
+      "var b=rows[i].querySelector('[data-openchat]');if(b){b.click();return true;}}}return false;})()");
+    const chatOpen = await page.waitFor("location.hash === '#/messaging' && " +
+      "document.querySelector(\"input[data-modsearch='messaging']\") !== null && " +
+      "document.querySelector(\"input[data-modsearch='messaging']\").value === 'browser_buyer'", 6000);
+    ok(label + ": clicking a channel account opens the messaging view filtered to that account",
+      chatClicked && chatOpen);
+    await page.ev("location.hash = '#/contacts'");
+    await page.waitFor("document.getElementById('contactForm') !== null", 6000);
     const openedCard = await page.ev("(function(){var rows=document.querySelectorAll('tr[data-open]');" +
       "for(var i=0;i<rows.length;i++){if((rows[i].getAttribute('data-open')||'').indexOf('contact|')===0){" +
       "rows[i].click();return true;}}return false;})()");
@@ -738,6 +794,28 @@ async function main() {
     ok("the full contact card is ready for the command page",
       browserContact.status === 200 && Boolean(contactData.contactId),
       browserContact.text.slice(0, 120));
+    const contactAccountA = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "contact-account-add", id: contactData.contactId,
+        channel: "telegram", handle: "@Browser_Buyer",
+        requestId: "browser-contact-account-a" }) });
+    const contactAccountB = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "contact-account-add", id: contactData.contactId,
+        channel: "whatsapp", handle: "+98 912 000 5678",
+        requestId: "browser-contact-account-b" }) });
+    const contactWithAccounts = await ask("/api/state",
+      { headers: { cookie: ownerCookie } });
+    const contactRowNow = ((contactWithAccounts.body && contactWithAccounts.body.data &&
+      contactWithAccounts.body.data.contacts) || []).filter(function (one) {
+      return one.id === contactData.contactId;
+    })[0] || {};
+    ok("two channel accounts are added to the contact for the command page",
+      contactAccountA.status === 200 && contactAccountB.status === 200 &&
+      Array.isArray(contactRowNow.accounts) && contactRowNow.accounts.length === 2 &&
+      contactRowNow.accounts[0].channel === "telegram" &&
+      contactRowNow.accounts[1].channel === "whatsapp",
+      JSON.stringify(contactRowNow.accounts || []).slice(0, 160));
 
     chrome = await launchChrome(bin);
     const ws = await openSocket(chrome.socket);
