@@ -195,7 +195,12 @@ A، ۴۰۹ تکرار در دفتر A، و ثبت تلفن یکسان در دف�
   و متن حقوقی (2.12)، ورود CSV بازار (2.13)، برچسب کامل نمونه (2.14).
 - آزمون‌های مالی/لجستیک/جلسه/تیکت/نشست روی PostgreSQL فعلی نیستند (فقط
   حافظه در `http-test`)؛ `stage-b-pg` آن‌ها را پوشش نمی‌دهد.
-- Preview منتشرشده قدیمی است (بدون `irx-company.html`)؛ صفحه‌های Stage B روی
-  Preview تا انتشار مجاز بعدی دیده نمی‌شوند.
+- لینک Preview قدیمی `bazaar-export-8a2u--preview.freemilk.app` در بررسی
+  فقط‌خواندنی این دور (بدون انتشار/تغییر Secret) برای `/api/health` و
+  `/api/migration-status` **۴۰۴** داد («There's no site here»)؛ یعنی الان
+  چیزی روی آن منتشر نیست و صفحه‌های Stage B روی Preview تا `publish_preview`
+  مجاز بعدی دیده نمی‌شوند؛ `/api/migration-status` پیش‌تر (دور ۳۸) بدون
+  نشست ۴۰۱ می‌داد و وضعیت migration فقط از CI-PG و مستقیم از خود مسیر
+  (برای مالک، ۲۰۰ با `applied@`) تأیید شده است.
 - Safari دسکتاپ / Firefox / Android آزموده نشدند؛ WebKit در iPhone (همین
   دستگاه) آزموده شد.

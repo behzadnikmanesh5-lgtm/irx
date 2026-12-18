@@ -99,9 +99,11 @@ ID `17215564778`).
 
 ## ۶. آمادگی برای انتشار (اقدام‌های نیازمند مجوز مالک)
 
-1. **Preview publish**: build منتشرشدهٔ فعلی Preview قدیمی است
-   (`irx-company.html` روی آن ۴۰۴ است)؛ صفحه‌های Stage B و داشبورد فعلی
-   روی Preview تا `publish_preview` مجاز بعدی دیده نمی‌شوند.
+1. **Preview publish**: لینک Preview قدیمی `bazaar-export-8a2u--preview.freemilk.app`
+   در بررسی فقط‌خواندنی این دور برای `/api/health` و `/api/migration-status`
+   **۴۰۴** داد («There's no site here» — چیزی روی آن منتشر نیست)؛ صفحه‌های
+   Stage B و داشبورد فعلی تا `publish_preview` مجاز بعدی روی Preview دیده
+   نمی‌شوند. هیچ انتشار/تغییر Secret در این دور انجام نشد.
 2. **Merge به `main`** و **Deploy/Publish** (شاخهٔ `stage-b/verify`
    آماده و سبز است؛ `main` دست‌نخورده).
 3. **اجرای migration 001–005 روی دیتابیس واقعی** (فعلاً فقط روی پایگاه
