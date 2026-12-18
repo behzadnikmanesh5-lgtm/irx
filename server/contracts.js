@@ -1,0 +1,533 @@
+/* IRX — the contract room: one commercial paper of one case and one supplier,
+   made from the case, versioned, and accepted by both sides.
+
+   Where it lives: one JSON record per version in the `meta` table under
+   `irx:contract:<id>`, written whole with its audit line in one transaction.
+
+   What is enforced here, not in a page:
+   - a contract names an existing case and a supplier still on that case, and its
+     kind is one of contract, proforma, invoice or certificate;
+   - only a role that may write a document makes, edits or finalises a version,
+     and only the account of the case does it (a role that reads every row may
+     too); an account of another case is refused;
+   - a draft is the only version edited: finalising freezes its facts (kind,
+     title, amount, currency, terms and text), and the sha256 of that frozen
+     snapshot is the version's own and is never rewritten; editing a final
+     version is refused — a change is a new version that replaces it;
+   - a new version replaces a final or agreed one: the old one is marked
+     superseded and keeps its frozen snapshot, its digest and its acceptances,
+     and the new one starts as a draft with its own version number;
+   - a version is accepted side by side — once for the buyer side (the case's
+     own account, or a role that reads every row) and once for the supplier
+     side (the supplier account of that supplier, or a role that reads every
+     row) — and only a final version is accepted; the second side makes it
+     agreed, and an accepted side is not accepted again;
+   - an agreed version is archived with its reason by the owner or the manager,
+     once, and an archived version is final: no edit, no new version, no
+     acceptance, no second archive;
+   - the legal text of a contract is the owner's: nothing here writes or
+     interprets a law, it keeps the terms the parties put into it. */
+
+const crypto = require("crypto");
+const db = require("./db.js");
+const rbac = require("./rbac.js");
+
+const PREFIX = "irx:contract:";
+const KINDS = ["contract", "proforma", "invoice", "certificate"];
+const STATUSES = ["draft", "final", "agreed", "archived", "superseded"];
+const SIDES = ["buyer", "supplier"];
+const ARCHIVERS = ["owner", "manager"];
+const KEEP = 200;
+const MAX_TERMS = 100;
+
+let pool = null;
+const contracts = new Map();
+
+function mode() {
+  return pool ? "postgres" : "memory";
+}
+
+function nowMs() {
+  return Date.now();
+}
+
+function text(value, max) {
+  return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 160);
+}
+
+function idOf() {
+  return "CTR-" + nowMs().toString(36).toUpperCase() + "-" +
+    crypto.randomBytes(2).toString("hex").toUpperCase();
+}
+
+function termsOf(value) {
+  const raw = Array.isArray(value) ? value
+    : String(value === null || value === undefined ? "" : value).split("\n");
+  return raw.map(function (one) { return text(one, 200); }).filter(Boolean).slice(0, MAX_TERMS);
+}
+
+function amountOf(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
+async function attach(connection) {
+  pool = connection || null;
+  contracts.clear();
+}
+
+async function load(id) {
+  const key = text(id, 80);
+  if (!key) return null;
+  if (!pool) return contracts.has(key) ? (contracts.get(key) || null) : null;
+  try {
+    const rows = await db.readMeta(pool, PREFIX + key);
+    const found = rows.filter(function (row) { return row.key === PREFIX + key; })[0];
+    if (!found) return null;
+    const record = JSON.parse(found.value);
+    if (record && record.id) contracts.set(key, record);
+    return record;
+  } catch (err) {
+    console.error("[irx] the contract could not be read:", err.message);
+    return null;
+  }
+}
+
+async function every() {
+  if (!pool) return Array.from(contracts.values());
+  try {
+    const rows = await db.readMeta(pool, PREFIX);
+    const out = [];
+    rows.forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (record && record.id) { contracts.set(record.id, record); out.push(record); }
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+    return out;
+  } catch (err) {
+    console.error("[irx] the contracts could not be read:", err.message);
+    return Array.from(contracts.values());
+  }
+}
+
+async function save(record, audit) {
+  contracts.set(record.id, record);
+  if (pool) await db.writeMetaAudited(pool, PREFIX + record.id, JSON.stringify(record), audit);
+  return audit;
+}
+
+/* The facts a version freezes: everything a party reads to accept it, and
+   nothing that moves afterwards. The digest is the reading of this snapshot. */
+function contentOf(record) {
+  return { requestId: record.requestId || "", supplierId: record.supplierId || "",
+    kind: record.kind || "", title: record.title || "",
+    amount: record.amount === undefined ? null : record.amount,
+    currency: record.currency || "", terms: termsOf(record.terms),
+    text: record.text || "" };
+}
+
+function digest(input) {
+  return crypto.createHash("sha256").update(JSON.stringify(contentOf(input || {}))).digest("hex");
+}
+
+function entry(action, record, actor, extra) {
+  return Object.assign({ action: action, recordTable: "contracts",
+    recordId: record.id, requestId: record.requestId || "", source: "contract",
+    actor: text(actor && actor.id, 80) || "owner",
+    role: text(actor && actor.role, 40) || "owner" }, extra || {});
+}
+
+function denied(why, permission) {
+  return { ok: false, status: 403, permission: permission || "doc:write", error: why };
+}
+
+function view(record) {
+  if (!record) return null;
+  return { id: record.id, requestId: record.requestId, supplierId: record.supplierId,
+    kind: record.kind, title: record.title, version: record.version,
+    replaces: record.replaces || "", supersededBy: record.supersededBy || "",
+    status: record.status, amount: record.amount === undefined ? null : record.amount,
+    currency: record.currency || "", terms: termsOf(record.terms),
+    text: record.text || "", sha256: record.sha256 || "",
+    frozen: record.frozen ? Object.assign({}, record.frozen, {
+      terms: termsOf(record.frozen.terms) }) : null,
+    accepts: { buyer: record.accepts && record.accepts.buyer
+      ? Object.assign({}, record.accepts.buyer) : null,
+      supplier: record.accepts && record.accepts.supplier
+      ? Object.assign({}, record.accepts.supplier) : null },
+    accepted: { buyer: Boolean(record.accepts && record.accepts.buyer),
+      supplier: Boolean(record.accepts && record.accepts.supplier) },
+    agreedAt: record.agreedAt || 0,
+    archivedBy: record.archivedBy || "", archivedAt: record.archivedAt || 0,
+    archivedReason: record.archivedReason || "",
+    ownerId: record.ownerId || "", createdBy: record.createdBy || "",
+    created: record.created, updated: record.updated,
+    history: (record.history || []).slice(0, 20) };
+}
+
+/* The case's own account reads its contracts, the supplier account of that
+   supplier reads them, and the roles that read every row read them all. */
+function sees(record, who) {
+  if (rbac.allows(who && who.role, "records:all")) return true;
+  if (who && who.role === "supplier") {
+    return Boolean(who.supplierId) && Boolean(record.supplierId) &&
+      String(record.supplierId) === String(who.supplierId);
+  }
+  return Boolean(who && who.id) && Boolean(record.ownerId) &&
+    String(record.ownerId) === String(who.id);
+}
+
+function writer(actor) {
+  return rbac.allows(actor && actor.role, "doc:write");
+}
+
+/* A contract is made from a case that exists and a supplier on that case. */
+async function create(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!writer(actor)) return denied("only a role that may write a document makes a contract", "doc:write");
+  const requestId = text(body.requestId || body.caseId, 80);
+  if (!requestId) {
+    return { ok: false, status: 400, error: "a contract is made from a case: requestId" };
+  }
+  const cases = Array.isArray(body.cases) ? body.cases : null;
+  const foundCase = cases ? cases.filter(function (one) {
+    return one && one.id === requestId;
+  })[0] : null;
+  if (cases && !foundCase) {
+    return { ok: false, status: 404, error: "unknown case: " + requestId };
+  }
+  if (foundCase && !rbac.allows(actor.role, "records:all") &&
+      String(foundCase.ownerId || "") !== String(actor.id || "")) {
+    return denied("this case belongs to another account", "records:own");
+  }
+  const supplierId = text(body.supplierId, 80);
+  if (!supplierId) {
+    return { ok: false, status: 400, error: "a contract names the supplier on its case" };
+  }
+  if (foundCase) {
+    const supplier = (foundCase.suppliers || []).filter(function (one) {
+      return one && one.id === supplierId && one.status !== "removed";
+    })[0];
+    if (!supplier) {
+      return { ok: false, status: 404, error: "this supplier is not on the case" };
+    }
+  }
+  const kind = text(body.kind, 20) || "contract";
+  if (KINDS.indexOf(kind) === -1) {
+    return { ok: false, status: 400, error: "the kind is one of: " + KINDS.join(", ") };
+  }
+  const title = text(body.title, 160);
+  if (title.length < 2) return { ok: false, status: 400, error: "a contract needs its title" };
+  const amount = amountOf(body.amount);
+  if (body.amount !== undefined && body.amount !== null && body.amount !== "" &&
+      amount === null) {
+    return { ok: false, status: 400, error: "the amount is a positive number" };
+  }
+  const currency = text(body.currency, 8).toUpperCase();
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const record = { id: idOf(), requestId: requestId, supplierId: supplierId,
+    ownerId: foundCase ? text(foundCase.ownerId, 80) : by,
+    kind: kind, title: title, version: 1, replaces: "", supersededBy: "",
+    status: "draft", amount: amount, currency: currency, terms: termsOf(body.terms),
+    text: text(body.text, 4000), sha256: "", frozen: null,
+    accepts: { buyer: null, supplier: null }, agreedAt: 0,
+    archivedBy: "", archivedAt: 0, archivedReason: "",
+    createdBy: by, created: at, updated: at,
+    history: [{ at: at, by: by, what: "created", to: "draft",
+      note: "version 1 from case " + requestId }] };
+  const audit = [entry("contract.create", record, actor, {
+    after: { requestId: requestId, supplierId: supplierId, kind: kind, title: title,
+      version: 1 }, note: title })];
+  await save(record, audit);
+  return { ok: true, contract: view(record), storage: mode(), audit: audit };
+}
+
+/* A draft is edited in place; a final version is not edited — it is replaced by
+   a new version. One edit names what it changes, and nothing else moves. */
+async function edit(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!writer(actor)) return denied("only a role that may write a document edits a contract", "doc:write");
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown contract" };
+  if (!sees(record, actor)) return denied("this contract belongs to another account", "records:own");
+  if (record.status !== "draft") {
+    return { ok: false, status: 400,
+      error: "only a draft version is edited; make a new version from the " + record.status + " one" };
+  }
+  const before = contentOf(record);
+  const changed = { kind: false, title: false, amount: false, currency: false,
+    terms: false, text: false };
+  if (body.kind !== undefined) {
+    const kind = text(body.kind, 20);
+    if (KINDS.indexOf(kind) === -1) {
+      return { ok: false, status: 400, error: "the kind is one of: " + KINDS.join(", ") };
+    }
+    record.kind = kind;
+    changed.kind = true;
+  }
+  if (body.title !== undefined) {
+    const title = text(body.title, 160);
+    if (title.length < 2) return { ok: false, status: 400, error: "a contract needs its title" };
+    record.title = title;
+    changed.title = true;
+  }
+  if (body.amount !== undefined) {
+    const amount = amountOf(body.amount);
+    if (amount === null) {
+      return { ok: false, status: 400, error: "the amount is a positive number" };
+    }
+    record.amount = amount;
+    changed.amount = true;
+  }
+  if (body.currency !== undefined) {
+    record.currency = text(body.currency, 8).toUpperCase();
+    changed.currency = true;
+  }
+  if (body.terms !== undefined) {
+    record.terms = termsOf(body.terms);
+    changed.terms = true;
+  }
+  if (body.text !== undefined) {
+    record.text = text(body.text, 4000);
+    changed.text = true;
+  }
+  const after = contentOf(record);
+  const moved = ["kind", "title", "amount", "currency", "terms", "text"].filter(function (field) {
+    return changed[field] && JSON.stringify(before[field]) !== JSON.stringify(after[field]);
+  });
+  if (!moved.length) {
+    return { ok: false, status: 400, error: "the edit changes nothing: name a field" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "edited", to: "draft",
+    note: "changed: " + moved.join(", ") });
+  const audit = [entry("contract.edit", record, actor, {
+    before: { title: before.title, amount: before.amount },
+    after: { title: after.title, amount: after.amount }, note: "changed: " + moved.join(", ") })];
+  await save(record, audit);
+  return { ok: true, contract: view(record), storage: mode(), audit: audit };
+}
+
+/* Finalising freezes the version: its facts are kept as a snapshot and their
+   sha256 becomes the version's own. An already final version is not finalised
+   twice, and a version without its terms is not final. */
+async function finalize(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!writer(actor)) return denied("only a role that may write a document finalises a contract", "doc:write");
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown contract" };
+  if (!sees(record, actor)) return denied("this contract belongs to another account", "records:own");
+  if (record.status === "final" || record.status === "agreed" || record.status === "superseded") {
+    return { ok: false, conflict: true, error: "this version is already " + record.status };
+  }
+  if (record.status !== "draft") {
+    return { ok: false, status: 400, error: "an archived version is not finalised" };
+  }
+  if (!termsOf(record.terms).length) {
+    return { ok: false, status: 400, error: "a final version needs its terms" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const frozen = contentOf(record);
+  const sha256 = digest(frozen);
+  record.frozen = frozen;
+  record.sha256 = sha256;
+  record.status = "final";
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "finalized", to: "final",
+    note: "version " + record.version + " sha256 " + sha256.slice(0, 12) });
+  const audit = [entry("contract.finalize", record, actor, {
+    after: { status: "final", version: record.version, sha256: sha256 },
+    note: "version " + record.version + " final" })];
+  await save(record, audit);
+  return { ok: true, contract: view(record), storage: mode(), audit: audit };
+}
+
+/* A new version replaces a final or agreed one: the old version is marked
+   superseded and keeps its frozen snapshot, its digest and its acceptances; the
+   new version starts as a draft and nothing is accepted before it is final. */
+async function revise(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!writer(actor)) return denied("only a role that may write a document makes a new version", "doc:write");
+  const old = await load(body.id);
+  if (!old) return { ok: false, status: 404, error: "unknown contract" };
+  if (!sees(old, actor)) return denied("this contract belongs to another account", "records:own");
+  if (old.status !== "final" && old.status !== "agreed") {
+    return { ok: false, status: 400,
+      error: old.status === "draft" ? "a draft is edited, not replaced"
+        : "this version is " + old.status + " and takes no new version" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const prior = old.status;
+  const fresh = { id: idOf(), requestId: old.requestId, supplierId: old.supplierId,
+    ownerId: old.ownerId || by, kind: old.kind, title: old.title,
+    version: Number(old.version || 1) + 1, replaces: old.id, supersededBy: "",
+    status: "draft", amount: old.amount === undefined ? null : old.amount,
+    currency: old.currency || "", terms: termsOf(old.terms), text: old.text || "",
+    sha256: "", frozen: null, accepts: { buyer: null, supplier: null }, agreedAt: 0,
+    archivedBy: "", archivedAt: 0, archivedReason: "", createdBy: by, created: at,
+    updated: at, history: [{ at: at, by: by, what: "created", to: "draft",
+      note: "version " + (Number(old.version || 1) + 1) + " replaces " + old.id +
+        " (" + old.status + ")" }] };
+  old.status = "superseded";
+  old.supersededBy = fresh.id;
+  old.updated = at;
+  old.history = Array.isArray(old.history) ? old.history : [];
+  old.history.unshift({ at: at, by: by, what: "superseded", to: "superseded",
+    note: "version " + fresh.version + " is " + fresh.id });
+  const audits = [
+    entry("contract.superseded", old, actor, {
+      before: { status: prior }, after: { supersededBy: fresh.id },
+      note: "replaced by version " + fresh.version }),
+    entry("contract.revise", fresh, actor, {
+      after: { version: fresh.version, replaces: old.id }, note: "a new version of " + old.id })
+  ];
+  await save(old, [audits[0]]);
+  await save(fresh, [audits[1]]);
+  return { ok: true, contract: view(fresh), replaces: old.id, previous: view(old),
+    storage: mode(), audit: audits };
+}
+
+/* One side of the acceptance: the buyer side is the case's own account, the
+   supplier side is the supplier's own account, and a role that reads every row
+   may accept either side. One side is accepted once, and only a final version
+   is accepted: the second side makes it agreed. */
+async function accept(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown contract" };
+  if (!sees(record, actor)) return denied("this contract belongs to another account", "records:own");
+  const side = text(body.side, 20).toLowerCase();
+  if (SIDES.indexOf(side) === -1) {
+    return { ok: false, status: 400, error: "the side is buyer or supplier" };
+  }
+  const broad = rbac.allows(actor.role, "records:all");
+  if (!broad) {
+    if (side === "buyer" && (!actor.id || String(actor.id) !== String(record.ownerId || ""))) {
+      return denied("only the case's own account accepts the buyer side", "records:own");
+    }
+    if (side === "supplier" && (actor.role !== "supplier" || !actor.supplierId ||
+        String(actor.supplierId) !== String(record.supplierId || ""))) {
+      return denied("only the supplier's own account accepts the supplier side", "records:own");
+    }
+  }
+  if (record.status === "agreed") {
+    return { ok: false, conflict: true, error: "both sides have already accepted this version" };
+  }
+  if (record.status !== "final") {
+    return { ok: false, status: 400,
+      error: record.status === "draft" ? "only a final version is accepted"
+        : "this version is " + record.status + " and takes no acceptance" };
+  }
+  if (record.accepts && record.accepts[side]) {
+    return { ok: false, conflict: true,
+      error: "the " + side + " side has already accepted this version" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const note = text(body.note, 300);
+  record.accepts = record.accepts && typeof record.accepts === "object"
+    ? record.accepts : { buyer: null, supplier: null };
+  record.accepts[side] = { by: by, role: text(actor.role, 40), at: at, note: note };
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "accepted " + side, to: record.status,
+    note: note || "the " + side + " side accepted version " + record.version });
+  const audit = [entry("contract.accept", record, actor, {
+    after: { side: side, version: record.version }, note: "the " + side + " side accepted" })];
+  const both = Boolean(record.accepts.buyer && record.accepts.supplier);
+  if (both) {
+    record.status = "agreed";
+    record.agreedAt = at;
+    record.history.unshift({ at: at, by: by, what: "agreed", to: "agreed",
+      note: "both sides accepted version " + record.version });
+    audit.push(entry("contract.agreed", record, actor, {
+      after: { status: "agreed", version: record.version },
+      note: "both sides accepted version " + record.version }));
+  }
+  await save(record, audit);
+  return { ok: true, contract: view(record), agreed: both, storage: mode(), audit: audit };
+}
+
+/* An agreed contract is archived with its reason by the owner or the manager,
+   once; an archived version is final. */
+async function archive(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (ARCHIVERS.indexOf(String(actor.role || "")) === -1 &&
+      !rbac.allows(actor.role, "records:all")) {
+    return denied("only the owner or the manager archives a contract", "contract:archive");
+  }
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown contract" };
+  if (record.status === "archived") {
+    return { ok: false, conflict: true, error: "this contract is already archived" };
+  }
+  if (record.status !== "agreed") {
+    return { ok: false, status: 400,
+      error: "only an agreed contract is archived; this one is " + record.status };
+  }
+  const reason = text(body.reason || body.why, 300);
+  if (!reason) return { ok: false, status: 400, error: "archiving needs its reason" };
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  record.status = "archived";
+  record.archivedBy = by;
+  record.archivedAt = at;
+  record.archivedReason = reason;
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "archived", to: "archived", note: reason });
+  const audit = [entry("contract.archive", record, actor, { note: reason })];
+  await save(record, audit);
+  return { ok: true, contract: view(record), storage: mode(), audit: audit };
+}
+
+/* One contract is read by id by an account that sees it; the list is the
+   contracts the account sees and no others, newest first. */
+async function read(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!actor.id && !actor.role) return denied("a contract is read by a signed-in account");
+  if (body.id) {
+    const record = await load(body.id);
+    if (!record) return { ok: false, status: 404, error: "unknown contract" };
+    if (!sees(record, actor)) return denied("this contract belongs to another account");
+    return { ok: true, contract: view(record), storage: mode() };
+  }
+  const requestId = text(body.requestId || body.caseId, 80);
+  const kind = text(body.kind, 20);
+  const all = await every();
+  const rows = all.filter(function (one) {
+    if (!sees(one, actor)) return false;
+    if (requestId && one.requestId !== requestId) return false;
+    if (kind && one.kind !== kind) return false;
+    return true;
+  }).sort(function (left, right) { return Number(right.updated || 0) - Number(left.updated || 0); });
+  return { ok: true, storage: mode(), contracts: rows.slice(0, KEEP).map(view) };
+}
+
+function forget() {
+  contracts.clear();
+}
+
+module.exports = {
+  PREFIX: PREFIX, KINDS: KINDS, STATUSES: STATUSES, SIDES: SIDES,
+  ARCHIVERS: ARCHIVERS, mode: mode, attach: attach, load: load, every: every,
+  view: view, sees: sees, digest: digest, contentOf: contentOf,
+  create: create, edit: edit, finalize: finalize, revise: revise,
+  accept: accept, archive: archive, read: read, forget: forget
+};

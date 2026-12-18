@@ -6965,6 +6965,151 @@ ok("the audit trail can be read, and only read",
     sanAliasHit[0].id === "SAN-2" && sanAliasHit[0].sameCountry === false &&
     sanMiss.length === 0 && sanRules.match(sanList, { name: " " }).length === 0);
 
+  const ctrRules = require("../server/contracts.js");
+  const ctrA = { kind: "proforma", title: "Proforma 50 t",
+    terms: ["FOB Bandar Abbas", "50% advance"] };
+  const ctrB = { kind: "proforma", title: "Proforma 50 t",
+    terms: ["FOB Bandar Abbas", "50% advance"] };
+  const ctrC = { kind: "proforma", title: "Proforma 50 t",
+    terms: ["FOB Bandar Abbas", "100% advance"] };
+  ok("a contract version has its own digest: the same terms are one digest, a changed term another",
+    ctrRules.digest(ctrA) === ctrRules.digest(ctrB) &&
+    ctrRules.digest(ctrA).length === 64 &&
+    ctrRules.digest(ctrA) !== ctrRules.digest(ctrC) &&
+    ctrRules.KINDS.join(",") === "contract,proforma,invoice,certificate" &&
+    ctrRules.STATUSES.indexOf("superseded") >= 0 && ctrRules.STATUSES.indexOf("archived") >= 0);
+
+  (async function () {
+    try {
+      const contracts = ctrRules;
+      contracts.forget();
+      const ctrCase = { id: "REQ-C1", ownerId: "USR-A", suppliers: [
+        { id: "SUP-1", status: "invited" }, { id: "SUP-2", status: "removed" }] };
+      const ownerP = { id: "USR-OWNER", role: "owner" };
+      const buyerP = { id: "USR-A", role: "sales" };
+      const otherP = { id: "USR-B", role: "sales" };
+      const supP = { id: "USR-S1", role: "supplier", supplierId: "SUP-1" };
+      const supGone = { id: "USR-S2", role: "supplier", supplierId: "SUP-2" };
+      const noCase = await contracts.create({ requestId: "REQ-NONE", supplierId: "SUP-1",
+        kind: "proforma", title: "Orphan", cases: [ctrCase] }, buyerP);
+      const badSup = await contracts.create({ requestId: "REQ-C1", supplierId: "SUP-2",
+        kind: "proforma", title: "Removed supplier", cases: [ctrCase] }, buyerP);
+      const badKind = await contracts.create({ requestId: "REQ-C1", supplierId: "SUP-1",
+        kind: "receipt", title: "Wrong kind", cases: [ctrCase] }, buyerP);
+      const otherCase = await contracts.create({ requestId: "REQ-C1", supplierId: "SUP-1",
+        kind: "proforma", title: "Other account", cases: [ctrCase] }, otherP);
+      const supMakes = await contracts.create({ requestId: "REQ-C1", supplierId: "SUP-1",
+        kind: "proforma", title: "Supplier makes", cases: [ctrCase] }, supP);
+      const drafted = await contracts.create({ requestId: "REQ-C1", supplierId: "SUP-1",
+        kind: "proforma", title: "Proforma 50 t", amount: 120000, currency: "usd",
+        terms: ["FOB Bandar Abbas", "50% advance"], cases: [ctrCase] }, buyerP);
+      const ctrId = String((drafted.contract && drafted.contract.id) || "");
+      ok("a contract is made from an existing case and a supplier still on it, with one of the four kinds",
+        noCase.status === 404 && badSup.status === 404 && badKind.status === 400 &&
+        otherCase.status === 403 && supMakes.status === 403 &&
+        drafted.ok === true && ctrId.indexOf("CTR-") === 0 &&
+        drafted.contract.status === "draft" && drafted.contract.version === 1 &&
+        drafted.contract.ownerId === "USR-A" && drafted.contract.accepted.buyer === false &&
+        drafted.contract.sha256 === "" && drafted.contract.frozen === null,
+        JSON.stringify([noCase.status, badSup.status, badKind.status, otherCase.status,
+          drafted.ok]).slice(0, 160));
+      const editOther = await contracts.edit({ id: ctrId, title: "Stolen" }, otherP);
+      const editSup = await contracts.edit({ id: ctrId, title: "Supplier edit" }, supP);
+      const editNothing = await contracts.edit({ id: ctrId }, buyerP);
+      const edited = await contracts.edit({ id: ctrId, amount: 118000,
+        terms: ["FOB Bandar Abbas", "50% advance", "To be agreed"] }, buyerP);
+      ok("a draft is edited by its own account, another account or a supplier is refused, and nothing of it freezes yet",
+        editOther.status === 403 && editSup.status === 403 && editNothing.status === 400 &&
+        edited.ok === true && edited.contract.amount === 118000 &&
+        edited.contract.terms.length === 3 && edited.contract.sha256 === "",
+        JSON.stringify([editOther.status, editSup.status, editNothing.status]));
+      const finalSup = await contracts.finalize({ id: ctrId }, supP);
+      const finalized = await contracts.finalize({ id: ctrId }, buyerP);
+      const editFinal = await contracts.edit({ id: ctrId, title: "After final" }, buyerP);
+      const finalTwice = await contracts.finalize({ id: ctrId }, buyerP);
+      ok("finalising freezes the snapshot and its sha256, an edit after it is refused, and it is finalised once",
+        finalSup.status === 403 && finalized.ok === true &&
+        finalized.contract.status === "final" &&
+        finalized.contract.sha256.length === 64 &&
+        finalized.contract.frozen && finalized.contract.frozen.amount === 118000 &&
+        finalized.contract.frozen.terms.length === 3 &&
+        editFinal.status === 400 && finalTwice.conflict === true,
+        JSON.stringify([finalSup.status, finalTwice.status, editFinal.status]));
+      const acceptOther = await contracts.accept({ id: ctrId, side: "buyer" }, otherP);
+      const acceptSupWrongSide = await contracts.accept({ id: ctrId, side: "buyer" }, supP);
+      const acceptBySeller = await contracts.accept({ id: ctrId, side: "supplier" }, buyerP);
+      const acceptGone = await contracts.accept({ id: ctrId, side: "supplier" }, supGone);
+      const acceptBuyer = await contracts.accept({ id: ctrId, side: "buyer" }, buyerP);
+      const acceptBuyerAgain = await contracts.accept({ id: ctrId, side: "buyer" }, buyerP);
+      const acceptSupplier = await contracts.accept({ id: ctrId, side: "supplier" }, supP);
+      const acceptAfter = await contracts.accept({ id: ctrId, side: "buyer" }, buyerP);
+      ok("each side accepts a final version once, the second side makes it agreed, and nothing is accepted after",
+        acceptOther.status === 403 && acceptSupWrongSide.status === 403 &&
+        acceptBySeller.status === 403 && acceptGone.status === 403 &&
+        acceptBuyer.ok === true && acceptBuyer.agreed === false &&
+        acceptBuyer.contract.accepted.buyer === true &&
+        acceptBuyerAgain.conflict === true &&
+        acceptSupplier.ok === true && acceptSupplier.agreed === true &&
+        acceptSupplier.contract.status === "agreed" &&
+        acceptSupplier.contract.agreedAt > 0 &&
+        acceptAfter.conflict === true,
+        JSON.stringify([acceptOther.status, acceptSupWrongSide.status,
+          acceptBySeller.status, acceptGone.status]).slice(0, 160));
+      const oldSha = acceptSupplier.contract.sha256;
+      const revised = await contracts.revise({ id: ctrId }, buyerP);
+      const newId = String((revised.contract && revised.contract.id) || "");
+      const oldAfter = await contracts.read({ id: ctrId }, buyerP);
+      const acceptOld = await contracts.accept({ id: ctrId, side: "buyer" }, ownerP);
+      const acceptDraft = await contracts.accept({ id: newId, side: "buyer" }, buyerP);
+      const reviseOld = await contracts.revise({ id: ctrId }, buyerP);
+      ok("a new version replaces the agreed one, the old is superseded and keeps its digest and acceptances",
+        revised.ok === true && newId.indexOf("CTR-") === 0 && newId !== ctrId &&
+        revised.contract.version === 2 && revised.contract.replaces === ctrId &&
+        revised.contract.status === "draft" && revised.contract.accepted.buyer === false &&
+        revised.contract.sha256 === "" &&
+        oldAfter.contract.status === "superseded" &&
+        oldAfter.contract.supersededBy === newId &&
+        oldAfter.contract.sha256 === oldSha &&
+        oldAfter.contract.accepted.buyer === true && oldAfter.contract.accepted.supplier === true &&
+        acceptOld.status === 400 && acceptDraft.status === 400 && reviseOld.status === 400,
+        JSON.stringify([newId, oldAfter.contract.status, acceptOld.status,
+          acceptDraft.status]).slice(0, 160));
+      const finalTwo = await contracts.finalize({ id: newId }, buyerP);
+      await contracts.accept({ id: newId, side: "buyer" }, buyerP);
+      await contracts.accept({ id: newId, side: "supplier" }, supP);
+      const archiveSeller = await contracts.archive({ id: newId, reason: "done" }, buyerP);
+      const archiveNoReason = await contracts.archive({ id: newId }, ownerP);
+      const archived = await contracts.archive({ id: newId, reason: "files closed" }, ownerP);
+      const archiveTwice = await contracts.archive({ id: newId, reason: "again" }, ownerP);
+      const reviseArchived = await contracts.revise({ id: newId }, ownerP);
+      const readSup = await contracts.read({ id: newId }, supP);
+      const readOther = await contracts.read({ id: newId }, otherP);
+      const listBuyer = await contracts.read({ who: buyerP });
+      ok("an agreed version is archived once by the owner or the manager with its reason, and an archived version takes no change",
+        finalTwo.ok === true && finalTwo.contract.sha256 === oldSha &&
+        archiveSeller.status === 403 && archiveNoReason.status === 400 &&
+        archived.ok === true && archived.contract.status === "archived" &&
+        archived.contract.archivedReason === "files closed" &&
+        archived.contract.accepted.buyer === true &&
+        archived.contract.accepted.supplier === true &&
+        archiveTwice.conflict === true && reviseArchived.status === 400 &&
+        readSup.ok === true && readSup.contract.id === newId &&
+        readOther.status === 403 &&
+        listBuyer.ok === true && listBuyer.contracts.length === 2 &&
+        listBuyer.contracts.some(function (one) {
+          return one.id === newId && one.status === "archived";
+        }) &&
+        listBuyer.contracts.some(function (one) {
+          return one.id === ctrId && one.status === "superseded";
+        }),
+        JSON.stringify([archiveSeller.status, archiveNoReason.status,
+          archiveTwice.status, reviseArchived.status]).slice(0, 160));
+      contracts.forget();
+    } catch (err) {
+      ok("the contract room rules failed (" + err.message + ")", false);
+    }
+  })();
+
   (async function () {
     try {
       const negotiations = negRules;

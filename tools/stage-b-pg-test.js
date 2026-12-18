@@ -1174,6 +1174,117 @@ async function main() {
       String(scrMeta.value).indexOf('"listSize":1') >= 0,
       JSON.stringify([Boolean(sanMeta), Boolean(scrMeta)]));
 
+    /* ---- 6e. The contract room on Postgres ---- */
+    const ctrSupInvite = await ask(port, "/api/accounts", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "invite", name: "PG Supplier Two",
+        email: "pg.sup2@example.com", role: "supplier", supplierId: "SUP-2" }) });
+    await ask(port, "/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: ctrSupInvite.body.token, password: PASS }) });
+    const ctrSupLogin = await login(port, "pg.sup2@example.com", PASS);
+    const ctrSupId = String((ctrSupLogin.body && ctrSupLogin.body.account &&
+      ctrSupLogin.body.account.id) || "");
+    const ctrCreate = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "create", requestId: caseBId, supplierId: "SUP-2",
+        kind: "proforma", title: "PG proforma 20 t", amount: 60000, currency: "USD",
+        terms: ["CIF Hamburg", "50% advance"] }) });
+    const ctrId = String((ctrCreate.body && ctrCreate.body.contract &&
+      ctrCreate.body.contract.id) || "");
+    const ctrNotOwn = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ action: "create", requestId: caseBId, supplierId: "SUP-2",
+        kind: "proforma", title: "Not its case" }) });
+    const ctrEditDraft = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "edit", id: ctrId, amount: 58000,
+        terms: ["CIF Hamburg", "50% advance", "shipment in May"] }) });
+    const ctrFinal = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "finalize", id: ctrId }) });
+    const ctrEditFinal = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "edit", id: ctrId, title: "Late change" }) });
+    ok("a contract is made from a case in Postgres, edited as a draft and frozen with its own digest",
+      ctrCreate.status === 200 && ctrId.indexOf("CTR-") === 0 &&
+      ctrCreate.body.contract.status === "draft" &&
+      ctrNotOwn.status === 403 && ctrEditDraft.status === 200 &&
+      ctrEditDraft.body.contract.amount === 58000 &&
+      ctrFinal.status === 200 && ctrFinal.body.contract.status === "final" &&
+      ctrFinal.body.contract.sha256.length === 64 &&
+      ctrFinal.body.contract.frozen.terms.length === 3 &&
+      ctrEditFinal.status === 400,
+      JSON.stringify([ctrCreate.status, ctrNotOwn.status, ctrFinal.status,
+        ctrEditFinal.status]));
+    const ctrAcceptBuyer = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer" }) });
+    const ctrAcceptAgain = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer" }) });
+    const ctrAcceptByC = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "supplier" }) });
+    const ctrAcceptSup = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(ctrSupLogin.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "supplier" }) });
+    ok("the buyer and the supplier accept the final version in Postgres and both sides make it agreed",
+      ctrSupLogin.status === 200 && Boolean(ctrSupId) &&
+      ctrAcceptBuyer.status === 200 && ctrAcceptBuyer.body.agreed === false &&
+      ctrAcceptAgain.status === 409 && ctrAcceptByC.status === 403 &&
+      ctrAcceptSup.status === 200 && ctrAcceptSup.body.agreed === true &&
+      ctrAcceptSup.body.contract.status === "agreed" &&
+      ctrAcceptSup.body.contract.accepted.supplier.by === ctrSupId,
+      JSON.stringify([ctrAcceptBuyer.status, ctrAcceptAgain.status,
+        ctrAcceptByC.status, ctrAcceptSup.status, ctrSupLogin.status]));
+    const ctrMeta = await one("select value from meta where key = $1", ["irx:contract:" + ctrId]);
+    const ctrRevise = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "revise", id: ctrId }) });
+    const ctrNewId = String((ctrRevise.body && ctrRevise.body.contract &&
+      ctrRevise.body.contract.id) || "");
+    const ctrOldMeta = await one("select value from meta where key = $1", ["irx:contract:" + ctrId]);
+    const ctrNewMeta = await one("select value from meta where key = $1",
+      ["irx:contract:" + ctrNewId]);
+    ok("the contract version and its freeze are a row in Postgres meta, and a new version supersedes it",
+      Boolean(ctrMeta) && String(ctrMeta.value).indexOf('"status":"agreed"') >= 0 &&
+      String(ctrMeta.value).indexOf('"sha256":"' + ctrFinal.body.contract.sha256 + '"') >= 0 &&
+      ctrRevise.status === 200 && ctrNewId.indexOf("CTR-") === 0 &&
+      ctrRevise.body.contract.version === 2 && ctrRevise.body.contract.replaces === ctrId &&
+      Boolean(ctrOldMeta) && String(ctrOldMeta.value).indexOf('"status":"superseded"') >= 0 &&
+      String(ctrOldMeta.value).indexOf('"supersededBy":"' + ctrNewId + '"') >= 0 &&
+      Boolean(ctrNewMeta) && String(ctrNewMeta.value).indexOf('"version":2') >= 0 &&
+      String(ctrNewMeta.value).indexOf('"replaces":"' + ctrId + '"') >= 0,
+      JSON.stringify([Boolean(ctrMeta), ctrRevise.status, Boolean(ctrOldMeta),
+        Boolean(ctrNewMeta)]));
+    const ctrFinalTwo = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "finalize", id: ctrNewId }) });
+    await ask(port, "/api/contracts", { method: "POST", headers: headers(b.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrNewId, side: "buyer" }) });
+    await ask(port, "/api/contracts", { method: "POST", headers: headers(ctrSupLogin.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrNewId, side: "supplier" }) });
+    const ctrArchiveNo = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "archive", id: ctrNewId }) });
+    const ctrArchive = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "archive", id: ctrNewId, reason: "PG files closed" }) });
+    const ctrArchiveTwice = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "archive", id: ctrNewId, reason: "again" }) });
+    const ctrReviseArchived = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "revise", id: ctrNewId }) });
+    ok("an agreed contract is archived with its reason once, and the archived version takes no new version",
+      ctrFinalTwo.status === 200 && ctrArchiveNo.status === 400 &&
+      ctrArchive.status === 200 && ctrArchive.body.contract.status === "archived" &&
+      ctrArchive.body.contract.archivedReason === "PG files closed" &&
+      ctrArchiveTwice.status === 409 && ctrReviseArchived.status === 400,
+      JSON.stringify([ctrFinalTwo.status, ctrArchiveNo.status, ctrArchive.status,
+        ctrArchiveTwice.status, ctrReviseArchived.status]));
+
     /* ---- 7. The audit rows and the count of them ---- */
     const auditRows = await pool.query(
       "select action, record_table, record_id, actor, role from audit_event order by id");
@@ -1183,10 +1294,25 @@ async function main() {
       actions.indexOf("request.edit") >= 0 &&
       actions.indexOf("provider.create") >= 0 &&
       actions.indexOf("request.open") >= 0 &&
+      actions.indexOf("contract.finalize") >= 0 &&
+      actions.indexOf("contract.archive") >= 0 &&
       auditRows.rows.filter(function (row) { return row.action === "supplierFile.answer"; })
         .every(function (row) { return row.actor === a.id && row.role === "supplier"; }) &&
       auditRows.rows.filter(function (row) { return row.action === "request.edit"; })
-        .every(function (row) { return row.actor === b.id && row.role === "sales"; }),
+        .every(function (row) { return row.actor === b.id && row.role === "sales"; }) &&
+      auditRows.rows.filter(function (row) { return row.action === "contract.create"; })
+        .length > 0 && auditRows.rows.filter(function (row) {
+        return row.action === "contract.create";
+      }).every(function (row) { return row.actor === b.id && row.role === "sales"; }) &&
+      auditRows.rows.filter(function (row) { return row.action === "contract.accept"; })
+        .length > 0 && auditRows.rows.filter(function (row) {
+        return row.action === "contract.accept" && row.actor === ctrSupId;
+      }).length > 0 && auditRows.rows.filter(function (row) {
+        return row.action === "contract.accept" && row.actor === ctrSupId;
+      }).every(function (row) { return row.role === "supplier"; }) &&
+      auditRows.rows.filter(function (row) {
+        return row.action === "contract.accept" && row.actor === b.id;
+      }).every(function (row) { return row.role === "sales"; }),
       JSON.stringify(actions.slice(0, 12)));
     const auditCount = Number((await one("select count(*)::int as n from audit_event")).n);
     const versionBefore = Number((await ask(port, "/api/health")).body.version);
@@ -1339,6 +1465,20 @@ async function main() {
       (sanStill.body.screenings || []).some(function (one) {
         return one.id === sanMissId && one.hit === false && one.matches.length === 0;
       }), sanStill.text.slice(0, 160));
+    const ctrStill = await ask(port2, "/api/contracts", { headers: { cookie: b.cookie } });
+    ok("the contract versions, their digests and their acceptances survive the restart",
+      ctrStill.status === 200 &&
+      (ctrStill.body.contracts || []).some(function (one) {
+        return one.id === ctrNewId && one.status === "archived" &&
+          one.version === 2 && one.replaces === ctrId &&
+          one.accepted.buyer === true && one.accepted.supplier === true &&
+          one.sha256.length === 64 && one.archivedReason === "PG files closed";
+      }) &&
+      (ctrStill.body.contracts || []).some(function (one) {
+        return one.id === ctrId && one.status === "superseded" &&
+          one.supersededBy === ctrNewId && one.accepted.buyer === true &&
+          one.accepted.supplier === true && one.sha256.length === 64;
+      }), ctrStill.text.slice(0, 160));
     const jpegStill = await ask(port2,
       "/api/documents?raw=" + encodeURIComponent(jpegDocId),
       { headers: { cookie: ownerCookie } });

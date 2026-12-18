@@ -1833,6 +1833,133 @@ async function round40Test() {
       }),
       JSON.stringify([sanGone.status, (sanAfter.body.entries || []).length]).slice(0, 140));
 
+    /* ---- the contract room: draft, frozen version, both-side acceptance, archive ---- */
+    const invitedSup = await askR("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Round 40 Supplier",
+        email: "round40.supplier@example.com", role: "supplier", supplierId: "SUP-2" }) });
+    await askR("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invitedSup.body.token, password: "round40-supp-9" }) });
+    const supLogin = await askR("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "round40.supplier@example.com", password: "round40-supp-9" }) });
+    const sup = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(supLogin.headers.get("set-cookie") || "").split(";")[0] };
+    const ctrCreate = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-2",
+        kind: "proforma", title: "Proforma 50 t pistachio", amount: 120000,
+        currency: "usd", terms: ["FOB Bandar Abbas", "50% advance"] }) });
+    const ctrId = String((ctrCreate.body && ctrCreate.body.contract &&
+      ctrCreate.body.contract.id) || "");
+    const ctrNoCase = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: "REQ-NOT-THERE", supplierId: "SUP-2",
+        kind: "proforma", title: "Orphan" }) });
+    const ctrGoneSup = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-1",
+        kind: "proforma", title: "Removed supplier" }) });
+    const ctrOtherSales = await askR("/api/contracts", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-2",
+        kind: "proforma", title: "Not its case" }) });
+    const ctrEditDraft = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", id: ctrId, amount: 118000,
+        terms: ["FOB Bandar Abbas", "50% advance", "To be agreed"] }) });
+    const ctrEditBySales = await askR("/api/contracts", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "edit", id: ctrId, title: "Stolen" }) });
+    const ctrFinal = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "finalize", id: ctrId }) });
+    const ctrEditFinal = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", id: ctrId, title: "After final" }) });
+    const ctrFinalTwice = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "finalize", id: ctrId }) });
+    ok("a contract is made from a case over HTTP, edited as a draft and frozen with its own digest",
+      ctrCreate.status === 200 && ctrId.indexOf("CTR-") === 0 &&
+      ctrCreate.body.contract.status === "draft" &&
+      ctrCreate.body.contract.version === 1 && ctrCreate.body.contract.sha256 === "" &&
+      ctrNoCase.status === 404 && ctrGoneSup.status === 404 &&
+      ctrOtherSales.status === 403 && ctrEditBySales.status === 403 &&
+      ctrEditDraft.status === 200 && ctrEditDraft.body.contract.amount === 118000 &&
+      ctrEditDraft.body.contract.terms.length === 3 &&
+      ctrFinal.status === 200 && ctrFinal.body.contract.status === "final" &&
+      ctrFinal.body.contract.sha256.length === 64 &&
+      ctrFinal.body.contract.frozen.amount === 118000 &&
+      ctrEditFinal.status === 400 && ctrFinalTwice.status === 409,
+      JSON.stringify([ctrCreate.status, ctrEditDraft.status, ctrFinal.status,
+        ctrEditFinal.status, ctrFinalTwice.status]));
+    const ctrAcceptBuyer = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer",
+        note: "buyer accepts the proforma" }) });
+    const ctrAcceptBuyerAgain = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer" }) });
+    const ctrAcceptWrongSide = await askR("/api/contracts", { method: "POST", headers: sup,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer" }) });
+    const ctrAcceptSupplier = await askR("/api/contracts", { method: "POST", headers: sup,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "supplier",
+        note: "supplier accepts the proforma" }) });
+    const ctrAcceptAfterAgreed = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer" }) });
+    ok("the buyer and the supplier accept a final version once each over HTTP, and both sides make it agreed",
+      ctrAcceptBuyer.status === 200 && ctrAcceptBuyer.body.agreed === false &&
+      ctrAcceptBuyer.body.contract.accepted.buyer === true &&
+      ctrAcceptBuyerAgain.status === 409 && ctrAcceptWrongSide.status === 403 &&
+      ctrAcceptSupplier.status === 200 && ctrAcceptSupplier.body.agreed === true &&
+      ctrAcceptSupplier.body.contract.status === "agreed" &&
+      ctrAcceptAfterAgreed.status === 409,
+      JSON.stringify([ctrAcceptBuyer.status, ctrAcceptBuyerAgain.status,
+        ctrAcceptWrongSide.status, ctrAcceptSupplier.status,
+        ctrAcceptAfterAgreed.status]));
+    const ctrRevise = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "revise", id: ctrId }) });
+    const ctrNewId = String((ctrRevise.body && ctrRevise.body.contract &&
+      ctrRevise.body.contract.id) || "");
+    const ctrOldRead = await askR("/api/contracts?id=" + encodeURIComponent(ctrId),
+      { headers: { cookie: owner.cookie } });
+    const ctrAcceptDraft = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: ctrNewId, side: "buyer" }) });
+    const ctrAcceptOld = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer" }) });
+    const ctrFinalTwo = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "finalize", id: ctrNewId }) });
+    await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: ctrNewId, side: "buyer" }) });
+    await askR("/api/contracts", { method: "POST", headers: sup,
+      body: JSON.stringify({ action: "accept", id: ctrNewId, side: "supplier" }) });
+    const ctrArchiveSales = await askR("/api/contracts", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "archive", id: ctrNewId, reason: "done" }) });
+    const ctrArchiveNoReason = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "archive", id: ctrNewId }) });
+    const ctrArchive = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "archive", id: ctrNewId, reason: "files closed" }) });
+    const ctrArchiveTwice = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "archive", id: ctrNewId, reason: "again" }) });
+    const ctrReviseArchived = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "revise", id: ctrNewId }) });
+    const ctrListSup = await askR("/api/contracts", { headers: { cookie: sup.cookie } });
+    ok("a new version replaces the agreed one, the old is superseded, and an archived contract takes no change",
+      ctrRevise.status === 200 && ctrNewId.indexOf("CTR-") === 0 &&
+      ctrNewId !== ctrId && ctrRevise.body.contract.version === 2 &&
+      ctrRevise.body.contract.replaces === ctrId &&
+      ctrRevise.body.contract.status === "draft" &&
+      ctrOldRead.body.contract.status === "superseded" &&
+      ctrOldRead.body.contract.supersededBy === ctrNewId &&
+      ctrOldRead.body.contract.accepted.buyer === true &&
+      ctrOldRead.body.contract.accepted.supplier === true &&
+      ctrOldRead.body.contract.sha256 === ctrFinal.body.contract.sha256 &&
+      ctrAcceptDraft.status === 400 && ctrAcceptOld.status === 400 &&
+      ctrFinalTwo.status === 200 && ctrArchiveSales.status === 403 &&
+      ctrArchiveNoReason.status === 400 && ctrArchive.status === 200 &&
+      ctrArchive.body.contract.status === "archived" &&
+      ctrArchiveTwice.status === 409 && ctrReviseArchived.status === 400 &&
+      ctrListSup.status === 200 &&
+      (ctrListSup.body.contracts || []).some(function (one) {
+        return one.id === ctrNewId && one.status === "archived" &&
+          one.accepted.buyer === true && one.accepted.supplier === true;
+      }) &&
+      (ctrListSup.body.contracts || []).some(function (one) {
+        return one.id === ctrId && one.status === "superseded";
+      }),
+      JSON.stringify([ctrRevise.status, ctrFinalTwo.status, ctrArchive.status,
+        ctrArchiveTwice.status, ctrReviseArchived.status]));
+
     /* ---- an image document is kept without its metadata ---- */
     const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
       Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);

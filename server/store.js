@@ -29,6 +29,7 @@ const payments = require("./payments.js");
 const meetings = require("./meetings.js");
 const negotiations = require("./negotiations.js");
 const sanctions = require("./sanctions.js");
+const contracts = require("./contracts.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
@@ -198,6 +199,7 @@ async function init() {
       await meetings.attach(pool);
       await negotiations.attach(pool);
       await sanctions.attach(pool);
+      await contracts.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -273,6 +275,7 @@ async function init() {
   if (!pool) await meetings.attach(null);
   if (!pool) await negotiations.attach(null);
   if (!pool) await sanctions.attach(null);
+  if (!pool) await contracts.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -2060,6 +2063,47 @@ async function sanctionScreen(input) {
   return sanctions.screen(body, body.who || {});
 }
 
+/* ---- the contract room: one commercial paper of one case and one supplier,
+   made from the case, versioned and accepted by both sides. Every rule (the
+   case, the supplier still on it, the frozen digest of a final version,
+   both-side acceptance and the archive) is in server/contracts.js; this file
+   only hands it the caller and the cases. ---- */
+async function contractList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.read(body, body.who || {});
+}
+
+async function contractCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.create(Object.assign({}, body,
+    { cases: (doc && Array.isArray(doc.requests)) ? doc.requests : [] }), body.who || {});
+}
+
+async function contractEdit(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.edit(body, body.who || {});
+}
+
+async function contractFinalize(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.finalize(body, body.who || {});
+}
+
+async function contractRevise(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.revise(body, body.who || {});
+}
+
+async function contractAccept(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.accept(body, body.who || {});
+}
+
+async function contractArchive(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.archive(body, body.who || {});
+}
+
 /* ---- the buyers and the suppliers: one company each, its verification and the
    verification of each of its products apart. The registry is server/parties.js
    and this file only hands it the caller's role, so a page never decides who may
@@ -2335,6 +2379,13 @@ module.exports = {
   sanctionAdd: guarded(sanctionAdd),
   sanctionRemove: guarded(sanctionRemove),
   sanctionScreen: guarded(sanctionScreen),
+  contractList: contractList,
+  contractCreate: guarded(contractCreate),
+  contractEdit: guarded(contractEdit),
+  contractFinalize: guarded(contractFinalize),
+  contractRevise: guarded(contractRevise),
+  contractAccept: guarded(contractAccept),
+  contractArchive: guarded(contractArchive),
   partyList: partyList,
   partyCheck: partyCheck,
   partyCreate: guarded(partyCreate),
