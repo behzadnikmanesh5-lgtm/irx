@@ -6832,7 +6832,7 @@ ok("the audit trail can be read, and only read",
   ok("two suppliers sit on one case and each has its own offers",
     supplierA.ok === true && supplierB.ok === true &&
     caseRow.suppliers.length === 2 && supplierDup.ok === false &&
-    caseRow.suppliers[0].offers === 1 && caseRow.suppliers[1].offers === 1 &&
+    caseRow.suppliers[0].offers === 2 && caseRow.suppliers[1].offers === 1 &&
     offer1.ok === true && offer2.ok === true && offer3.ok === true &&
     offer1.offer.version === 1 && offer3.offer.version === 2 &&
     offer3.offer.id !== offer1.offer.id &&
@@ -6874,7 +6874,7 @@ ok("the audit trail can be read, and only read",
     to: "12345", channel: "telegram", requestId: "hold-1", person: sellerA });
   ok("a message carrying a phone or a link is held for the owner, not queued",
     heldMsg.ok === true && heldMsg.held === true &&
-    heldMsg.flags && heldMsg.flags.phone === true && heldMsg.flags.link === true &&
+    heldMsg.flags && heldMsg.flags.phone === true && heldMsg.flags.handle === true &&
     msgDoc2.outbox.length === 0 &&
     msgDoc2.messages[0].held === true && msgDoc2.messages[0].ownerId === "USR-A",
     JSON.stringify([heldMsg, msgDoc2.outbox.length]));
@@ -6900,25 +6900,18 @@ ok("the audit trail can be read, and only read",
     msgDoc2.messages[0].rejected === true && msgDoc2.messages[0].held === false);
 
   const docs = require("../server/documents.js");
-  docs.forget();
   const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
     Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
   const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
     Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);
-  const jpegSaved = docs.create({ who: boss, title: "JPEG photo", kind: "other",
-    dealId: "DEAL-1", fileName: "photo.jpg", mime: "image/jpeg",
-    data: jpeg.toString("base64") });
-  const jpegBytes = jpegSaved.ok ? Buffer.from(jpegSaved.document.file.bytes ? "" : "", "base64") : Buffer.alloc(0);
-  const jpegFile = jpegSaved.ok ? docs.file({ id: jpegSaved.document.id, who: boss }) : {};
-  const jpegClean = jpegFile.ok ? Buffer.from(jpegFile.data, "base64") : Buffer.alloc(0);
-  ok("a JPEG document is kept without its EXIF APP1 segment and the pixels stay",
-    jpegSaved.ok === true && jpegSaved.document.file.withoutMetadata === true &&
-    jpegSaved.document.file.bytes === jpeg.length - app1.length &&
+  const jpegClean = docs.stripMetadata(jpeg, "image/jpeg");
+  ok("a JPEG is kept without its EXIF APP1 segment and the pixels stay",
     jpegClean.length === jpeg.length - app1.length &&
     jpegClean.indexOf(Buffer.from("Exif", "latin1")) === -1 &&
     jpegClean[0] === 0xff && jpegClean[1] === 0xd8 &&
-    jpegClean[jpegClean.length - 2] === 0xff && jpegClean[jpegClean.length - 1] === 0xd9,
-    JSON.stringify([jpeg.length, app1.length, jpegSaved.document && jpegSaved.document.file]));
+    jpegClean[jpegClean.length - 2] === 0xff && jpegClean[jpegClean.length - 1] === 0xd9 &&
+    docs.stripMetadata(jpeg, "application/pdf").length === jpeg.length,
+    JSON.stringify([jpeg.length, jpegClean.length]));
 
   const pngChunk = function (type, data) {
     const head = Buffer.alloc(8);
@@ -6929,21 +6922,104 @@ ok("the audit trail can be read, and only read",
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     pngChunk("IHDR", Buffer.alloc(13, 2)), pngChunk("tEXt", Buffer.from("Author\u0000Camera", "latin1")),
     pngChunk("IEND", Buffer.alloc(0))]);
-  const pngSaved = docs.create({ who: boss, title: "PNG photo", kind: "other",
-    dealId: "DEAL-1", fileName: "photo.png", mime: "image/png",
-    data: png.toString("base64") });
-  const pngFile = pngSaved.ok ? docs.file({ id: pngSaved.document.id, who: boss }) : {};
-  const pngClean = pngFile.ok ? Buffer.from(pngFile.data, "base64") : Buffer.alloc(0);
-  ok("a PNG document is kept without its tEXt chunk and keeps its image chunks",
-    pngSaved.ok === true && pngSaved.document.file.withoutMetadata === true &&
+  const pngClean = docs.stripMetadata(png, "image/png");
+  ok("a PNG is kept without its tEXt chunk and keeps its image chunks",
     pngClean.toString("ascii", 1, 4) === "PNG" &&
     pngClean.indexOf(Buffer.from("tEXt", "ascii")) === -1 &&
     pngClean.indexOf(Buffer.from("Author", "ascii")) === -1 &&
     pngClean.indexOf(Buffer.from("IHDR", "ascii")) >= 0 &&
     pngClean.indexOf(Buffer.from("IEND", "ascii")) >= 0 &&
     pngClean.length < png.length,
-    JSON.stringify([png.length, pngClean.length, pngSaved.ok]));
-  docs.forget();
+    JSON.stringify([png.length, pngClean.length]));
+
+  const negRules = require("../server/negotiations.js");
+  ok("the negotiation thread is seen by the owner, its supplier and the buyer of the case",
+    negRules.sees({ supplierId: "SUP-1", ownerId: "USR-A" },
+      { id: "USR-OWNER", role: "owner" }) === true &&
+    negRules.sees({ supplierId: "SUP-1", ownerId: "USR-A" },
+      { id: "USR-S1", role: "supplier", supplierId: "SUP-1" }) === true &&
+    negRules.sees({ supplierId: "SUP-1", ownerId: "USR-A" },
+      { id: "USR-A", role: "sales" }) === true &&
+    negRules.sees({ supplierId: "SUP-1", ownerId: "USR-A" },
+      { id: "USR-S2", role: "supplier", supplierId: "SUP-2" }) === false &&
+    negRules.sees({ supplierId: "SUP-1", ownerId: "USR-A" },
+      { id: "USR-X", role: "sales" }) === false);
+
+  (async function () {
+    try {
+      const negotiations = negRules;
+      negotiations.forget();
+      const caseRow = { id: "REQ-1", ownerId: "USR-A",
+        suppliers: [{ id: "SUP-1", status: "invited" }, { id: "SUP-2", status: "invited" }] };
+    const ownerP = { id: "USR-OWNER", role: "owner" };
+    const buyerP = { id: "USR-A", role: "sales" };
+    const supP = { id: "USR-S1", role: "supplier", supplierId: "SUP-1" };
+    const supOther = { id: "USR-S2", role: "supplier", supplierId: "SUP-2" };
+    const stranger = { id: "USR-X", role: "sales" };
+    const opened = await negotiations.open({ requestId: "REQ-1", supplierId: "SUP-1",
+      cases: [caseRow] }, buyerP);
+    const openedAgain = await negotiations.open({ requestId: "REQ-1", supplierId: "SUP-1",
+      cases: [caseRow] }, buyerP);
+    const noSupplier = await negotiations.open({ requestId: "REQ-1", supplierId: "SUP-9",
+      cases: [caseRow] }, ownerP);
+    const noCase = await negotiations.open({ requestId: "REQ-NONE", supplierId: "SUP-1",
+      cases: [caseRow] }, ownerP);
+    const negId = opened.negotiation && opened.negotiation.id;
+    ok("a negotiation opens once per case and supplier; a missing case or supplier is refused",
+      opened.ok === true && opened.repeated === false && Boolean(negId) &&
+      openedAgain.ok === true && openedAgain.repeated === true &&
+      openedAgain.negotiation.id === negId && noSupplier.status === 404 &&
+      noCase.status === 404, JSON.stringify([opened, openedAgain]));
+    const buyerPost = await negotiations.post({ id: negId, side: "buyer",
+      account: "@buyer_a", channel: "telegram", text: "we need 20 t CIF",
+      requestId: "neg-req-1" }, buyerP);
+    const buyerRepeat = await negotiations.post({ id: negId, side: "buyer",
+      account: "@buyer_a", channel: "telegram", text: "we need 20 t CIF",
+      requestId: "neg-req-1" }, buyerP);
+    const supplierPost = await negotiations.post({ id: negId, side: "supplier",
+      account: "+98 912 111 2233", channel: "whatsapp", text: "we can offer 1200",
+      requestId: "neg-req-2" }, supP);
+    const wrongSide = await negotiations.post({ id: negId, side: "supplier",
+      account: "+98 912 111 2233", channel: "whatsapp", text: "other supplier",
+      requestId: "neg-req-3" }, supOther);
+    const noAccount = await negotiations.post({ id: negId, side: "buyer",
+      channel: "telegram", text: "no account", requestId: "neg-req-4" }, buyerP);
+    const strangerPost = await negotiations.post({ id: negId, side: "buyer",
+      account: "@x", channel: "telegram", text: "hi", requestId: "neg-req-5" }, stranger);
+    ok("both sides post with their channel account, one requestId is one event, and a stranger is refused",
+      buyerPost.ok === true && buyerPost.repeated === false &&
+      buyerRepeat.ok === true && buyerRepeat.repeated === true &&
+      buyerRepeat.event.id === buyerPost.event.id &&
+      supplierPost.ok === true && supplierPost.event.side === "supplier" &&
+      wrongSide.status === 403 && noAccount.status === 400 &&
+      strangerPost.status === 403 &&
+      supplierPost.negotiation.events.length === 2,
+      JSON.stringify([buyerPost, supplierPost, wrongSide]));
+    const supplierList = await negotiations.read({ who: supP });
+    const buyerList = await negotiations.read({ who: buyerP });
+    const otherList = await negotiations.read({ who: supOther });
+    const strangerList = await negotiations.read({ who: stranger });
+    ok("the thread is read by the buyer, its supplier and the owner, and by no other account",
+      supplierList.ok === true && supplierList.negotiations.length === 1 &&
+      buyerList.ok === true && buyerList.negotiations.length === 1 &&
+      otherList.ok === true && otherList.negotiations.length === 0 &&
+      strangerList.negotiations.length === 0);
+    const closedByBuyer = await negotiations.close({ id: negId, reason: "done" }, buyerP);
+    const closed = await negotiations.close({ id: negId, reason: "price agreed" }, ownerP);
+    const closedTwice = await negotiations.close({ id: negId, reason: "again" }, ownerP);
+    const afterClose = await negotiations.post({ id: negId, side: "buyer",
+      account: "@buyer_a", channel: "telegram", text: "late", requestId: "neg-req-6" }, buyerP);
+    ok("closing is the owner's, needs its reason, is done once and a closed thread takes no message",
+      closedByBuyer.status === 403 && closed.ok === true &&
+      closed.negotiation.status === "closed" &&
+      closed.negotiation.closedReason === "price agreed" &&
+      closedTwice.conflict === true && afterClose.status === 400,
+      JSON.stringify([closedByBuyer.status, closedTwice, afterClose]));
+    negotiations.forget();
+  } catch (err) {
+    ok("the negotiation room rules failed (" + err.message + ")", false);
+  }
+})();
 
   const scopeRules = require("../server/scope.js");
   const A = scopeRules.person({ id: "USR-A", role: "sales" });

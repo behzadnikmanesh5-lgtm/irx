@@ -800,10 +800,7 @@ function applyAction(doc, action) {
     row.threads[supplierId].unshift({ at: at,
       by: cleanText(person && person.id, 80) || "owner", text: note });
     row.threads[supplierId] = row.threads[supplierId].slice(0, 100);
-    row.history = Array.isArray(row.history) ? row.history : [];
-    row.history.unshift({ at: at, from: row.status, to: row.status,
-      by: cleanText(person && person.id, 80) || "owner",
-      note: "note to supplier " + supplierId });
+    row.updated = at;
     return { ok: true, id: row.id, supplierId: supplierId,
       thread: row.threads[supplierId], audit: [{
         action: "request.supplierNote", recordTable: "requests", recordId: row.id,

@@ -1712,6 +1712,68 @@ async function round40Test() {
       stateRejected.outbox.length === 1 && rejectedRow.rejected === true &&
       rejectedRow.held === false);
 
+    /* ---- the negotiation room: one thread per case and supplier ---- */
+    const salesCase = await askR("/api/requests", { method: "POST", headers: sales,
+      body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg", path: "export" }) });
+    const salesCaseId = String((salesCase.body && salesCase.body.id) || "");
+    const negOpen = await askR("/api/negotiations", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "open", requestId: salesCaseId,
+        supplierId: "SUP-1" }) });
+    const negId = String((negOpen.body && negOpen.body.negotiation &&
+      negOpen.body.negotiation.id) || "");
+    const negOpenAgain = await askR("/api/negotiations", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "open", requestId: salesCaseId,
+        supplierId: "SUP-1" }) });
+    ok("a negotiation opens once per case and supplier over HTTP",
+      salesCase.status === 200 && negOpen.status === 200 &&
+      negOpen.body.repeated === false && Boolean(negId) &&
+      negOpenAgain.status === 200 && negOpenAgain.body.repeated === true &&
+      negOpenAgain.body.negotiation.id === negId,
+      JSON.stringify([salesCase.status, negOpen.status, negOpenAgain.body]).slice(0, 160));
+    const negBuyer = await askR("/api/negotiations", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@round40_buyer", channel: "telegram", text: "we need 5 kg",
+        requestId: "r40-neg-1" }) });
+    const negRepeat = await askR("/api/negotiations", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@round40_buyer", channel: "telegram", text: "we need 5 kg",
+        requestId: "r40-neg-1" }) });
+    const negOwnerSupplier = await askR("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "post", id: negId, side: "supplier",
+        account: "+98 912 000 9999", channel: "whatsapp", text: "we offer 3800 USD",
+        requestId: "r40-neg-2" }) });
+    const negWrongSide = await askR("/api/negotiations", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "post", id: negId, side: "supplier",
+        account: "@round40_buyer", channel: "telegram", text: "wrong side",
+        requestId: "r40-neg-3" }) });
+    ok("both sides post in the thread over HTTP, one requestId is one event and a wrong side is refused",
+      negBuyer.status === 200 && negRepeat.status === 200 &&
+      negRepeat.body.repeated === true &&
+      negRepeat.body.event.id === negBuyer.body.event.id &&
+      negOwnerSupplier.status === 200 &&
+      negOwnerSupplier.body.event.side === "supplier" &&
+      negOwnerSupplier.body.negotiation.events.length === 2 &&
+      negWrongSide.status === 403,
+      JSON.stringify([negBuyer.status, negRepeat.status, negOwnerSupplier.status,
+        negWrongSide.status]).slice(0, 160));
+    const negClosed = await askR("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "close", id: negId, reason: "price agreed" }) });
+    const negClosedTwice = await askR("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "close", id: negId, reason: "again" }) });
+    const negAfterClose = await askR("/api/negotiations", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@round40_buyer", channel: "telegram", text: "late",
+        requestId: "r40-neg-4" }) });
+    const negListBuyer = await askR("/api/negotiations", { headers: { cookie: sales.cookie } });
+    ok("the thread is closed once by the owner, a closed thread takes no message, and the buyer reads its own thread",
+      negClosed.status === 200 && negClosedTwice.status === 409 &&
+      negAfterClose.status === 400 && negListBuyer.status === 200 &&
+      (negListBuyer.body.negotiations || []).filter(function (one) {
+        return one.id === negId && one.status === "closed";
+      }).length === 1,
+      JSON.stringify([negClosed.status, negClosedTwice.status, negAfterClose.status,
+        (negListBuyer.body.negotiations || []).length]).slice(0, 160));
+
     /* ---- an image document is kept without its metadata ---- */
     const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
       Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);

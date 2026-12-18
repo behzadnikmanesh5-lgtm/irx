@@ -1383,6 +1383,59 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the negotiation room: one thread per case and per supplier; the owner
+     runs both sides, every message names the channel account it was written from,
+     one requestId is one event and a closed thread takes no message. ---- */
+  if (pathname === "/api/negotiations") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const negWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "state:read")) return;
+      try {
+        const listed = await store.negotiationRead({ id: url.searchParams.get("id") || "",
+          who: negWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the negotiations could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the negotiations could not be read" });
+      }
+      return;
+    }
+    if (refuses(req, res, "message:write")) return;
+    let negBody = null;
+    try {
+      const rawNeg = await readBody(req);
+      negBody = rawNeg ? JSON.parse(rawNeg) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const negAction = String((negBody && negBody.action) || "");
+    if (["open", "post", "close"].indexOf(negAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be open, post or close" });
+      return;
+    }
+    const negShared = Object.assign({}, negBody, { who: negWho });
+    try {
+      let made = null;
+      if (negAction === "open") made = await store.negotiationOpen(negShared);
+      else if (negAction === "post") made = await store.negotiationPost(negShared);
+      else made = await store.negotiationClose(negShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the negotiation could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the negotiation could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the representative's commission payment: what a representative is owed
      and the real deposit that settles it (server/payments.js). A representative
      reads its own rows and its own receipt; the company roles that read money

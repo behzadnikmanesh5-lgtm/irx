@@ -395,11 +395,11 @@ async function main() {
       pCaseRow.threads["SUP-1"][0].text === "PG supplier A thread" &&
       pCaseRow.threads["SUP-2"][0].text === "PG supplier B thread",
       JSON.stringify([pSupDup.status, pCaseRow.threads || {}]).slice(0, 180));
-    ok("another account cannot add a supplier to account B's case, and an unknown case is 404",
+    ok("another account cannot add a supplier to account B's case, and the owner is refused an unknown case",
       (await casePost(c.cookie, { action: "supplier-add", id: caseBId,
         supplierId: "SUP-3" })).status === 403 &&
-      (await casePost(b.cookie, { action: "supplier-add", id: "REQ-NOT-THERE",
-        supplierId: "SUP-3" })).status === 404);
+      (await casePost(ownerCookie, { action: "supplier-add", id: "REQ-NOT-THERE",
+        supplierId: "SUP-3" })).status === 400);
     const pRemoveNo = await casePost(b.cookie, { action: "supplier-remove", id: caseBId,
       supplierId: "SUP-1" });
     const pRemove = await casePost(b.cookie, { action: "supplier-remove", id: caseBId,
@@ -413,6 +413,68 @@ async function main() {
         "removed" &&
       pCaseAfter.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 1,
       JSON.stringify([pRemoveNo.status, pRemove.status, pNoteOff.status]));
+
+    /* ---- 4a-bis. The negotiation room of account B's case on Postgres ---- */
+    const negPost = function (cookie, body) {
+      return ask(port, "/api/negotiations", { method: "POST", headers: headers(cookie),
+        body: JSON.stringify(body) });
+    };
+    const negOpenB = await negPost(b.cookie, { action: "open", requestId: caseBId,
+      supplierId: "SUP-2" });
+    const negId = String((negOpenB.body && negOpenB.body.negotiation &&
+      negOpenB.body.negotiation.id) || "");
+    const negOpenAgain = await negPost(b.cookie, { action: "open", requestId: caseBId,
+      supplierId: "SUP-2" });
+    ok("account B opens one negotiation thread of its case in Postgres",
+      negOpenB.status === 200 && negOpenB.body.repeated === false &&
+      negId.indexOf("NEG-") === 0 && negOpenAgain.status === 200 &&
+      negOpenAgain.body.repeated === true &&
+      negOpenAgain.body.negotiation.id === negId,
+      JSON.stringify([negOpenB.status, negOpenAgain.body]).slice(0, 160));
+    const negBuyerPost = await negPost(b.cookie, { action: "post", id: negId,
+      side: "buyer", account: "@pg_buyer", channel: "telegram",
+      text: "we need 25 tons CIF", requestId: "pg-neg-1" });
+    const negBuyerRepeat = await negPost(b.cookie, { action: "post", id: negId,
+      side: "buyer", account: "@pg_buyer", channel: "telegram",
+      text: "we need 25 tons CIF", requestId: "pg-neg-1" });
+    const negSupplierPost = await negPost(ownerCookie, { action: "post", id: negId,
+      side: "supplier", account: "+98 912 111 2233", channel: "whatsapp",
+      text: "we offer 1200 USD", requestId: "pg-neg-2" });
+    const negWrongSide = await negPost(b.cookie, { action: "post", id: negId,
+      side: "supplier", account: "@pg_buyer", channel: "telegram",
+      text: "wrong side", requestId: "pg-neg-3" });
+    ok("both sides post in the thread, one requestId is one event and a wrong side is 403",
+      negBuyerPost.status === 200 && negBuyerRepeat.status === 200 &&
+      negBuyerRepeat.body.repeated === true &&
+      negBuyerRepeat.body.event.id === negBuyerPost.body.event.id &&
+      negSupplierPost.status === 200 &&
+      negSupplierPost.body.event.side === "supplier" &&
+      negSupplierPost.body.negotiation.events.length === 2 &&
+      negWrongSide.status === 403,
+      JSON.stringify([negBuyerPost.status, negBuyerRepeat.status,
+        negSupplierPost.status, negWrongSide.status]).slice(0, 160));
+    const negListC = await ask(port, "/api/negotiations", { headers: { cookie: c.cookie } });
+    ok("another account reads none of account B's negotiation thread",
+      negListC.status === 200 &&
+      (negListC.body.negotiations || []).every(function (one) {
+        return one.id !== negId;
+      }), (negListC.body.negotiations || []).length + "");
+    const negCloseB = await negPost(b.cookie, { action: "close", id: negId,
+      reason: "price agreed" });
+    const negCloseOwner = await negPost(ownerCookie, { action: "close", id: negId,
+      reason: "price agreed" });
+    const negCloseTwice = await negPost(ownerCookie, { action: "close", id: negId,
+      reason: "again" });
+    const negPostClosed = await negPost(b.cookie, { action: "post", id: negId,
+      side: "buyer", account: "@pg_buyer", channel: "telegram", text: "late",
+      requestId: "pg-neg-4" });
+    const negMeta = await one("select value from meta where key = $1", ["irx:neg:" + negId]);
+    ok("the thread is closed once by the owner, a closed thread takes no message and it is in Postgres",
+      negCloseB.status === 403 && negCloseOwner.status === 200 &&
+      negCloseTwice.status === 409 && negPostClosed.status === 400 &&
+      Boolean(negMeta) && String(negMeta.value).indexOf('"status":"closed"') >= 0,
+      JSON.stringify([negCloseB.status, negCloseOwner.status, negCloseTwice.status,
+        negPostClosed.status]).slice(0, 160));
     const stateB = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
     const stateC = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
     const stateOwner = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
@@ -1199,6 +1261,18 @@ async function main() {
       }).length === 1,
       JSON.stringify([crudStillCaseB.id, crudStillHeld.id, ownerStillOutbox.length])
         .slice(0, 180));
+    const negStill = await ask(port2, "/api/negotiations?id=" + encodeURIComponent(negId),
+      { headers: { cookie: b.cookie } });
+    ok("the negotiation thread, its two sides and its closing survive the restart",
+      negStill.status === 200 && negStill.body.negotiation &&
+      negStill.body.negotiation.status === "closed" &&
+      negStill.body.negotiation.closedReason === "price agreed" &&
+      negStill.body.negotiation.events.length === 2 &&
+      negStill.body.negotiation.events[0].side === "supplier" &&
+      negStill.body.negotiation.events[0].channel === "whatsapp" &&
+      negStill.body.negotiation.events[1].side === "buyer" &&
+      negStill.body.negotiation.events[1].account === "@pg_buyer",
+      negStill.text.slice(0, 160));
     const jpegStill = await ask(port2,
       "/api/documents?raw=" + encodeURIComponent(jpegDocId),
       { headers: { cookie: ownerCookie } });

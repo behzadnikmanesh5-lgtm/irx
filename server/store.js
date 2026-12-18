@@ -27,6 +27,7 @@ const tickets = require("./tickets.js");
 const invoices = require("./invoices.js");
 const payments = require("./payments.js");
 const meetings = require("./meetings.js");
+const negotiations = require("./negotiations.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
@@ -194,6 +195,7 @@ async function init() {
       await invoices.attach(pool);
       await payments.attach(pool);
       await meetings.attach(pool);
+      await negotiations.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -267,6 +269,7 @@ async function init() {
   if (!pool) await invoices.attach(null);
   if (!pool) await payments.attach(null);
   if (!pool) await meetings.attach(null);
+  if (!pool) await negotiations.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1998,6 +2001,37 @@ async function meetingTranslate(input) {
   return meetings.translate(input);
 }
 
+/* ---- the negotiation room: one thread per case and per supplier. Every rule
+   (the case and its supplier, the two sides, the channel account each message is
+   written from, one event per requestId, the scoped read and the close) is in
+   server/negotiations.js; this file hands it the caller and the case it names. ---- */
+async function negotiationOpen(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "message:write") &&
+      !rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "message:write",
+      error: "this role may not open a negotiation" };
+  }
+  return negotiations.open(Object.assign({}, body,
+    { cases: (doc && Array.isArray(doc.requests)) ? doc.requests : [] }), who);
+}
+
+async function negotiationPost(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return negotiations.post(body, body.who || {});
+}
+
+async function negotiationClose(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return negotiations.close(body, body.who || {});
+}
+
+async function negotiationRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return negotiations.read(body, body.who || {});
+}
+
 /* ---- the buyers and the suppliers: one company each, its verification and the
    verification of each of its products apart. The registry is server/parties.js
    and this file only hands it the caller's role, so a page never decides who may
@@ -2265,6 +2299,10 @@ module.exports = {
   meetingAct: guarded(meetingAct),
   meetingPropose: meetingPropose,
   meetingTranslate: meetingTranslate,
+  negotiationOpen: guarded(negotiationOpen),
+  negotiationPost: guarded(negotiationPost),
+  negotiationClose: guarded(negotiationClose),
+  negotiationRead: negotiationRead,
   partyList: partyList,
   partyCheck: partyCheck,
   partyCreate: guarded(partyCreate),

@@ -51,9 +51,13 @@ function redact(text) {
    the file, not a typo. */
 function signs(text) {
   const value = String(text === null || text === undefined ? "" : text);
+  /* A date is not a phone number: the ISO dates are taken out before the phone
+     is looked for, and a phone has at least seven digits (with spaces, dashes or
+     brackets between them). */
+  const plain = value.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ");
   return {
     email: /[\w.+-]+@[\w-]+\.[\w.-]+/.test(value),
-    phone: /(?:\+?\d[\d\s()\-]{6,}\d)/.test(value),
+    phone: /\d(?:[\s()\-]*\d){6,}/.test(plain),
     link: /(https?:\/\/|www\.)\S+/i.test(value),
     handle: /(?:@|t\.me\/|wa\.me\/|instagram\.com\/)\S+/i.test(value),
     qr: /\bqr\b|کیو‌?آر|بارکد|barcode/i.test(value),

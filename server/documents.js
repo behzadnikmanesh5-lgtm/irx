@@ -375,5 +375,6 @@ module.exports = {
   create: create,
   verify: verify,
   file: file,
+  stripMetadata: stripMetadata,
   forget: forget
 };
