@@ -1,6 +1,6 @@
 # IRX — بررسی آمادگی انتشار Stage B (بدون Merge/Deploy/Publish)
 
-دامنه: شاخهٔ `stage-b/verify` در commit کد `60920f1` (و commit سند پس از آن)؛
+دامنه: شاخهٔ `stage-b/verify` در commit کد `cbd7007` (و commit سند پس از آن)؛
 هیچ Merge، Push به `main`، Deploy، Preview publish، Secret change یا
 Migration روی دیتابیس واقعی انجام نشد.
 
@@ -9,19 +9,21 @@ Migration روی دیتابیس واقعی انجام نشد.
 | مورد | مقدار |
 |---|---|
 | شاخه | `stage-b/verify`، همگام با `origin/stage-b/verify` |
-| commit کد تأییدشده | `60920f1` |
-| commit‌های این دور | `06bce62`، `5121634`، `60920f1` (و commit سند پس از آن) |
-| CI | run `50274644782`، job `155065361977` — **success** (1m10s) |
+| commit کد تأییدشده | `cbd7007` |
+| commit‌های این دور | `35d7e3e`، `755da23`، `101ec54`، `8dce534`، `1419125`، `5b8d9e1`، `8ebd469`، `e6d58f7`، `f479a8e`، `cbd7007` (و commit سند پس از آن) |
+| CI | run `50352841752`، job `155334350287` — **success** (57s) |
+| CI پیش از افزودن بررسی‌های مرورگر | `f479a8e` — run `50352055311`، job `155331617470` — **success** (58s) |
 | Node | `v22.24.0` |
 | PostgreSQL آزمون | `postgres:16-alpine` (16.16)، پایگاه موقت `irx_test` |
 | مرورگر آزمون | `Chrome/159.0.8154.58` (headless، DevTools Protocol) |
 
 خروجی واقعی job: `migration-check` 20؛ `matrix-count` 110 ردیف؛ `env-check`
-30 نام؛ `selftest` **913**؛ `store-test` exit 0 (خط KNOWN GAP)؛ `http-test`
-**736**؛ `stage-a-gap-test` 15؛ `outbox-test` 15؛ `offline-test` 13؛
-`stage-b-pg-test` **98** روی PostgreSQL واقعی (exit 0)؛ `browser-test`
-**128** (exit 0)؛ Artifact `browser-shots` با ۱۲ فایل (1,812,938 بایت،
-ID `17215564778`).
+30 نام؛ `selftest` **941**؛ `store-test` exit 0 (خط KNOWN GAP)؛ `http-test`
+**757**؛ `stage-a-gap-test` 15؛ `outbox-test` 15؛ `offline-test` 13؛
+`stage-b-pg-test` **136** روی PostgreSQL واقعی (exit 0؛ migrationهای ۰۰۱ تا
+۰۰۵ اعمال‌شده، ۴۶ جدول)؛ `browser-test` **137** (exit 0)؛ Artifact
+`browser-shots` ۱۲ فایل (1,799,624 بایت، ID `17249899935`، SHA256
+`de5e46ff2a08cb038881aeb68efaae48c856413cf58e89dc85efad27b0e51859`).
 
 ## ۲. وابستگی‌ها
 
@@ -67,6 +69,19 @@ ID `17215564778`).
   در `meta` با کلید `irx:contactcard:<id>` و در همان تراکنش ردیف است؛
   جداسازی حساب‌ها (تلفن در هر دفترچه، ایمیل یکتا در پایگاه) در CI-PG و
   CI-HTTP آزموده شد.
+- تحریم (`server/sanctions.js`): دفتر خودِ مالک، هیچ فهرست زنده‌ای fetch
+  نمی‌شود؛ فقط مالک می‌افزاید/برمی‌دارد و فقط مالک/مدیر/compliance غربال
+  می‌کند؛ هر غربالگری با `listSize` و یادداشت «not a legal clearance» یک بار
+  ثبت می‌شود؛ منبع رسمی و تأیید حقوقی تصمیم مالک است — ثبت نرم‌افزاری جای آن
+  نیست.
+- قرارداد (`server/contracts.js`): پیش‌نویس فقط با `doc:write` یا حساب فروش
+  صاحب پرونده؛ نسخهٔ نهایی با `sha256` قفل می‌شود؛ پذیرش دو طرف و بایگانی
+  فقط نقش‌های مجاز؛ متن حقوقی نوشته نمی‌شود (تصمیم مالک).
+- بازار (`server/marketstore.js`): ورود CSV فقط با مالک/مدیر/trade، تأیید و رد
+  فقط مالک؛ هیچ قیمتی پیش از تأیید ثبت نمی‌شود؛ نمای عمومی از
+  `market.publicView` است و نام تأمین‌کننده را ندارد.
+- کانال‌های مخاطب: حساب‌ها در کارت `irx:contactcard:<id>` (نه ستون تازه)،
+  تکرار ۴۰۹، و صفحه فقط برای حساب‌های همان مخاطب دکمهٔ گفتگو می‌سازد.
 - هدرهای امنیتی و CSP فقط‌گزارشی‌اند (`server/index.js`)؛ اعمال CSP تصمیم
   مالک است (ریسک: frame-ancestors اجرا نمی‌شود).
 - `OWNER_MFA_SECRET` هنوز تنظیم نشده (تصمیم مالک).
@@ -108,5 +123,6 @@ ID `17215564778`).
    آماده و سبز است؛ `main` دست‌نخورده).
 3. **اجرای migration 001–005 روی دیتابیس واقعی** (فعلاً فقط روی پایگاه
    موقت آزمون اجرا شده).
-4. تصمیم‌های بازِ محصولی: `OWNER_MFA_SECRET`، اعمال CSP، lockfile، منبع
-   تحریم، کلیدهای کانال/مدل، اتاق قرارداد و متن حقوقی.
+4. تصمیم‌های بازِ محصولی: `OWNER_MFA_SECRET`، اعمال CSP، lockfile، انتخاب منبع
+   رسمی تحریم و تأیید حقوقی، متن حقوقی قرارداد، منبع زندهٔ دادهٔ بازار (ورود
+   CSV کار می‌کند)، کلیدهای کانال/مدل، و آزمون Safari دسکتاپ/Firefox/Android.
