@@ -1553,6 +1553,62 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the market data store: price records and the review of a CSV import.
+     The owner, the manager or trade hands in a CSV; every line is read into a
+     price record or named as failed or skipped, and nothing is recorded until
+     the owner approves the review. The public projection is server/market.js's
+     own and never shows a supplier. ---- */
+  if (pathname === "/api/market") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const mktWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "state:read")) return;
+      try {
+        const listed = await store.marketList({
+          id: String(url.searchParams.get("id") || "").trim(),
+          reviews: url.searchParams.get("reviews") === "1",
+          public: url.searchParams.get("public") === "1", who: mktWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the market data could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the market data could not be read" });
+      }
+      return;
+    }
+    let mktBody = null;
+    try {
+      const rawMkt = await readBody(req);
+      mktBody = rawMkt ? JSON.parse(rawMkt) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const mktAction = String((mktBody && mktBody.action) || "");
+    if (["import", "approve", "reject"].indexOf(mktAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be import, approve or reject" });
+      return;
+    }
+    const mktShared = Object.assign({}, mktBody, { who: mktWho });
+    try {
+      let made = null;
+      if (mktAction === "import") made = await store.marketImport(mktShared);
+      else if (mktAction === "approve") made = await store.marketApprove(mktShared);
+      else made = await store.marketReject(mktShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the market data could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the market data could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the representative's commission payment: what a representative is owed
      and the real deposit that settles it (server/payments.js). A representative
      reads its own rows and its own receipt; the company roles that read money

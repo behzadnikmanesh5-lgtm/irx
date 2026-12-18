@@ -1962,6 +1962,92 @@ async function round40Test() {
       JSON.stringify([ctrRevise.status, ctrFinalTwo.status, ctrArchive.status,
         ctrArchiveTwice.status, ctrReviseArchived.status]));
 
+    /* ---- the market data store: a CSV import with review and owner approval ---- */
+    const mktHead = "product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt,supplierRef,validUntil\n";
+    const mktCsv = mktHead +
+      "pistachio,GLOBAL_REFERENCE_PRICE,7.40,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+      "pistachio,GLOBAL_REFERENCE_PRICE,7.40,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+      "almonds,GLOBAL_REFERENCE_PRICE,9.10,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+      "dates,GLOBAL_REFERENCE_PRICE,abc,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+      "saffron,VERIFIED_SUPPLIER_QUOTE,110,USD,kg,SRC-quote,2026-03-01,2026-03-02,SUP-9,2030-01-01\n";
+    const mktImport = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "import", fileName: "round40-prices.csv",
+        sourceName: "Open reference", sourceUrl: "https://example.org/list", csv: mktCsv }) });
+    const mktId = String((mktImport.body && mktImport.body.review &&
+      mktImport.body.review.id) || "");
+    const mktSalesImport = await askR("/api/market", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "import", csv: mktCsv }) });
+    const mktBadCsv = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "import", csv: "product,value\npistachio,7.4" }) });
+    const mktBefore = await askR("/api/market", { headers: { cookie: owner.cookie } });
+    const mktSalesApprove = await askR("/api/market", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "approve", id: mktId }) });
+    const mktApprove = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: mktId }) });
+    const mktApproveTwice = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: mktId }) });
+    const mktAfter = await askR("/api/market", { headers: { cookie: owner.cookie } });
+    ok("a market CSV import is reviewed line by line over HTTP and nothing is recorded before the owner approves",
+      mktImport.status === 200 && mktId.indexOf("MKR-") === 0 &&
+      mktImport.body.review.status === "pending" &&
+      mktImport.body.review.counts.lines === 5 && mktImport.body.review.counts.good === 2 &&
+      mktImport.body.review.counts.bad === 1 && mktImport.body.review.counts.skipped === 1 &&
+      mktImport.body.review.bad[0].line === 5 &&
+      mktImport.body.review.skipped[0].line === 3 &&
+      mktSalesImport.status === 403 && mktBadCsv.status === 400 &&
+      mktBefore.status === 200 && mktBefore.body.count === 0 &&
+      mktSalesApprove.status === 403 && mktApprove.status === 200 &&
+      mktApprove.body.imported === 2 &&
+      mktApprove.body.review.status === "approved" &&
+      mktApproveTwice.status === 409 &&
+      mktAfter.status === 200 && mktAfter.body.count === 2,
+      JSON.stringify([mktImport.status, mktApprove.status, mktAfter.body.count]).slice(0, 160));
+    const mktPublic = await askR("/api/market?public=1", { headers: { cookie: sales.cookie } });
+    const mktSalesList = await askR("/api/market", { headers: { cookie: sales.cookie } });
+    const mktReviews = await askR("/api/market?reviews=1", { headers: { cookie: owner.cookie } });
+    ok("the public market view shows the reference price only and never a private quote's supplier",
+      mktPublic.status === 200 && mktPublic.body.prices.length === 2 &&
+      mktPublic.body.prices.some(function (one) {
+        return one.available === true && one.product === "pistachio";
+      }) &&
+      mktPublic.body.prices.some(function (one) {
+        return one.available === false && one.product === "saffron";
+      }) &&
+      mktPublic.text.indexOf("SUP-9") === -1 &&
+      mktSalesList.status === 403 &&
+      mktReviews.status === 200 &&
+      (mktReviews.body.reviews || []).some(function (one) {
+        return one.id === mktId && one.status === "approved" && one.imported.length === 2;
+      }),
+      JSON.stringify([mktPublic.status, mktSalesList.status]).slice(0, 140));
+    const mktAgain = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "import", csv: mktCsv +
+        "barberry,GLOBAL_REFERENCE_PRICE,12,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" }) });
+    const mktAgainId = String((mktAgain.body && mktAgain.body.review &&
+      mktAgain.body.review.id) || "");
+    const mktRejectNoReason = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reject", id: mktAgainId }) });
+    const mktSalesReject = await askR("/api/market", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "reject", id: mktAgainId, reason: "no" }) });
+    const mktReject = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reject", id: mktAgainId, reason: "not this month" }) });
+    const mktApproveRejected = await askR("/api/market", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: mktAgainId }) });
+    const mktCountAfter = await askR("/api/market", { headers: { cookie: owner.cookie } });
+    const mktReviewRead = await askR("/api/market?id=" + encodeURIComponent(mktAgainId),
+      { headers: { cookie: owner.cookie } });
+    ok("a second import skips what is recorded, and a rejected import records nothing and is decided once",
+      mktAgain.status === 200 && mktAgain.body.review.counts.skipped === 4 &&
+      mktAgain.body.review.counts.good === 1 && mktAgain.body.review.counts.bad === 1 &&
+      mktAgain.body.review.good[0].product === "barberry" &&
+      mktRejectNoReason.status === 400 && mktSalesReject.status === 403 &&
+      mktReject.status === 200 && mktReject.body.review.status === "rejected" &&
+      mktReject.body.review.rejectReason === "not this month" &&
+      mktApproveRejected.status === 409 &&
+      mktCountAfter.status === 200 && mktCountAfter.body.count === 2 &&
+      mktReviewRead.status === 200 && mktReviewRead.body.review.status === "rejected",
+      JSON.stringify([mktAgain.status, mktReject.status, mktApproveRejected.status]).slice(0, 140));
+
     /* ---- an image document is kept without its metadata ---- */
     const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
       Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);

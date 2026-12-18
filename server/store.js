@@ -30,6 +30,7 @@ const meetings = require("./meetings.js");
 const negotiations = require("./negotiations.js");
 const sanctions = require("./sanctions.js");
 const contracts = require("./contracts.js");
+const marketstore = require("./marketstore.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
@@ -200,6 +201,7 @@ async function init() {
       await negotiations.attach(pool);
       await sanctions.attach(pool);
       await contracts.attach(pool);
+      await marketstore.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -276,6 +278,7 @@ async function init() {
   if (!pool) await negotiations.attach(null);
   if (!pool) await sanctions.attach(null);
   if (!pool) await contracts.attach(null);
+  if (!pool) await marketstore.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -2104,6 +2107,29 @@ async function contractArchive(input) {
   return contracts.archive(body, body.who || {});
 }
 
+/* ---- the market data store: price records and the review of a CSV import,
+   held for the owner's approval before anything is recorded. Every rule is in
+   server/marketstore.js and the price record's own rules in server/market.js. ---- */
+async function marketList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketstore.list(body, body.who || {});
+}
+
+async function marketImport(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketstore.propose(body, body.who || {});
+}
+
+async function marketApprove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketstore.approve(body, body.who || {});
+}
+
+async function marketReject(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketstore.reject(body, body.who || {});
+}
+
 /* ---- the buyers and the suppliers: one company each, its verification and the
    verification of each of its products apart. The registry is server/parties.js
    and this file only hands it the caller's role, so a page never decides who may
@@ -2386,6 +2412,10 @@ module.exports = {
   contractRevise: guarded(contractRevise),
   contractAccept: guarded(contractAccept),
   contractArchive: guarded(contractArchive),
+  marketList: marketList,
+  marketImport: guarded(marketImport),
+  marketApprove: guarded(marketApprove),
+  marketReject: guarded(marketReject),
   partyList: partyList,
   partyCheck: partyCheck,
   partyCreate: guarded(partyCreate),

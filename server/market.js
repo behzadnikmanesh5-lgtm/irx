@@ -10,6 +10,8 @@
    provider: a provider is read through an adapter, and an adapter that is not
    configured reports that it is not configured. */
 
+const p1 = require("../shared/p1.js");
+
 /* The five kinds, in the order of how little they promise: a global reference
    is a market level, a supplier's indicative price is one number from one
    supplier, a verified quote is a real offer with a validity, a confirmed
@@ -383,9 +385,72 @@ function project(record, role, options) {
   };
 }
 
+/* A CSV import is only what the file says: the header names the columns and
+   the rows are read as they are, nothing is filled in to make a row pass.
+   The parser is shared/p1.js `rows` (the one CSV reader in the project), and
+   the columns are the fields of a price record. A date may be written as
+   YYYY-MM-DD or as milliseconds; anything else is a failed line, not today's
+   date. */
+const CSV_COLUMNS = ["product", "kindclass", "value", "currency", "unit",
+  "sourceid", "publishedat", "fetchedat", "grade", "market", "geography",
+  "incoterm", "deliveryplace", "qtyrange", "packing", "supplierref",
+  "sourceref", "validuntil", "confidence"];
+const CSV_REQUIRED = ["product", "kindclass", "value", "currency", "unit",
+  "sourceid", "publishedat", "fetchedat"];
+const CSV_CANON = { kindclass: "kindClass", sourceid: "sourceId",
+  publishedat: "publishedAt", fetchedat: "fetchedAt", deliveryplace: "deliveryPlace",
+  qtyrange: "qtyRange", supplierref: "supplierRef", sourceref: "sourceRef",
+  validuntil: "validUntil" };
+
+function moment(value) {
+  const raw = clean(value, 40);
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const parsed = Date.parse(raw + "T00:00:00Z");
+    return isNaN(parsed) ? null : parsed;
+  }
+  const n = Number(raw);
+  return isFinite(n) && n > 0 ? n : null;
+}
+
+function csv(text) {
+  const table = p1.rows(text);
+  if (!table.length) return { ok: false, error: "the CSV is empty" };
+  const header = table[0].map(function (one) {
+    return clean(one, 40).toLowerCase().replace(/[^a-z0-9]/g, "");
+  });
+  if (header.every(function (one) { return !one; })) {
+    return { ok: false, error: "the CSV needs its header line" };
+  }
+  const unknown = header.filter(function (one) {
+    return one && CSV_COLUMNS.indexOf(one) === -1;
+  });
+  if (unknown.length) {
+    return { ok: false, error: "the header names a column that is not a price field: " +
+      unknown.join(", ") };
+  }
+  const missing = CSV_REQUIRED.filter(function (one) { return header.indexOf(one) === -1; });
+  if (missing.length) {
+    return { ok: false, error: "the header needs its columns: " + missing.join(", ") };
+  }
+  const rows = [];
+  table.slice(1).forEach(function (cells, index) {
+    const fields = {};
+    header.forEach(function (name, column) {
+      if (!name) return;
+      const key = CSV_CANON[name] || name;
+      fields[key] = clean(cells[column], 200);
+    });
+    rows.push({ line: index + 2, fields: fields });
+  });
+  if (!rows.length) return { ok: false, error: "the CSV has a header and no rows" };
+  return { ok: true, header: header, rows: rows };
+}
+
 module.exports = {
   CLASSES: CLASSES, USE: USE, TYPES: TYPES, VISIBILITY: VISIBILITY,
+  CSV_COLUMNS: CSV_COLUMNS, CSV_REQUIRED: CSV_REQUIRED,
   source: source, record: record, publicView: publicView, ingest: ingest,
   comparable: comparable, analysis: analysis, landedCost: landedCost,
-  allowed: allowed, project: project
+  allowed: allowed, project: project, moment: moment, csv: csv
 };

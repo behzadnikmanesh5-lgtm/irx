@@ -751,6 +751,22 @@ const airNoDivisor = market.landedCost({ price: 100, currency: "USD", freight: 0
 ok("air freight without a divisor stays unknown", airNoDivisor.complete === false &&
   airNoDivisor.unknown.indexOf("chargeableWeight") >= 0);
 
+const marketCsv = market.csv("product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt\n" +
+  "pistachio,GLOBAL_REFERENCE_PRICE,7.40,USD,kg,SRC-open,2026-03-01,2026-03-02\n" +
+  "\"pistachio, kernels\",GLOBAL_REFERENCE_PRICE,8.10,USD,kg,SRC-open,2026-03-01,2026-03-02");
+ok("a market CSV is read by its header: a quoted comma stays one value and a date is read to its day",
+  marketCsv.ok === true && marketCsv.rows.length === 2 && marketCsv.rows[0].line === 2 &&
+  marketCsv.rows[1].line === 3 && marketCsv.rows[1].fields.product === "pistachio, kernels" &&
+  marketCsv.rows[0].fields.kindClass === "GLOBAL_REFERENCE_PRICE" &&
+  market.moment(marketCsv.rows[0].fields.publishedAt) === Date.parse("2026-03-01T00:00:00Z") &&
+  market.moment("not-a-date") === null);
+ok("a market CSV without a required column, with an unknown column or with no row is refused",
+  market.csv("product,value\npistachio,7.4").ok === false &&
+  market.csv("product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt,colour\n" +
+    "pistachio,GLOBAL_REFERENCE_PRICE,7.4,USD,kg,SRC,2026-03-01,2026-03-02,red").ok === false &&
+  market.csv("product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt").ok === false &&
+  market.csv("").ok === false);
+
 /* The visibility table: who may see which price, and that a supplier's identity
    never leaves the owner's side. No database, no session - only the rule. */
 ok("a market reference is public", market.allowed("GLOBAL_REFERENCE_PRICE", "public").ok === true);
@@ -7107,6 +7123,96 @@ ok("the audit trail can be read, and only read",
       contracts.forget();
     } catch (err) {
       ok("the contract room rules failed (" + err.message + ")", false);
+    }
+  })();
+
+  (async function () {
+    try {
+      const mstore = require("../server/marketstore.js");
+      mstore.forget();
+      const mOwner = { id: "USR-OWNER", role: "owner" };
+      const mBuyer = { id: "USR-A", role: "sales" };
+      const mTrade = { id: "USR-T", role: "trade" };
+      const mHead = "product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt,supplierRef,validUntil\n";
+      const mCsv = mHead +
+        "pistachio,GLOBAL_REFERENCE_PRICE,7.40,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+        "pistachio,GLOBAL_REFERENCE_PRICE,7.40,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+        "almonds,GLOBAL_REFERENCE_PRICE,9.10,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+        "dates,GLOBAL_REFERENCE_PRICE,abc,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" +
+        "saffron,VERIFIED_SUPPLIER_QUOTE,110,USD,kg,SRC-quote,2026-03-01,2026-03-02,SUP-9,2030-01-01\n";
+      const mSalesImport = await mstore.propose({ csv: mCsv }, mBuyer);
+      const mNoCsv = await mstore.propose({ csv: "" }, mTrade);
+      const mBadCsv = await mstore.propose({ csv: "product,value\npistachio,7.4" }, mTrade);
+      const mBadUrl = await mstore.propose({ csv: mCsv, sourceUrl: "not-a-url" }, mTrade);
+      const mDraft = await mstore.propose({ csv: mCsv, fileName: "prices.csv",
+        sourceName: "Open reference", sourceUrl: "https://example.org/list" }, mTrade);
+      const mId = String((mDraft.review && mDraft.review.id) || "");
+      ok("a market CSV import is held for review: every line counted, a failed line named and a duplicate skipped",
+        mSalesImport.status === 403 && mNoCsv.status === 400 && mBadCsv.status === 400 &&
+        mBadUrl.status === 400 && mDraft.ok === true && mId.indexOf("MKR-") === 0 &&
+        mDraft.review.status === "pending" &&
+        mDraft.review.counts.lines === 5 && mDraft.review.counts.good === 2 &&
+        mDraft.review.counts.bad === 1 && mDraft.review.counts.skipped === 1 &&
+        mDraft.review.good.length === 2 &&
+        mDraft.review.good[0].line === 2 && mDraft.review.good[0].id.indexOf("PRC-") === 0 &&
+        mDraft.review.bad[0].line === 5 && mDraft.review.bad[0].why.indexOf("positive value") >= 0 &&
+        mDraft.review.skipped[0].line === 3 &&
+        mDraft.review.skipped[0].why.indexOf("duplicate in this file") >= 0 &&
+        mDraft.review.imported.length === 0,
+        JSON.stringify([mSalesImport.status, mDraft.review && mDraft.review.counts]).slice(0, 160));
+      const mListBefore = await mstore.list({ who: mOwner });
+      const mSalesRead = await mstore.list({ who: mBuyer });
+      const mSalesApprove = await mstore.approve({ id: mId }, mBuyer);
+      const mApprove = await mstore.approve({ id: mId }, mOwner);
+      const mApproveTwice = await mstore.approve({ id: mId }, mOwner);
+      const mListAfter = await mstore.list({ who: mOwner });
+      const mReadReview = await mstore.list({ id: mId }, mOwner);
+      ok("nothing is recorded before the owner approves, then each candidate is recorded once",
+        mListBefore.ok === true && mListBefore.count === 0 &&
+        mSalesRead.status === 403 && mSalesApprove.status === 403 &&
+        mApprove.ok === true && mApprove.imported === 2 && mApprove.skipped === 0 &&
+        mApprove.review.status === "approved" &&
+        mApprove.review.imported.length === 2 &&
+        mApproveTwice.conflict === true &&
+        mListAfter.ok === true && mListAfter.count === 2 &&
+        mReadReview.ok === true && mReadReview.review.status === "approved",
+        JSON.stringify([mListBefore.count, mApprove.imported, mApproveTwice.status]).slice(0, 160));
+      const mAgain = await mstore.propose({ csv: mCsv +
+        "barberry,GLOBAL_REFERENCE_PRICE,12,USD,kg,SRC-open,2026-03-01,2026-03-02,,\n" }, mTrade);
+      const mAgainId = String((mAgain.review && mAgain.review.id) || "");
+      ok("a second import of the same file skips what is already recorded and keeps only the new line",
+        mAgain.ok === true && mAgain.review.counts.skipped === 4 &&
+        mAgain.review.counts.bad === 1 && mAgain.review.counts.good === 1 &&
+        mAgain.review.good[0].product === "barberry" && mAgain.review.good[0].line === 7 &&
+        mAgain.review.good[0].id.indexOf("PRC-") === 0,
+        JSON.stringify(mAgain.review && mAgain.review.counts).slice(0, 140));
+      const mRejectNoReason = await mstore.reject({ id: mAgainId }, mOwner);
+      const mBuyerReject = await mstore.reject({ id: mAgainId, reason: "x" }, mBuyer);
+      const mRejected = await mstore.reject({ id: mAgainId, reason: "not this month" }, mOwner);
+      const mApproveRejected = await mstore.approve({ id: mAgainId }, mOwner);
+      const mCountAfter = await mstore.list({ who: mOwner });
+      ok("a rejected import records nothing, needs its reason and is decided once",
+        mRejectNoReason.status === 400 && mBuyerReject.status === 403 &&
+        mRejected.ok === true && mRejected.review.status === "rejected" &&
+        mRejected.review.rejectReason === "not this month" &&
+        mApproveRejected.conflict === true && mCountAfter.count === 2,
+        JSON.stringify([mRejectNoReason.status, mBuyerReject.status,
+          mApproveRejected.status]).slice(0, 140));
+      const mPublic = await mstore.list({ public: true, who: mBuyer });
+      ok("the public market view shows the reference price and never a private quote's number or supplier",
+        mPublic.ok === true && mPublic.prices.length === 2 &&
+        mPublic.prices.some(function (one) {
+          return one.available === true && one.product === "pistachio";
+        }) &&
+        mPublic.prices.some(function (one) {
+          return one.available === false && one.product === "saffron";
+        }) &&
+        JSON.stringify(mPublic.prices).indexOf("SUP-9") === -1 &&
+        (await mstore.list({ who: mBuyer })).status === 403,
+        JSON.stringify(mPublic.prices).slice(0, 140));
+      mstore.forget();
+    } catch (err) {
+      ok("the market import rules failed (" + err.message + ")", false);
     }
   })();
 
