@@ -128,7 +128,8 @@ function make(url) {
   return new Pool({
     connectionString: url,
     max: 2,
-    ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }
+    ssl: /localhost|127\.0\.0\.1/.test(url) ? false
+      : { rejectUnauthorized: String(process.env.IRX_DB_TLS_INSECURE || "").trim() !== "1" }
   });
 }
 

@@ -164,10 +164,18 @@ async function init() {
       pool = new Pool({
         connectionString: url,
         max: 4,
-        ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }
+        ssl: /localhost|127\.0\.0\.1/.test(url) ? false
+          : { rejectUnauthorized: String(process.env.IRX_DB_TLS_INSECURE || "").trim() !== "1" }
       });
 
-      await db.ensure(pool);
+      try {
+        await db.ensure(pool);
+      } catch (err) {
+        reason = "the database schema is not ready: " + String(err.message || err);
+        try { await pool.end(); } catch (closeErr) {}
+        pool = null;
+        throw err;
+      }
 
       /* The identity records are read from the same database before the process
          serves: a restart keeps every account and every open session, so a deploy
@@ -219,7 +227,7 @@ async function init() {
          database stops this process with its reason, and nothing is served or
          written after it. A preview keeps its documented fallback and never
          touches the live database. */
-      if (env.production) {
+      if (env.production || err.missing) {
         if (pool) {
           try {
             await pool.end();
@@ -228,6 +236,10 @@ async function init() {
           }
         }
         pool = null;
+        if (err.missing) {
+          throw new Error("the database schema is not ready and no change is " +
+            "served from memory (" + String((err && err.message) || err).slice(0, 200) + ")");
+        }
         throw new Error("IRX_ENV is production and the database is not reachable: " +
           "no record is served or written from memory (" +
           String((err && err.message) || err).slice(0, 160) + ")");
@@ -557,6 +569,25 @@ async function auditTrail(limit) {
     return { ok: true, storage: db.tradeReady() ? "postgres" : "memory", trail: [] };
   }
   return { ok: true, storage: mode, trail: trail.slice(0, n) };
+}
+
+/* An event that is not a change to the document — a refused access, an export, a
+   sign-in note — written into the same trail beside the changes so one screen
+   answers everything that happened. A database without the audit table keeps the
+   line in the process, as every other trail line. */
+async function recordEvent(entry) {
+  const line = Object.assign({ actor: "owner", role: "owner", source: "api",
+    result: "ok" }, entry || {});
+  if (pool) {
+    try {
+      const written = await db.appendAudit(pool, [line]);
+      if (written) return { ok: true, storage: "postgres", line: line };
+    } catch (err) {
+      console.error("[irx] audit event was not written:", err.message);
+    }
+  }
+  remember_audit([line]);
+  return { ok: true, storage: mode || "memory", line: line };
 }
 
 async function act(action) {
@@ -2344,6 +2375,7 @@ module.exports = {
   reset: reset,
   snapshot: snapshot,
   auditTrail: auditTrail,
+  recordEvent: recordEvent,
   outboxState: outboxState,
   outboxDueAt: outboxDueAt,
   outboxMarked: guarded(outboxMarked),

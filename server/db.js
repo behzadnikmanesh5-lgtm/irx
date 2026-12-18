@@ -199,12 +199,47 @@ function pad(index) {
   return n < 10 ? "0" + n : String(n);
 }
 
+/* The app's own tables and the rows it owns: the server's start-up creates these
+   only when the owner has turned the maintenance flag on (`IRX_SCHEMA_INIT=1`),
+   or on a fresh database that holds no schema at all (a preview's memory
+   stand-in). On a database that already has tables, start-up performs no DDL —
+   the migrations are the way schema moves, and a table the migration adds is
+   never made silently by a boot. With the flag off, a missing expected table
+   makes the process fail closed, naming it. */
 async function ensure(pool) {
-  for (const statement of SCHEMA) {
-    await pool.query(statement);
-  }
-  for (const statement of COLUMNS) {
-    await pool.query(statement);
+  const schemaFlag = String(process.env.IRX_SCHEMA_INIT || "").trim() === "1";
+  if (!schemaFlag) {
+    const existing = await pool.query(
+      "select table_name from information_schema.tables where table_schema = 'public'");
+    const names = (existing.rows || []).map(function (row) { return String(row.table_name); });
+    if (names.length === 0) {
+      /* A fresh database: nothing to protect, so the base schema is made once. */
+      for (const statement of SCHEMA) await pool.query(statement);
+      for (const statement of COLUMNS) await pool.query(statement);
+    } else {
+      if (names.indexOf("meta") === -1) {
+        const err = new Error("the database has tables but no meta table: " +
+          "run the migration (tools/migrate.js) or set IRX_SCHEMA_INIT=1");
+        err.missing = "meta";
+        throw err;
+      }
+      const missingTables = TABLES.filter(function (table) {
+        return table !== "meta" && names.indexOf(table) === -1;
+      });
+      if (missingTables.length) {
+        const err = new Error("the database is missing its tables: " + missingTables.join(", ") +
+          " (run the migration or set IRX_SCHEMA_INIT=1)");
+        err.missing = missingTables.join(", ");
+        throw err;
+      }
+    }
+  } else {
+    for (const statement of SCHEMA) {
+      await pool.query(statement);
+    }
+    for (const statement of COLUMNS) {
+      await pool.query(statement);
+    }
   }
   /* Every table the trade core needs, read once: a database with the migration
      has all six, and a database without it has none of them. The list is the

@@ -140,6 +140,10 @@ function open(file, options) {
         return { present: has(String(name)) ? String(name) : null };
       }));
     }
+    match = /^select table_name from information_schema\.tables where table_schema = 'public'/i.exec(text);
+    if (match) {
+      return out(data.tables.map(function (name) { return { table_name: name }; }));
+    }
     if (/^select 1 from information_schema\.columns/i.test(text)) {
       const table = String(args[0] || "");
       const column = String(args[1] || "");

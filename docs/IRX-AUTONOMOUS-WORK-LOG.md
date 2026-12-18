@@ -751,3 +751,23 @@ Android؛ اجرای واقعی مدل با قانون پیام اول؛ پرد�
 فهرست تحریم زنده یا تأیید حقوقی (منبع و متن حقوقی تصمیم مالک)؛ منبع زندهٔ
 دادهٔ بازار (CVS فقط فایل مالک)؛ متن حقوقی قرارداد؛ Preview قدیمی
 `bazaar-export-8a2u--preview.freemilk.app` همچنان ۴۰۴ (تا انتشار مجاز بعدی).
+
+
+**نتیجهٔ نهایی CI دور ۴۰ (بازخوانی مستقیم status و log):** `dee0ee0` — [run 50354130926 / job 155338840219](https://github.com/behzadnikmanesh5-lgtm/irx/actions/runs/50354130926/job/155338840219)، success، 1m03s، Node v22.24.0؛ selftest 941، HTTP 757، store exit 0 (KNOWN GAP)، Stage A gap 15، outbox 15 (mock)، offline 13، PostgreSQL 136 (16.16، irx_test، 001–005، 46 جدول)، Chrome 137؛ Artifact [17251757744](https://github.com/behzadnikmanesh5-lgtm/irx/actions/runs/50354130926/artifacts/17251757744)، 12 فایل، 1,802,405 بایت، SHA256 `ca711677cf50b8df2e729f06f53e2065f52d88a44dea233d36e852f2f05ea521`. دو commit `83be1bb` و `dee0ee0` فقط مستندات را عوض کرده‌اند. تطبیق نهایی با PDF مصوب ۳۲۱ بندی: `docs/IRX-ROUND-40-FINAL-RECONCILIATION.md`؛ هیچ اجرای مجدد CI، commit، push یا انتشار در مرحلهٔ تطبیق انجام نشد.
+
+
+
+## 34. Round 41 — security hardening in the working tree (not yet built or run)
+
+All changes below are in the working tree, **uncommitted and not run** (no shell, no CI push: commit/push needs the owner's explicit permission). They are Code Inspected only.
+
+| # | Register row | Change | File |
+|---|---|---|---|
+| 139 | G47 (S256), 256 | **CSP enforced**: `content-security-policy` now carries the same policy as the report-only copy (which stays for console reports); `frame-src 'self' https:` added for the optional form embed; `x-frame-options: SAMEORIGIN`; `strict-transport-security` sent only when `x-forwarded-proto` is https. | `server/index.js` |
+| 140 | G32 (D2-17) | **Session-bound CSRF token**: `auth.csrfToken(sid)` = HMAC(install secret, `csrf:<sid>`) 32 hex; issued as the non-HttpOnly `irx_csrf` cookie at owner and account sign-in, returned as `csrf` in the login body and `/api/auth/me`. `sameOrigin` accepts the matching token, or the constant `1` only when no cross-site evidence is present (`sec-fetch-site` must be `same-origin`/`none` and `Origin`, when sent, must equal Host). Sign-out clears the cookie. | `server/auth.js`, `server/index.js` |
+| 141 | G35 (D2-11, H9) | **Denial and export audit**: `store.recordEvent` writes one trail line through `db.appendAudit` (or the memory trail); `refuses()` writes `access.denied` with role and path (no query, no body, no record); `GET /api/report?format=csv` writes `report.export` with the row count. | `server/store.js`, `server/index.js` |
+| 142 | TLS (D2 store) | **Database TLS verified**: remote hosts use `rejectUnauthorized: true`; a self-signed local proxy needs `IRX_DB_TLS_INSECURE=1` explicitly. Local test hosts stay without TLS. | `server/store.js`, `server/backup.js` |
+| 143 | G37 (D3-01) | **No startup DDL by default**: `db.ensure` reads `information_schema.tables` first; a database with no tables gets the base schema once; a database with tables performs no DDL and fails closed naming any missing expected table (`err.missing`), which `store.init` rethrows even in preview. `IRX_SCHEMA_INIT=1` keeps the old create-if-missing path. New names documented. | `server/db.js`, `server/store.js`, `docs/ENV-INVENTORY.md` |
+| 144 | tests (unrun) | `http-test`: CSP enforced + `frame-ancestors`, XFO SAMEORIGIN, HSTS only on https; session CSRF token issued at sign-in; cross-site write refused; `access.denied` line in the trail after a 403. `standin-pg.js` answers the table-list query. | `tools/http-test.js`, `tools/standin-pg.js` |
+
+Not done in this round (recorded so they stay visible): persistent TOTP step and persistent rate-limit windows; negotiation/contract text bypass filter and sanction-hit gateway; disclosure record; structured payment terms and period finance summary; command-center views for negotiations/contracts/sanctions/market; role pages; Safari desktop/Firefox/Android tests; Preview 404 (awaiting publish permission). CI has not run for any of #139–#144.

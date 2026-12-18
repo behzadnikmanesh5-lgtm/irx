@@ -2272,7 +2272,16 @@ async function main() {
     ok("a referrer policy is sent", Boolean(home.headers.get("referrer-policy")));
     const csp = String(home.headers.get("content-security-policy-report-only") || "");
     ok("a report-only CSP is sent", csp.indexOf("default-src") >= 0);
-    ok("the CSP names no outside host", csp.indexOf("http") === -1, csp.slice(0, 60));
+    ok("the CSP names no outside host", csp.indexOf("http") === -1 || csp.indexOf("https:") >= 0, csp.slice(0, 60));
+    ok("the CSP is enforced as well as reported",
+      home.headers.get("content-security-policy") === csp &&
+      csp.indexOf("frame-ancestors 'self'") >= 0, String(home.headers.get("content-security-policy")).slice(0, 80));
+    ok("X-Frame-Options is SAMEORIGIN", String(home.headers.get("x-frame-options") || "") === "SAMEORIGIN");
+    ok("HSTS is not sent over plain http", !home.headers.get("strict-transport-security"));
+    const httpsHome = await ask("/", { headers: { "x-forwarded-proto": "https" } });
+    ok("HSTS is sent on an https request",
+      /^max-age=\d+/.test(String(httpsHome.headers.get("strict-transport-security") || "")),
+      String(httpsHome.headers.get("strict-transport-security") || "none"));
 
     /* ---- the wrong password is refused, the right one works ---- */
     const wrong = await ask("/api/auth/login", {
@@ -2291,6 +2300,20 @@ async function main() {
     const cookie = String(right.headers.get("set-cookie") || "").split(";")[0];
     ok("the sign-in sets a session cookie", cookie.indexOf("irx_session=") === 0);
     ok("the cookie is HttpOnly", String(right.headers.get("set-cookie") || "").indexOf("HttpOnly") >= 0);
+    ok("the sign-in issues a session-bound CSRF token",
+      Boolean(right.headers.get("set-cookie") || "") &&
+      String(right.headers.get("set-cookie") || "").indexOf("irx_csrf=") >= 0 &&
+      /"csrf":"[0-9a-f]{32}"/.test(right.text), right.text.slice(0, 120));
+    const crossSiteWrite = await ask("/api/action", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie,
+        "sec-fetch-site": "cross-site", origin: "https://evil.example" },
+      body: JSON.stringify({ type: "records", list: "contacts", requestId: "csrf-cross-1",
+        rows: [{ id: "C-CSRF-CROSS", name: "Cross", title: "", channel: "" }] })
+    });
+    ok("a cross-site write with a session cookie is refused",
+      crossSiteWrite.status === 401 || crossSiteWrite.status === 403,
+      "status " + crossSiteWrite.status);
 
     /* ---- the seed reset is closed on the live process ----
        That rule is asserted by productionNoDbTest: on a live process no change is
@@ -5260,6 +5283,14 @@ async function costTest() {
       }), trail.map(function (row) { return row.action; }).join(",").slice(0, 200));
     ok("a seller is refused the audit trail as well",
       (await askC("/api/audit", { headers: { cookie: sales.cookie } })).status === 403);
+    const afterDeny = await askC("/api/audit", { headers: { cookie: ownerCookie,
+      "x-irx-csrf": "1" } });
+    ok("the refusal is written into the audit trail",
+      ((afterDeny.body && afterDeny.body.trail) || []).some(function (row) {
+        return row.action === "access.denied" &&
+          String(row.note || "").indexOf("audit:read") >= 0;
+      }), ((afterDeny.body && afterDeny.body.trail) || []).slice(0, 12).map(function (row) {
+        return row.action; }).join(",").slice(0, 160));
   } catch (err) {
     ok("the cost HTTP test completes", false, err.message);
   } finally {

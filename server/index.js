@@ -63,20 +63,31 @@ const CSP = [
   "connect-src 'self'",
   "font-src 'self' data:",
   "form-action 'self'",
+  /* The owner may paste an optional form embed (content.js SITE.form.embed):
+     frames are allowed over https only, while the app itself loads no script
+     or style from another host. */
+  "frame-src 'self' https:",
   "frame-ancestors 'self'"
 ].join("; ");
 
-/* The headers that are safe to enforce today. Content-Security-Policy is sent
-   report-only beside them; X-Frame-Options is deliberately not sent yet, because
-   the preview may show the app inside another page and a refused frame is a
-   blank screen. */
-function securityHeaders(res) {
+/* Enforced headers. The CSP is sent enforced and beside it a report-only copy
+   of the same policy, so a browser console still reports a rule that fires.
+   X-Frame-Options is the second lock against framing beside frame-ancestors.
+   Strict-Transport-Security is sent only on an https request (a forwarded
+   proto of https), because a browser ignores it over plain http. */
+function securityHeaders(req, res) {
   if (res.headersSent) return;
   try {
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "strict-origin-when-cross-origin");
     res.setHeader("permissions-policy", "geolocation=(), microphone=(), camera=()");
+    res.setHeader("content-security-policy", CSP);
     res.setHeader("content-security-policy-report-only", CSP);
+    res.setHeader("x-frame-options", "SAMEORIGIN");
+    if (String((req && req.headers && req.headers["x-forwarded-proto"]) || "")
+      .toLowerCase().indexOf("https") === 0) {
+      res.setHeader("strict-transport-security", "max-age=31536000; includeSubDomains");
+    }
   } catch (err) {}
 }
 
@@ -169,6 +180,18 @@ function roleOf(req) {
    so a page can say which right is missing instead of "forbidden". */
 function refuses(req, res, permission) {
   if (rbac.allows(roleOf(req), permission)) return false;
+  /* A refusal is written down: the role, the right and the path (never a query
+     string, a body or a record) go into the same trail as the changes, so an
+     attempt to read another party's row is visible instead of silent. */
+  try {
+    const role = roleOf(req) || "";
+    const cut = String(req && req.url || "").split("?")[0].slice(0, 120);
+    const who = auth.session(req);
+    const noted = store.recordEvent({ action: "access.denied", actor: (who && (who.accountId || who.user)) || role || "anonymous",
+      role: role || "none", result: "refused", recordTable: "api", source: "http",
+      note: permission + " " + cut });
+    if (noted && typeof noted.catch === "function") noted.catch(function () {});
+  } catch (err) { /* the trail never blocks the refusal itself */ }
   sendJSON(res, 403, { ok: false, permission: permission,
     error: "this role may not " + permission });
   return true;
@@ -584,7 +607,7 @@ function devFingerprint() {
 async function handler(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const pathname = url.pathname;
-  securityHeaders(res);
+  securityHeaders(req, res);
   /* A signed cookie whose session this process has not loaded yet (a restart, a
      second instance) is looked up once, so the owner is not signed out by a Run. */
   const cookieSid = auth.sidOf(req);
@@ -762,6 +785,7 @@ async function handler(req, res) {
          session record, so a page never carries it in the cookie. */
       intakeId: who ? String(who.intakeId || "") : "",
       mfa: auth.mfa(),
+      csrf: who && who.sid ? auth.csrfToken(who.sid) : "",
       sessionHours: auth.hours(),
       storage: store.mode(),
       readKey: Boolean(READ_KEY),
@@ -798,10 +822,12 @@ async function handler(req, res) {
           error: checked.error });
         return;
       }
-      res.setHeader("set-cookie", accountCookie(req, checked));
+      res.setHeader("set-cookie", [accountCookie(req, checked),
+        auth.csrfHeader(req, checked.session || "")]);
       auth.note("account signed in", address);
       sendJSON(res, 200, { ok: true, account: checked.account, user: checked.account.name,
-        role: checked.role, mfa: checked.mfa, hours: checked.hours, storage: checked.storage });
+        role: checked.role, mfa: checked.mfa, hours: checked.hours, storage: checked.storage,
+        csrf: auth.csrfToken(checked.session || "") });
       return;
     }
 
@@ -813,10 +839,10 @@ async function handler(req, res) {
     }
     const opened = await store.sessionStart({ uid: "USR-OWNER", role: result.role,
       address: address });
-    res.setHeader("set-cookie", auth.cookieHeader(req, { role: result.role,
-      mfa: result.mfa, sid: opened.id }));
+    res.setHeader("set-cookie", [auth.cookieHeader(req, { role: result.role,
+      mfa: result.mfa, sid: opened.id }), auth.csrfHeader(req, opened.id)]);
     sendJSON(res, 200, { ok: true, user: result.user, role: result.role, mfa: result.mfa,
-      hours: auth.hours(), session: opened.id });
+      hours: auth.hours(), session: opened.id, csrf: auth.csrfToken(opened.id) });
     return;
   }
 
@@ -974,7 +1000,7 @@ async function handler(req, res) {
     const who = auth.session(req);
     if (who && who.sid) await store.sessionEnd(who.sid);
     auth.note("signed out", clientAddress(req));
-    res.setHeader("set-cookie", auth.clearHeader(req));
+    res.setHeader("set-cookie", [auth.clearHeader(req), "irx_csrf=; Path=/; SameSite=Lax; Max-Age=0"]);
     sendJSON(res, 200, { ok: true });
     return;
   }
@@ -2878,6 +2904,12 @@ async function handler(req, res) {
       return;
     }
     const text = report.csv(out);
+    try {
+      const exporter = auth.session(req);
+      await store.recordEvent({ action: "report.export", actor: (exporter && (exporter.accountId || exporter.user)) || roleOf(req) || "owner",
+        role: roleOf(req) || "owner", result: "ok", recordTable: "report", source: "api",
+        note: "csv export of " + String(report.rows(out).length) + " rows" });
+    } catch (err) { /* the export returns its file even if the note fails */ }
     res.writeHead(200, {
       "content-type": "text/csv; charset=utf-8",
       "cache-control": "no-store",

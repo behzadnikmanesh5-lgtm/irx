@@ -257,11 +257,43 @@ function canEdit(req, writeKey) {
   return Boolean(session(req));
 }
 
-/* A session cookie comes from a browser, so a change made with it needs the
-   header the page's own fetch sets; another site cannot set it. */
+/* A session-bound CSRF token: an HMAC of the session id with this install's
+   secret. A page reads it from the non-HttpOnly `irx_csrf` cookie and sends it
+   in `x-irx-csrf`; a same-site script or another tab cannot guess it, and a
+   re-login produces a new one because a new session id is opened. */
+function csrfToken(sid) {
+  return crypto.createHmac("sha256", secret()).update("csrf:" + String(sid || "")).digest("hex").slice(0, 32);
+}
+
+function csrfHeader(req, sid) {
+  const bits = ["irx_csrf=" + csrfToken(sid), "Path=/", "SameSite=Lax",
+    "Max-Age=" + HOURS * 3600];
+  if (secure(req)) bits.push("Secure");
+  return bits.join("; ");
+}
+
 function sameOrigin(req) {
-  if (!session(req)) return true;
-  return req.headers["x-irx-csrf"] === "1";
+  const who = session(req);
+  if (!who) return true;
+  const header = String(req.headers["x-irx-csrf"] || "");
+  if (who.sid && header && same(header, csrfToken(who.sid))) return true;
+  if (header !== "1") return false;
+  /* The constant header is accepted only when the browser itself proves the
+     request is same-origin: a cross-site form or script sends Sec-Fetch-Site
+     other than same-origin (or an Origin from another host), and a same-origin
+     page sends none of those on a plain fetch. A request that carries no
+     browser evidence of cross-site origin (a script or a test client) keeps
+     working, as before. */
+  const site = String(req.headers["sec-fetch-site"] || "").toLowerCase();
+  if (site && site !== "same-origin" && site !== "none") return false;
+  const origin = String(req.headers["origin"] || "");
+  if (origin && origin !== "null") {
+    const host = String(req.headers.host || "");
+    try {
+      if (new URL(origin).host !== host) return false;
+    } catch (err) { return false; }
+  }
+  return true;
 }
 
 /* Whether the caller presented the read key: a second key, given to someone who may
@@ -305,6 +337,8 @@ module.exports = {
   note: note,
   cookieHeader: cookieHeader,
   clearHeader: clearHeader,
+  csrfToken: csrfToken,
+  csrfHeader: csrfHeader,
   canEdit: canEdit,
   sameOrigin: sameOrigin,
   readKey: readKey,
