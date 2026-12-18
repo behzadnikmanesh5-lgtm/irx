@@ -643,3 +643,32 @@ deploy، هیچ merge و هیچ push به `main` انجام نشد. گزارش �
 ادعا نمی‌شود: اجرای migration روی دیتابیس واقعی (live)، آزمون Safari/iOS/
 Firefox، بازبینی چشمی تصاویر Artifact، بار همزمان/کارایی روی PostgreSQL
 واقعی، Merge/Deploy/Publish. این‌ها تصمیم مالک یا دور بعد است.
+
+
+## 31. Round 38 — تثبیت Stage B، تطبیق P1→P2، داشبورد موبایل و آمادگی انتشار
+
+صفر هزینه؛ **Test Verified** روی `stage-b/verify`، commit `9c35728`
+(run `50204786930`، job `154834493687`، **success**، 1m5s، Node `v22.24.0`).
+هیچ Merge، Push به `main`، Deploy، Preview publish، Secret change یا
+Migration روی دیتابیس واقعی انجام نشد. Stage B بازگشایی نشد.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 113 | P1 1.3، P1 1.10 | **`contact-channel` در `scope.CHANGES`**: حساب محدود می‌تواند کانال مخاطب خودش را بردارد (پیش‌تر ۴۰۳ «این نقش هنوز اجازهٔ این تغییر را ندارد»). | `server/scope.js` | Test Verified (CI-PG: برداشتن کانال، حذف و بازیابی مخاطب با حساب B؛ ۴۰۳ حساب C) |
+| 114 | D9-04، PLT-05، R-11 | **داشبورد تلفن در دو پنل و یک صفحه**: نوار Pipeline، ردیف نقشه/دستیار، ردیف نمودارها و پل ارتباطات در ≤۷۶۰px پنهان شد؛ سه پنل به دو پنل و ارتفاع ۹۳۲px (۱ صفحه) رسید؛ سوییچ دستگاه `min-height:24px` (۲۳px بود)؛ `aria-label` روی جستجو؛ favicon `data:,`؛ آزمون WebGL پیش از ساخت renderer (خطای کنسول در دستگاه بدون WebGL)؛ اصلاح آکولاد `@media (max-width:760px)` تا قواعد ریل/سوییچ در دسکتاپ هم اعمال شود (دکمهٔ منو پنهان، سوییچ با استایل). | `irx-command.html` | Test Verified (CI-Chrome: تلفن `screens=1, height=932, panels=2, kpiCols=2`؛ فارسی تلفن `screens=1, panels=2`؛ دسکتاپ `screens=1.66, height=1331, panels=9, kpiCols=5`؛ فارسی دسکتاپ `1.97/9`؛ 121 بررسی؛ Artifact `browser-shots` ۱۰ فایل، ID `17185674624`) + **iOS-WebKit**: تلفن ۴۳۰×۹۳۲ `screens=1, panels=2, kpiCols=2, small=[]`؛ فارسی RTL `dir=rtl, panels=2`؛ دسکتاپ `burger=none, devHeight=25, rail=236, kpiCols=5`؛ سه صفحهٔ Stage B ۴۳۰ بدون سرریز و RTL سالم |
+| 115 | P1 1.4، 1.3، 1.17، 1.18؛ P1 1.10 | **آزمون PostgreSQL واقعی برای CRUD/آرشیو/حذف/بازیابی/وضعیت/مجوزها/داده قدیمی**: ۲۴ بررسی تازه (مجموع ۸۴) — `request-archive`/`unarchive`؛ `request-delete`/`back`؛ `contact-create`/`contact-channel`/`contact-delete`/`contact-back`؛ `buyer-advance` و `task-create`/`task-done`؛ ماتریس ۱۵ مسیر برای بی‌نشست/فروش/تأمین‌کننده/مالک؛ `/api/migration-status` (مالک ۲۰۰ با پنج `applied@`، فروش ۴۰۳)؛ ماندگاری همه پس از Restart؛ ردیف قدیمی `requests` با `note` ساده و `owner_id NULL` (درج مستقیم) — خواندن مالک، پنهان از حساب محدود، ۴۰۳ ویرایش/آرشیو، حفظ یادداشت پس از بازنویسی. | `tools/stage-b-pg-test.js` | Test Verified (CI: `stage-b-pg: 84 checks passed on PostgreSQL (restart, rollback, ownership, permissions, error paths)`؛ log موتور: `ERROR: stage b rollback test`، `ERROR: relation "audit_event" does not exist`) |
+| 116 | PLT-05 | **آزمون Chrome برای داشبورد**: `commandScenario` — ورود مالک از دروازهٔ سرور (`#f`)، اندازه‌گیری پنل/کارت/سرریز/نام و اندازهٔ کنترل‌ها/RTL فارسی، اسکرین‌شات `command-*.png`. | `tools/browser-test.js` | Test Verified (CI: 121 بررسی، exit 0) |
+| 117 | R-35، R-11، P1 1.16 | **شواهد iOS/WebKit و Preview**: صفحه‌های فعلی از `raw.githack` روی commit `9c35728` در WebKit همین iPhone (تلفن و دسکتاپ، RTL) رندر و اندازه‌گیری شدند؛ Preview منتشرشده قدیمی است (`irx-company.html` ۴۰۴) و `/api/health` آن `storage:postgres, version:31, dev:8f145d2f58, owner/ownerIndexes 5/5, trade/road/cost true` را می‌دهد؛ `/api/migration-status` بدون نشست ۴۰۱. | `irx-command.html`، اسناد | iOS-WebKit Verified (بدون سرور)؛ Preview Runtime Verified (خواندن) |
+| 118 | P1/P2 acceptance | **تطبیق کامل P1→P2 و آمادگی انتشار**: سند تطبیق ۱۹ معیار P1 و ۱۴ معیار P2 با سطح شاهد (CI-PG/CI-HTTP/CI-CHROME/iOS-WebKit/کد/شکاف/BLOCKED)؛ سند آمادگی انتشار (وابستگی‌ها، محیط، امنیت، migration و برگشت، اقدام‌های مالک). | `docs/P1-P2-ACCEPTANCE-VERIFICATION.md`، `docs/RELEASE-READINESS-STAGE-B.md`، `docs/ROUND-38-P1-P2-MOBILE-READINESS.md` | سند؛ شواهدش همان CI و iOS-WebKit بالا |
+
+خروجی واقعی job 154834493687: `selftest` 903؛ `store-test` exit 0؛
+`http-test` 729؛ `stage-a-gap` 15؛ `outbox` 15؛ `offline` 13؛
+`stage-b-pg` 84؛ `browser-test` 121؛ Artifact `browser-shots` ۱۰ فایل،
+1,479,045 بایت.
+
+ادعا نمی‌شود: اجرای migration روی دیتابیس واقعی (live)؛ Publish/Deploy/
+Merge؛ آزمون Safari دسکتاپ، Firefox و Android؛ بازبینی چشمی نهایی توسط
+مالک؛ فراخوانی واقعی مدل/کانال (هزینه/کلید)؛ آزمون مالی/لجستیک روی
+PostgreSQL فعلی؛ پیاده‌سازی شکاف‌های feature-ای P1/P2 فهرست‌شده (فیلدهای
+کامل مخاطب، تحریم، اتاق مذاکره، اتاق قرارداد، چند حساب کانال، CSV بازار،
+برچسب کامل نمونه).
