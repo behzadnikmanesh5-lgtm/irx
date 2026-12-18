@@ -179,8 +179,14 @@ function sees(record, who) {
     String(record.ownerId) === String(who.id);
 }
 
+/* A contract is written by a role that may write a document, or by a sales
+   account that opened a case of its own (records:own with records:write) —
+   the scope check keeps that account to its own case. A supplier account
+   writes no contract: it accepts its side of a final one. */
 function writer(actor) {
-  return rbac.allows(actor && actor.role, "doc:write");
+  const role = actor && actor.role;
+  if (rbac.allows(role, "doc:write")) return true;
+  return rbac.allows(role, "records:write") && rbac.allows(role, "records:own");
 }
 
 /* A contract is made from a case that exists and a supplier on that case. */
