@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
 <title>IRX Supplier</title>
 <style>
   :root { --bg:#070f1e; --panel:#0e1a2c; --line:rgba(255,255,255,.08);
@@ -133,7 +134,8 @@
     document.documentElement.lang = S.lang;
     document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
     node("lang").innerHTML = ["en", "fa"].map(function (l) {
-      return "<button type='button' data-lang='" + l + "'" +
+      return "<button type='button' data-lang='" + l + "' aria-pressed='" +
+        (S.lang === l ? "true" : "false") + "'" +
         (S.lang === l ? " class='on'" : "") + ">" + (l === "fa" ? "فارسی" : "English") + "</button>";
     }).join("");
     node("out").hidden = !(S.me && S.me.signedIn);
@@ -155,7 +157,7 @@
       "<input id='password' type='password' autocomplete='current-password' required /></label>" +
       "<label class='field'><span>" + esc(t("code")) + "</span>" +
       "<input id='code' inputmode='numeric' autocomplete='one-time-code' /></label>" +
-      "<p class='err' id='inErr'></p>" +
+      "<p class='err' id='inErr' role='alert'></p>" +
       "<button class='btn gold wide' type='submit'>" + esc(t("signIn")) + "</button>" +
       "</form></section>";
   }
@@ -163,9 +165,10 @@
   function offerRows() {
     var rows = (S.data && Array.isArray(S.data.offers)) ? S.data.offers : [];
     if (!rows.length) return "<div class='empty'>" + esc(t("none")) + "</div>";
-    return "<div class='scroll'><table><thead><tr><th>" + esc(t("id")) + "</th><th>" +
-      esc(t("request")) + "</th><th>" + esc(t("price")) + "</th><th>" + esc(t("qty")) +
-      "</th><th>" + esc(t("status")) + "</th></tr></thead><tbody>" +
+    return "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("id")) +
+      "</th><th scope='col'>" + esc(t("request")) + "</th><th scope='col'>" +
+      esc(t("price")) + "</th><th scope='col'>" + esc(t("qty")) +
+      "</th><th scope='col'>" + esc(t("status")) + "</th></tr></thead><tbody>" +
       rows.map(function (o) {
         return "<tr><td>" + esc(o.no || o.id || "") +
           "<br><small>" + esc([o.specs, o.quality, o.packing, o.incoterm, o.validUntil]
@@ -180,8 +183,9 @@
     if (S.shipments === null) return "<div class='empty'>" + esc(t("withheld")) + "</div>";
     var rows = Array.isArray(S.shipments) ? S.shipments : [];
     if (!rows.length) return "<div class='empty'>" + esc(t("none")) + "</div>";
-    return "<div class='scroll'><table><thead><tr><th>" + esc(t("id")) + "</th><th>" +
-      esc(t("request")) + "</th><th>" + esc(t("status")) + "</th></tr></thead><tbody>" +
+    return "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("id")) +
+      "</th><th scope='col'>" + esc(t("request")) + "</th><th scope='col'>" +
+      esc(t("status")) + "</th></tr></thead><tbody>" +
       rows.map(function (s) {
         return "<tr><td>" + esc(s.code || s.id || "") + "</td><td>" + esc(s.dealId || "") +
           "</td><td><span class='tag'>" + esc(s.status || "") + "</span></td></tr>";
@@ -222,11 +226,11 @@
           "<p class='mut'>" + esc(t("fileWaiting")) + "</p>" +
           "<label class='field'><span>" + esc(t("fileAnswer")) + "</span>" +
           "<input id='fileAnswer' required /></label>" +
-          "<p class='err' id='fileErr'></p>" +
+          "<p class='err' id='fileErr' role='alert'></p>" +
           "<button class='btn gold wide' type='submit'>" + esc(t("fileSend")) + "</button>" +
           "</form>"
         : "") +
-      "<p class='mut'>" + esc(S.fileNote || "") + "</p></section>";
+      "<p class='mut' role='status'>" + esc(S.fileNote || "") + "</p></section>";
   }
 
   function wireFile() {
@@ -263,7 +267,7 @@
       esc(t("status")) + "</span></div></section>" +
       fileBlock() +
       "<section class='panel'><h2>" + esc(t("offers")) + "</h2>" +
-      "<p class='err'>" + esc(S.error || "") + "</p>" +
+      "<p class='err' role='alert'>" + esc(S.error || "") + "</p>" +
       (S.me.role === "supplier" || S.me.supplierId ? offerRows()
         : "<div class='empty'>" + esc(t("thisRole")) + "</div>") + "</section>" +
       "<section class='panel'><h2>" + esc(t("shipments")) + "</h2>" +
@@ -321,11 +325,16 @@
             S.fileError = r.status === 200 ? "" : String(r.body.error || "");
           }).catch(function () { S.file = null; S.fileError = t("noReach"); })
         : Promise.resolve(null);
-      var p1 = api("/api/state").then(function (r) {
-        S.data = r.status === 200 && r.body.data ? r.body.data : {};
-        if (r.status === 403) S.error = String(r.body.error || t("withheld"));
-      }).catch(function () { S.data = {}; });
-      var p2 = (S.me.role === "supplier" ||
+      /* A supplier account linked only to its file (no supplier row) has no
+         offers and no shipments list of its own: the page does not call a route
+         that would answer 403 for it, and shows the empty state instead. */
+      var p1 = (S.me.role !== "supplier" || S.me.supplierId)
+        ? api("/api/state").then(function (r) {
+            S.data = r.status === 200 && r.body.data ? r.body.data : {};
+            if (r.status === 403) S.error = String(r.body.error || t("withheld"));
+          }).catch(function () { S.data = {}; })
+        : Promise.resolve(null);
+      var p2 = ((S.me.role === "supplier" && S.me.supplierId) ||
           (S.me.rights && S.me.rights.indexOf("service:read") !== -1))
         ? api("/api/logistics").then(function (r) {
             S.shipments = r.status === 200 && Array.isArray(r.body.shipments)

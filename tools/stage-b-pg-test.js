@@ -1,0 +1,712 @@
+/* IRX — Stage B on a real, isolated and disposable PostgreSQL: the supplier's own
+   file and its answer, the buyer's edit, the provider registry, the duplicate
+   check and the company 360 view, over HTTP against the real server and the real
+   database. It proves what the memory suites cannot: the rows are in PostgreSQL,
+   they read back after a real process restart, a failed commit rolls the whole
+   transaction back, one account does not read or change another's row, the
+   permissions hold, and a database without the trade tables refuses before
+   writing.
+
+   It runs only when IRX_PG_TEST_URL is set, and only on a local or test database
+   whose name is not the live string: it drops and recreates the public schema of
+   that database and runs migrations 001 to 005 in it. It never opens
+   DATABASE_URL, never touches the live database and needs no channel. */
+const { spawn } = require("child_process");
+const nodePath = require("path");
+
+const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
+const OWNER = { email: "owner@example.com", password: "stage-b-pg-owner-pass-9" };
+const PASS = "stage-b-pg-account-9";
+const failures = [];
+let passed = 0;
+
+function ok(name, condition, detail) {
+  if (condition) {
+    passed += 1;
+    return;
+  }
+  failures.push(name + (detail ? " (" + String(detail).slice(0, 160) + ")" : ""));
+}
+
+function wait(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+function parse(text) {
+  try { return JSON.parse(text); } catch (err) { return null; }
+}
+
+/* A local or test database only, and never the live string itself: this test
+   empties the public schema of the database it is given. */
+function safe(raw) {
+  let parsed = null;
+  try { parsed = new URL(raw); } catch (err) { return { ok: false, why: "not a URL" }; }
+  if (!/^postgres(ql)?:$/.test(parsed.protocol)) {
+    return { ok: false, why: "not a postgres URL" };
+  }
+  const host = parsed.hostname || "";
+  const database = (parsed.pathname || "").replace(/^\//, "");
+  if (!database) return { ok: false, why: "no database name" };
+  const local = host === "localhost" || host === "127.0.0.1" || host === "::1" ||
+    host === "[::1]";
+  if (!local && !/test/i.test(database)) {
+    return { ok: false, why: "not localhost and the database name has no 'test': refusing" };
+  }
+  if (String(process.env.DATABASE_URL || "").trim() === raw) {
+    return { ok: false, why: "it is the same string as DATABASE_URL: refusing the live one" };
+  }
+  return { ok: true, database: database };
+}
+
+async function ask(port, path, options) {
+  const res = await fetch("http://127.0.0.1:" + port + path,
+    Object.assign({ redirect: "manual" }, options || {}));
+  let text = "";
+  try { text = await res.text(); } catch (err) { text = ""; }
+  return { status: res.status, headers: res.headers, text: text, body: parse(text) };
+}
+
+async function startServer(port, url) {
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", DATABASE_URL: "", DATABASE_URL_DEV: url,
+    OWNER_PASSWORD: OWNER.password, OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: OWNER.email, OWNER_NAME: "Stage B PG Owner",
+    IRX_READ_KEY: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: "",
+    IRX_MIGRATE: "", IRX_MIGRATE_COLUMNS: "", IRX_DEV_DB_FINGERPRINT: ""
+  });
+  const child = spawn(process.execPath,
+    [nodePath.join(__dirname, "..", "server", "index.js")], {
+      env: env, stdio: ["ignore", "pipe", "pipe"]
+    });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  let up = false;
+  let health = null;
+  for (let i = 0; i < 120; i += 1) {
+    try {
+      const res = await ask(port, "/api/health");
+      if (res.status === 200) { up = true; health = res.body; break; }
+    } catch (err) {}
+    await wait(250);
+  }
+  return { child: child, log: function () { return log; }, up: up, health: health };
+}
+
+function stopServer(server) {
+  return new Promise(function (resolve) {
+    if (!server || !server.child || server.child.exitCode !== null) { resolve(); return; }
+    server.child.once("exit", function () { resolve(); });
+    server.child.kill("SIGKILL");
+    setTimeout(resolve, 3000);
+  });
+}
+
+async function login(port, email, password) {
+  const out = await ask(port, "/api/auth/login", { method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+    body: JSON.stringify({ email: email, password: password }) });
+  return { status: out.status, body: out.body, text: out.text,
+    cookie: String(out.headers.get("set-cookie") || "").split(";")[0] };
+}
+
+function headers(cookie) {
+  return { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+}
+
+async function inviteAccount(port, ownerCookie, name, email, role, intakeId) {
+  const invited = await ask(port, "/api/accounts", { method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: ownerCookie },
+    body: JSON.stringify({ action: "invite", name: name, email: email, role: role,
+      intakeId: intakeId || "" }) });
+  if (invited.status !== 200 || !invited.body || !invited.body.token) {
+    return { invited: invited, signedIn: null };
+  }
+  await ask(port, "/api/accounts/accept", { method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: invited.body.token, password: PASS }) });
+  const signedIn = await login(port, email, PASS);
+  return { invited: invited, signedIn: signedIn,
+    id: String((signedIn.body && signedIn.body.account &&
+      signedIn.body.account.id) || ""),
+    cookie: signedIn.cookie };
+}
+
+async function main() {
+  if (!URL_) {
+    console.log("[irx] stage-b-pg: skipped (IRX_PG_TEST_URL is not set)");
+    return;
+  }
+  const checked = safe(URL_);
+  if (!checked.ok) {
+    console.error("[irx] stage-b-pg: " + checked.why + "; nothing ran");
+    process.exit(1);
+  }
+  const { Client, Pool } = require("pg");
+  const pool = new Pool({ connectionString: URL_, ssl: false, max: 2 });
+  let server = null;
+  let server2 = null;
+  let server3 = null;
+
+  async function reset() {
+    const client = new Client({ connectionString: URL_, ssl: false });
+    await client.connect();
+    try {
+      await client.query("drop schema public cascade");
+      await client.query("create schema public");
+    } finally {
+      await client.end();
+    }
+  }
+
+  async function one(sql, values) {
+    const out = await pool.query(sql, values || []);
+    return out.rows[0] || null;
+  }
+
+  try {
+    /* ---- 1. A fresh base schema, then migrations 001 to 005 by the real run ---- */
+    await reset();
+    const db = require("../server/db.js");
+    await db.ensure(pool);
+    const migrate = require("./migrate.js");
+    process.env.IRX_ENV = "preview";
+    process.env.IRX_MIGRATE = "1";
+    process.env.DATABASE_URL_DEV = URL_;
+    process.env.IRX_DEV_DB_FINGERPRINT = migrate.fingerprint(URL_);
+    process.env.BACKUP_SIGNING_KEY = "stage-b-pg-test-signing-key-000000000000";
+    process.env.IRX_MIGRATE_COLUMNS = "1";
+    try {
+      await migrate.run();
+      ok("the five migrations run on the isolated Postgres test database", true);
+    } catch (err) {
+      ok("the five migrations run on the isolated Postgres test database", false, err.message);
+    }
+    const applied = await pool.query(
+      "select key, value from meta where key like 'irx:migration:%:status' order by key");
+    ok("all five migration files are recorded applied in the test database",
+      applied.rows.length === 5 && applied.rows.every(function (row) {
+        return String(row.value).indexOf("applied@") === 0;
+      }), JSON.stringify(applied.rows.length));
+    const schema = await pool.query(
+      "select table_name from information_schema.tables where table_schema = 'public'");
+    const tables = schema.rows.map(function (row) { return row.table_name; });
+    ok("the trade tables, audit and outbox exist in the test database",
+      ["requests", "offers", "audit_event", "outbox"].every(function (name) {
+        return tables.indexOf(name) !== -1;
+      }), tables.length + " tables");
+    const columns = await pool.query(
+      "select count(*)::int as n from information_schema.columns " +
+      "where table_schema = 'public' and column_name = 'owner_id'");
+    ok("the five owner_id columns of 005 exist", Number(columns.rows[0].n) === 5,
+      columns.rows[0].n);
+    const indexes = await pool.query(
+      "select indexname from pg_indexes where schemaname = 'public' " +
+      "and indexname = any($1::text[])", [["messages_owner", "contacts_owner",
+        "tasks_owner", "requests_owner", "deals_owner"]]);
+    ok("the five indexes of 005 exist", indexes.rows.length === 5, indexes.rows.length);
+
+    /* ---- 2. The real server on the real test database ---- */
+    const port = 8135;
+    server = await startServer(port, URL_);
+    ok("the server starts on the real test Postgres", server.up === true, server.log());
+    if (!server.up) return;
+    ok("the health line says Postgres, the trade core and the owner columns are there",
+      server.health.storage === "postgres" && server.health.pool === true &&
+      server.health.trade === true && server.health.owner === true &&
+      Boolean(server.health.ownerIndexes) &&
+      Number(server.health.ownerIndexes.present) === 5, JSON.stringify(server.health));
+
+    const owner = await login(port, OWNER.email, OWNER.password);
+    ok("the owner signs in against Postgres", owner.status === 200 && Boolean(owner.cookie),
+      "status " + owner.status);
+    const ownerCookie = owner.cookie;
+
+    /* ---- 3. The supplier's own file: answer, persistence, isolation ---- */
+    const fileA = await ask(port, "/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Pistachio kernels", country: "IR",
+        category: "Nuts", description: "PG supplier file", company: "PG Supplier A",
+        contact: "Ali", email: "pg.a.file@example.com", levels: ["CIF"],
+        certificates: ["ISO 9001"] }) });
+    ok("the supplier file is written to Postgres", fileA.status === 200 &&
+      Boolean(fileA.body && fileA.body.code), fileA.text.slice(0, 120));
+    const queue = await ask(port, "/api/intake", { headers: { cookie: ownerCookie } });
+    const fileRow = ((queue.body && queue.body.items) || []).filter(function (one) {
+      return one && one.code === (fileA.body && fileA.body.code);
+    })[0] || {};
+    const fileId = String(fileRow.id || "");
+    ok("the file has an id and its level in the database", Boolean(fileId),
+      queue.text.slice(0, 120));
+    const otherFile = await ask(port, "/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Walnuts", country: "IR", category: "Nuts",
+        description: "PG other file", company: "PG Supplier Other",
+        contact: "Reza", email: "pg.other@example.com" }) });
+    const queueAgain = await ask(port, "/api/intake", { headers: { cookie: ownerCookie } });
+    const otherRow = ((queueAgain.body && queueAgain.body.items) || []).filter(function (one) {
+      return one && one.code === (otherFile.body && otherFile.body.code);
+    })[0] || {};
+    ok("a second supplier file has its own id", Boolean(otherRow.id) &&
+      otherRow.id !== fileId);
+
+    const a = await inviteAccount(port, ownerCookie, "PG Supplier A",
+      "pg.a@example.com", "supplier", fileId);
+    ok("a supplier account is invited for an existing file and signs in",
+      a.invited.status === 200 && a.signedIn && a.signedIn.status === 200 &&
+      a.signedIn.body.role === "supplier" &&
+      a.signedIn.body.account && a.signedIn.body.account.intakeId === fileId,
+      a.invited.text.slice(0, 100));
+    const meA = await ask(port, "/api/auth/me", { headers: { cookie: a.cookie } });
+    ok("the session record keeps the supplier file id in Postgres",
+      meA.status === 200 && meA.body.intakeId === fileId);
+    const readA = await ask(port, "/api/supplier-file", { headers: { cookie: a.cookie } });
+    ok("the supplier reads its own file from Postgres",
+      readA.status === 200 && readA.body.file && readA.body.file.id === fileId &&
+      readA.body.file.status === "submitted" &&
+      readA.body.file.levels.indexOf("CIF") >= 0, readA.text.slice(0, 140));
+    ok("a file that is not needs_info takes no answer",
+      (await ask(port, "/api/supplier-file", { method: "POST", headers: headers(a.cookie),
+        body: JSON.stringify({ answer: "too early" }) })).status === 400);
+    await ask(port, "/api/action", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "intake-move", id: fileId, status: "needs_info",
+        requestId: "pg-intake-move" }) });
+    const answered = await ask(port, "/api/supplier-file", { method: "POST",
+      headers: headers(a.cookie),
+      body: JSON.stringify({ answer: "PG persistence answer" }) });
+    ok("the supplier's answer is accepted and written to Postgres",
+      answered.status === 200 && answered.body.ok === true &&
+      answered.body.file.status === "under_review" &&
+      answered.body.file.answers.length === 1, answered.text.slice(0, 160));
+    const intakeRow = await one(
+      "select status, body from suppliers_intake where id = $1", [fileId]);
+    ok("the row and its JSON body in suppliers_intake hold the answer",
+      Boolean(intakeRow) && intakeRow.status === "under_review" &&
+      intakeRow.body && Array.isArray(intakeRow.body.answers) &&
+      intakeRow.body.answers[0].text === "PG persistence answer" &&
+      (intakeRow.body.levels || []).indexOf("CIF") >= 0,
+      JSON.stringify(intakeRow).slice(0, 180));
+    ok("a supplier account is refused another supplier's file by its id",
+      (await ask(port, "/api/supplier-file?id=" + encodeURIComponent(otherRow.id),
+        { headers: { cookie: a.cookie } })).status === 403);
+
+    /* ---- 4. Accounts, ownership and the buyer's edit on Postgres ---- */
+    const b = await inviteAccount(port, ownerCookie, "PG Buyer B",
+      "pg.b@example.com", "sales", "");
+    const c = await inviteAccount(port, ownerCookie, "PG Buyer C",
+      "pg.c@example.com", "sales", "");
+    ok("the two buyer accounts sign in against Postgres",
+      b.signedIn && b.signedIn.status === 200 && c.signedIn &&
+      c.signedIn.status === 200 && b.id && c.id && b.id !== c.id,
+      String(b.signedIn && b.signedIn.status) + "/" + String(c.signedIn && c.signedIn.status));
+    ok("an account with no file link reads no supplier file",
+      (await ask(port, "/api/supplier-file", { headers: { cookie: b.cookie } })).status === 403);
+    const bBuyer = await ask(port, "/api/action", { method: "POST", headers: headers(b.cookie),
+      body: JSON.stringify({ type: "buyer-create", company: "PG Buyer Co",
+        country: "Germany", requestId: "pg-buyer-b" }) });
+    ok("account B makes its own buyer in the requests table path", bBuyer.status === 200 &&
+      Boolean(bBuyer.body && bBuyer.body.id), bBuyer.text.slice(0, 120));
+    const caseB = await ask(port, "/api/requests", { method: "POST", headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: "20 tons", unit: "t",
+        path: "export", destCountry: "DE" }) });
+    const caseBId = String((caseB.body && caseB.body.id) || "");
+    ok("account B opens its case in the requests table", caseB.status === 200 &&
+      caseBId.indexOf("REQ-ACCT-") === 0, caseB.text.slice(0, 140));
+    const cBuyer = await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+      body: JSON.stringify({ type: "buyer-create", company: "PG Buyer C Co",
+        country: "Germany", requestId: "pg-buyer-c" }) });
+    const caseC = await ask(port, "/api/requests", { method: "POST", headers: headers(c.cookie),
+      body: JSON.stringify({ product: "Dates", qty: "40 tons", path: "import",
+        destCountry: "DE" }) });
+    const caseCId = String((caseC.body && caseC.body.id) || "");
+    ok("account C opens its own case", cBuyer.status === 200 && caseC.status === 200 &&
+      Boolean(caseCId) && caseCId !== caseBId);
+    const edited = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "edit", id: caseBId, qty: "25 tons",
+        incoterm: "CIF" }) });
+    ok("the buyer edits its case on Postgres and the history keeps both values",
+      edited.status === 200 && edited.body.ok === true &&
+      edited.body.history.note.indexOf("20 tons") >= 0 &&
+      edited.body.history.note.indexOf("25 tons") >= 0,
+      edited.text.slice(0, 200));
+    const requestRow = await one(
+      "select owner_id, incoterm, status, note from requests where id = $1", [caseBId]);
+    let payload = null;
+    try {
+      payload = JSON.parse(String((requestRow && requestRow.note) || "")
+        .replace(/^IRX_REQUEST_V1:/, ""));
+    } catch (err) { payload = null; }
+    ok("the requests row and its payload in Postgres carry the owner and the new values",
+      Boolean(requestRow) && requestRow.owner_id === b.id &&
+      requestRow.incoterm === "CIF" && requestRow.status === "received" &&
+      payload && payload.qty === "25 tons" && payload.ownerId === b.id &&
+      payload.history && payload.history[0] && payload.history[0].changed &&
+      payload.history[0].changed.qty.before === "20 tons" &&
+      payload.history[0].changed.qty.after === "25 tons",
+      JSON.stringify(requestRow).slice(0, 200));
+    ok("another account cannot edit account B's case on Postgres",
+      (await ask(port, "/api/requests", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ action: "edit", id: caseBId, qty: "99 tons" }) })).status === 403);
+    ok("a supplier account cannot edit a case on Postgres",
+      (await ask(port, "/api/requests", { method: "POST", headers: headers(a.cookie),
+        body: JSON.stringify({ action: "edit", id: caseBId, qty: "99 tons" }) })).status === 403);
+    ok("an invalid edit is refused and leaves the row as it was",
+      (await ask(port, "/api/requests", { method: "POST", headers: headers(b.cookie),
+        body: JSON.stringify({ action: "edit", id: caseBId, path: "space" }) })).status === 400 &&
+      (await one("select incoterm from requests where id = $1", [caseBId])).incoterm === "CIF");
+    const stateB = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const stateC = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
+    const stateOwner = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
+    const idsB = ((stateB.body && stateB.body.data && stateB.body.data.requests) || [])
+      .map(function (one) { return one.id; });
+    const idsC = ((stateC.body && stateC.body.data && stateC.body.data.requests) || [])
+      .map(function (one) { return one.id; });
+    const idsOwner = ((stateOwner.body && stateOwner.body.data &&
+      stateOwner.body.data.requests) || []).map(function (one) { return one.id; });
+    ok("the scoped state is one account's own rows and the owner reads both",
+      idsB.indexOf(caseBId) >= 0 && idsB.indexOf(caseCId) === -1 &&
+      idsC.indexOf(caseCId) >= 0 && idsC.indexOf(caseBId) === -1 &&
+      idsOwner.indexOf(caseBId) >= 0 && idsOwner.indexOf(caseCId) >= 0,
+      JSON.stringify([idsB.length, idsC.length, idsOwner.length]));
+
+    /* ---- 5. The provider registry in meta, the service request and the audit ---- */
+    const prov = await ask(port, "/api/providers", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", name: "PG Forwarder", country: "IR",
+        kinds: ["freight_sea", "customs"],
+        licence: { number: "PG-LIC-1", validUntil: "2027-01-01" },
+        contact: { email: "pg.provider@example.com", phone: "+981234567890" },
+        rating: 4 }) });
+    const provId = String((prov.body && prov.body.provider && prov.body.provider.id) || "");
+    ok("the provider is written to Postgres", prov.status === 200 &&
+      provId.indexOf("PRV-") === 0, prov.text.slice(0, 140));
+    const provRow = await one("select value from meta where key = $1",
+      ["irx:provider:" + provId]);
+    ok("the provider row is in meta with its licence, kinds and contact",
+      Boolean(provRow) && String(provRow.value).indexOf("PG Forwarder") >= 0 &&
+      String(provRow.value).indexOf("PG-LIC-1") >= 0 &&
+      String(provRow.value).indexOf("pg.provider@example.com") >= 0);
+    ok("the same provider is a duplicate and a bad kind is refused",
+      (await ask(port, "/api/providers", { method: "POST", headers: headers(ownerCookie),
+        body: JSON.stringify({ action: "create", name: "PG Forwarder", country: "IR",
+          kinds: ["freight_sea"],
+          licence: { number: "PG-LIC-2", validUntil: "2027-01-01" } }) })).status === 409 &&
+      (await ask(port, "/api/providers", { method: "POST", headers: headers(ownerCookie),
+        body: JSON.stringify({ action: "create", name: "PG Bad Kind", country: "IR",
+          kinds: ["teleport"],
+          licence: { number: "PG-LIC-3", validUntil: "2027-01-01" } }) })).status === 400);
+    const expiredProv = await ask(port, "/api/providers", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", name: "PG Expired", country: "IR",
+        kinds: ["customs"], licence: { number: "PG-LIC-4", validUntil: "2020-01-01" } }) });
+    ok("a passed licence date is reported expired from Postgres",
+      expiredProv.status === 200 && expiredProv.body.provider.licence.expired === true);
+    const provOwner = await ask(port, "/api/providers", { headers: { cookie: ownerCookie } });
+    const provB = await ask(port, "/api/providers", { headers: { cookie: b.cookie } });
+    ok("the provider contact reaches the owner and is withheld from a sales account",
+      provOwner.status === 200 && provOwner.text.indexOf("pg.provider@example.com") >= 0 &&
+      provB.status === 200 && provB.text.indexOf("pg.provider@example.com") === -1);
+    ok("a supplier account reads no provider registry",
+      (await ask(port, "/api/providers", { headers: { cookie: a.cookie } })).status === 403);
+    const svcOne = await ask(port, "/api/services", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "PG sea freight one", requestId: caseBId, origin: "Bandar Abbas",
+        destination: "Hamburg", quantity: "20", unit: "t", currency: "USD",
+        providers: [provId] }) });
+    const svcTwo = await ask(port, "/api/services", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "PG sea freight two", requestId: caseBId, origin: "Bandar Abbas",
+        destination: "Rotterdam", quantity: "20", unit: "t", currency: "USD",
+        providers: [provId] }) });
+    const svcOneId = String((svcOne.body && svcOne.body.request &&
+      svcOne.body.request.id) || "");
+    ok("two service requests name the provider id and keep it in Postgres",
+      svcOne.status === 200 && svcTwo.status === 200 &&
+      svcOne.body.request.providerIds.indexOf(provId) >= 0 &&
+      svcTwo.body.request.providerIds.indexOf(provId) >= 0 && Boolean(svcOneId),
+      svcOne.text.slice(0, 140));
+    ok("an unknown provider id is refused before the service request",
+      (await ask(port, "/api/services", { method: "POST", headers: headers(ownerCookie),
+        body: JSON.stringify({ action: "create", kind: "freight_sea",
+          title: "PG sea freight bad", requestId: caseBId, destination: "Hamburg",
+          currency: "USD", providers: ["PRV-NOT-THERE"] }) })).status === 404);
+
+    /* ---- 6. The company 360 view and the duplicate check on Postgres ---- */
+    const party360 = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "PG 360 Co",
+        country: "DE", contact: { name: "PG Contact", email: "pg.360@example.com" } }) });
+    const party360Id = String((party360.body && party360.body.party &&
+      party360.body.party.id) || "");
+    const bBuyer360 = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "buyer-create", company: "PG 360 Co",
+        country: "Germany", requestId: "pg-360-buyer-b" }) });
+    const bCase360 = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Saffron", qty: 10, path: "domestic",
+        buyerId: String((bBuyer360.body && bBuyer360.body.id) || ""), destCountry: "DE" }) });
+    const cBuyer360 = await ask(port, "/api/action", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ type: "buyer-create", company: "PG 360 Co",
+        country: "Germany", requestId: "pg-360-buyer-c" }) });
+    const cCase360 = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ product: "Dates", qty: 40, path: "import",
+        buyerId: String((cBuyer360.body && cBuyer360.body.id) || ""), destCountry: "DE" }) });
+    const viewOwner = await ask(port, "/api/company?id=" + encodeURIComponent(party360Id),
+      { headers: { cookie: ownerCookie } });
+    const ownerCases = ((viewOwner.body && viewOwner.body.requests) || []).map(function (one) {
+      return one.id;
+    });
+    ok("the owner's 360 view on Postgres shows both cases and the contact",
+      party360.status === 200 && viewOwner.status === 200 &&
+      ownerCases.indexOf(bCase360.body.id) >= 0 &&
+      ownerCases.indexOf(cCase360.body.id) >= 0 &&
+      viewOwner.text.indexOf("pg.360@example.com") >= 0, viewOwner.text.slice(0, 200));
+    const viewB = await ask(port, "/api/company?id=" + encodeURIComponent(party360Id),
+      { headers: { cookie: b.cookie } });
+    const bCases = ((viewB.body && viewB.body.requests) || []).map(function (one) {
+      return one.id;
+    });
+    ok("the scoped 360 view on Postgres reads only its own case and hides the contact",
+      viewB.status === 200 && bCases.indexOf(bCase360.body.id) >= 0 &&
+      bCases.indexOf(cCase360.body.id) === -1 &&
+      viewB.body.company && viewB.body.company.contact === null &&
+      viewB.text.indexOf("pg.360@example.com") === -1, viewB.text.slice(0, 200));
+    ok("a supplier account reads no company 360 view",
+      (await ask(port, "/api/company?id=" + encodeURIComponent(party360Id),
+        { headers: { cookie: a.cookie } })).status === 403);
+    const partyD = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "PG Dedupe Co",
+        country: "DE" }) });
+    const dedupePartyId = String((partyD.body && partyD.body.party &&
+      partyD.body.party.id) || "");
+    const buyerD = await ask(port, "/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "buyer-create", company: "PG Dedupe Co Ltd",
+        country: "Germany", requestId: "pg-dedupe-buyer" }) });
+    const dedupeOut = await ask(port, "/api/dedupe", { headers: { cookie: ownerCookie } });
+    ok("the duplicate check on Postgres reports a company and its buyer row as one",
+      partyD.status === 200 && buyerD.status === 200 && dedupeOut.status === 200 &&
+      (dedupeOut.body.groups || []).some(function (one) {
+        return one.ids.indexOf(dedupePartyId) >= 0 &&
+          one.ids.indexOf(String(buyerD.body.id || "")) >= 0;
+      }), dedupeOut.text.slice(0, 200));
+
+    /* ---- 7. The audit rows and the count of them ---- */
+    const auditRows = await pool.query(
+      "select action, record_table, record_id, actor, role from audit_event order by id");
+    const actions = auditRows.rows.map(function (row) { return row.action; });
+    ok("the audit trail in Postgres holds the Stage B actions with their actors",
+      actions.indexOf("supplierFile.answer") >= 0 &&
+      actions.indexOf("request.edit") >= 0 &&
+      actions.indexOf("provider.create") >= 0 &&
+      actions.indexOf("request.open") >= 0 &&
+      auditRows.rows.filter(function (row) { return row.action === "supplierFile.answer"; })
+        .every(function (row) { return row.actor === a.id && row.role === "supplier"; }) &&
+      auditRows.rows.filter(function (row) { return row.action === "request.edit"; })
+        .every(function (row) { return row.actor === b.id && row.role === "sales"; }),
+      JSON.stringify(actions.slice(0, 12)));
+    const auditCount = Number((await one("select count(*)::int as n from audit_event")).n);
+    const versionBefore = Number((await ask(port, "/api/health")).body.version);
+
+    /* ---- 8. A real restart: the same cookies, the same records ---- */
+    await stopServer(server);
+    const port2 = 8136;
+    server2 = await startServer(port2, URL_);
+    ok("the server starts again on the same Postgres", server2.up === true, server2.log());
+    if (!server2.up) return;
+    ok("the restart reads the same version and the trade core from Postgres",
+      server2.health.version === versionBefore && server2.health.storage === "postgres" &&
+      server2.health.trade === true && server2.health.owner === true &&
+      Boolean(server2.health.ownerIndexes) &&
+      Number(server2.health.ownerIndexes.present) === 5, JSON.stringify(server2.health));
+    const ownerStill = await ask(port2, "/api/state", { headers: { cookie: ownerCookie } });
+    ok("the owner's session and the document survive the restart",
+      ownerStill.status === 200 && Boolean(ownerStill.body && ownerStill.body.data));
+    const fileStill = await ask(port2, "/api/supplier-file", { headers: { cookie: a.cookie } });
+    ok("the supplier's session, file, status and answer survive the restart",
+      fileStill.status === 200 && fileStill.body.file &&
+      fileStill.body.file.id === fileId &&
+      fileStill.body.file.status === "under_review" &&
+      fileStill.body.file.answers.length === 1 &&
+      fileStill.body.file.answers[0].text === "PG persistence answer",
+      fileStill.text.slice(0, 180));
+    const caseStill = await ask(port2, "/api/requests", { headers: { cookie: b.cookie } });
+    const caseRow = ((caseStill.body && caseStill.body.requests) || []).filter(function (one) {
+      return one.id === caseBId;
+    })[0] || {};
+    ok("the edited case reads back after the restart with both history values",
+      caseStill.status === 200 && caseRow.qty === "25 tons" &&
+      caseRow.incoterm === "CIF" && caseRow.path === "export" &&
+      caseRow.history && caseRow.history[0] && caseRow.history[0].changed &&
+      caseRow.history[0].changed.qty.before === "20 tons" &&
+      caseRow.history[0].changed.qty.after === "25 tons",
+      JSON.stringify(caseRow).slice(0, 200));
+    const provStill = await ask(port2, "/api/providers", { headers: { cookie: ownerCookie } });
+    ok("the provider registry survives the restart from Postgres",
+      provStill.status === 200 && provStill.text.indexOf(provId) >= 0 &&
+      provStill.text.indexOf("pg.provider@example.com") >= 0,
+      provStill.text.slice(0, 160));
+    const svcsStill = await ask(port2, "/api/services", { headers: { cookie: ownerCookie } });
+    ok("the two service requests and their provider id survive the restart",
+      svcsStill.status === 200 &&
+      (svcsStill.body.requests || []).filter(function (one) {
+        return one.providerIds && one.providerIds.indexOf(provId) >= 0;
+      }).length === 2, svcsStill.text.slice(0, 160));
+    const companyStill = await ask(port2, "/api/company?id=" + encodeURIComponent(party360Id),
+      { headers: { cookie: ownerCookie } });
+    ok("the 360 view and the duplicate check read the same records after the restart",
+      companyStill.status === 200 &&
+      (companyStill.body.requests || []).some(function (one) {
+        return one.id === bCase360.body.id;
+      }) &&
+      (await ask(port2, "/api/dedupe", { headers: { cookie: ownerCookie } })).body.groups
+        .some(function (one) { return one.ids.indexOf(dedupePartyId) >= 0; }),
+      companyStill.text.slice(0, 160));
+
+    /* ---- 9. A real rollback: the audit insert fails and nothing is kept ---- */
+    const rollbackFile = await ask(port2, "/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Walnuts", country: "IR", category: "Nuts",
+        description: "PG rollback file", company: "PG Rollback Co",
+        contact: "Reza", email: "pg.rollback.file@example.com" }) });
+    const q2 = await ask(port2, "/api/intake", { headers: { cookie: ownerCookie } });
+    const rollbackRow = ((q2.body && q2.body.items) || []).filter(function (one) {
+      return one && one.code === (rollbackFile.body && rollbackFile.body.code);
+    })[0] || {};
+    const rollbackId = String(rollbackRow.id || "");
+    await ask(port2, "/api/action", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "intake-move", id: rollbackId, status: "needs_info",
+        requestId: "pg-rollback-move" }) });
+    const a2 = await inviteAccount(port2, ownerCookie, "PG Supplier A2",
+      "pg.a2@example.com", "supplier", rollbackId);
+    ok("the second supplier account is linked to the rollback file",
+      Boolean(a2.cookie) && Boolean(rollbackId), a2.invited.text.slice(0, 120));
+    await pool.query(
+      "create or replace function irx_test_rollback() returns trigger language plpgsql as $$ " +
+      "begin raise exception 'stage b rollback test'; end $$");
+    await pool.query("drop trigger if exists irx_test_rollback_trg on audit_event");
+    await pool.query("create trigger irx_test_rollback_trg before insert on audit_event " +
+      "for each row execute function irx_test_rollback()");
+    const versionRollback = Number((await ask(port2, "/api/health")).body.version);
+    const auditBeforeRollback = Number((await one(
+      "select count(*)::int as n from audit_event")).n);
+    const rolled = await ask(port2, "/api/supplier-file", { method: "POST",
+      headers: headers(a2.cookie),
+      body: JSON.stringify({ answer: "This answer must roll back" }) });
+    ok("the failed commit is answered as a storage failure, not as saved",
+      rolled.status !== 200 && rolled.body && rolled.body.ok === false &&
+      rolled.body.storage === true, rolled.text.slice(0, 160));
+    const rowAfterRollback = await one(
+      "select status, body from suppliers_intake where id = $1", [rollbackId]);
+    ok("the rollback leaves the file needs_info with no answer and no audit row",
+      rowAfterRollback && rowAfterRollback.status === "needs_info" &&
+      rowAfterRollback.body && Array.isArray(rowAfterRollback.body.answers) &&
+      rowAfterRollback.body.answers.length === 0 &&
+      Number((await one("select count(*)::int as n from audit_event")).n) ===
+        auditBeforeRollback, JSON.stringify(rowAfterRollback).slice(0, 160));
+    ok("the version in the database is not moved by the failed commit",
+      Number((await ask(port2, "/api/health")).body.version) === versionRollback);
+    const readRollback = await ask(port2, "/api/supplier-file",
+      { headers: { cookie: a2.cookie } });
+    ok("the supplier reads its file still needs_info after the rollback",
+      readRollback.status === 200 && readRollback.body.file.status === "needs_info" &&
+      readRollback.body.file.answers.length === 0);
+    await pool.query("drop trigger if exists irx_test_rollback_trg on audit_event");
+    await pool.query("drop function if exists irx_test_rollback()");
+    const retried = await ask(port2, "/api/supplier-file", { method: "POST",
+      headers: headers(a2.cookie),
+      body: JSON.stringify({ answer: "The answer is kept after the rollback" }) });
+    const rowRetried = await one(
+      "select status, body from suppliers_intake where id = $1", [rollbackId]);
+    const auditRetried = await one(
+      "select actor from audit_event where action = 'supplierFile.answer' " +
+      "and record_id = $1 order by id desc", [rollbackId]);
+    ok("the same answer is kept after the trigger is dropped, with its audit row",
+      retried.status === 200 && retried.body.ok === true &&
+      rowRetried && rowRetried.status === "under_review" &&
+      rowRetried.body.answers[0].text === "The answer is kept after the rollback" &&
+      auditRetried && auditRetried.actor === a2.id, retried.text.slice(0, 160));
+
+    /* ---- 10. A database without the trade tables refuses before writing ---- */
+    await stopServer(server2);
+    server2 = null;
+    await pool.query("drop table if exists outbox, audit_event, auction_bids, " +
+      "auction_participants, auctions, offers, request_suppliers, requests cascade");
+    const port3 = 8137;
+    server3 = await startServer(port3, URL_);
+    ok("the server starts on a database without the trade tables",
+      server3.up === true && server3.health.storage === "postgres" &&
+      server3.health.trade === false, JSON.stringify(server3.health));
+    if (!server3.up) return;
+    const fileC = await ask(port3, "/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Dates", country: "IR", category: "Nuts",
+        description: "PG missing table file", company: "PG Missing Co",
+        contact: "Ali", email: "pg.missing.file@example.com" }) });
+    const q3 = await ask(port3, "/api/intake", { headers: { cookie: ownerCookie } });
+    const missingRow = ((q3.body && q3.body.items) || []).filter(function (one) {
+      return one && one.code === (fileC.body && fileC.body.code);
+    })[0] || {};
+    const missingId = String(missingRow.id || "");
+    await ask(port3, "/api/action", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "intake-move", id: missingId, status: "needs_info",
+        requestId: "pg-missing-move" }) });
+    const a3 = await inviteAccount(port3, ownerCookie, "PG Supplier A3",
+      "pg.a3@example.com", "supplier", missingId);
+    const refused = await ask(port3, "/api/supplier-file", { method: "POST",
+      headers: headers(a3.cookie),
+      body: JSON.stringify({ answer: "This answer has no audit table" }) });
+    ok("a supplier answer without the trade tables is refused before it is written",
+      refused.status !== 200 && refused.body && refused.body.ok === false &&
+      refused.body.storage === true &&
+      String(refused.body.why || refused.body.error || "").indexOf("missing table") >= 0,
+      refused.text.slice(0, 180));
+    const missingRowAfter = await one(
+      "select status, body from suppliers_intake where id = $1", [missingId]);
+    ok("the refusal leaves the file needs_info with no answer and no partial write",
+      missingRowAfter && missingRowAfter.status === "needs_info" &&
+      missingRowAfter.body && Array.isArray(missingRowAfter.body.answers) &&
+      missingRowAfter.body.answers.length === 0,
+      JSON.stringify(missingRowAfter).slice(0, 160));
+    const providersBefore = Number((await one(
+      "select count(*)::int as n from meta where key like 'irx:provider:%'")).n);
+    const failedProvider = await ask(port3, "/api/providers", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", name: "PG Missing Table Provider",
+        country: "IR", kinds: ["customs"],
+        licence: { number: "PG-LIC-9", validUntil: "2027-01-01" } }) });
+    const providersAfter = Number((await one(
+      "select count(*)::int as n from meta where key like 'irx:provider:%'")).n);
+    ok("a provider whose audit line cannot be written is refused and its meta row rolls back",
+      failedProvider.status !== 200 && providersAfter === providersBefore,
+      failedProvider.status + " / " + providersBefore + " to " + providersAfter);
+  } catch (err) {
+    ok("the Stage B Postgres test completes", false, (err && err.stack) || err);
+  } finally {
+    await stopServer(server);
+    await stopServer(server2);
+    await stopServer(server3);
+    try { await pool.end(); } catch (err) {}
+    try { await reset(); } catch (err) {}
+  }
+}
+
+main().then(function () {
+  if (failures.length) {
+    console.error("[irx] stage-b-pg FAILED: " + failures.join(" | "));
+    process.exit(1);
+  }
+  console.log("[irx] stage-b-pg: " + passed + " checks passed on " +
+    "PostgreSQL (restart, rollback, ownership, permissions, error paths)");
+  process.exit(0);
+}).catch(function (err) {
+  console.error("[irx] stage-b-pg failed:", (err && err.stack) || err);
+  process.exit(1);
+});

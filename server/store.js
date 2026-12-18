@@ -186,6 +186,7 @@ async function init() {
          database: the one record of money IRX actually keeps. */
       await collections.attach(pool);
       await parties.attach(pool);
+      await providers.attach(pool);
       await documents.attach(pool);
       await acquisition.attach(pool);
       await logistics.attach(pool);
@@ -258,6 +259,7 @@ async function init() {
   if (!pool) await services.attach(null);
   if (!pool) await collections.attach(null);
   if (!pool) await parties.attach(null);
+  if (!pool) await providers.attach(null);
   if (!pool) await documents.attach(null);
   if (!pool) await acquisition.attach(null);
   if (!pool) await logistics.attach(null);

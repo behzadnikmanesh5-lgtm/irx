@@ -1,0 +1,634 @@
+/* IRX — the real browser test of the Stage B pages and workflows: the company
+   360 page, the supplier's own file page and the buyer's portal, at the phone
+   size (430×932) and at the desktop size (1280×800), in a real Chrome driven
+   over the DevTools protocol. It starts the real server in memory mode, signs in
+   with the real accounts, answers a file, edits and filters a case, creates a
+   request through the page, switches the language to Persian (RTL) and back, and
+   measures: no horizontal overflow, a name and a target size for every control,
+   no console error, and a measured load time.
+
+   No npm package is added: Chrome is the browser the runner and a desktop
+   already have (CHROME_BIN overrides it), and the protocol runs over the
+   WebSocket built into Node 22. Nothing is published, deployed or sent out. */
+const { spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const nodePath = require("path");
+
+const OWNER_PASS = "browser-owner-pass-9";
+const PASS = "browser-account-pass-9";
+const PORT = 8120;
+const BASE = "http://127.0.0.1:" + PORT;
+const SHOTS = nodePath.join(__dirname, "..", "browser-shots");
+const failures = [];
+let passed = 0;
+
+function ok(name, condition, detail) {
+  if (condition) {
+    passed += 1;
+    return;
+  }
+  failures.push(name + (detail ? " (" + String(detail).slice(0, 160) + ")" : ""));
+}
+
+function wait(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+function parse(text) {
+  try { return JSON.parse(text); } catch (err) { return null; }
+}
+
+async function ask(path, options) {
+  const res = await fetch(BASE + path,
+    Object.assign({ redirect: "manual" }, options || {}));
+  let text = "";
+  try { text = await res.text(); } catch (err) { text = ""; }
+  return { status: res.status, headers: res.headers, text: text, body: parse(text) };
+}
+
+async function login(email, password) {
+  const out = await ask("/api/auth/login", { method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+    body: JSON.stringify({ email: email, password: password }) });
+  return { status: out.status, body: out.body, text: out.text,
+    cookie: String(out.headers.get("set-cookie") || "").split(";")[0] };
+}
+
+function headers(cookie) {
+  return { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+}
+
+async function inviteAccount(ownerCookie, name, email, role, intakeId) {
+  const invited = await ask("/api/accounts", { method: "POST",
+    headers: headers(ownerCookie),
+    body: JSON.stringify({ action: "invite", name: name, email: email, role: role,
+      intakeId: intakeId || "" }) });
+  if (invited.status !== 200 || !invited.body || !invited.body.token) {
+    return { invited: invited, signed: null };
+  }
+  await ask("/api/accounts/accept", { method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: invited.body.token, password: PASS }) });
+  const signed = await login(email, PASS);
+  return { invited: invited, signed: signed, cookie: signed.cookie };
+}
+
+function chromePath() {
+  const list = [process.env.CHROME_BIN, "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+    "/opt/google/chrome/chrome"].filter(Boolean);
+  for (const one of list) {
+    try {
+      fs.accessSync(one, fs.constants.X_OK);
+      return one;
+    } catch (err) { /* try the next name */ }
+  }
+  return "";
+}
+
+async function launchChrome(bin) {
+  const dir = fs.mkdtempSync(nodePath.join(os.tmpdir(), "irx-browser-"));
+  const child = spawn(bin, [
+    "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+    "--hide-scrollbars", "--mute-audio", "--no-first-run", "--no-default-browser-check",
+    "--remote-debugging-port=0", "--user-data-dir=" + dir, "about:blank"
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  let socket = "";
+  await new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () {
+      reject(new Error("Chrome did not open its debugging port: " + log.slice(0, 200)));
+    }, 25000);
+    function look(chunk) {
+      log += String(chunk);
+      const found = log.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (found) {
+        socket = found[1];
+        clearTimeout(timer);
+        resolve();
+      }
+    }
+    child.stdout.on("data", look);
+    child.stderr.on("data", look);
+    child.once("exit", function () {
+      clearTimeout(timer);
+      reject(new Error("Chrome exited before its port: " + log.slice(0, 200)));
+    });
+  });
+  return { child: child, socket: socket, dir: dir };
+}
+
+async function openSocket(url) {
+  return new Promise(function (resolve, reject) {
+    const ws = new WebSocket(url);
+    const timer = setTimeout(function () { reject(new Error("the browser socket timed out")); }, 15000);
+    ws.addEventListener("open", function () { clearTimeout(timer); resolve(ws); });
+    ws.addEventListener("error", function () {
+      clearTimeout(timer);
+      reject(new Error("the browser socket refused the connection"));
+    });
+  });
+}
+
+class CDP {
+  constructor(ws) {
+    this.ws = ws;
+    this.next = 1;
+    this.pending = new Map();
+    this.listeners = [];
+    ws.addEventListener("message", (event) => {
+      let msg = null;
+      try { msg = JSON.parse(String(event.data)); } catch (err) { return; }
+      if (msg.id && this.pending.has(msg.id)) {
+        const pending = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        clearTimeout(pending.timer);
+        if (msg.error) pending.reject(new Error(String(msg.error.message || "CDP error")));
+        else pending.resolve(msg.result || {});
+        return;
+      }
+      this.listeners.forEach(function (fn) { fn(msg); });
+    });
+  }
+
+  on(fn) { this.listeners.push(fn); }
+
+  send(method, params, sessionId, timeout) {
+    const id = this.next;
+    this.next += 1;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(function () {
+        this.pending.delete(id);
+        reject(new Error("the browser did not answer " + method));
+      }.bind(this), timeout || 15000);
+      this.pending.set(id, { resolve: resolve, reject: reject, timer: timer });
+      const message = { id: id, method: method, params: params || {} };
+      if (sessionId) message.sessionId = sessionId;
+      this.ws.send(JSON.stringify(message));
+    });
+  }
+
+  close() { try { this.ws.close(); } catch (err) {} }
+}
+
+async function openPage(cdp, viewport) {
+  const context = await cdp.send("Target.createBrowserContext", {});
+  const target = await cdp.send("Target.createTarget", {
+    url: "about:blank", browserContextId: context.browserContextId
+  });
+  const attached = await cdp.send("Target.attachToTarget", {
+    targetId: target.targetId, flatten: true
+  });
+  const page = {
+    session: attached.sessionId,
+    context: context.browserContextId,
+    errors: [],
+    width: viewport.width,
+    label: viewport.name
+  };
+  cdp.on(function (msg) {
+    if (msg.sessionId !== page.session) return;
+    if (msg.method === "Runtime.exceptionThrown") {
+      const detail = msg.params.exceptionDetails || {};
+      page.errors.push("exception: " +
+        String((detail.exception && detail.exception.description) || detail.text || ""));
+    }
+    if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
+      page.errors.push("console: " + (msg.params.args || []).map(function (one) {
+        return String(one.value !== undefined ? one.value : one.description || "");
+      }).join(" "));
+    }
+    if (msg.method === "Log.entryAdded" && msg.params.entry &&
+        msg.params.entry.level === "error") {
+      page.errors.push("log: " + String(msg.params.entry.text || ""));
+    }
+  });
+  await cdp.send("Page.enable", {}, page.session);
+  await cdp.send("Runtime.enable", {}, page.session);
+  await cdp.send("Log.enable", {}, page.session);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: viewport.width, height: viewport.height,
+    deviceScaleFactor: viewport.scale, mobile: viewport.mobile
+  }, page.session);
+  await cdp.send("Emulation.setTouchEmulationEnabled", {
+    enabled: Boolean(viewport.mobile)
+  }, page.session);
+
+  page.ev = async function (expression) {
+    const out = await cdp.send("Runtime.evaluate", {
+      expression: expression, returnByValue: true, awaitPromise: true
+    }, page.session);
+    if (out.exceptionDetails) {
+      throw new Error("evaluate failed: " + String((out.exceptionDetails.exception &&
+        out.exceptionDetails.exception.description) || out.exceptionDetails.text || ""));
+    }
+    return out.result ? out.result.value : undefined;
+  };
+  page.goto = async function (path) {
+    await cdp.send("Page.navigate", { url: BASE + path }, page.session);
+    for (let i = 0; i < 120; i += 1) {
+      try {
+        if ((await page.ev("document.readyState")) === "complete") return true;
+      } catch (err) { /* the page is still loading */ }
+      await wait(100);
+    }
+    return false;
+  };
+  page.waitFor = async function (expression, timeout) {
+    const until = Date.now() + (timeout || 10000);
+    while (Date.now() < until) {
+      try {
+        if (await page.ev(expression)) return true;
+      } catch (err) { /* the page is still loading */ }
+      await wait(100);
+    }
+    return false;
+  };
+  page.setValue = function (selector, value) {
+    return page.ev("(function(){var el=document.querySelector(" + JSON.stringify(selector) +
+      ");if(!el)return false;el.value=" + JSON.stringify(value) +
+      ";el.dispatchEvent(new Event('input',{bubbles:true}));" +
+      "el.dispatchEvent(new Event('change',{bubbles:true}));return true;})()");
+  };
+  page.click = function (selector) {
+    return page.ev("(function(){var el=document.querySelector(" + JSON.stringify(selector) +
+      ");if(!el)return false;el.click();return true;})()");
+  };
+  page.submit = function (selector) {
+    return page.ev("(function(){var el=document.querySelector(" + JSON.stringify(selector) +
+      ");if(!el)return false;el.requestSubmit();return true;})()");
+  };
+  page.shot = async function (name) {
+    try {
+      fs.mkdirSync(SHOTS, { recursive: true });
+      const out = await cdp.send("Page.captureScreenshot", { format: "png" }, page.session);
+      fs.writeFileSync(nodePath.join(SHOTS, name + ".png"), Buffer.from(out.data, "base64"));
+    } catch (err) { /* a screenshot is for the owner, not a check */ }
+  };
+  page.dispose = async function () {
+    try {
+      await cdp.send("Target.disposeBrowserContext", {
+        browserContextId: page.context
+      }, undefined);
+    } catch (err) { /* the context is already gone */ }
+  };
+  return page;
+}
+
+const VIEWPORTS = [
+  { name: "phone", width: 430, height: 932, scale: 3, mobile: true },
+  { name: "desktop", width: 1280, height: 800, scale: 1, mobile: false }
+];
+
+async function layout(page, label) {
+  const out = await page.ev("(function(){return {inner:window.innerWidth," +
+    "scroll:document.documentElement.scrollWidth," +
+    "body:document.body?document.body.scrollWidth:0," +
+    "lang:document.documentElement.lang,dir:document.documentElement.dir," +
+    "viewport:Boolean(document.querySelector('meta[name=viewport]'))," +
+    "title:document.title};})()");
+  ok(label + ": no horizontal overflow", out && out.inner > 0 &&
+    out.scroll <= out.inner + 1 && out.body <= out.inner + 1,
+    JSON.stringify(out));
+  ok(label + ": the page declares its language, direction and viewport",
+    out && out.viewport === true && Boolean(out.title) &&
+    out.lang === "en" && out.dir === "ltr", JSON.stringify(out));
+  return out;
+}
+
+async function accessibility(page, label) {
+  const out = await page.ev("(function(){var issues=[];" +
+    "var controls=document.querySelectorAll('input,select,textarea,button');" +
+    "function visible(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+    "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+    "var count=0;Array.prototype.forEach.call(controls,function(el){if(!visible(el))return;" +
+    "count+=1;var name='';if(el.tagName==='BUTTON'){name=String(el.textContent||'').trim()||" +
+    "el.getAttribute('aria-label')||'';}else{name=el.getAttribute('aria-label')||" +
+    "el.getAttribute('title')||'';if(!name&&el.labels&&el.labels.length){" +
+    "name=String(el.labels[0].textContent||'').trim();}}" +
+    "if(!name)issues.push('no name: '+el.tagName+'#'+el.id);" +
+    "var r=el.getBoundingClientRect();if(r.height<24||r.width<24)issues.push(" +
+    "'small target: '+(el.id||el.tagName)+' '+Math.round(r.width)+'x'+Math.round(r.height));});" +
+    "var images=document.querySelectorAll('img:not([alt])').length;" +
+    "if(images)issues.push('an image without alt: '+images);" +
+    "return {issues:issues,count:count};})()");
+  ok(label + ": every control has a name and a target size of 24 px or more",
+    out && out.issues.length === 0 && out.count > 0,
+    out ? out.issues.join(" | ") + " (controls " + out.count + ")" : "no answer");
+}
+
+async function cleanErrors(page, label) {
+  ok(label + ": no console error and no uncaught exception",
+    page.errors.length === 0, page.errors.join(" | "));
+}
+
+async function signIn(page, email, password) {
+  await page.setValue("#email", email);
+  await page.setValue("#password", password);
+  await page.submit("#in");
+}
+
+async function checkLanguageToggle(page, label) {
+  await page.click("[data-lang='fa']");
+  const fa = await page.waitFor("document.documentElement.lang === 'fa'", 5000);
+  const faLayout = await page.ev("(function(){return {inner:window.innerWidth," +
+    "scroll:document.documentElement.scrollWidth," +
+    "body:document.body?document.body.scrollWidth:0,dir:document.documentElement.dir," +
+    "pressed:document.querySelector(\"[data-lang='fa']\").getAttribute('aria-pressed')};})()");
+  ok(label + ": the Persian switch makes the page RTL without overflow",
+    fa && faLayout && faLayout.dir === "rtl" && faLayout.pressed === "true" &&
+    faLayout.scroll <= faLayout.inner + 1 && faLayout.body <= faLayout.inner + 1,
+    JSON.stringify(faLayout));
+  await page.click("[data-lang='en']");
+  const en = await page.waitFor("document.documentElement.lang === 'en'", 5000);
+  ok(label + ": the English switch returns the page to LTR",
+    en && (await page.ev("document.documentElement.dir")) === "ltr");
+}
+
+async function companyScenario(page, viewport, data) {
+  let started = 0;
+  const label = "company/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-company.html?id=" + encodeURIComponent(data.companyId));
+  ok(label + ": the page loads for a signed-out visitor", opened &&
+    await page.waitFor("document.getElementById('in') !== null", 8000));
+  await layout(page, label + " signed out");
+  await accessibility(page, label + " signed out");
+  started = Date.now();
+  await signIn(page, "owner@example.com", OWNER_PASS);
+  const ready = await page.waitFor("document.getElementById('look') !== null && " +
+    "document.body.textContent.indexOf(" + JSON.stringify(data.companyName) + ") >= 0", 10000);
+  const elapsed = Date.now() - started;
+  ok(label + ": the owner signs in and the 360 view renders in under 8 s",
+    ready && elapsed < 8000, elapsed + " ms");
+  await layout(page, label + " signed in");
+  await accessibility(page, label + " signed in");
+  const view = await page.ev("(function(){var text=document.body.textContent||'';" +
+    "var row=document.querySelector('#app table tbody tr');var table=document.querySelector('#app table');" +
+    "return {text:text,row:row?row.textContent.replace(/\\s+/g,' ').trim():''," +
+    "scrolls:document.querySelectorAll('#app .scroll').length," +
+    "inside:Boolean(table&&table.parentElement&&table.parentElement.classList.contains('scroll'))," +
+    "overflow:table?getComputedStyle(table.parentElement).overflowX:'none'," +
+    "nested:document.querySelectorAll('#app section.panel section.panel').length};})()");
+  ok(label + ": the company, its case and the contact are on one screen",
+    view && view.text.indexOf(data.companyName) >= 0 &&
+    view.text.indexOf(data.caseId) >= 0 &&
+    view.text.indexOf("browser.360@example.com") >= 0,
+    view ? view.text.slice(0, 160) : "no view");
+  ok(label + ": the case table sits in a horizontal scroll wrapper and the panels are not nested",
+    view && view.row.indexOf(data.caseId) >= 0 && view.row.indexOf("export") >= 0 &&
+    view.inside && view.overflow === "auto" && view.nested === 0,
+    view ? JSON.stringify([view.row, view.inside, view.overflow, view.nested]) : "no view");
+  await page.shot("company-" + viewport.name);
+  await checkLanguageToggle(page, label);
+  await page.click("#out");
+  ok(label + ": signing out returns the sign-in form",
+    await page.waitFor("document.getElementById('in') !== null", 5000));
+  await cleanErrors(page, label);
+}
+
+async function supplierScenario(page, viewport, data) {
+  const label = "supplier/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-supplier.html");
+  ok(label + ": the page loads for a signed-out visitor", opened &&
+    await page.waitFor("document.getElementById('in') !== null", 8000));
+  await layout(page, label + " signed out");
+  await accessibility(page, label + " signed out");
+  const started = Date.now();
+  await signIn(page, data.email, PASS);
+  const ready = await page.waitFor("document.getElementById('fileForm') !== null && " +
+    "document.body.textContent.indexOf(\"Needs more information\") >= 0", 10000);
+  const elapsed = Date.now() - started;
+  ok(label + ": the supplier signs in and its own file waits for an answer in under 8 s",
+    ready && elapsed < 8000, elapsed + " ms");
+  await layout(page, label + " signed in");
+  await accessibility(page, label + " signed in");
+  await page.setValue("#fileAnswer", "Browser answer: the lab report is attached");
+  await page.submit("#fileForm");
+  const answered = await page.waitFor("document.body.textContent.indexOf(\"Under review\") >= 0 && " +
+    "document.body.textContent.indexOf(\"Browser answer: the lab report is attached\") >= 0", 10000);
+  ok(label + ": the answer is sent from the page and the file reads Under review",
+    answered && await page.ev("document.getElementById('fileForm') === null"));
+  await layout(page, label + " after the answer");
+  await page.shot("supplier-" + viewport.name);
+  await checkLanguageToggle(page, label);
+  await page.click("#out");
+  await cleanErrors(page, label);
+}
+
+async function portalScenario(page, viewport, data) {
+  const label = "portal/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-portal.html");
+  ok(label + ": the portal loads for a signed-out visitor", opened &&
+    await page.waitFor("document.getElementById('in') !== null", 8000));
+  await layout(page, label + " signed out");
+  await accessibility(page, label + " signed out");
+  const started = Date.now();
+  await signIn(page, data.email, PASS);
+  const ready = await page.waitFor("document.querySelector('#pathPick') !== null && " +
+    "document.querySelectorAll('#app table tbody tr').length >= 2", 10000);
+  const elapsed = Date.now() - started;
+  ok(label + ": the buyer signs in and its two cases with their path filter load in under 8 s",
+    ready && elapsed < 8000, elapsed + " ms");
+  await layout(page, label + " signed in");
+  await accessibility(page, label + " signed in");
+  const labels = await page.ev("(function(){var out=[];" +
+    "document.querySelectorAll('#app table tbody tr').forEach(function (tr) {" +
+    "out.push(tr.textContent.replace(/\\s+/g,' ').trim());});return out;})()");
+  ok(label + ": each case carries its trade path label, not the raw key only",
+    labels.some(function (one) { return one.indexOf("Saffron") >= 0 && one.indexOf("Export") >= 0; }) &&
+    labels.some(function (one) { return one.indexOf("Dates") >= 0 && one.indexOf("Domestic") >= 0; }),
+    JSON.stringify(labels));
+  const tableInScroll = await page.ev("(function(){var t=document.querySelector('#app table');" +
+    "return Boolean(t&&t.parentElement&&t.parentElement.classList.contains('scroll')&&" +
+    "getComputedStyle(t.parentElement).overflowX==='auto');})()");
+  ok(label + ": the case table sits in a horizontal scroll wrapper", tableInScroll === true);
+  await page.setValue("#pathPick", "export");
+  const onlyExport = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "return rows.length===1&&rows[0].textContent.indexOf('Saffron')>=0&&" +
+    "rows[0].textContent.indexOf('Export')>=0;})()", 5000);
+  ok(label + ": the path filter keeps the export case only", onlyExport);
+  await page.setValue("#pathPick", "domestic");
+  const onlyDomestic = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "return rows.length===1&&rows[0].textContent.indexOf('Dates')>=0&&" +
+    "rows[0].textContent.indexOf('Domestic')>=0;})()", 5000);
+  ok(label + ": the path filter keeps the domestic case only", onlyDomestic);
+  await page.setValue("#pathPick", "");
+  const allAgain = await page.waitFor("document.querySelectorAll('#app table tbody tr').length >= 2", 5000);
+  ok(label + ": the filter returns to every case", allAgain);
+  const before = await page.ev("document.querySelectorAll('#app table tbody tr').length");
+  await page.setValue("#product", "Pistachio kernels");
+  await page.setValue("#qty", "5 tons");
+  await page.setValue("#path", "import");
+  await page.setValue("#dest", "DE");
+  await page.submit("#req");
+  const created = await page.waitFor("document.body.textContent.indexOf(\"The request was opened.\") >= 0 && " +
+    "document.querySelectorAll('#app table tbody tr').length === " + (before + 1) +
+    " && document.body.textContent.indexOf('Pistachio kernels') >= 0", 10000);
+  ok(label + ": the buyer opens a request through the page and it appears with its path label",
+    created && (await page.ev("document.body.textContent.indexOf('Import') >= 0")) === true);
+  await layout(page, label + " after the new case");
+  await page.shot("portal-" + viewport.name);
+  await checkLanguageToggle(page, label);
+  const faOption = await page.ev("(function(){document.querySelector(\"[data-lang='fa']\").click();" +
+    "return true;})()");
+  const rtlOption = await page.waitFor("document.documentElement.lang === 'fa' && " +
+    "(function(){var o=document.querySelector(\"#pathPick option[value='export']\");" +
+    "return Boolean(o&&o.textContent.indexOf('صادرات')>=0);})()", 5000);
+  ok(label + ": the Persian page shows the path filter in Persian", faOption === true && rtlOption);
+  await page.click("[data-lang='en']");
+  await page.waitFor("document.documentElement.lang === 'en'", 5000);
+  await page.click("#out");
+  await cleanErrors(page, label);
+}
+
+async function main() {
+  if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
+  const bin = chromePath();
+  if (!bin) {
+    console.log("[irx] browser test: skipped (no Chrome binary found)");
+    return;
+  }
+  const env = Object.assign({}, process.env, {
+    PORT: String(PORT), IRX_ENV: "preview", OWNER_PASSWORD: OWNER_PASS,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", OWNER_EMAIL: "owner@example.com",
+    OWNER_NAME: "Browser Test Owner", IRX_READ_KEY: "", DATABASE_URL: "",
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const server = spawn(process.execPath,
+    [nodePath.join(__dirname, "..", "server", "index.js")], {
+      env: env, stdio: ["ignore", "pipe", "pipe"]
+    });
+  let serverLog = "";
+  server.stdout.on("data", function (chunk) { serverLog += String(chunk); });
+  server.stderr.on("data", function (chunk) { serverLog += String(chunk); });
+  let chrome = null;
+  let cdp = null;
+  try {
+    let up = false;
+    for (let i = 0; i < 120; i += 1) {
+      try { if ((await ask("/api/health")).status === 200) { up = true; break; } }
+      catch (err) {}
+      await wait(250);
+    }
+    ok("the browser test server starts in memory mode", up === true, serverLog);
+    if (!up) return;
+
+    /* ---- The records the pages read: two supplier files, two buyer cases and
+       one company with its case, all made through the real routes first ---- */
+    const owner = await login("owner@example.com", OWNER_PASS);
+    ok("the owner signs in for the browser test", owner.status === 200 && Boolean(owner.cookie));
+    const ownerCookie = owner.cookie;
+    const suppliers = [];
+    for (const one of [
+      { product: "Pistachio kernels", email: "browser.supplier1@example.com",
+        name: "Browser Supplier One", account: "browser.s1@example.com" },
+      { product: "Walnuts", email: "browser.supplier2@example.com",
+        name: "Browser Supplier Two", account: "browser.s2@example.com" }
+    ]) {
+      const registered = await ask("/api/public/supplier", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ product: one.product, country: "IR", category: "Nuts",
+          description: "Browser supplier file", company: one.name, contact: "Ali",
+          email: one.email, levels: ["CIF"] }) });
+      const queue = await ask("/api/intake", { headers: { cookie: ownerCookie } });
+      const row = ((queue.body && queue.body.items) || []).filter(function (item) {
+        return item && item.code === (registered.body && registered.body.code);
+      })[0] || {};
+      await ask("/api/action", { method: "POST", headers: headers(ownerCookie),
+        body: JSON.stringify({ type: "intake-move", id: row.id, status: "needs_info",
+          requestId: "browser-needs-" + one.account }) });
+      const account = await inviteAccount(ownerCookie, one.name, one.account,
+        "supplier", row.id);
+      suppliers.push({ fileId: row.id, email: one.account, account: account });
+    }
+    ok("two supplier files are linked to two accounts and wait for an answer",
+      suppliers.every(function (one) {
+        return Boolean(one.fileId) && one.account && one.account.signed &&
+          one.account.signed.status === 200;
+      }));
+
+    const buyerAccount = await inviteAccount(ownerCookie, "Browser Buyer",
+      "browser.buyer@example.com", "sales", "");
+    const buyerCookie = buyerAccount.cookie;
+    const caseExport = await ask("/api/requests", { method: "POST",
+      headers: headers(buyerCookie),
+      body: JSON.stringify({ product: "Saffron", qty: "12 kg", path: "export",
+        destCountry: "DE" }) });
+    const caseDomestic = await ask("/api/requests", { method: "POST",
+      headers: headers(buyerCookie),
+      body: JSON.stringify({ product: "Dates", qty: "40 tons", path: "domestic",
+        destCountry: "DE" }) });
+    ok("the buyer account has an export and a domestic case for the portal",
+      buyerCookie && caseExport.status === 200 && caseDomestic.status === 200);
+
+    const company = await ask("/api/parties", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "Browser 360 Co",
+        country: "DE", contact: { name: "Browser Contact", email: "browser.360@example.com" } }) });
+    const companyId = String((company.body && company.body.party && company.body.party.id) || "");
+    const companyBuyer = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "buyer-create", company: "Browser 360 Co",
+        country: "Germany", requestId: "browser-360-buyer" }) });
+    const companyCase = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "request-create", buyerId: companyBuyer.body.id,
+        product: "Pistachio kernels", qty: 10, incoterm: "CIF", destCountry: "DE",
+        path: "export", requestId: "browser-360-case" }) });
+    const companyData = { companyId: companyId, companyName: "Browser 360 Co",
+      caseId: String((companyCase.body && companyCase.body.id) || "") };
+    ok("the company, its buyer and its case are ready for the 360 page",
+      Boolean(companyId) && companyBuyer.status === 200 && companyCase.status === 200,
+      companyCase.text.slice(0, 120));
+    const portalData = { email: "browser.buyer@example.com" };
+
+    chrome = await launchChrome(bin);
+    const ws = await openSocket(chrome.socket);
+    cdp = new CDP(ws);
+    const version = await cdp.send("Browser.getVersion", {});
+    console.log("[irx] browser test: " + String(version.product || "Chrome") + " at " +
+      PORT + " (memory server)");
+
+    for (const viewport of VIEWPORTS) {
+      const page = await openPage(cdp, viewport);
+      try {
+        await companyScenario(page, viewport, companyData);
+      } finally { await page.dispose(); }
+      const pageTwo = await openPage(cdp, viewport);
+      try {
+        await supplierScenario(pageTwo, viewport,
+          { email: suppliers[viewport.name === "phone" ? 0 : 1].email });
+      } finally { await pageTwo.dispose(); }
+      const pageThree = await openPage(cdp, viewport);
+      try {
+        await portalScenario(pageThree, viewport, portalData);
+      } finally { await pageThree.dispose(); }
+    }
+    await cdp.send("Browser.close", {});
+    cdp.close();
+  } catch (err) {
+    ok("the browser test completes", false, (err && err.stack) || err);
+  } finally {
+    try { if (cdp) cdp.close(); } catch (err) {}
+    try { if (chrome && chrome.child) chrome.child.kill("SIGKILL"); } catch (err) {}
+    try { if (server) server.kill("SIGKILL"); } catch (err) {}
+    try { if (chrome && chrome.dir) fs.rmSync(chrome.dir, { recursive: true, force: true }); }
+    catch (err) {}
+  }
+}
+
+main().then(function () {
+  if (failures.length) {
+    console.error("[irx] browser test FAILED: " + failures.join(" | "));
+    process.exit(1);
+  }
+  console.log("[irx] browser test: " + passed + " checks passed, " +
+    "phone 430x932 and desktop 1280x800, screenshots in browser-shots/");
+  process.exit(0);
+}).catch(function (err) {
+  console.error("[irx] browser test failed:", (err && err.stack) || err);
+  process.exit(1);
+});

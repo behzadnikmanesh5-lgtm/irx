@@ -17,4 +17,7 @@ irx-backup-*.json
 # The publish output is built from the allowlist, never committed.
 _site/
 
+# The browser test's screenshots are an artifact of the run, not a source file.
+browser-shots/
+
 .DS_Store
