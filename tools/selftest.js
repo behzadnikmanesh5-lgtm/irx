@@ -6753,6 +6753,7 @@ ok("the audit trail can be read, and only read",
     return require("fs").readFileSync(require("path").join(__dirname, "..", file), "utf8");
   };
   const scopeForTest = require("../server/scope.js");
+  const actions = require("../server/actions.js");
   const boss = scopeForTest.person({ id: "USR-OWNER", role: "owner" });
   const sellerA = scopeForTest.person({ id: "USR-A", role: "sales" });
   const sellerB = scopeForTest.person({ id: "USR-B", role: "sales" });
@@ -6900,7 +6901,7 @@ ok("the audit trail can be read, and only read",
 
   const docs = require("../server/documents.js");
   docs.forget();
-  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
     Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
   const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
     Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);

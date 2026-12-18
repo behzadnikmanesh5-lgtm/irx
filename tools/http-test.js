@@ -1693,7 +1693,8 @@ async function round40Test() {
     })[0] || {};
     ok("only the owner releases a held message, its release queues it once and a second is refused",
       salesReview.status === 403 && released.status === 200 &&
-      released.body.queued === true && twice.status === 400 &&
+      released.body.answer && released.body.answer.queued === true &&
+      twice.status === 400 &&
       stateReleased.outbox.length === 1 &&
       stateReleased.outbox[0].messageId === heldId && releasedRow.held === false,
       JSON.stringify([salesReview.status, released.status, twice.status,
@@ -1712,7 +1713,7 @@ async function round40Test() {
       rejectedRow.held === false);
 
     /* ---- an image document is kept without its metadata ---- */
-    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
       Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
     const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
       Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);

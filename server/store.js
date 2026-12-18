@@ -759,6 +759,9 @@ async function send(payload) {
     const sent = false;
     const made = change.result;
     const answer = { ok: true, id: made.id, sent: sent, at: made.at,
+      /* A message with a way to reach someone round IRX is held for the owner:
+         it is not queued and its flags say what was found in it. */
+      held: Boolean(made.held), flags: made.flags || null,
       /* The delivery's own row, so the page can say whether the message is waiting
          for a channel or was handed over in this request. */
       outbox: made.outbox || "",

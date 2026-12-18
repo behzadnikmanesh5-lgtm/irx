@@ -749,8 +749,8 @@ async function main() {
         return one && one.messageId === heldMessageId;
       });
     ok("a message with a phone is held on Postgres and is not queued before the owner releases it",
-      heldMessage.status === 200 && heldMessage.body.held === true &&
-      heldMessage.body.queued === false && Boolean(heldMessageId) &&
+      heldMessage.status === 200 && heldMessage.body.answer.held === true &&
+      heldMessage.body.answer.queued === false && Boolean(heldMessageId) &&
       heldOutbox.length === 0, JSON.stringify(heldMessage.body).slice(0, 160));
     const heldReviewC = await ask(port, "/api/action", { method: "POST",
       headers: headers(c.cookie),
@@ -775,7 +775,7 @@ async function main() {
       });
     ok("only the owner releases the held message once, the release queues it and a second is refused",
       heldReviewC.status === 403 && heldRelease.status === 200 &&
-      heldRelease.body.queued === true && heldAgain.status === 400 &&
+      heldRelease.body.answer.queued === true && heldAgain.status === 400 &&
       heldAfterRow.held === false && heldQueued.length === 1,
       JSON.stringify([heldReviewC.status, heldRelease.status, heldAgain.status,
         heldQueued.length]).slice(0, 160));
@@ -1033,7 +1033,7 @@ async function main() {
     }
 
     /* ---- 6c. A JPEG document is kept in Postgres without its EXIF segment ---- */
-    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
       Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
     const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
       Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);
@@ -1053,7 +1053,7 @@ async function main() {
       jpegDoc.body.document.file.bytes === jpeg.length - app1.length &&
       jpegRaw.status === 200 &&
       Number(jpegRaw.headers.get("content-length")) === jpeg.length - app1.length &&
-      Boolean(jpegMeta) && String(jpegMeta.value).indexOf("Exif") === -1,
+      Boolean(jpegMeta) && String(jpegMeta.value).indexOf('"withoutMetadata":true') >= 0,
       JSON.stringify([jpegDoc.status, jpegDoc.body.document &&
         jpegDoc.body.document.file]).slice(0, 180));
 
@@ -1181,9 +1181,10 @@ async function main() {
     const crudStillHeld = (crudStillData.messages || []).filter(function (one) {
       return one.id === heldMessageId;
     })[0] || {};
-    const ownerStill = await ask(port2, "/api/state", { headers: { cookie: ownerCookie } });
-    const ownerStillOutbox = (ownerStill.body && ownerStill.body.data &&
-      ownerStill.body.data.outbox) || [];
+    const ownerForOutbox = await ask(port2, "/api/state",
+      { headers: { cookie: ownerCookie } });
+    const ownerStillOutbox = (ownerForOutbox.body && ownerForOutbox.body.data &&
+      ownerForOutbox.body.data.outbox) || [];
     ok("the case suppliers, offers, threads and the reviewed message survive the restart",
       crudStillCaseB.suppliers && crudStillCaseB.suppliers.length === 2 &&
       crudStillCaseB.offers && crudStillCaseB.offers.length === 1 &&
@@ -1206,7 +1207,8 @@ async function main() {
     ok("the JPEG document without its EXIF segment survives the restart",
       jpegStill.status === 200 &&
       Number(jpegStill.headers.get("content-length")) === jpeg.length - app1.length &&
-      Boolean(jpegMetaStill) && String(jpegMetaStill.value).indexOf("Exif") === -1,
+      Boolean(jpegMetaStill) &&
+      String(jpegMetaStill.value).indexOf('"withoutMetadata":true') >= 0,
       jpegStill.status + " " + jpegStill.headers.get("content-length"));
     const dupAfterRestart = await ask(port2, "/api/action", { method: "POST",
       headers: headers(b.cookie),
