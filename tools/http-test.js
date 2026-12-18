@@ -2448,10 +2448,12 @@ async function main() {
     /* ---- a contact carries its whole card: company, country, city, the way to
        reach it, role, language, tags, status and note; a second contact with the
        same e-mail or phone is a conflict, and an edit changes only what it names ---- */
-    const cardAction = function (body) {
-      return ask("/api/action", { method: "POST",
+    const cardAction = async function (body) {
+      const out = await ask("/api/action", { method: "POST",
         headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie },
         body: JSON.stringify(body) });
+      try { out.body = JSON.parse(out.text); } catch (err) { out.body = null; }
+      return out;
     };
     const cardState = async function () {
       const out = await ask("/api/state", { headers: { cookie: cookie } });

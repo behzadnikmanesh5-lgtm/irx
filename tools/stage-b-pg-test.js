@@ -550,11 +550,11 @@ async function main() {
       editedRow.tags.join(",") === "vip,priority" &&
       editedRow.note === "PG contact note edited",
       JSON.stringify(editedRow).slice(0, 160));
-    ok("another account cannot edit account B's contact, and an unknown contact is 400",
+    ok("another account cannot edit account B's contact, and the owner is refused an unknown contact",
       (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
         body: JSON.stringify({ type: "contact-edit", id: contactId, note: "C edited",
           requestId: "pg-contact-edit-c" }) })).status === 403 &&
-      (await ask(port, "/api/action", { method: "POST", headers: headers(b.cookie),
+      (await ask(port, "/api/action", { method: "POST", headers: headers(ownerCookie),
         body: JSON.stringify({ type: "contact-edit", id: "C-NOT-THERE", note: "none",
           requestId: "pg-contact-edit-none" }) })).status === 400);
     const channelOff = await ask(port, "/api/action", { method: "POST",

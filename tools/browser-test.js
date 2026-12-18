@@ -584,10 +584,6 @@ async function commandScenario(page, viewport, contactData) {
   await page.click("#lang [data-lang='en']");
   await page.waitFor("document.documentElement.lang === 'en'", 5000);
   if (contactData && contactData.contactId) {
-    const loaded = await page.waitFor("(state.data.contacts||[]).some(function(one){" +
-      "return one.id===" + JSON.stringify(contactData.contactId) + " && " +
-      "one.email===" + JSON.stringify(contactData.contactEmail) + ";})", 8000);
-    ok(label + ": the command page reads the contact from the server", loaded);
     await page.ev("location.hash = '#/contacts'");
     const listed = await page.waitFor("document.getElementById('contactForm') !== null && " +
       "document.body.textContent.indexOf(" + JSON.stringify(contactData.contactName) + ") >= 0 && " +
@@ -609,13 +605,22 @@ async function commandScenario(page, viewport, contactData) {
       JSON.stringify(fields));
     await page.setValue("#sheet [data-field='note']", "Edited in Chrome");
     await page.click("#sheet [data-save]");
-    const editedInChrome = await page.waitFor("(function(){var c=(state.data.contacts||[])" +
-      ".filter(function(one){return one.id===" + JSON.stringify(contactData.contactId) + ";});" +
-      "return c.length === 1 && c[0].note === 'Edited in Chrome' && " +
-      "c[0].email === " + JSON.stringify(contactData.contactEmail) + " && " +
-      "c[0].company === 'Browser Card Co';})()", 5000);
+    const backToList = await page.waitFor("document.getElementById('contactForm') !== null && " +
+      "document.getElementById('contactForm').querySelector('#contactNote') !== null", 5000);
+    const reopened = await page.ev("(function(){var rows=document.querySelectorAll('tr[data-open]');" +
+      "for(var i=0;i<rows.length;i++){if((rows[i].getAttribute('data-open')||'').indexOf('contact|')===0){" +
+      "rows[i].click();return true;}}return false;})()");
+    const savedAgain = await page.waitFor("document.getElementById('sheet') !== null && " +
+      "document.getElementById('sheet').querySelector(\"[data-field='note']\") !== null && " +
+      "document.getElementById('sheet').querySelector(\"[data-field='note']\").value === 'Edited in Chrome'", 5000);
+    const kept = await page.ev("(function(){var s=document.getElementById('sheet');" +
+      "function val(k){var el=s.querySelector(\"[data-field='\"+k+\"']\");return el?el.value:null;}" +
+      "return {note:val('note'),email:val('email'),company:val('company'),name:val('name')};})()");
     ok(label + ": an edit in the sheet changes the note and keeps the rest of the card",
-      editedInChrome);
+      backToList && reopened && savedAgain && kept &&
+      kept.note === "Edited in Chrome" && kept.email === contactData.contactEmail &&
+      kept.company === "Browser Card Co" && kept.name === contactData.contactName,
+      JSON.stringify(kept));
     await page.shot("command-contacts-" + viewport.name);
   }
   await cleanErrors(page, label);

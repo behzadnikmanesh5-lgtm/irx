@@ -843,8 +843,14 @@ async function write(client, doc, full, audit) {
   /* A card whose contact has left the book goes with its row, in the same
      transaction: a contact restored from the trash brings its own card back
      from the record it was trashed as, and no stale card is left in `meta`. */
-  await client.query("delete from meta where key like $1 and key <> all($2::text[])",
-    [CONTACT_CARD_PREFIX + "%", heldCards]);
+  const staleCards = await client.query(
+    "select key, value from meta where key like $1", [CONTACT_CARD_PREFIX + "%"]);
+  for (const row of (staleCards.rows || [])) {
+    const key = String(row.key || "");
+    if (key && heldCards.indexOf(key) === -1) {
+      await client.query("delete from meta where key = $1", [key]);
+    }
+  }
 
   /* The supplier intake: the two answers a supplier gives, its own private
      details beside them, and the status that decides whether the product may
