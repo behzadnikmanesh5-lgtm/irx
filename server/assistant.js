@@ -102,4 +102,4 @@ async function chat(text, history, hooks) {
   throw new Error("the assistant could not answer: " + String(answer.why || answer.code));
 }
 
-module.exports = { chat: chat };
+module.exports = { chat: chat, SYSTEM: SYSTEM };

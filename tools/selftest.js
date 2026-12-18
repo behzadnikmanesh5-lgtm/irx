@@ -897,6 +897,19 @@ ok("the assistant still refuses a dangerous request",
 ok("the assistant still answers without a key, from the templates",
   assistantSays("hello") === "No model key is set, so I answer from the prepared templates. Enter ANTHROPIC_API_KEY or AI_API_KEY in the app's API keys to get real answers.");
 
+/* P1 1.19 — the first-message rule, named and tested on the instructions the
+   assistant is given: the first message to a buyer carries no quantity and no
+   price; it asks what the buyer needs, the packing and the destination; the
+   numbers are agreed privately after the reply. What a model does with the
+   instruction is not claimed here (no paid call). */
+const assistantRules = require("../server/assistant.js");
+ok("the first-message rule is named and tested in the assistant's own instructions",
+  typeof assistantRules.SYSTEM === "string" &&
+  /first message to a buyer never carries a quantity or a price/i.test(assistantRules.SYSTEM) &&
+  /first ask what the buyer needs, packing and destination/i.test(assistantRules.SYSTEM) &&
+  /numbers are agreed privately after the reply/i.test(assistantRules.SYSTEM),
+  String(assistantRules.SYSTEM || "").slice(0, 80));
+
 /* The case: one number, one road forward, several suppliers without mixing,
    and a buyer who never sees a supplier's name. No database, no clock. */
 const request = require("../server/request.js");

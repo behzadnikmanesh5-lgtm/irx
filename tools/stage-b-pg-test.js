@@ -147,6 +147,7 @@ async function main() {
   let server = null;
   let server2 = null;
   let server3 = null;
+  let raceServer = null;
 
   async function reset() {
     const client = new Client({ connectionString: URL_, ssl: false });
@@ -601,6 +602,47 @@ async function main() {
       contactBackDb && contactBackDb.email === "pg.contact@example.com",
       JSON.stringify(contactBackRow).slice(0, 140));
 
+    /* P1 1.18 — a message goes to the trash and comes back on the real
+       Postgres, with its own id, its text and its owner; another account
+       neither reads the basket item nor restores it. */
+    const bMessage = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "message-create", fa: "پیام PG", en: "PG message",
+        buyer: "PG Buyer", requestId: "pg-message-create" }) });
+    const bMessageId = String((bMessage.body && bMessage.body.id) || "");
+    const bMsgTrash = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "message-delete", id: bMessageId,
+        requestId: "pg-message-delete" }) });
+    const stateMsgTrash = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const msgTrashRow = ((stateMsgTrash.body && stateMsgTrash.body.data &&
+      stateMsgTrash.body.data.trash) || []).filter(function (one) {
+        return one && one.kind === "message" && one.record && one.record.id === bMessageId;
+      })[0] || null;
+    ok("a message goes to the trash and is read as a message row on Postgres",
+      bMessage.status === 200 && Boolean(bMessageId) && bMsgTrash.status === 200 &&
+      Boolean(msgTrashRow) &&
+      ((stateMsgTrash.body.data.messages) || []).every(function (one) {
+        return one.id !== bMessageId;
+      }), stateMsgTrash.text.slice(0, 140));
+    const msgBackC = await ask(port, "/api/action", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ type: "message-back", id: msgTrashRow && msgTrashRow.id,
+        requestId: "pg-message-back-c" }) });
+    const msgBack = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "message-back", id: msgTrashRow && msgTrashRow.id,
+        requestId: "pg-message-back" }) });
+    const stateMsgBack = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const msgBackRow = ((stateMsgBack.body && stateMsgBack.body.data &&
+      stateMsgBack.body.data.messages) || []).filter(function (one) {
+        return one.id === bMessageId;
+      })[0] || {};
+    ok("only its own account restores the message, with the same id and its text",
+      msgBackC.status === 403 && msgBack.status === 200 &&
+      msgBackRow.id === bMessageId && msgBackRow.en === "PG message" &&
+      msgBackRow.ownerId === b.id, JSON.stringify(msgBackRow).slice(0, 140));
+
     const buyerMoved = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "buyer-advance", id: bBuyer.body.id,
@@ -805,6 +847,54 @@ async function main() {
           one.ids.indexOf(String(buyerD.body.id || "")) >= 0;
       }), dedupeOut.text.slice(0, 200));
 
+    /* ---- 6b. Two servers, one version, real Postgres: one writer wins, the
+       other is refused 409 and the version in the database moves once ---- */
+    const racePort = 8139;
+    raceServer = await startServer(racePort, URL_);
+    ok("a second server starts on the same Postgres for the two-writer check",
+      raceServer.up === true, raceServer.log());
+    if (raceServer.up) {
+      const raceOwner = await login(racePort, OWNER.email, OWNER.password);
+      const raceStateA = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
+      const raceStateB = await ask(racePort, "/api/state",
+        { headers: { cookie: raceOwner.cookie } });
+      const versionA = Number((raceStateA.body && raceStateA.body.version) || 0);
+      const versionB = Number((raceStateB.body && raceStateB.body.version) || 0);
+      ok("both servers read the same version from the shared Postgres",
+        raceOwner.status === 200 && versionA === versionB && versionA > 0,
+        [versionA, versionB].join(","));
+      const baseRows = ((raceStateA.body && raceStateA.body.data &&
+        raceStateA.body.data.products) || []);
+      const rowsA = baseRows.concat([{ id: "p-race-a", fa: "کالای الف",
+        en: "Race product A", group: "test" }]);
+      const rowsB = baseRows.concat([{ id: "p-race-b", fa: "کالای ب",
+        en: "Race product B", group: "test" }]);
+      const raceSend = function (p, cookie, rows) {
+        return ask(p, "/api/action", { method: "POST", headers: headers(cookie),
+          body: JSON.stringify({ type: "records", list: "products", rows: rows, at: versionA }) });
+      };
+      const raced = await Promise.all([
+        raceSend(port, ownerCookie, rowsA),
+        raceSend(racePort, raceOwner.cookie, rowsB)
+      ]);
+      const statuses = raced.map(function (one) { return one.status; });
+      const winner = raced[0].status === 200 ? "p-race-a" : "p-race-b";
+      const loser = winner === "p-race-a" ? "p-race-b" : "p-race-a";
+      ok("two simultaneous writers on one version over two servers: one 200 and one 409",
+        statuses.filter(function (one) { return one === 200; }).length === 1 &&
+        statuses.filter(function (one) { return one === 409; }).length === 1,
+        statuses.join(","));
+      const raceAfter = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
+      const raceIds = ((raceAfter.body && raceAfter.body.data &&
+        raceAfter.body.data.products) || []).map(function (one) { return one.id; });
+      const raceVersion = Number((raceAfter.body && raceAfter.body.version) || 0);
+      ok("the winner's row is in Postgres, the loser's is not, and the version moved once",
+        raceIds.indexOf(winner) >= 0 && raceIds.indexOf(loser) === -1 &&
+        raceVersion === versionA + 1, [raceVersion, winner, loser].join("|"));
+      await stopServer(raceServer);
+      raceServer = null;
+    }
+
     /* ---- 7. The audit rows and the count of them ---- */
     const auditRows = await pool.query(
       "select action, record_table, record_id, actor, role from audit_event order by id");
@@ -897,13 +987,17 @@ async function main() {
     const crudStillTask = (crudStillData.tasks || []).filter(function (one) {
       return one.id === taskId;
     })[0] || {};
+    const crudStillMessage = (crudStillData.messages || []).filter(function (one) {
+      return one.id === bMessageId;
+    })[0] || {};
     ok("the archived, restored and status-changed rows survive the restart",
       crudStill.status === 200 && crudStillCase.id === crudCaseId &&
       crudStillCase.archived === true && crudStillContact.id === contactId &&
       crudStillContact.channel === "" && crudStillBuyer.stage === "verified" &&
-      crudStillTask.status === "done",
+      crudStillTask.status === "done" && crudStillMessage.id === bMessageId &&
+      crudStillMessage.en === "PG message" && crudStillMessage.ownerId === b.id,
       JSON.stringify([crudStillCase.archived, crudStillContact.id, crudStillBuyer.stage,
-        crudStillTask.status]).slice(0, 160));
+        crudStillTask.status, crudStillMessage.id]).slice(0, 160));
     const cardStill = await one("select email from contacts where id = $1", [contactId]);
     ok("the full contact card and its email column survive the restart",
       crudStillContact.email === "pg.contact@example.com" &&
@@ -1080,6 +1174,7 @@ async function main() {
     await stopServer(server);
     await stopServer(server2);
     await stopServer(server3);
+    await stopServer(raceServer);
     try { await pool.end(); } catch (err) {}
     try { await reset(); } catch (err) {}
   }
