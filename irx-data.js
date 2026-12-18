@@ -150,6 +150,15 @@ function irxSeedState() {
   const clone = function (value) {
     return JSON.parse(JSON.stringify(value));
   };
+  /* Every row of the seed is sample data and says so: the command page labels
+     each of them "Sample / نمونه", and a record added later carries no such
+     mark. Nothing is left as a sample figure without its label. */
+  const marked = function (list) {
+    return clone(list).map(function (one) {
+      if (one && typeof one === "object") one.sample = true;
+      return one;
+    });
+  };
 
   return {
     version: 2,
@@ -165,33 +174,35 @@ function irxSeedState() {
         outputs: unit.outputs,
         rate: unit.rate,
         monthCost: unit.monthCost,
-        last: unit.last
+        last: unit.last,
+        sample: true
       };
     }),
-    buyers: clone(BUYER_SEED),
-    suppliers: clone(SUPPLIER_SEED),
-    carriers: clone(CARRIER_SEED),
-    rfqs: clone(RFQ_SEED),
-    deals: clone(DEAL_SEED),
-    alerts: clone(ALERT_SEED).map(function (alert) {
+    buyers: marked(BUYER_SEED),
+    suppliers: marked(SUPPLIER_SEED),
+    carriers: marked(CARRIER_SEED),
+    rfqs: marked(RFQ_SEED),
+    deals: marked(DEAL_SEED),
+    alerts: marked(ALERT_SEED).map(function (alert) {
       alert.done = false;
       return alert;
     }),
-    tasks: clone(TASK_SEED),
+    tasks: marked(TASK_SEED),
     /* Every channel and product carries an id of its own, the same `c01`… and
        `p01`… the tables already hold, so one removed from the middle of the
        list takes its own id with it instead of handing it to the next record. */
-    channels: clone(CHANNEL_SEED).map(function (channel, at) {
+    channels: marked(CHANNEL_SEED).map(function (channel, at) {
       channel.id = channel.id || "c" + (at + 1 < 10 ? "0" + (at + 1) : String(at + 1));
       return channel;
     }),
-    regions: clone(REGION_SEED),
-    products: clone(PRODUCT_SEED).map(function (product, at) {
+    regions: marked(REGION_SEED),
+    products: marked(PRODUCT_SEED).map(function (product, at) {
       product.id = product.id || "p" + (at + 1 < 10 ? "0" + (at + 1) : String(at + 1));
       return product;
     }),
-    log: clone(LOG_SEED).map(function (item) {
-      return { at: Date.now() - item.minutes * 60000, fa: item.fa, en: item.en };
+    log: marked(LOG_SEED).map(function (item) {
+      return { at: Date.now() - item.minutes * 60000, fa: item.fa, en: item.en,
+        sample: true };
     })
   };
 }

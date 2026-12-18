@@ -1416,6 +1416,31 @@ ok("the page heading sample badge waits for a sample health answer",
   commandPage.indexOf("if (state.sample && title && !titleBadge)") > 0);
 ok("a hidden sample badge stays hidden despite the tag display rule",
   commandPage.indexOf("#sampleBadge[hidden] { display:none; }") > 0);
+/* M-107, the rest of it: every row of the seed says it is sample data, and
+   the command page labels each sample row beside its own name — no sample
+   figure sits on the page without its mark. */
+const seedForSample = require("../irx-data.js").irxSeedState();
+const seedSampleLists = ["units", "buyers", "suppliers", "carriers", "rfqs",
+  "deals", "alerts", "tasks", "products", "channels", "regions", "log"];
+ok("every row of the sample seed says it is sample data",
+  seedSampleLists.every(function (list) {
+    return Array.isArray(seedForSample[list]) && seedForSample[list].length > 0 &&
+      seedForSample[list].every(function (one) { return one && one.sample === true; });
+  }), seedSampleLists.filter(function (list) {
+    return !(Array.isArray(seedForSample[list]) && seedForSample[list].length > 0 &&
+      seedForSample[list].every(function (one) { return one && one.sample === true; }));
+  }).join(","));
+ok("a sample row is marked on the command page in both languages",
+  commandPage.indexOf('sampleRow: "Sample"') > 0 &&
+  commandPage.indexOf('sampleRow: "نمونه"') > 0 &&
+  commandPage.indexOf("function sampleMark(row)") > 0 &&
+  commandPage.indexOf("row && row.sample === true") > 0);
+ok("every record list on the command page marks its sample rows",
+  ["sampleMark(b)", "sampleMark(s)", "sampleMark(p)", "sampleMark(r)",
+    "sampleMark(x)", "sampleMark(c)", "sampleMark(task)", "sampleMark(alert)",
+    "sampleMark(region)"].every(function (mark) {
+    return commandPage.indexOf(mark) > 0;
+  }));
 
 const dueStart = commandPage.indexOf("  function dueText(days) {");
 const dueEnd = commandPage.indexOf("  function ageText(minutes) {", dueStart);
@@ -7151,9 +7176,9 @@ ok("the audit trail can be read, and only read",
         mSalesImport.status === 403 && mNoCsv.status === 400 && mBadCsv.status === 400 &&
         mBadUrl.status === 400 && mDraft.ok === true && mId.indexOf("MKR-") === 0 &&
         mDraft.review.status === "pending" &&
-        mDraft.review.counts.lines === 5 && mDraft.review.counts.good === 2 &&
+        mDraft.review.counts.lines === 5 && mDraft.review.counts.good === 3 &&
         mDraft.review.counts.bad === 1 && mDraft.review.counts.skipped === 1 &&
-        mDraft.review.good.length === 2 &&
+        mDraft.review.good.length === 3 &&
         mDraft.review.good[0].line === 2 && mDraft.review.good[0].id.indexOf("PRC-") === 0 &&
         mDraft.review.bad[0].line === 5 && mDraft.review.bad[0].why.indexOf("positive value") >= 0 &&
         mDraft.review.skipped[0].line === 3 &&
@@ -7170,11 +7195,11 @@ ok("the audit trail can be read, and only read",
       ok("nothing is recorded before the owner approves, then each candidate is recorded once",
         mListBefore.ok === true && mListBefore.count === 0 &&
         mSalesRead.status === 403 && mSalesApprove.status === 403 &&
-        mApprove.ok === true && mApprove.imported === 2 && mApprove.skipped === 0 &&
+        mApprove.ok === true && mApprove.imported === 3 && mApprove.skipped === 0 &&
         mApprove.review.status === "approved" &&
-        mApprove.review.imported.length === 2 &&
+        mApprove.review.imported.length === 3 &&
         mApproveTwice.conflict === true &&
-        mListAfter.ok === true && mListAfter.count === 2 &&
+        mListAfter.ok === true && mListAfter.count === 3 &&
         mReadReview.ok === true && mReadReview.review.status === "approved",
         JSON.stringify([mListBefore.count, mApprove.imported, mApproveTwice.status]).slice(0, 160));
       const mAgain = await mstore.propose({ csv: mCsv +
@@ -7195,12 +7220,12 @@ ok("the audit trail can be read, and only read",
         mRejectNoReason.status === 400 && mBuyerReject.status === 403 &&
         mRejected.ok === true && mRejected.review.status === "rejected" &&
         mRejected.review.rejectReason === "not this month" &&
-        mApproveRejected.conflict === true && mCountAfter.count === 2,
+        mApproveRejected.conflict === true && mCountAfter.count === 3,
         JSON.stringify([mRejectNoReason.status, mBuyerReject.status,
           mApproveRejected.status]).slice(0, 140));
       const mPublic = await mstore.list({ public: true, who: mBuyer });
       ok("the public market view shows the reference price and never a private quote's number or supplier",
-        mPublic.ok === true && mPublic.prices.length === 2 &&
+        mPublic.ok === true && mPublic.prices.length === 3 &&
         mPublic.prices.some(function (one) {
           return one.available === true && one.product === "pistachio";
         }) &&

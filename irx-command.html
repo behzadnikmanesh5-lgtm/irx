@@ -516,6 +516,7 @@
       add: "Add", save: "Save", cancel: "Cancel", close: "Close", all: "All",
       sample: "Sample data", emptyTitle: "Nothing here yet",
       sampleBadge: "SAMPLE DATA",
+      sampleRow: "Sample",
       sampleBadgeNote: "Every figure on this page is the sample seed. A record the server really holds is never labelled this way.",
       emptyText: "Records you add will appear here.", saved: "Saved.",
       requiredMsg: "Name and country are needed.", reset: "Restore sample data",
@@ -573,6 +574,7 @@
       add: "افزودن", save: "ذخیره", cancel: "انصراف", close: "بستن", all: "همه",
       sample: "دادهٔ نمونه", emptyTitle: "هنوز چیزی نیست",
       sampleBadge: "داده نمونه",
+      sampleRow: "نمونه",
       sampleBadgeNote: "همهٔ اعداد این صفحه دادهٔ نمونه است. رکوردی که سرور واقعاً نگه می‌دارد هرگز این نشان را نمی‌گیرد.",
       emptyText: "رکوردهایی که اضافه کنی اینجا می‌آیند.", saved: "ذخیره شد.",
       requiredMsg: "نام و کشور لازم است.", reset: "بازگردانی دادهٔ نمونه",
@@ -2212,7 +2214,7 @@
     var shown = items.slice(0, pageSize("buyers"));
     var rows = shown.map(function (b) {
       return "<tr data-open='buyer|" + state.data.buyers.indexOf(b) + "'>" +
-        "<td><b>" + hi(b.company) + "</b><br><small>" + esc(b.email || "") + "</small></td>" +
+        "<td><b>" + hi(b.company) + "</b>" + sampleMark(b) + "<br><small>" + esc(b.email || "") + "</small></td>" +
         "<td>" + esc(pick(b.country)) + "<br><small>" + esc(b.city || "") + "</small></td>" +
         "<td>" + stageTag(b.stage) + "</td><td>" + money(b.value) + "</td>" +
         "<td>" + num(buyerScore(b)) + "</td><td>" +
@@ -2296,7 +2298,7 @@
     }), { name: function (s) { return s.name || ""; } });
     var rows = items.slice(0, pageSize("suppliers")).map(function (s) {
       return "<tr data-open='supplier|" + state.data.suppliers.indexOf(s) + "'>" +
-        "<td><b>" + hi(s.name) + "</b><br><small>" + esc(pick(s.city)) + "</small></td>" +
+        "<td><b>" + hi(s.name) + "</b>" + sampleMark(s) + "<br><small>" + esc(pick(s.city)) + "</small></td>" +
         "<td>" + hi(s.product) + "</td><td>" + esc(s.capacity) + "</td>" +
         "<td>" + esc(s.moq) + "</td><td>" + num(s.score) + "</td>" +
         "<td>" + esc(levelWord(s.level)) +
@@ -2340,7 +2342,7 @@
       if (groups.indexOf(p.group) < 0) groups.push(p.group);
     });
     var rows = list.slice(0, pageSize("products")).map(function (p) {
-      return "<tr><td><b>" + hi(pick(p)) + "</b></td><td>" + esc(groupName(p.group)) + "</td>" +
+      return "<tr><td><b>" + hi(pick(p)) + "</b>" + sampleMark(p) + "</td><td>" + esc(groupName(p.group)) + "</td>" +
         "<td>" + num(rfqCount(p)) + " <button class='btn mini' type='button' data-del='products|" +
         state.data.products.indexOf(p) + "'>✕</button></td></tr>";
     }).join("") || emptyRow(3);
@@ -2372,7 +2374,7 @@
         ? num(value) : esc(t("unknown"));
     }
     var rows = items.slice(0, pageSize("rfqs")).map(function (r) {
-      return "<tr><td><b>" + esc(r.id) + "</b><br><small>" + hi(r.buyer) + "</small></td>" +
+      return "<tr><td><b>" + esc(r.id) + "</b>" + sampleMark(r) + "<br><small>" + hi(r.buyer) + "</small></td>" +
         "<td>" + (r.product ? hi(r.product) : esc(t("unknown"))) + "</td><td>" + field(r.qty) + "</td>" +
         "<td>" + field(pick(r.dest)) + "</td><td>" + dueText(r.dueInDays) + "</td>" +
         "<td>" + count(r.matched) + "</td><td>" + count(r.quotes) + "</td>" +
@@ -2491,7 +2493,7 @@
     });
     var rows = items.slice(0, pageSize("deals")).map(function (x) {
       return "<tr data-open='deal|" + state.data.deals.indexOf(x) + "'>" +
-        "<td><b>" + esc(x.id) + "</b><br><small>" + hi(x.product) + "</small></td>" +
+        "<td><b>" + esc(x.id) + "</b>" + sampleMark(x) + "<br><small>" + hi(x.product) + "</small></td>" +
         "<td>" + hi(x.buyerCompany) + "</td><td>" + esc(x.supplierName) + "</td>" +
         "<td>" + money(x.value) + "</td><td>" + money(x.commission) + "</td>" +
         "<td>" + stageTag(stageOf(x)) +
@@ -2531,7 +2533,7 @@
       return matches(c, ["name", "service", "capacity", "city", "moq"]);
     }), { name: function (c) { return c.name || ""; } });
     var rows = items.slice(0, pageSize("carriers")).map(function (c) {
-      return "<tr><td><b>" + hi(c.name) + "</b><br><small>" + esc(pick(c.city)) + "</small></td>" +
+      return "<tr><td><b>" + hi(c.name) + "</b>" + sampleMark(c) + "<br><small>" + esc(pick(c.city)) + "</small></td>" +
         "<td>" + esc(c.service) + "</td><td>" + esc(c.capacity) + "</td>" +
         "<td>" + num(c.score) +
         " <button class='btn mini' type='button' data-del='carriers|" +
@@ -2555,7 +2557,7 @@
       var index = state.data.tasks.indexOf(task);
       var done = task.status === "done";
       return "<tr><td><b style='text-decoration:" + (done ? "line-through;opacity:.55" : "none") + "'>" +
-        hi(task.title) + "</b></td><td>" + esc(task.owner || "—") + "</td>" +
+        hi(task.title) + "</b>" + sampleMark(task) + "</td><td>" + esc(task.owner || "—") + "</td>" +
         "<td>" + (done ? "<span class='tag good'>" + esc(t("done")) + "</span>" : dueText(task.dueInDays)) + "</td>" +
         "<td>" + (done ? "" : "<button class='btn mini' data-task='" + index + "'>" + esc(t("markDone")) + "</button>") +
         " <button class='btn mini' type='button' data-del='tasks|" + index + "'>✕</button>" +
@@ -2580,7 +2582,7 @@
       var kind = alert.level === "critical" ? "bad" : alert.level === "warning" ? "warn" : "blue";
       return "<tr><td><span class='tag " + kind + "'>" + esc(t(alert.level)) + "</span></td>" +
         "<td><b style='text-decoration:" + (alert.done ? "line-through;opacity:.55" : "none") + "'>" +
-        hi(state.lang === "fa" ? alert.fa : alert.en) + "</b><br><small>" + esc(alert.ref || "") + "</small></td>" +
+        hi(state.lang === "fa" ? alert.fa : alert.en) + "</b>" + sampleMark(alert) + "<br><small>" + esc(alert.ref || "") + "</small></td>" +
         "<td>" + ageText(alert.age) + "</td><td>" +
         (alert.done ? "<span class='tag good'>" + esc(t("done")) + "</span>"
           : "<button class='btn mini' data-alert='" + index + "'>" + esc(t("markDone")) + "</button>") +
@@ -2732,7 +2734,7 @@
 
   VIEWS.map = function () {
     var rows = state.data.regions.map(function (region) {
-      return "<tr><td><b>" + esc(pick(region)) + "</b></td><td>" + num(region.buyers) +
+      return "<tr><td><b>" + esc(pick(region)) + "</b>" + sampleMark(region) + "</td><td>" + num(region.buyers) +
         "</td><td>" + num(region.rfqs) + "</td></tr>";
     }).join("");
     return pageHead("map") +
@@ -4949,6 +4951,16 @@
     if (!rows.length) return;
     download("irx-" + kind + ".csv", csv(rows));
     toast(t("saved"));
+  }
+
+  /* Every sample row says so beside its own name: a row of the seed carries
+     `sample: true`, and a record added later carries none and is never
+     labelled. The label is on the row, not only in the page heading, so no
+     sample figure sits on the page without its own mark. */
+  function sampleMark(row) {
+    return row && row.sample === true
+      ? " <span class='tag warn sampleRow'>" + esc(t("sampleRow")) + "</span>"
+      : "";
   }
 
   /* Whether the figures on the page are the sample seed, or records the server

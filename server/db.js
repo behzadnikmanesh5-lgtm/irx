@@ -1106,6 +1106,22 @@ function readResultSets(results) {
 
 async function read(pool) {
   const seedDoc = irxSeedState();
+  /* The sample rows of the seed are marked in Postgres too: a row whose id is
+     one of the seed's own is sample data and the command page labels it; a row
+     the owner adds later has a new id and carries no mark. */
+  const seedIds = {};
+  ["units", "buyers", "suppliers", "rfqs", "deals", "tasks", "alerts",
+    "products", "channels"].forEach(function (list) {
+    const set = {};
+    (Array.isArray(seedDoc[list]) ? seedDoc[list] : []).forEach(function (one) {
+      if (one && one.id) set[String(one.id)] = true;
+    });
+    seedIds[list] = set;
+  });
+  function sampleOf(list, record) {
+    if (record && seedIds[list][String(record.id)] === true) record.sample = true;
+    return record;
+  }
   const results = await Promise.all([
     pool.query("select * from units order by id"),
     pool.query("select * from buyers order by id"),
@@ -1171,7 +1187,7 @@ async function read(pool) {
     regions: seedDoc.regions,
     seq: {},
     units: units.rows.map(function (row) {
-      return {
+      return sampleOf("units", {
         id: row.id,
         name: { fa: row.fa, en: row.en },
         status: row.status,
@@ -1181,7 +1197,7 @@ async function read(pool) {
         monthCost: row.month_cost,
         last: row.last_minutes,
         ownerId: owners["units:" + String(row.id)] || ""
-      };
+      });
     }),
     messages: messages.rows.map(function (row) {
       const review = messageReviews[String(row.id)] || {};
@@ -1199,7 +1215,7 @@ async function read(pool) {
       });
     }),
     buyers: buyers.rows.map(function (row) {
-      return {
+      return sampleOf("buyers", {
         id: row.id,
         company: row.company,
         country: { fa: row.country_fa || "", en: row.country_en || "" },
@@ -1213,10 +1229,10 @@ async function read(pool) {
         last: row.last_minutes,
         email: row.email || "",
         ownerId: owners["buyers:" + String(row.id)] || ""
-      };
+      });
     }),
     suppliers: suppliers.rows.map(function (row) {
-      return {
+      return sampleOf("suppliers", {
         id: row.id,
         name: row.name,
         city: { fa: row.city_fa || "", en: row.city_en || "" },
@@ -1226,10 +1242,10 @@ async function read(pool) {
         moq: row.moq || "",
         score: row.score,
         ownerId: owners["suppliers:" + String(row.id)] || ""
-      };
+      });
     }),
     rfqs: rfqs.rows.map(function (row) {
-      return {
+      return sampleOf("rfqs", {
         id: row.id,
         product: row.product,
         qty: row.qty || "",
@@ -1241,11 +1257,11 @@ async function read(pool) {
         stage: row.stage,
         source: row.source,
         ownerId: owners["rfqs:" + String(row.id)] || ""
-      };
+      });
     }),
     deals: deals.rows.map(function (row) {
       const road = row.road && typeof row.road === "object" ? row.road : {};
-      return {
+      return sampleOf("deals", {
         id: row.id,
         requestId: row.request_id || "",
         product: row.product || "",
@@ -1262,20 +1278,20 @@ async function read(pool) {
         qualified: Boolean(road.qualified),
         history: Array.isArray(road.history) ? road.history : [],
         ownerId: row.owner_id || owners["deals:" + String(row.id)] || ""
-      };
+      });
     }),
     tasks: tasks.rows.map(function (row) {
-      return {
+      return sampleOf("tasks", {
         id: row.id,
         title: row.title,
         owner: row.owner || "",
         dueInDays: row.due_in_days,
         status: row.status,
         ownerId: row.owner_id || owners["tasks:" + String(row.id)] || ""
-      };
+      });
     }),
     alerts: alerts.rows.map(function (row) {
-      return {
+      return sampleOf("alerts", {
         id: row.id,
         level: row.level,
         fa: row.fa || "",
@@ -1284,18 +1300,18 @@ async function read(pool) {
         age: row.age_minutes,
         done: row.done,
         ownerId: owners["alerts:" + String(row.id)] || ""
-      };
+      });
     }),
     products: products.rows.map(function (row) {
-      return { id: row.id, fa: row.fa || "", en: row.en || "", group: row.grp || "",
-        ownerId: owners["products:" + String(row.id)] || "" };
+      return sampleOf("products", { id: row.id, fa: row.fa || "", en: row.en || "",
+        group: row.grp || "", ownerId: owners["products:" + String(row.id)] || "" });
     }),
     channels: channels.rows.map(function (row) {
-      return {
+      return sampleOf("channels", {
         id: row.id, fa: row.fa || "", en: row.en || "", spend: row.spend,
         leads: row.leads, deals: row.deals,
         ownerId: owners["channels:" + String(row.id)] || ""
-      };
+      });
     }),
     log: activity.rows.map(function (row) {
       return { at: Number(row.at_ms), fa: row.fa || "", en: row.en || "" };

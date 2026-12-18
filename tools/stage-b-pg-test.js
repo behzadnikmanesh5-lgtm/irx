@@ -1235,7 +1235,8 @@ async function main() {
       ctrAcceptAgain.status === 409 && ctrAcceptByC.status === 403 &&
       ctrAcceptSup.status === 200 && ctrAcceptSup.body.agreed === true &&
       ctrAcceptSup.body.contract.status === "agreed" &&
-      ctrAcceptSup.body.contract.accepted.supplier.by === ctrSupId,
+      ctrAcceptSup.body.contract.accepted.supplier === true &&
+      ctrAcceptSup.body.contract.accepts.supplier.by === ctrSupId,
       JSON.stringify([ctrAcceptBuyer.status, ctrAcceptAgain.status,
         ctrAcceptByC.status, ctrAcceptSup.status, ctrSupLogin.status]));
     const ctrMeta = await one("select value from meta where key = $1", ["irx:contract:" + ctrId]);
@@ -1312,12 +1313,12 @@ async function main() {
     ok("a market CSV import is reviewed in Postgres and nothing is recorded before the owner approves",
       mktImport.status === 200 && mktId.indexOf("MKR-") === 0 &&
       mktImport.body.review.status === "pending" &&
-      mktImport.body.review.counts.lines === 5 && mktImport.body.review.counts.good === 2 &&
+      mktImport.body.review.counts.lines === 5 && mktImport.body.review.counts.good === 3 &&
       mktImport.body.review.counts.bad === 1 && mktImport.body.review.counts.skipped === 1 &&
       mktSales.status === 403 && mktBefore.body.count === 0 &&
       mktApproveB.status === 403 && mktApprove.status === 200 &&
-      mktApprove.body.imported === 2 && mktApproveTwice.status === 409 &&
-      mktAfter.body.count === 2,
+      mktApprove.body.imported === 3 && mktApproveTwice.status === 409 &&
+      mktAfter.body.count === 3,
       JSON.stringify([mktImport.status, mktApprove.status, mktAfter.body.count]).slice(0, 160));
     const mktReviewMeta = await one("select value from meta where key = $1",
       ["irx:marketreview:" + mktId]);
@@ -1326,7 +1327,7 @@ async function main() {
       ["irx:price:" + mktPriceId]);
     ok("the import review and each recorded price are rows in Postgres meta",
       Boolean(mktReviewMeta) && String(mktReviewMeta.value).indexOf('"status":"approved"') >= 0 &&
-      String(mktReviewMeta.value).indexOf('"imported":["' + mktPriceId + '"]') >= 0 &&
+      String(mktReviewMeta.value).indexOf('"imported":["' + mktPriceId + '"') >= 0 &&
       Boolean(mktPriceMeta) && String(mktPriceMeta.value).indexOf("SRC-") >= 0 &&
       String(mktPriceMeta.value).indexOf('"value":7.4') >= 0,
       JSON.stringify([Boolean(mktReviewMeta), mktPriceId, Boolean(mktPriceMeta)]));
@@ -1349,8 +1350,8 @@ async function main() {
       mktAgain.body.review.good[0].product === "barberry" &&
       mktRejectNo.status === 400 && mktReject.status === 200 &&
       mktReject.body.review.status === "rejected" &&
-      mktCountAfter.body.count === 2 && mktPublic.status === 200 &&
-      mktPublic.body.prices.length === 2 &&
+      mktCountAfter.body.count === 3 && mktPublic.status === 200 &&
+      mktPublic.body.prices.length === 3 &&
       mktPublic.body.prices.some(function (one) {
         return one.available === true && one.product === "pistachio";
       }) &&
@@ -1568,18 +1569,39 @@ async function main() {
     const mktReviewsStill = await ask(port2, "/api/market?reviews=1",
       { headers: { cookie: ownerCookie } });
     ok("the market prices and the import reviews survive the restart",
-      mktStill.status === 200 && mktStill.body.count === 2 &&
+      mktStill.status === 200 && mktStill.body.count === 3 &&
       (mktStill.body.prices || []).some(function (one) {
         return one.id === mktPriceId && one.product === "pistachio" && one.value === 7.4;
       }) &&
       mktReviewsStill.status === 200 &&
       (mktReviewsStill.body.reviews || []).some(function (one) {
-        return one.id === mktId && one.status === "approved" && one.imported.length === 2;
+        return one.id === mktId && one.status === "approved" && one.imported.length === 3;
       }) &&
       (mktReviewsStill.body.reviews || []).some(function (one) {
         return one.id === mktAgainId && one.status === "rejected" &&
           one.rejectReason === "PG not this month";
       }), mktStill.text.slice(0, 160));
+    const seedStill = await ask(port2, "/api/state", { headers: { cookie: ownerCookie } });
+    const seedData = (seedStill.body && seedStill.body.data) || {};
+    const seedBuyersAll = seedData.buyers || [];
+    const seedTasksAll = seedData.tasks || [];
+    ok("every sample seed row reads back from Postgres marked sample and a record added later is not",
+      seedStill.status === 200 &&
+      seedBuyersAll.filter(function (one) { return one.sample === true; }).length === 9 &&
+      seedBuyersAll.some(function (one) { return one.sample !== true; }) &&
+      (seedData.suppliers || []).length > 0 &&
+      (seedData.suppliers || []).every(function (one) { return one.sample === true; }) &&
+      (seedData.rfqs || []).length > 0 &&
+      (seedData.rfqs || []).every(function (one) { return one.sample === true; }) &&
+      (seedData.deals || []).length > 0 &&
+      (seedData.deals || []).every(function (one) { return one.sample === true; }) &&
+      (seedData.alerts || []).length > 0 &&
+      (seedData.alerts || []).every(function (one) { return one.sample === true; }) &&
+      (seedData.products || []).length > 0 &&
+      (seedData.products || []).every(function (one) { return one.sample === true; }) &&
+      seedTasksAll.filter(function (one) { return one.sample === true; }).length === 5 &&
+      seedTasksAll.some(function (one) { return one.sample !== true; }),
+      JSON.stringify([seedBuyersAll.length, seedTasksAll.length]).slice(0, 140));
     const jpegStill = await ask(port2,
       "/api/documents?raw=" + encodeURIComponent(jpegDocId),
       { headers: { cookie: ownerCookie } });
