@@ -140,11 +140,12 @@ function session(req) {
       accountId: String(record.uid || ""),
       supplierId: String(record.supplierId || ""),
       partyId: String(record.partyId || ""),
+      intakeId: String(record.intakeId || ""),
       repId: String(record.repId || ""), expires: expires };
   }
   return { user: String(body.user || ""), role: String(body.role || "owner"),
     mfa: Boolean(body.mfa), sid: "", accountId: "", supplierId: "",
-    partyId: "", repId: "", expires: expires };
+    partyId: "", intakeId: "", repId: "", expires: expires };
 }
 
 /* The session record a correctly signed, unexpired cookie points at, or "". It reads

@@ -30,6 +30,35 @@ const PATHS = ["domestic", "export", "import", "service"];
    valid request. */
 const REQUIRED = ["product", "qty"];
 
+/* The fields a buyer may correct before the case is validated: the same terms
+   the case opened with. A field the caller does not send is left exactly as it
+   is; a required field sent empty or an unknown trade path is refused, and no
+   field is changed when one of them is refused. */
+const EDITABLE = {
+  product: { field: "product", max: 120, required: true },
+  qty: { field: "qty", max: 40, required: true },
+  unit: { field: "unit", max: 20 },
+  quality: { field: "quality", max: 120 },
+  packing: { field: "packing", max: 120 },
+  specs: { field: "specs", max: 300 },
+  currency: { field: "currency", max: 8, upper: true },
+  originCountry: { fields: ["originCountry", "origin"], max: 80 },
+  destCountry: { fields: ["destCountry", "destination"], max: 80 },
+  port: { field: "port", max: 80 },
+  incoterm: { field: "incoterm", max: 20, upper: true },
+  deliveryPlace: { field: "deliveryPlace", max: 80 },
+  deliveryWindow: { field: "deliveryWindow", max: 120 },
+  dueDate: { field: "dueDate", max: 40 },
+  readyDays: { field: "readyDays", max: 40 },
+  transitDays: { field: "transitDays", max: 40 },
+  targetPrice: { field: "targetPrice", max: 80 },
+  budget: { field: "budget", max: 80 },
+  paymentTerms: { field: "paymentTerms", max: 120 },
+  path: { field: "path", max: 20, lower: true },
+  buyerMessage: { field: "buyerMessage", max: 1200 },
+  documents: { field: "documents", list: true }
+};
+
 function clean(value, max) {
   return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 160);
 }
@@ -395,6 +424,93 @@ function addOffer(record, offer, now) {
   return { ok: true, offer: made };
 }
 
+/* The buyer corrects a term of its own case while the case is before
+   `validated`. Every accepted edit appends one history line that keeps both the
+   value before and the value after, so the case never loses what was asked
+   first. A case that is validated or later is refused, and a refusal leaves
+   the record exactly as it was. */
+function edit(record, patch, who, now) {
+  if (!record) return { ok: false, error: "no case" };
+  const body = patch && typeof patch === "object" ? patch : {};
+  const at = num(now) || Date.now();
+  const actor = clean(who && (who.id || who.name), 80) || "buyer";
+  const role = clean(who && who.role, 40) || "";
+  const where = STEPS.indexOf(record.status);
+  if (where === -1) {
+    return { ok: false, error: "a case that is " + record.status + " is not edited" };
+  }
+  if (where >= STEPS.indexOf("validated")) {
+    return { ok: false, error: "the case is " + record.status +
+      ": a specification is not changed after it is validated" };
+  }
+  const updates = [];
+  Object.keys(EDITABLE).forEach(function (key) {
+    let value = body[key];
+    if (value === undefined && key === "buyerMessage" && body.message !== undefined) value = body.message;
+    if (value === undefined && key === "qty" && body.quantity !== undefined) value = body.quantity;
+    if (value === undefined) return;
+    const spec = EDITABLE[key];
+    let cleaned = "";
+    if (spec.list) {
+      const rows = Array.isArray(value) ? value : String(value || "").split(/[,;]/);
+      cleaned = rows.map(function (one) { return clean(one, 60); })
+        .filter(Boolean).slice(0, 40);
+    } else if (spec.lower) {
+      cleaned = clean(value, spec.max).toLowerCase();
+    } else if (spec.upper) {
+      cleaned = clean(value, spec.max).toUpperCase();
+    } else {
+      cleaned = clean(value, spec.max);
+    }
+    if (spec.required && !clean(cleaned)) {
+      updates.push({ key: key, error: "a request needs its " + key });
+      return;
+    }
+    if (key === "path" && cleaned && PATHS.indexOf(cleaned) === -1) {
+      updates.push({ key: key, error: "the trade path is one of: " + PATHS.join(", ") });
+      return;
+    }
+    const fields = spec.fields || [spec.field];
+    const beforeValue = record[fields[0]];
+    if (spec.list) {
+      if (JSON.stringify(beforeValue || []) === JSON.stringify(cleaned)) return;
+    } else if (String(beforeValue === null || beforeValue === undefined ? "" : beforeValue) ===
+        String(cleaned)) {
+      return;
+    }
+    updates.push({ key: key, fields: fields, value: cleaned, before: beforeValue });
+  });
+  const bad = updates.filter(function (one) { return one.error; })[0];
+  if (bad) return { ok: false, error: bad.error };
+  if (!updates.length) return { ok: false, error: "nothing to change on this case" };
+
+  const before = {};
+  const after = {};
+  const changedMap = {};
+  updates.forEach(function (one) {
+    before[one.key] = one.before;
+    after[one.key] = one.value;
+    changedMap[one.key] = { before: one.before, after: one.value };
+    one.fields.forEach(function (field) { record[field] = one.value; });
+  });
+  const note = "changed: " + updates.map(function (one) {
+    return one.key + " " + String(one.before === undefined ? "" : one.before) + " → " +
+      String(one.value);
+  }).join(", ");
+  record.history = Array.isArray(record.history) ? record.history : [];
+  const line = { at: at, from: record.status, to: record.status, by: actor,
+    changed: changedMap, note: note.slice(0, 1000) };
+  record.history.unshift(line);
+  record.history = record.history.slice(0, 500);
+  record.updatedAt = at;
+  return { ok: true, id: record.id, changed: updates.map(function (one) { return one.key; }),
+    before: before, after: after, history: line, audit: [{
+      action: "request.edit", recordTable: "requests", recordId: record.id,
+      requestId: record.id, actor: actor, role: role, before: before, after: after,
+      note: note.slice(0, 300)
+    }] };
+}
+
 /* What one role may see: the buyer sees the case and its own visible offers,
    with the supplier named only as a letter; the owner sees everything. */
 function view(record, role) {
@@ -488,7 +604,7 @@ module.exports = {
   STEPS: STEPS, SIDES: SIDES, PATHS: PATHS, REQUIRED: REQUIRED,
   code: code, create: create, open: open, nextSequence: nextSequence,
   duplicate: duplicate, findDuplicate: findDuplicate, sameQty: sameQty,
-  advance: advance,
+  advance: advance, edit: edit,
   addSupplier: addSupplier, removeSupplier: removeSupplier, addOffer: addOffer,
   view: view, close: close
 };

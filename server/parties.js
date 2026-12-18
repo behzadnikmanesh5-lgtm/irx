@@ -31,6 +31,8 @@ const crypto = require("crypto");
 const db = require("./db.js");
 const registry = require("./registry.js");
 const acquisition = require("./acquisition.js");
+const costing = require("./costing.js");
+const requestRules = require("./request.js");
 
 const PREFIX = "irx:party:";
 /* The claim of one promoted lead: a lead is turned into one party record, also
@@ -152,7 +154,10 @@ function view(record, who) {
     group: record.group || "", category: record.category || "",
     subcategory: record.subcategory || "",
     country: record.country, city: record.city, sector: record.sector,
-    status: record.status, products: record.products.map(function (one) {
+    status: record.status, path: record.path || "",
+    levels: (record.levels || []).slice(),
+    certificates: (record.certificates || []).slice(),
+    products: record.products.map(function (one) {
       return Object.assign({}, one);
     }), accounts: record.accounts.slice(), requests: record.requests.slice(),
     deals: (record.deals || []).slice(),
@@ -193,6 +198,16 @@ async function create(input, who) {
   if (company.length < 2) return { ok: false, error: "the company name is required" };
   const country = text(body.country, 2).toUpperCase();
   if (!/^[A-Z]{2}$/.test(country)) return { ok: false, error: "a country is two letters: IR, AE, TR…" };
+  /* A trade path, when the company states one, is one of the four of
+     server/request.js; a delivery level is one of the Incoterms list of
+     server/costing.js. A word outside either list is refused, never stored. */
+  const path = text(body.path, 20).toLowerCase();
+  if (path && requestRules.PATHS.indexOf(path) === -1) {
+    return { ok: false, error: "the trade path is one of: " + requestRules.PATHS.join(", ") };
+  }
+  const delivery = costing.deliveryLevels(body.levels !== undefined ? body.levels : body.incoterms);
+  if (!delivery.ok) return { ok: false, error: delivery.error };
+  const certificates = strings(body.certificates, 80, 20);
   const at = nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "owner";
   const actorRole = text(actor.role, 20);
@@ -338,6 +353,7 @@ async function create(input, who) {
     group: text(body.group, 20).toLowerCase(), category: candidate.category,
     subcategory: text(body.subcategory, 80), country: country,
     city: text(body.city, 80), sector: text(body.sector, 80), status: "registered",
+    path: path, levels: delivery.levels, certificates: certificates,
     contact: { name: text(body.contact && body.contact.name, 120),
       email: text(body.contact && body.contact.email, 160).toLowerCase(),
       phone: text(body.contact && body.contact.phone, 40) },
@@ -397,18 +413,24 @@ async function product(input, who) {
   if (["pending", "verified", "rejected"].indexOf(status) === -1) {
     return { ok: false, error: "a product is pending, verified or rejected" };
   }
+  /* A delivery level declared for one product is one of the Incoterms list and
+     is kept on that product alone; the company's own levels are not changed. */
+  const levels = costing.deliveryLevels(body.levels !== undefined ? body.levels : body.incoterms);
+  if (!levels.ok) return { ok: false, error: levels.error };
   const found = record.products.filter(function (one) {
     return one.name.toLowerCase() === name.toLowerCase();
   })[0];
   const at = nowMs();
   if (found) {
-    if (found.status === status) {
+    if (found.status === status && !levels.levels.length) {
       return { ok: false, duplicate: true, error: "this product is already " + status };
     }
     found.status = status;
+    if (levels.levels.length) found.levels = levels.levels;
   } else {
     record.products.unshift({ id: "PRD-" + nowMs().toString(36).toUpperCase() + "-" +
-      crypto.randomBytes(2).toString("hex").toUpperCase(), name: name, status: status, at: at });
+      crypto.randomBytes(2).toString("hex").toUpperCase(), name: name, status: status,
+      levels: levels.levels, at: at });
     record.products = record.products.slice(0, 200);
   }
   record.updated = at;

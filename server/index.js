@@ -758,6 +758,9 @@ async function handler(req, res) {
       role: role,
       rights: opened ? rbac.rights(role) : [],
       partyId: who ? String(who.partyId || "") : "",
+      /* The supplier file this session is linked to and answers: read from the
+         session record, so a page never carries it in the cookie. */
+      intakeId: who ? String(who.intakeId || "") : "",
       mfa: auth.mfa(),
       sessionHours: auth.hours(),
       storage: store.mode(),
@@ -1522,6 +1525,53 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- company 360: one company's cases, deals, contacts and messages read
+     together by its id. Only a role that may read a company reaches it, and a
+     scoped account reads only the rows that are its own. Read only. ---- */
+  if (pathname === "/api/company") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "party:read")) return;
+    try {
+      const view = await store.companyView({
+        id: String(url.searchParams.get("id") || "").trim(), who: personOf(req) });
+      sendJSON(res, view.ok ? 200 : (view.status || 400), view);
+    } catch (err) {
+      console.error("[irx] the company could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the company could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the duplicate check across the entities: the central registry and the
+     buyer, supplier and contact lists read together, and the records that say
+     one company reported with their ids. Nothing is merged. ---- */
+  if (pathname === "/api/dedupe") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "party:read")) return;
+    try {
+      const found = await store.dedupeList({ who: personOf(req) });
+      sendJSON(res, found.ok ? 200 : (found.status || 403), found);
+    } catch (err) {
+      console.error("[irx] the duplicate check could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the duplicate check could not be read" });
+    }
+    return;
+  }
+
   /* ---- a buyer's own request: opened by the signed-in account, stamped with that
      account's id (so server/scope.js shows it to nobody else), linked to the party
      it was opened for when one is named. GET answers the rows this person may read
@@ -1567,17 +1617,23 @@ async function handler(req, res) {
       return;
     }
     const action = String((body && body.action) || "create");
-    if (action !== "create") {
-      sendJSON(res, 400, { ok: false, error: "action must be create" });
+    if (action !== "create" && action !== "edit") {
+      sendJSON(res, 400, { ok: false, error: "action must be create or edit" });
       return;
     }
     const person = personOf(req);
     const shared = Object.assign({}, body, {
       who: { id: person.id, role: person.role, supplierId: person.supplierId,
-        repId: person.repId },
+        intakeId: person.intakeId, repId: person.repId },
       by: actorName(req)
     });
     try {
+      if (action === "edit") {
+        const changed = await store.requestEdit(shared);
+        sendJSON(res, changed.ok ? 200 : (changed.permission ? 403 : (changed.status || 400)),
+          changed);
+        return;
+      }
       const made = await store.requestOpen(shared);
       sendJSON(res, made.ok ? 200 : (made.status || 400), made);
     } catch (err) {
@@ -2050,7 +2106,8 @@ async function handler(req, res) {
   function personOf(request) {
     const who = auth.session(request);
     return scope.person({ id: who ? who.accountId : "", role: roleOf(request),
-      supplierId: who ? who.supplierId : "", repId: who ? who.repId : "" });
+      supplierId: who ? who.supplierId : "", intakeId: who ? who.intakeId : "",
+      repId: who ? who.repId : "" });
   }
 
   /* ---- the independent representatives: the owner manages the network, and a
@@ -2191,6 +2248,58 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the service request could not be changed:", err.message);
       sendJSON(res, 500, { ok: false, error: "the service request could not be changed" });
+    }
+    return;
+  }
+
+  /* The service-provider registry: a forwarder, a broker or an inspector is
+     qualified once and named by its id on a service request. The contact
+     details reach only the owner, the manager and compliance; the licence
+     expiry is computed by the registry. */
+  if (pathname === "/api/providers") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (req.method === "GET") {
+      if (refuses(req, res, "service:read")) return;
+      try {
+        const listed = await store.providerList({ who: personOf(req) });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the service providers could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the service providers could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "service:write")) return;
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    if (String((body && body.action) || "create") !== "create") {
+      sendJSON(res, 400, { ok: false, error: "action must be create" });
+      return;
+    }
+    try {
+      const made = await store.providerCreate(Object.assign({}, body,
+        { who: personOf(req), by: actorName(req) }));
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the service provider could not be added:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the service provider could not be added" });
     }
     return;
   }
@@ -2727,6 +2836,55 @@ async function handler(req, res) {
       };
     });
     sendJSON(res, 200, { ok: true, statuses: showcase.STATUSES, items: items });
+    return;
+  }
+
+  /* ---- a supplier's own file: the account an invitation linked to one intake
+     id reads that file and its status, and answers the owner's request for
+     information while the file is `needs_info`. The link is the session record's
+     own `intakeId`, never the body's, and another file's id is refused. ---- */
+  if (pathname === "/api/supplier-file") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:own")) return;
+    const who = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const got = await store.supplierFile({
+          id: String(url.searchParams.get("id") || "").trim(), who: who });
+        sendJSON(res, got.ok ? 200 : (got.status || 403), got);
+      } catch (err) {
+        console.error("[irx] the supplier file could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the supplier file could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the account first" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.supplierFileAnswer(Object.assign({}, body || {},
+        { who: who, by: actorName(req) }));
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the supplier file could not be answered:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the supplier file could not be answered" });
+    }
     return;
   }
 

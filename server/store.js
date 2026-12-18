@@ -15,6 +15,8 @@ const reps = require("./reps.js");
 const services = require("./services.js");
 const collections = require("./collections.js");
 const parties = require("./parties.js");
+const providers = require("./providers.js");
+const dedupe = require("./dedupe.js");
 const documents = require("./documents.js");
 const rewards = require("./rewards.js");
 const requestEngine = require("./request.js");
@@ -916,6 +918,16 @@ function accountFind(id) {
 }
 
 async function accountInvite(input) {
+  const body = input && typeof input === "object" ? input : {};
+  /* A supplier account linked to a file names a file that really exists: an id
+     nobody made is refused before an account is written, so a session never
+     points at a file that is not there. */
+  const wanted = String(body.intakeId || "").trim();
+  if (wanted) {
+    const rows = doc && Array.isArray(doc.intake) ? doc.intake : [];
+    const found = rows.some(function (one) { return one && one.id === wanted; });
+    if (!found) return { ok: false, status: 404, error: "unknown supplier file: " + wanted };
+  }
   const made = await accounts.create(input, "owner");
   return Object.assign({}, made, { storage: mode }, made.audit
     ? { audit: await auditLines(made.audit, "account") } : {});
@@ -937,6 +949,7 @@ async function accountSignin(input) {
     role: checked.account.role,
     supplierId: checked.account.supplierId,
     partyId: checked.account.partyId,
+    intakeId: checked.account.intakeId,
     repId: checked.account.repId,
     address: (input && input.address) || ""
   });
@@ -1359,6 +1372,119 @@ async function requestOpen(input) {
       who: who }, who);
     return { ok: true, id: change.result.id, request: change.result.request,
       version: version, storage: mode };
+  });
+}
+
+/* ---- a supplier's own file: the account an invitation linked to one intake id
+   reads that file and its status, and answers the owner's request for more
+   information while the file is `needs_info`. The link is in the session record
+   (never in the body); another file's id and an account with no link are both
+   refused with the reason. Every rule of the file itself is server/showcase.js;
+   this file finds the record and writes the answer in one change. ---- */
+async function supplierFile(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:own") && !rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "this role may not read a supplier file" };
+  }
+  if (!who.id) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "a supplier file is read by a signed-in account" };
+  }
+  const linked = String(who.intakeId || "");
+  if (!linked) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "this account is not linked to a supplier file" };
+  }
+  const asked = String(body.id || "").trim();
+  if (asked && asked !== linked) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "this supplier file belongs to another account" };
+  }
+  const rows = doc && Array.isArray(doc.intake) ? doc.intake : [];
+  const record = rows.filter(function (one) { return one && one.id === linked; })[0] || null;
+  if (!record) return { ok: false, status: 404, error: "unknown supplier file: " + linked };
+  return { ok: true, storage: mode, file: showcase.viewFile(record),
+    note: "the supplier's own file, read by the one account linked to it" };
+}
+
+async function supplierFileAnswer(input) {
+  return serializeWrite(async function () {
+    const body = input && typeof input === "object" ? input : {};
+    const who = body.who || {};
+    if (!rbac.allows(who.role, "records:own") && !rbac.allows(who.role, "records:all")) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this role may not answer a supplier file" };
+    }
+    if (!who.id) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "a supplier file is answered by a signed-in account" };
+    }
+    const linked = String(who.intakeId || "");
+    if (!linked) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this account is not linked to a supplier file" };
+    }
+    const asked = String(body.id || "").trim();
+    if (asked && asked !== linked) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this supplier file belongs to another account" };
+    }
+    const change = await changeWith(function (draft) {
+      const rows = Array.isArray(draft.intake) ? draft.intake : [];
+      const record = rows.filter(function (one) { return one && one.id === linked; })[0] || null;
+      if (!record) return { ok: false, status: 404, error: "unknown supplier file: " + linked };
+      const answered = showcase.answer(record, body, { id: who.id }, Date.now());
+      if (!answered.ok) return { ok: false, status: 400, error: answered.error };
+      return { ok: true, id: record.id, at: answered.at, status: record.status,
+        audit: [{ action: "supplierFile.answer", recordTable: "suppliers_intake",
+          recordId: record.id, actor: String(who.id || ""), role: String(who.role || ""),
+          after: { status: record.status },
+          note: "the supplier answered the request for information" }] };
+    });
+    if (!change.saved) return change.result;
+    const rows = doc && Array.isArray(doc.intake) ? doc.intake : [];
+    const record = rows.filter(function (one) { return one && one.id === linked; })[0] || null;
+    return { ok: true, id: change.result.id, status: change.result.status,
+      at: change.result.at, file: showcase.viewFile(record), storage: mode,
+      version: version };
+  });
+}
+
+/* ---- the buyer corrects a term of its own case: the buyer of a case is the
+   signed-in account that made it (or the owner, who reads every row), and the
+   edit is refused once the case has reached `validated`. The rule itself is
+   server/request.js (both values kept in one history line); this file checks
+   the owner of the row and commits the change with its audit line. ---- */
+async function requestEdit(input) {
+  return serializeWrite(async function () {
+    const body = input && typeof input === "object" ? input : {};
+    const who = body.who || {};
+    if (!rbac.allows(who.role, "records:write")) {
+      return { ok: false, status: 403, permission: "records:write",
+        error: "this role may not change a request" };
+    }
+    if (!who.id) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "a request is changed by a signed-in account" };
+    }
+    const id = String(body.id || body.caseId || "").trim();
+    if (!id) return { ok: false, status: 400, error: "name the case: id" };
+    const change = await changeWith(function (draft) {
+      const rows = Array.isArray(draft.requests) ? draft.requests : [];
+      const record = rows.filter(function (one) { return one && one.id === id; })[0] || null;
+      if (!record) return { ok: false, status: 404, error: "unknown request: " + id };
+      if (!scope.mine(who, "requests", record)) {
+        return { ok: false, status: 403, permission: "records:own",
+          error: "this request belongs to another account" };
+      }
+      return requestEngine.edit(record, body, { id: who.id, role: who.role }, Date.now());
+    });
+    if (!change.saved) return change.result;
+    return { ok: true, id: change.result.id, changed: change.result.changed,
+      before: change.result.before, after: change.result.after,
+      history: change.result.history, version: version, storage: mode };
   });
 }
 
@@ -1895,6 +2021,118 @@ async function partyLink(input) {
   return parties.link(body, body.who || {});
 }
 
+/* ---- the service-provider registry (server/providers.js): a forwarder, a
+   broker or an inspector registered once and named by its id on a service
+   request. The kinds it may offer are the one list of server/services.js. ---- */
+async function providerList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return providers.list(body.who || {});
+}
+
+async function providerCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return providers.create(body, body.who || {}, services.KINDS);
+}
+
+/* ---- the duplicate check across the entities (server/dedupe.js): the central
+   registry and the buyer, supplier and contact lists are read together, and the
+   records that say one company are reported with their ids. Nothing is merged
+   and no private contact detail is part of the answer. ---- */
+async function dedupeList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "party:read")) {
+    return { ok: false, status: 403, permission: "party:read",
+      error: "this role may not read the duplicate check" };
+  }
+  const source = doc || {};
+  const records = [];
+  (await parties.every()).forEach(function (one) {
+    records.push(Object.assign({}, one, { entity: "party" }));
+  });
+  [["buyers", "buyer"], ["suppliers", "supplier"], ["contacts", "contact"]]
+    .forEach(function (pair) {
+      const rows = Array.isArray(source[pair[0]]) ? source[pair[0]] : [];
+      rows.forEach(function (one) {
+        if (one && typeof one === "object") {
+          records.push(Object.assign({}, one, { entity: pair[1] }));
+        }
+      });
+    });
+  const groups = dedupe.find(records);
+  return { ok: true, storage: mode, groups: groups,
+    note: "the records that say one company: nothing is merged" };
+}
+
+/* ---- company 360: one company's cases, deals, contacts and messages read
+   together by its id, scoped to the caller: a role that reads every row reads
+   every related record, and a scoped account reads only the rows that are its
+   own (the rows another account made are not this caller's to read). The join
+   is read-only; nothing here is changed or merged. ---- */
+async function companyView(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "party:read")) {
+    return { ok: false, status: 403, permission: "party:read",
+      error: "this role may not read a company" };
+  }
+  const id = String(body.id || "").trim();
+  if (!id) return { ok: false, status: 400, error: "name the company: ?id=…" };
+  const party = await parties.find(id);
+  if (!party) return { ok: false, status: 404, error: "unknown company: " + id };
+  const registry = require("./registry.js");
+  const companyKey = registry.normalName(party.company);
+  const source = doc || {};
+  const allRequests = Array.isArray(source.requests) ? source.requests : [];
+  const allDeals = Array.isArray(source.deals) ? source.deals : [];
+  const allContacts = Array.isArray(source.contacts) ? source.contacts : [];
+  const allMessages = Array.isArray(source.messages) ? source.messages : [];
+  const linkedRequests = new Set(Array.isArray(party.requests) ? party.requests : []);
+  const buyerIds = new Set((Array.isArray(source.buyers) ? source.buyers : []).filter(function (one) {
+    return one && companyKey && registry.normalName(one.company) === companyKey;
+  }).map(function (one) { return one.id; }));
+  const requests = allRequests.filter(function (row) {
+    if (!row) return false;
+    if (linkedRequests.has(row.id)) return true;
+    if (row.partyId && row.partyId === party.id) return true;
+    if (row.buyerId && buyerIds.has(row.buyerId)) return true;
+    return Boolean(companyKey) && registry.normalName(row.buyer) === companyKey;
+  });
+  const requestIds = new Set(requests.map(function (one) { return one.id; }));
+  const linkedDeals = new Set(Array.isArray(party.deals) ? party.deals : []);
+  const deals = allDeals.filter(function (row) {
+    if (!row) return false;
+    if (linkedDeals.has(row.id)) return true;
+    if (row.requestId && requestIds.has(row.requestId)) return true;
+    return Boolean(companyKey) && registry.normalName(row.buyerCompany) === companyKey;
+  });
+  const contactName = String((party.contact && party.contact.name) || "").trim();
+  const contacts = allContacts.filter(function (row) {
+    if (!row) return false;
+    const nameKey = registry.normalName(row.name);
+    if (companyKey && nameKey === companyKey) return true;
+    if (contactName && nameKey === registry.normalName(contactName)) return true;
+    return Boolean(companyKey && row.company && registry.normalName(row.company) === companyKey);
+  });
+  const messages = allMessages.filter(function (row) {
+    if (!row) return false;
+    return Boolean(companyKey) && registry.normalName(row.buyer) === companyKey;
+  });
+  const out = { ok: true, storage: mode, company: parties.view(party, who),
+    requests: [], deals: [], contacts: [], messages: [], withheld: [],
+    note: "a reading of the records: nothing is changed" };
+  [["requests", requests], ["deals", deals], ["contacts", contacts],
+    ["messages", messages]].forEach(function (pair) {
+    const visible = scope.visible(who, pair[0], pair[1]);
+    if (!visible.ok) {
+      out.withheld.push({ list: pair[0], why: visible.error });
+      return;
+    }
+    out[pair[0]] = visible.rows;
+  });
+  return out;
+}
+
 /* ---- the Document Center: a private file attached to a deal or a party. Every
    rule (the allow-list, the size cap, the version chain, the verifiers) is in
    server/documents.js; this file only hands the caller's role to it. ---- */
@@ -1949,6 +2187,13 @@ module.exports = {
   act: guarded(act),
   intake: guarded(intake),
   requestOpen: guarded(requestOpen),
+  requestEdit: guarded(requestEdit),
+  supplierFile: supplierFile,
+  supplierFileAnswer: guarded(supplierFileAnswer),
+  providerList: providerList,
+  providerCreate: guarded(providerCreate),
+  dedupeList: dedupeList,
+  companyView: companyView,
   registerSupplier: guarded(registerSupplier),
   send: guarded(send),
   incoming: guarded(incoming),

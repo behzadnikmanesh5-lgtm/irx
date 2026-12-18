@@ -249,6 +249,110 @@ async function main() {
   assert.strictEqual(JSON.stringify(store.snapshot().data), beforeBlocked,
     "a refused commit leaves no message and no outbox row");
 
+  /* ---- Stage B in memory: a supplier file read and answered by its linked
+     account, a buyer's own edit of its case, the service-provider registry, the
+     duplicate check across the entities and the company 360 view. No database is
+     opened: what is proven is the copy-on-write of this process, never a
+     database transaction and never a restart. ---- */
+  const userB = { id: "USR-STAGE-B", role: "sales" };
+  const userC = { id: "USR-STAGE-C", role: "sales" };
+  const ownerB = { id: "USR-STAGE-B-OWNER", role: "owner" };
+  const buyerForB = await store.act({ type: "buyer-create", company: "Stage B buyer",
+    country: "Germany", person: userB, requestId: "stage-b-buyer-1" });
+  assert.strictEqual(buyerForB.ok, true, "account B makes its buyer");
+  const caseForB = await store.requestOpen({ buyerId: buyerForB.id, product: "Pistachio kernels",
+    qty: "20 tons", path: "export", who: userB, by: "Stage B account",
+    requestId: "stage-b-case-1" });
+  assert.strictEqual(caseForB.ok, true, "account B opens its case");
+  const editedB = await store.requestEdit({ id: caseForB.id, qty: "25 tons",
+    who: userB, requestId: "stage-b-edit-1" });
+  assert.strictEqual(editedB.ok, true, "account B edits its own case before validated");
+  assert.ok(editedB.changed.indexOf("qty") >= 0 &&
+    editedB.history.note.indexOf("20 tons") >= 0 &&
+    editedB.history.note.indexOf("25 tons") >= 0,
+    "the edit keeps both values in the case history");
+  const editedOther = await store.requestEdit({ id: caseForB.id, qty: "99 tons", who: userC });
+  assert.strictEqual(editedOther.ok, false, "another account does not edit account B's case");
+  assert.strictEqual(editedOther.status, 403, "the refusal names the ownership permission");
+  assert.strictEqual(store.snapshot().data.requests.filter(function (one) {
+    return one.id === caseForB.id;
+  })[0].qty, "25 tons", "a refused edit changes nothing");
+
+  const fileB = await store.registerSupplier({ product: "Pistachio kernels", country: "IR",
+    category: "Nuts", description: "Stage B supplier file", company: "Rafsanjan Stage B",
+    contact: "Ali", email: "stage.b.file@example.com", levels: ["CIF"] });
+  assert.strictEqual(fileB.ok, true, "a supplier file is registered");
+  const fileRow = store.snapshot().data.intake.filter(function (one) {
+    return one.code === fileB.code;
+  })[0];
+  assert.ok(fileRow && fileRow.levels.join(",") === "CIF", "the file keeps its declared level");
+  const invitedB = await store.accountInvite({ name: "Supplier B", email: "stage.b@example.com",
+    role: "supplier", intakeId: fileRow.id });
+  assert.strictEqual(invitedB.ok, true, "an account is invited for a supplier file that exists");
+  assert.strictEqual((await store.accountInvite({ name: "Ghost", email: "ghost.b@example.com",
+    role: "supplier", intakeId: "SUP-INT-NOT-THERE" })).status, 404,
+    "an unknown supplier file link is refused before an account is made");
+  await store.accountAccept({ token: invitedB.token, password: "stage-b-pass-9" });
+  const signedB = await store.accountSignin({ email: "stage.b@example.com",
+    password: "stage-b-pass-9" });
+  assert.strictEqual(signedB.ok, true, "the supplier account signs in");
+  assert.strictEqual(signedB.account.intakeId, fileRow.id, "the account view carries its file");
+  const whoB = { id: signedB.account.id, role: "supplier", intakeId: fileRow.id };
+  const readFile = await store.supplierFile({ who: whoB });
+  assert.strictEqual(readFile.ok, true, "the supplier reads its own file");
+  assert.strictEqual(readFile.file.status, "submitted", "the file says its status");
+  assert.strictEqual((await store.supplierFile({ who: { id: userC.id, role: "sales" } })).status, 403,
+    "an account with no linked file reads none");
+  await store.act({ type: "intake-move", id: fileRow.id, status: "needs_info" });
+  const answeredFile = await store.supplierFileAnswer({ answer: "The certificate is attached",
+    who: whoB });
+  assert.strictEqual(answeredFile.ok, true, "the supplier answers the request for information");
+  assert.strictEqual(answeredFile.file.status, "under_review", "the file leaves needs_info");
+  assert.strictEqual(store.snapshot().data.intake.filter(function (one) {
+    return one.id === fileRow.id;
+  })[0].answers.length, 1, "the answer is kept in the file");
+
+  const providerB = await store.providerCreate({ name: "Stage B Forwarding", country: "IR",
+    kinds: ["freight_sea"], licence: { number: "LIC-B-1", validUntil: "2027-01-01" },
+    contact: { email: "stage.b.forwarder@example.com" }, who: ownerB });
+  assert.strictEqual(providerB.ok, true, "a service provider is registered");
+  assert.strictEqual((await store.providerCreate({ name: "Stage B Forwarding", country: "IR",
+    kinds: ["freight_sea"], licence: { number: "LIC-B-2", validUntil: "2027-01-01" },
+    who: ownerB })).duplicate, true, "the same provider is a duplicate");
+  const listedProviders = await store.providerList({ who: userB });
+  assert.strictEqual(listedProviders.ok, true, "a sales account reads the provider registry");
+  assert.ok(listedProviders.providers.every(function (one) { return one.contact === null; }),
+    "the provider contact is withheld from a sales account");
+  const serviceB = await store.serviceCreate({ kind: "freight_sea", title: "Stage B sea freight",
+    destination: "Hamburg", currency: "USD", providers: [providerB.provider.id],
+    requestId: "REQ-RFQ-000001", person: ownerB });
+  assert.strictEqual(serviceB.ok, true, "a service request names the provider by its id");
+  assert.ok(serviceB.request.providerIds.indexOf(providerB.provider.id) >= 0,
+    "the request keeps the provider id it names");
+
+  const partyB = await store.partyCreate({ action: "create", kind: "buyer",
+    company: "Stage B 360 Co", country: "DE", who: ownerB });
+  assert.strictEqual(partyB.ok, true, "the company of the 360 view is registered");
+  const partyBuyer = await store.act({ type: "buyer-create", company: "Stage B 360 Co",
+    country: "Germany", requestId: "stage-b-360-buyer" });
+  const partyCase = await store.requestOpen({ buyerId: partyBuyer.id, product: "Saffron",
+    qty: 10, path: "domestic", who: userB, by: "Stage B account",
+    requestId: "stage-b-360-case" });
+  const viewOwner = await store.companyView({ id: partyB.party.id, who: ownerB });
+  assert.strictEqual(viewOwner.ok, true, "the owner reads the company 360 view");
+  assert.ok(viewOwner.requests.some(function (one) { return one.id === partyCase.id; }),
+    "the company's case is in the owner's 360 view");
+  const viewScoped = await store.companyView({ id: partyB.party.id, who: userC });
+  assert.strictEqual(viewScoped.ok, true, "a scoped account reads the company 360 view");
+  assert.strictEqual(viewScoped.requests.some(function (one) {
+    return one.id === partyCase.id;
+  }), false, "another account's case is not in the scoped 360 view");
+  const groupsB = await store.dedupeList({ who: ownerB });
+  assert.strictEqual(groupsB.ok, true, "the duplicate check is read");
+  assert.ok(groupsB.groups.some(function (one) {
+    return one.ids.indexOf(partyB.party.id) >= 0 && one.ids.indexOf(partyBuyer.id) >= 0;
+  }), "the company and its buyer row are reported as one");
+
   process.env.DATABASE_URL_DEV = DEV;
   assert.ok(store.targetUrl().indexOf("ep-dev-host") >= 0, "a preview targets its own database");
   assert.strictEqual(store.targetUrl().indexOf("ep-live-host"), -1,

@@ -6391,6 +6391,252 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- Stage B: the core trade workflows — the supplier file and its answer, the
+   delivery capability, the service-provider registry, the duplicate check across
+   the entities, the company 360 view and the buyer's edit of its own case. Pure
+   rules and the in-memory modules: no database is opened, no channel is called
+   and nothing is delivered here. ---- */
+(async function () {
+  let where = "delivery";
+  try {
+    const costing = require("../server/costing.js");
+    const showcase = require("../server/showcase.js");
+    const providers = require("../server/providers.js");
+    const services = require("../server/services.js");
+    const dedupe = require("../server/dedupe.js");
+    const requestRules = require("../server/request.js");
+
+    /* B7 — delivery-capability declaration: only the one Incoterms list is
+       accepted, per supplier and per product, and the matching engine finds the
+       supplier by that capability. */
+    ok("a delivery level is one of the Incoterms list or refused",
+      costing.deliveryLevels(["cif", "FOB", "cif"]).ok === true &&
+      costing.deliveryLevels(["cif"]).levels.join(",") === "CIF" &&
+      costing.deliveryLevels("EXW, DDP").levels.join(",") === "EXW,DDP" &&
+      costing.deliveryLevels(["teleport"]).ok === false &&
+      costing.deliveryLevels("").levels.length === 0);
+    const declared = showcase.delivery({ levels: ["CIF", "DDP"], certificates: ["ISO 9001", "x"] });
+    ok("a supplier declares its delivery levels and certificates through the showcase rule",
+      declared.ok === true && declared.levels.join(",") === "CIF,DDP" &&
+      declared.certificates.join(",") === "ISO 9001" &&
+      showcase.delivery({ levels: ["CIFO"] }).ok === false);
+    const matchingB = require("../server/matching.js");
+    const rankedByLevel = matchingB.rank({ id: "REQ-B", product: "Pistachio kernels",
+      qty: "20 tons", incoterm: "CIF", currency: "USD" }, [
+      { id: "SUP-L1", kind: "supplier", company: "Level Supplier", country: "IR",
+        status: "verified", levels: ["CIF"],
+        products: [{ name: "Pistachio kernels", status: "verified" }] },
+      { id: "SUP-L2", kind: "supplier", company: "Product Level Supplier", country: "IR",
+        status: "verified",
+        products: [{ name: "Pistachio kernels", status: "verified", levels: ["CIF"] }] }
+    ]);
+    ok("the matching engine finds a supplier by its declared capability, at the company or the product",
+      rankedByLevel.length === 2 && rankedByLevel.every(function (one) {
+        return one.reasons.indexOf("the supplier offers the requested delivery term (CIF)") >= 0;
+      }), JSON.stringify(rankedByLevel.map(function (one) { return one.reasons; })));
+
+    where = "parties";
+    const partiesB = require("../server/parties.js");
+    partiesB.forget();
+    const ownerB = { role: "owner", id: "USR-OWNER" };
+    const supplierB = await partiesB.create({ kind: "supplier", company: "Stage B Capability Co",
+      country: "IR", levels: ["CIF"], certificates: ["ISO 9001"], path: "export" }, ownerB);
+    ok("a party declares its delivery levels, certificates and trade path",
+      supplierB.ok === true && supplierB.party.levels.join(",") === "CIF" &&
+      supplierB.party.certificates.join(",") === "ISO 9001" &&
+      supplierB.party.path === "export", supplierB.error);
+    ok("a party refuses a delivery level outside the Incoterms list and a path outside the four",
+      (await partiesB.create({ kind: "supplier", company: "Bad Level Co", country: "IR",
+        levels: ["TELEPORT"] }, ownerB)).ok === false &&
+      (await partiesB.create({ kind: "buyer", company: "Bad Path Co", country: "IR",
+        path: "teleport" }, ownerB)).ok === false);
+    const productB = await partiesB.product({ id: supplierB.party.id,
+      product: "Pistachio kernels", status: "verified", levels: ["CIF"] }, ownerB);
+    ok("a product declares its own delivery level apart from the company",
+      productB.ok === true && productB.party.products[0].levels.join(",") === "CIF",
+      productB.error);
+    ok("a product refuses a delivery level outside the Incoterms list",
+      (await partiesB.product({ id: supplierB.party.id, product: "Pistachio kernels",
+        levels: ["TELEPORT"] }, ownerB)).ok === false);
+
+    where = "supplier-file";
+    const registered = showcase.registration({ product: "Pistachio kernels", country: "IR",
+      category: "Nuts", description: "Stage B file", company: "Rafsanjan B",
+      contact: "Ali", email: "b@example.com", levels: ["CIF"] });
+    ok("a supplier file keeps the declared levels, certificates and an empty answer list",
+      registered.ok === true && registered.record.levels.join(",") === "CIF" &&
+      registered.record.answers.length === 0 && registered.record.ownerId === "" &&
+      showcase.registration({ product: "Walnuts", country: "IR",
+        levels: ["TELEPORT"] }).ok === false);
+    const fileB = registered.record;
+    fileB.id = "SUP-INT-B";
+    ok("a file that is not waiting for information takes no answer",
+      showcase.answer(fileB, { answer: "too early" }, { id: "USR-B" }, 1000).ok === false &&
+      fileB.status === "submitted");
+    showcase.move(fileB, "needs_info");
+    const unfilled = showcase.answer(fileB, { answer: " " }, { id: "USR-B" }, 1000);
+    ok("an empty answer is refused and the file stays needs_info",
+      unfilled.ok === false && fileB.status === "needs_info");
+    const answered = showcase.answer(fileB, { answer: "The lab report is attached" },
+      { id: "USR-B" }, 1000);
+    ok("the supplier's answer leaves the file under_review and is kept in its own history",
+      answered.ok === true && fileB.status === "under_review" &&
+      fileB.answers[0].text === "The lab report is attached" &&
+      fileB.answers[0].by === "USR-B" &&
+      fileB.history[0].to === "under_review" &&
+      showcase.answer(fileB, { answer: "again" }, { id: "USR-B" }, 2000).ok === false);
+    const fileView = showcase.viewFile(fileB);
+    ok("the supplier's own view names the status in both languages and the private fields",
+      fileView.id === "SUP-INT-B" && fileView.status === "under_review" &&
+      fileView.statusEn === "Under review" && fileView.statusFa.indexOf("بررسی") >= 0 &&
+      fileView.private.company === "Rafsanjan B" && fileView.answers.length === 1);
+
+    where = "provider";
+    providers.forget();
+    const createdProvider = await providers.create({ name: "Hormuz Forwarding", country: "IR",
+      kinds: ["freight_sea", "customs"], licence: { number: "LIC-B-1", validUntil: "2027-01-01" },
+      contact: { email: "ops@hormuz.example", phone: "+981234567890" }, rating: 4 },
+      ownerB, services.KINDS);
+    ok("a service provider is registered once with its kinds, licence and rating",
+      createdProvider.ok === true && createdProvider.provider.id.indexOf("PRV-") === 0 &&
+      createdProvider.provider.licence.expired === false &&
+      createdProvider.provider.kinds.join(",") === "freight_sea,customs" &&
+      createdProvider.provider.contact.email === "ops@hormuz.example",
+      createdProvider.error);
+    ok("the same provider in the same country is a duplicate",
+      (await providers.create({ name: "hormuz forwarding", country: "IR", kinds: ["customs"],
+        licence: { number: "LIC-B-2", validUntil: "2027-01-01" } },
+        ownerB, services.KINDS)).duplicate === true);
+    ok("a provider kind outside the service kinds and a bad licence date are refused",
+      (await providers.create({ name: "Bad Kind Co", country: "IR", kinds: ["teleport"],
+        licence: { number: "LIC-B-3", validUntil: "2027-01-01" } },
+        ownerB, services.KINDS)).ok === false &&
+      (await providers.create({ name: "Bad Date Co", country: "IR", kinds: ["customs"],
+        licence: { number: "LIC-B-4", validUntil: "01-01-2027" } },
+        ownerB, services.KINDS)).ok === false);
+    const expired = await providers.create({ name: "Expired Licence Co", country: "IR",
+      kinds: ["customs"], licence: { number: "LIC-B-5", validUntil: "2020-01-01" } },
+      ownerB, services.KINDS);
+    ok("a licence whose date has passed is reported expired",
+      expired.ok === true && expired.provider.licence.expired === true);
+    const listedForSales = await providers.list({ id: "USR-S-B", role: "sales" });
+    const listedForOwner = await providers.list(ownerB);
+    ok("a provider's contact reaches the owner and is withheld from a sales account",
+      listedForSales.ok === true && listedForOwner.ok === true &&
+      listedForOwner.providers.some(function (one) {
+        return one.id === createdProvider.provider.id && one.contact &&
+          one.contact.email === "ops@hormuz.example";
+      }) &&
+      listedForSales.providers.every(function (one) { return one.contact === null; }));
+    ok("a supplier account reads no provider registry",
+      (await providers.list({ id: "USR-SUP-B", role: "supplier" })).permission === "service:read");
+    const serviceOne = await services.create({ kind: "freight_sea", title: "Sea freight B one",
+      destination: "Hamburg", currency: "USD", providers: [createdProvider.provider.id] }, ownerB);
+    const serviceTwo = await services.create({ kind: "freight_sea", title: "Sea freight B two",
+      destination: "Rotterdam", currency: "USD", providers: [createdProvider.provider.id] }, ownerB);
+    ok("a provider is named by its id on two service requests",
+      serviceOne.ok === true && serviceTwo.ok === true &&
+      serviceOne.request.providers.indexOf(createdProvider.provider.id) >= 0 &&
+      serviceTwo.request.providers.indexOf(createdProvider.provider.id) >= 0 &&
+      serviceOne.request.providerIds.indexOf(createdProvider.provider.id) >= 0,
+      serviceOne.error || serviceTwo.error);
+    ok("an unknown provider id is refused before the service request is made",
+      (await services.create({ kind: "freight_sea", title: "Sea freight B bad",
+        destination: "Hamburg", currency: "USD", providers: ["PRV-NOT-THERE"] },
+        ownerB)).status === 404);
+    services.forget();
+    providers.forget();
+
+    where = "dedupe";
+    const groups = dedupe.find([
+      { entity: "party", id: "SUP-1", kind: "supplier",
+        company: "Gulf Foods Trading Co. Ltd.", country: "AE" },
+      { entity: "buyer", id: "BUY-1", company: "Gulf Foods Trading LLC",
+        email: "buy@gulffoods.example", country: "AE" },
+      { entity: "supplier", id: "SUP-2", name: "Gulf Foods Trading", country: "AE" },
+      { entity: "contact", id: "C-1", name: "Another Person", email: "buy@gulffoods.example" },
+      { entity: "party", id: "SUP-3", company: "Anatolia Nuts", country: "TR" },
+      { entity: "buyer", id: "BUY-3", company: "Anatolia Nuts", country: "TR" }
+    ]);
+    const gulf = groups.filter(function (one) { return one.ids.indexOf("SUP-1") >= 0; })[0] || null;
+    ok("one company's identities are reported as one group with their ids",
+      Boolean(gulf) && gulf.ids.indexOf("BUY-1") >= 0 && gulf.ids.indexOf("SUP-2") >= 0 &&
+      gulf.ids.indexOf("C-1") >= 0 && gulf.reasons.indexOf("the same normalised name") >= 0 &&
+      gulf.reasons.indexOf("the same e-mail") >= 0, JSON.stringify(gulf));
+    const nutGroup = groups.filter(function (one) { return one.ids.indexOf("SUP-3") >= 0; })[0] || null;
+    ok("a second company is reported on its own, and a single record is no group",
+      Boolean(nutGroup) && nutGroup.ids.indexOf("BUY-3") >= 0 &&
+      nutGroup.ids.indexOf("SUP-1") === -1 &&
+      groups.every(function (one) { return one.ids.length >= 2; }));
+    const byTax = dedupe.find([
+      { entity: "party", id: "SUP-T1", company: "Alpha One", taxId: "IR-12345" },
+      { entity: "buyer", id: "BUY-T1", company: "Beta Two", taxId: "ir 12345" }
+    ]);
+    ok("the same tax id joins two differently named records",
+      byTax.length === 1 && byTax[0].ids.indexOf("SUP-T1") >= 0 &&
+      byTax[0].ids.indexOf("BUY-T1") >= 0 &&
+      byTax[0].reasons.indexOf("the same tax id") >= 0);
+    ok("a record without an id is not reported and unrelated records stay apart",
+      dedupe.find([{ entity: "buyer", company: "No Id Co" },
+        { entity: "buyer", id: "BUY-X", company: "No Id Co" }]).length === 0);
+
+    where = "request-edit";
+    const madeCase = requestRules.create({ buyerId: "B", product: "Pistachio kernels",
+      qty: "20 tons", unit: "t", path: "export", destCountry: "DE" }, 7, 1000);
+    ok("a case is opened for the edit rule", madeCase.ok === true);
+    const caseRow = madeCase.record;
+    caseRow.ownerId = "USR-B";
+    const edited = requestRules.edit(caseRow, { qty: "25 tons", incoterm: "CIF" },
+      { id: "USR-B", role: "sales" }, 2000);
+    ok("a buyer corrects a quantity and the case history shows both values",
+      edited.ok === true && caseRow.qty === "25 tons" && caseRow.incoterm === "CIF" &&
+      edited.changed.indexOf("qty") >= 0 &&
+      edited.history.note.indexOf("20 tons") >= 0 &&
+      edited.history.note.indexOf("25 tons") >= 0 &&
+      edited.history.changed.qty.before === "20 tons" &&
+      edited.history.changed.qty.after === "25 tons" &&
+      caseRow.history[0] === edited.history &&
+      edited.audit[0].action === "request.edit" &&
+      edited.audit[0].before.qty === "20 tons" && edited.audit[0].after.qty === "25 tons",
+      JSON.stringify(edited));
+    const beforeEdit = JSON.stringify(caseRow);
+    ok("an edit with an unknown trade path or an empty product is refused and changes nothing",
+      requestRules.edit(caseRow, { path: "space" }, { id: "USR-B", role: "sales" }, 3000).ok === false &&
+      requestRules.edit(caseRow, { product: "" }, { id: "USR-B", role: "sales" }, 3000).ok === false &&
+      requestRules.edit(caseRow, {}, { id: "USR-B", role: "sales" }, 3000).ok === false &&
+      JSON.stringify(caseRow) === beforeEdit);
+    requestRules.advance(caseRow, "buyer_check", "owner", "checked", 4000);
+    const stillBefore = requestRules.edit(caseRow, { qty: "30 tons" },
+      { id: "USR-B", role: "sales" }, 5000);
+    ok("a case still before validated is edited after the first check",
+      stillBefore.ok === true && caseRow.qty === "30 tons");
+    requestRules.advance(caseRow, "validated", "owner", "validated", 6000);
+    ok("a case that has reached validated is not edited and its terms stay",
+      requestRules.edit(caseRow, { qty: "99 tons" }, { id: "USR-B", role: "sales" }, 7000).ok === false &&
+      caseRow.qty === "30 tons");
+
+    where = "pages";
+    const readTextB = function (file) {
+      return require("fs").readFileSync(require("path").join(__dirname, "..", file), "utf8");
+    };
+    const portalB = readTextB("irx-portal.html");
+    const supplierPageB = readTextB("irx-supplier.html");
+    const companyB = readTextB("irx-company.html");
+    ok("the buyer's page labels a case with its trade path and filters by the four paths",
+      portalB.indexOf("pathPick") > 0 && portalB.indexOf("pathFilter") > 0 &&
+      portalB.indexOf("domestic") > 0 && portalB.indexOf("export") > 0 &&
+      portalB.indexOf("import") > 0 && portalB.indexOf("service") > 0);
+    ok("the supplier's page reads its own file and answers the request for information",
+      supplierPageB.indexOf("/api/supplier-file") > 0 && supplierPageB.indexOf("fileForm") > 0 &&
+      supplierPageB.indexOf("needs_info") > 0);
+    ok("the company page reads the 360 view through its route",
+      companyB.indexOf("/api/company?id=") > 0 && companyB.indexOf("renderView") > 0 &&
+      companyB.indexOf("?id=") > 0);
+  } catch (err) {
+    ok("the Stage B rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

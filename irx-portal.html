@@ -81,7 +81,8 @@
       requests: "My requests", offers: "My offers", deals: "Deals",
       open: "Open a request", product: "Product", qty: "Quantity", unit: "Unit",
       currency: "Currency", dest: "Destination country", path: "Trade path",
-      pathNone: "Not stated", message: "Message to IRX", send: "Send the request",
+      pathNone: "Not stated", pathAll: "All paths", filter: "Filter by trade path",
+      message: "Message to IRX", send: "Send the request",
       sent: "The request was opened.", id: "Id", status: "Status", price: "Price",
       refine: "Refresh", none: "Nothing here yet.", withheld: "Not available for this role.",
       tickets: "Support tickets", ticketSubject: "Subject", ticketMessage: "Message",
@@ -97,7 +98,8 @@
       requests: "درخواست‌های من", offers: "پیشنهادهای من", deals: "معاملات",
       open: "ثبت درخواست", product: "محصول", qty: "مقدار", unit: "واحد",
       currency: "ارز", dest: "کشور مقصد", path: "مسیر تجارت",
-      pathNone: "تعیین‌نشده", message: "پیام به IRX", send: "ارسال درخواست",
+      pathNone: "تعیین‌نشده", pathAll: "همهٔ مسیرها", filter: "صافی بر پایهٔ مسیر تجارت",
+      message: "پیام به IRX", send: "ارسال درخواست",
       sent: "درخواست ثبت شد.", id: "شناسه", status: "وضعیت", price: "قیمت",
       refine: "به‌روزرسانی", none: "هنوز چیزی نیست.", withheld: "برای این نقش در دسترس نیست.",
       tickets: "تیکت‌های پشتیبانی", ticketSubject: "موضوع", ticketMessage: "پیام",
@@ -107,7 +109,7 @@
     }
   };
   var S = { lang: "en", me: null, requests: null, data: null, tickets: null,
-    ticket: "", error: "", note: "" };
+    ticket: "", pathFilter: "", error: "", note: "" };
   try { S.lang = localStorage.getItem("irx.portal.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
   function t(k) { return (T[S.lang] && T[S.lang][k]) || T.en[k] || k; }
@@ -159,7 +161,10 @@
   }
 
   function requestRows() {
-    var rows = S.requests || [];
+    var all = S.requests || [];
+    var rows = S.pathFilter ? all.filter(function (r) {
+      return String(r.path || "") === S.pathFilter;
+    }) : all;
     if (!rows.length) return "<div class='empty'>" + esc(t("none")) + "</div>";
     return "<div class='scroll'><table><thead><tr><th>" + esc(t("id")) + "</th><th>" +
       esc(t("product")) + "</th><th>" + esc(t("qty")) + "</th><th>" + esc(t("path")) +
@@ -169,6 +174,19 @@
           esc(r.qty) + "</td><td>" + esc(r.path || "—") + "</td><td>" +
           "<span class='tag'>" + esc(r.status || "") + "</span></td></tr>";
       }).join("") + "</tbody></table></div>";
+  }
+
+  /* The trade path a case is labelled with is one of the four the server accepts
+     (domestic, export, import, service) or none; the filter only hides rows on
+     the page and the server still decides which rows the account may read. */
+  function pathPicker() {
+    var options = [["", t("pathAll")], ["domestic", "domestic"], ["export", "export"],
+      ["import", "import"], ["service", "service"]];
+    return "<label class='field'><span>" + esc(t("filter")) + "</span>" +
+      "<select id='pathPick'>" + options.map(function (pair) {
+        return "<option value='" + esc(pair[0]) + "'" +
+          (S.pathFilter === pair[0] ? " selected" : "") + ">" + esc(pair[1]) + "</option>";
+      }).join("") + "</select></label>";
   }
 
   function offerRows() {
@@ -241,10 +259,16 @@
       "</button></div>" +
       "<p class='err'>" + esc(S.error || "") + "</p>" +
       "<p class='mut'>" + esc(S.note || "") + "</p>" +
-      (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>" : requestRows()) +
+      (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>"
+        : pathPicker() + requestRows()) +
       "</section>" + offerRows() + openForm() + ticketsBlock();
     var refine = node("refine");
     if (refine) refine.addEventListener("click", loadAll);
+    var pathPick = node("pathPick");
+    if (pathPick) pathPick.addEventListener("change", function () {
+      S.pathFilter = String(pathPick.value || "");
+      render();
+    });
     wireRequest();
     wireTickets();
     Array.prototype.forEach.call(document.querySelectorAll("[data-treply]"),

@@ -5,6 +5,8 @@
    ever reach a public response, so a new private field cannot leak by accident.
    No dependency, no cost. */
 
+const costing = require("./costing.js");
+
 const STATUSES = ["submitted", "under_review", "needs_info", "evaluating", "approved", "rejected"];
 
 const STATUS_LABEL = {
@@ -59,6 +61,23 @@ function signs(text) {
   };
 }
 
+/* A delivery-capability declaration: the levels a supplier or a product can
+   deliver (EXW…DDP, the one Incoterms list in server/costing.js) and the
+   certificates it names. A level outside that list is refused. The list never
+   claims a capability the supplier did not write. */
+function delivery(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const found = costing.deliveryLevels(body.levels !== undefined ? body.levels : body.incoterms);
+  if (!found.ok) return found;
+  const rows = Array.isArray(body.certificates) ? body.certificates
+    : (body.certificates ? String(body.certificates).split(/[,;]/) : []);
+  const certificates = rows.map(function (one) { return clean(one, 80); })
+    .filter(function (one) { return one.length >= 2; })
+    .filter(function (one, index, all) { return all.indexOf(one) === index; })
+    .slice(0, 20);
+  return { ok: true, levels: found.levels, certificates: certificates };
+}
+
 /* A registration is only its two required answers and the private way back to
    the supplier; a country and a product are enough to open a file. */
 function registration(body) {
@@ -76,6 +95,8 @@ function registration(body) {
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     return { ok: false, error: "the email is not a valid address" };
   }
+  const deliver = delivery(body);
+  if (!deliver.ok) return { ok: false, error: deliver.error };
   return {
     ok: true,
     record: {
@@ -85,8 +106,61 @@ function registration(body) {
       description: description,
       status: "submitted",
       flags: signs([description, category, product].join(" ")),
+      levels: deliver.levels,
+      certificates: deliver.certificates,
+      answers: [],
+      ownerId: "",
       private: { company: company, contact: contact, email: email, phone: phone }
     }
+  };
+}
+
+/* The supplier answers the owner's request for information: only a file waiting
+   in `needs_info` takes an answer, and the answer leaves the file
+   `under_review` with the answer kept in its own history. Nothing is published
+   by this act. */
+function answer(record, input, who, now) {
+  if (!record) return { ok: false, error: "no supplier file" };
+  if (record.status !== "needs_info") {
+    return { ok: false, error: "this file is not waiting for an answer: it is " + clean(record.status, 20) };
+  }
+  const body = input && typeof input === "object" ? input : {};
+  const text = clean(body.answer !== undefined ? body.answer : body.message, 2000);
+  if (text.length < 2) return { ok: false, error: "write the answer to the request for information" };
+  const at = Number(now) || Date.now();
+  record.answers = Array.isArray(record.answers) ? record.answers : [];
+  record.answers.unshift({ at: at,
+    by: clean(who && (who.id || who.name), 80) || "supplier", text: text });
+  record.answers = record.answers.slice(0, 50);
+  record.status = "under_review";
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, to: "under_review",
+    note: "the supplier answered the request for information" });
+  record.history = record.history.slice(0, 50);
+  return { ok: true, record: record, at: at };
+}
+
+/* The supplier's own view of its file: its public words, its status in both
+   languages, the delivery levels and certificates it declared, the answers it
+   sent and its history. Read only by the account the file is linked to. */
+function viewFile(record) {
+  if (!record) return null;
+  return {
+    id: record.id,
+    code: record.code || "",
+    product: record.product,
+    country: record.country,
+    category: record.category || "",
+    description: record.description || "",
+    status: record.status,
+    statusFa: label(record.status, true),
+    statusEn: label(record.status, false),
+    at: record.at || 0,
+    levels: (record.levels || []).slice(),
+    certificates: (record.certificates || []).slice(),
+    answers: (record.answers || []).map(function (one) { return Object.assign({}, one); }),
+    history: (record.history || []).slice(0, 30),
+    private: Object.assign({}, record.private || {})
   };
 }
 
@@ -146,4 +220,5 @@ function label(status, fa) {
 
 module.exports = { STATUSES: STATUSES, PUBLIC_FIELDS: PUBLIC_FIELDS, PRIVATE_FIELDS: PRIVATE_FIELDS,
   registration: registration, duplicate: duplicate, project: project, redact: redact,
+  delivery: delivery, answer: answer, viewFile: viewFile,
   move: move, label: label, clean: clean, signs: signs };

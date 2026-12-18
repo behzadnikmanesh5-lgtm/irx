@@ -23,6 +23,7 @@ const crypto = require("crypto");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
 const quote = require("./quote.js");
+const providers = require("./providers.js");
 
 const PREFIX = "irx:svc:";
 const KINDS = ["freight_sea", "freight_air", "freight_road", "freight_rail", "customs",
@@ -132,6 +133,7 @@ function view(record) {
     outboxId: record.outboxId || "",
     message: record.message,
     providers: record.providers,
+    providerIds: (record.providerIds || []).slice(),
     responses: record.responses.map(function (one) { return Object.assign({}, one); }),
     awarded: record.awarded,
     history: (record.history || []).slice(0, 30),
@@ -194,6 +196,25 @@ async function create(input, who) {
       error: "this account is not linked to a representative, so it asks for nobody" };
   }
   const at = nowMs();
+  /* A provider named by its id in the service-provider registry must exist:
+     an unknown id is refused before a request is made, and an older free-text
+     name stays a name (the registry was added after those records existed). */
+  const resolvedProviders = [];
+  const providerIds = [];
+  const namedProviders = (Array.isArray(body.providers) ? body.providers : []).slice(0, 20)
+    .map(function (one) { return text(one, 120); }).filter(Boolean);
+  for (const entry of namedProviders) {
+    if (/^PRV-/i.test(entry)) {
+      const found = (await providers.find(entry)) || (await providers.find(entry.toUpperCase()));
+      if (!found) return { ok: false, status: 404, error: "unknown provider: " + entry };
+      if (resolvedProviders.indexOf(found.id) === -1) {
+        resolvedProviders.push(found.id);
+        providerIds.push(found.id);
+      }
+      continue;
+    }
+    if (resolvedProviders.indexOf(entry) === -1) resolvedProviders.push(entry);
+  }
   const record = {
     id: idOf(),
     kind: kind,
@@ -215,8 +236,8 @@ async function create(input, who) {
     sentAt: 0,
     outboxId: "",
     message: "",
-    providers: (Array.isArray(body.providers) ? body.providers : []).slice(0, 20)
-      .map(function (one) { return text(one, 120); }).filter(Boolean),
+    providers: resolvedProviders,
+    providerIds: providerIds,
     responses: [],
     awarded: null,
     created: at,

@@ -691,6 +691,24 @@ function rateWarnings(rates, at) {
   return out;
 }
 
+/* The delivery levels a supplier or a product declares: one or more of the
+   Incoterms list above, or none. A word outside the list is refused, so a page
+   cannot declare a delivery capability the cost engine does not know. */
+function deliveryLevels(value) {
+  const rows = Array.isArray(value) ? value
+    : (value === null || value === undefined || value === "" ? [] : String(value).split(/[,;|]/));
+  const levels = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const level = clean(rows[i], 12).toUpperCase();
+    if (!level) continue;
+    if (INCOTERMS.indexOf(level) === -1) {
+      return { ok: false, error: "a delivery level is one of: " + INCOTERMS.join(", ") };
+    }
+    if (levels.indexOf(level) === -1) levels.push(level);
+  }
+  return { ok: true, levels: levels };
+}
+
 module.exports = {
   CURRENCIES: CURRENCIES,
   RATE_KINDS: RATE_KINDS,
@@ -699,6 +717,7 @@ module.exports = {
   INCOTERMS: INCOTERMS,
   INCLUDED_BY: INCLUDED_BY,
   LINE_STATUSES: LINE_STATUSES,
+  deliveryLevels: deliveryLevels,
   RATE_SCALE: RATE_SCALE,
   currency: currency,
   register: register,

@@ -236,6 +236,12 @@ const ROUTES = [
   ["POST", "/api/reps", "rep:write"],
   ["GET", "/api/services", "service:read"],
   ["POST", "/api/services", "service:write"],
+  ["GET", "/api/supplier-file", "records:own"],
+  ["POST", "/api/supplier-file", "records:own"],
+  ["GET", "/api/providers", "service:read"],
+  ["POST", "/api/providers", "service:write"],
+  ["GET", "/api/company", "party:read"],
+  ["GET", "/api/dedupe", "party:read"],
   ["POST", "/api/assistant", "assistant:use"],
   ["POST", "/api/translate", "assistant:use"]
 ];

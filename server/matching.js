@@ -104,7 +104,7 @@ function score(request, candidate) {
     if (!name) return;
     const similarity = productMatch(wanted, name);
     if (similarity >= 0.5) matched.push({ name: name, status: clean(one.status, 20),
-      similarity: similarity });
+      levels: list(one.levels), similarity: similarity });
   });
   if (!matched.length) return null;
 
@@ -144,8 +144,13 @@ function score(request, candidate) {
     reasons.push("a capacity is recorded");
   }
 
+  /* The supplier's declared delivery capability is its own list of levels (or the
+     older `incoterms`), and a product may declare its own levels apart from the
+     company: the requested term is found by either, and the reason is written. */
   const wantedIncoterm = clean(request.incoterm, 20).toUpperCase();
-  if (wantedIncoterm && contains(candidate.incoterms, wantedIncoterm)) {
+  const supplierTerms = candidate.incoterms !== undefined ? candidate.incoterms : candidate.levels;
+  const productTerms = matched.some(function (one) { return contains(one.levels, wantedIncoterm); });
+  if (wantedIncoterm && (contains(supplierTerms, wantedIncoterm) || productTerms)) {
     scoreValue += 5;
     reasons.push("the supplier offers the requested delivery term (" + wantedIncoterm + ")");
   }

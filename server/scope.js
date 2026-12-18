@@ -108,6 +108,9 @@ function person(input) {
     id: String(body.id || body.uid || ""),
     role: String(body.role || ""),
     supplierId: String(body.supplierId || ""),
+    /* The supplier file this account is linked to: server/showcase.js reads only
+       the file the account names as its own intake id. */
+    intakeId: String(body.intakeId || ""),
     /* The representative this account is: the one key a representative reads its own
        customers, missions and record with, and the one a request cannot change. */
     repId: String(body.repId || "")

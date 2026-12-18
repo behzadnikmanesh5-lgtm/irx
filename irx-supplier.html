@@ -83,6 +83,10 @@
       id: "Id", price: "Price",
       status: "Status", qty: "Quantity", request: "Case", none: "Nothing here yet.",
       withheld: "Not available for this role.", thisRole: "This page is for a supplier account.",
+      file: "My supplier file", fileAnswer: "Answer to IRX", fileSend: "Send the answer",
+      fileSent: "The answer was sent.", fileLevels: "Delivery levels",
+      answers: "My answers", fileNone: "No supplier file is linked to this account yet.",
+      fileWaiting: "IRX asks for more information: answer here.",
       refresh: "Refresh"
     },
     fa: {
@@ -94,10 +98,15 @@
       id: "شناسه", price: "قیمت",
       status: "وضعیت", qty: "مقدار", request: "پرونده", none: "هنوز چیزی نیست.",
       withheld: "برای این نقش در دسترس نیست.", thisRole: "این صفحه برای حساب تأمین‌کننده است.",
+      file: "پروندهٔ تأمین‌کنندهٔ من", fileAnswer: "پاسخ به IRX", fileSend: "ارسال پاسخ",
+      fileSent: "پاسخ ارسال شد.", fileLevels: "سطوح تحویل",
+      answers: "پاسخ‌های من", fileNone: "هنوز پروندهٔ تأمین‌کننده‌ای به این حساب پیوند نشده است.",
+      fileWaiting: "IRX اطلاعات بیشتری خواسته است: این‌جا پاسخ بده.",
       refresh: "به‌روزرسانی"
     }
   };
-  var S = { lang: "en", me: null, data: null, shipments: null, docs: null, error: "" };
+  var S = { lang: "en", me: null, data: null, shipments: null, docs: null, error: "",
+    file: null, fileError: "", fileNote: "" };
   try { S.lang = localStorage.getItem("irx.supplier.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
   function t(k) { return (T[S.lang] && T[S.lang][k]) || T.en[k] || k; }
@@ -179,6 +188,68 @@
       }).join("") + "</tbody></table></div>";
   }
 
+  function fileBlock() {
+    var head = "<section class='panel'><h2>" + esc(t("file")) + "</h2>";
+    if (!S.me.intakeId) {
+      return head + "<div class='empty'>" + esc(S.fileError || t("fileNone")) +
+        "</div></section>";
+    }
+    if (!S.file) {
+      return head + "<div class='empty'>" + esc(S.fileError || t("none")) +
+        "</div></section>";
+    }
+    var f = S.file;
+    /* The server decides the status and the answers; the page shows them as they
+       came and offers the answer form only while the file waits in needs_info. */
+    var history = (f.history || []).slice(0, 8).map(function (one) {
+      return "<p class='mut'>" + esc(one.to || "") + (one.note ? " · " + esc(one.note) : "") +
+        "</p>";
+    }).join("");
+    var answers = (f.answers || []).slice(0, 8).map(function (one) {
+      return "<p class='mut'>" + esc(one.text || "") + "</p>";
+    }).join("");
+    return head + "<p><b>" + esc(f.product || "") + "</b> · " + esc(f.country || "") +
+      (f.category ? " · " + esc(f.category) : "") + "</p>" +
+      (f.description ? "<p class='mut'>" + esc(f.description) + "</p>" : "") +
+      "<p><span class='tag" + (f.status === "approved" ? " good" : "") + "'>" +
+      esc(S.lang === "fa" ? (f.statusFa || f.status) : (f.statusEn || f.status)) + "</span>" +
+      (f.levels && f.levels.length
+        ? " · " + esc(t("fileLevels")) + ": " + esc(f.levels.join(", ")) : "") + "</p>" +
+      (answers ? "<h2>" + esc(t("answers")) + "</h2>" + answers : "") +
+      (history ? "<div>" + history + "</div>" : "") +
+      (f.status === "needs_info"
+        ? "<form id='fileForm'>" +
+          "<p class='mut'>" + esc(t("fileWaiting")) + "</p>" +
+          "<label class='field'><span>" + esc(t("fileAnswer")) + "</span>" +
+          "<input id='fileAnswer' required /></label>" +
+          "<p class='err' id='fileErr'></p>" +
+          "<button class='btn gold wide' type='submit'>" + esc(t("fileSend")) + "</button>" +
+          "</form>"
+        : "") +
+      "<p class='mut'>" + esc(S.fileNote || "") + "</p></section>";
+  }
+
+  function wireFile() {
+    var form = node("fileForm");
+    if (!form) return;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = node("fileErr");
+      if (err) err.textContent = "";
+      api("/api/supplier-file", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ answer: val("fileAnswer") }) }).then(function (out) {
+        if (out.status !== 200 || !out.body.ok) {
+          if (err) err.textContent = String(out.body.error || t("noReach"));
+          return;
+        }
+        S.file = out.body.file || S.file;
+        S.fileNote = t("fileSent");
+        render();
+      }).catch(function () { if (err) err.textContent = t("noReach"); });
+    });
+  }
+
   function render() {
     paintShell();
     var app = node("app");
@@ -190,6 +261,7 @@
       "<div class='kpi'><b>" + offers + "</b><span>" + esc(t("offers")) + "</span></div>" +
       "<div class='kpi'><b>" + esc(S.me.supplierId || "—") + "</b><span>" +
       esc(t("status")) + "</span></div></section>" +
+      fileBlock() +
       "<section class='panel'><h2>" + esc(t("offers")) + "</h2>" +
       "<p class='err'>" + esc(S.error || "") + "</p>" +
       (S.me.role === "supplier" || S.me.supplierId ? offerRows()
@@ -216,6 +288,7 @@
       "<button class='btn wide' id='refine' type='button'>" + esc(t("refresh")) + "</button>";
     var refine = node("refine");
     if (refine) refine.addEventListener("click", loadAll);
+    wireFile();
   }
 
   function wireSignIn() {
@@ -242,6 +315,12 @@
     return api("/api/auth/me").then(function (out) {
       S.me = out.body || {};
       if (!S.me.signedIn) { render(); return null; }
+      var p0 = S.me.intakeId
+        ? api("/api/supplier-file").then(function (r) {
+            S.file = r.status === 200 && r.body.file ? r.body.file : null;
+            S.fileError = r.status === 200 ? "" : String(r.body.error || "");
+          }).catch(function () { S.file = null; S.fileError = t("noReach"); })
+        : Promise.resolve(null);
       var p1 = api("/api/state").then(function (r) {
         S.data = r.status === 200 && r.body.data ? r.body.data : {};
         if (r.status === 403) S.error = String(r.body.error || t("withheld"));
@@ -259,7 +338,7 @@
               ? r.body.documents : [];
           }).catch(function () { S.docs = []; })
         : Promise.resolve(null);
-      return Promise.all([p1, p2, p3]).then(function () { render(); });
+      return Promise.all([p0, p1, p2, p3]).then(function () { render(); });
     });
   }
 
@@ -284,7 +363,8 @@
     var out = event.target && event.target.closest ? event.target.closest("#out") : null;
     if (out) {
       api("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
-        .then(function () { S.me = null; S.data = null; S.shipments = null; boot(); });
+        .then(function () { S.me = null; S.data = null; S.shipments = null; S.file = null;
+          S.fileError = ""; S.fileNote = ""; boot(); });
     }
   });
 

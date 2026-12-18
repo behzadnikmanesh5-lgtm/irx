@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    # stage-a/verify is the isolated branch for the Stage A suites: a push to it
-    # runs only this workflow (Pages deploys on push to main only, never here).
-    branches: [main, stage-a/verify]
+    # stage-a/verify and stage-b/verify are the isolated branches for the suite
+    # runs: a push to one of them runs only this workflow (Pages deploys on push
+    # to main only, never here).
+    branches: [main, stage-a/verify, stage-b/verify]
   pull_request:
 
 permissions:

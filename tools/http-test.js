@@ -2637,6 +2637,7 @@ async function main() {
   await tradeCoreTest();
   await requestIntakeTest();
   await stageAControlTest();
+  await stageBTest();
   await securityTest();
   await identityTest();
   await costTest();
@@ -3464,6 +3465,420 @@ async function stageAControlTest() {
       }));
   } catch (err) {
     ok("the Stage A control HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Stage B over HTTP: the supplier's own file and its answer, the buyer's edit of
+   its own case, the trade path, the delivery capability, the service-provider
+   registry, the duplicate check across the entities and the company 360 view. A
+   real server in memory mode with the owner and three accounts: no database is
+   opened, so no persistence or restart is claimed here, and nothing is sent to
+   a channel outside the server. */
+async function stageBTest() {
+  const port = 8115;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "", DATABASE_URL: "", DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askB(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try { if ((await askB("/api/health")).status === 200) { up = true; break; } }
+      catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the Stage B server starts in memory mode", false, log); return; }
+
+    const login = await askB("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    ok("the owner signs in for the Stage B test", login.status === 200 &&
+      owner.cookie.indexOf("irx_session=") === 0, "status " + login.status);
+
+    async function account(email, name, role, intakeId) {
+      const invited = await askB("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "invite", name: name, email: email, role: role,
+          intakeId: intakeId || "" }) });
+      if (!invited.body || !invited.body.token) return { invited: invited };
+      await askB("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: invited.body.token, password: "stage-b-pass-9" }) });
+      const signin = await askB("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: email, password: "stage-b-pass-9" }) });
+      return { invited: invited, signin: signin,
+        headers: { "content-type": "application/json", "x-irx-csrf": "1",
+          cookie: String(signin.headers.get("set-cookie") || "").split(";")[0] },
+        cookie: String(signin.headers.get("set-cookie") || "").split(";")[0],
+        id: String((signin.body && signin.body.account && signin.body.account.id) || "") };
+    }
+
+    /* ---- B2: a supplier account reads its own file and answers the request
+       for information; another account's file and an unlinked account are
+       refused with the named reason ---- */
+    const fileA = await askB("/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Pistachio kernels", country: "IR",
+        category: "Nuts", description: "Stage B supplier file", company: "Rafsanjan Stage B",
+        contact: "Ali", email: "stageb.a.file@example.com", levels: ["CIF"],
+        certificates: ["ISO 9001"] }) });
+    const fileBCode = String((fileA.body && fileA.body.code) || "");
+    ok("a supplier file is registered with its declared delivery level",
+      fileA.status === 200 && fileBCode.indexOf("IRX-SUP-") === 0 &&
+      fileA.text.indexOf("stageb.a.file@example.com") === -1, fileA.text.slice(0, 120));
+    const queue = await askB("/api/intake", { headers: { cookie: owner.cookie } });
+    const fileRow = ((queue.body && queue.body.items) || []).filter(function (one) {
+      return one.code === fileBCode;
+    })[0] || {};
+    ok("the owner's queue names the file id and its level",
+      Boolean(fileRow.id), queue.text.slice(0, 120));
+
+    const a = await account("stageb.a@example.com", "Stage B Supplier", "supplier", fileRow.id);
+    ok("a supplier account is invited for an existing supplier file and signs in",
+      a.invited.status === 200 && a.signin.status === 200 &&
+      a.signin.body.role === "supplier" &&
+      a.signin.body.account && a.signin.body.account.intakeId === fileRow.id,
+      a.invited.text.slice(0, 120) + " / " + String(a.signin.text || "").slice(0, 120));
+    ok("an invitation naming an unknown supplier file is refused",
+      (await askB("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "invite", name: "Ghost", email: "ghost.b@example.com",
+          role: "supplier", intakeId: "SUP-INT-NOT-THERE" }) })).status === 404);
+    const meA = await askB("/api/auth/me", { headers: { cookie: a.cookie } });
+    ok("/api/auth/me names the supplier file of the session",
+      meA.status === 200 && meA.body.intakeId === fileRow.id && meA.body.role === "supplier");
+    const readA = await askB("/api/supplier-file", { headers: { cookie: a.cookie } });
+    ok("the supplier reads its own file and its status",
+      readA.status === 200 && readA.body.file && readA.body.file.id === fileRow.id &&
+      readA.body.file.status === "submitted" &&
+      readA.body.file.levels.indexOf("CIF") >= 0, readA.text.slice(0, 140));
+    ok("a file that is not needs_info takes no answer",
+      (await askB("/api/supplier-file", { method: "POST", headers: a.headers,
+        body: JSON.stringify({ answer: "too early" }) })).status === 400);
+    const movedFile = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "intake-move", id: fileRow.id, status: "needs_info",
+        requestId: "stage-b-intake-move" }) });
+    ok("the owner asks for more information on the file", movedFile.status === 200,
+      movedFile.text.slice(0, 120));
+    const answeredFile = await askB("/api/supplier-file", { method: "POST", headers: a.headers,
+      body: JSON.stringify({ answer: "The laboratory report is attached" }) });
+    ok("the supplier answers the request for information and the file leaves needs_info",
+      answeredFile.status === 200 && answeredFile.body.ok === true &&
+      answeredFile.body.file.status === "under_review" &&
+      answeredFile.body.file.answers.length === 1, answeredFile.text.slice(0, 160));
+    ok("a file no longer waiting takes no second answer",
+      (await askB("/api/supplier-file", { method: "POST", headers: a.headers,
+        body: JSON.stringify({ answer: "again" }) })).status === 400);
+
+    /* A second file is another account's: the first account sending its id is
+       refused, and an account with no link reads none. */
+    const fileOther = await askB("/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Walnuts", country: "IR", category: "Nuts",
+        description: "Stage B other file", company: "Rafsanjan Other",
+        contact: "Reza", email: "stageb.other@example.com" }) });
+    const queueTwo = await askB("/api/intake", { headers: { cookie: owner.cookie } });
+    const otherRow = ((queueTwo.body && queueTwo.body.items) || []).filter(function (one) {
+      return one.code === String((fileOther.body && fileOther.body.code) || "");
+    })[0] || {};
+    ok("another supplier file has its own id",
+      fileOther.status === 200 && Boolean(otherRow.id) && otherRow.id !== fileRow.id);
+    ok("a supplier account is refused another supplier's file by its id",
+      (await askB("/api/supplier-file?id=" + encodeURIComponent(otherRow.id),
+        { headers: { cookie: a.cookie } })).status === 403);
+
+    /* ---- B10 and B4: a buyer's account opens its own case with a trade path,
+       corrects a term before validated, and another account cannot ---- */
+    const b = await account("stageb.b@example.com", "Stage B Buyer", "sales");
+    const c = await account("stageb.c@example.com", "Stage B Buyer C", "sales");
+    ok("the buyer accounts sign in for the Stage B test",
+      Boolean(b.cookie) && Boolean(c.cookie) && b.cookie !== c.cookie &&
+      Boolean(b.id) && Boolean(c.id));
+    ok("an account with no supplier file link reads none",
+      (await askB("/api/supplier-file", { headers: { cookie: b.cookie } })).status === 403);
+
+    const bBuyer = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "buyer-create", company: "Stage B Buyer Co",
+        country: "Germany", requestId: "stage-b-buyer-b" }) });
+    const buyerId = String((bBuyer.body && bBuyer.body.id) || "");
+    ok("account B makes its own buyer", bBuyer.status === 200 &&
+      buyerId.indexOf("BUY-") === 0, bBuyer.text.slice(0, 120));
+    const caseB = await askB("/api/requests", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: "20 tons", unit: "t",
+        path: "export", destCountry: "DE" }) });
+    const caseBId = String((caseB.body && caseB.body.id) || "");
+    ok("account B opens its own case with its trade path",
+      caseB.status === 200 && caseBId.indexOf("REQ-ACCT-") === 0 &&
+      caseB.text.indexOf('"path":"export"') >= 0 &&
+      caseB.text.indexOf('"status":"received"') >= 0, caseB.text.slice(0, 160));
+    const editedB = await askB("/api/requests", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "edit", id: caseBId, qty: "25 tons", incoterm: "CIF" }) });
+    ok("the buyer corrects a quantity and the case history shows both values",
+      editedB.status === 200 && editedB.body.ok === true &&
+      editedB.body.changed.indexOf("qty") >= 0 &&
+      editedB.body.history.note.indexOf("20 tons") >= 0 &&
+      editedB.body.history.note.indexOf("25 tons") >= 0,
+      editedB.text.slice(0, 220));
+    const mineAfter = await askB("/api/requests", { headers: { cookie: b.cookie } });
+    const mineRow = ((mineAfter.body && mineAfter.body.requests) || []).filter(function (one) {
+      return one.id === caseBId;
+    })[0] || {};
+    ok("the edited case reads back with the new quantity and the history line",
+      mineAfter.status === 200 && mineRow.qty === "25 tons" && mineRow.incoterm === "CIF" &&
+      mineRow.path === "export" && mineRow.status === "received" &&
+      Array.isArray(mineRow.history) && mineRow.history[0].changed &&
+      mineRow.history[0].changed.qty.before === "20 tons" &&
+      mineRow.history[0].changed.qty.after === "25 tons");
+    ok("another account does not edit account B's case",
+      (await askB("/api/requests", { method: "POST", headers: c.headers,
+        body: JSON.stringify({ action: "edit", id: caseBId, qty: "99 tons" }) })).status === 403);
+    ok("a supplier account does not edit a case",
+      (await askB("/api/requests", { method: "POST", headers: a.headers,
+        body: JSON.stringify({ action: "edit", id: caseBId, qty: "99 tons" }) })).status === 403);
+    ok("a case edit with an unknown path, an empty product or no change is refused",
+      (await askB("/api/requests", { method: "POST", headers: b.headers,
+        body: JSON.stringify({ action: "edit", id: caseBId, path: "space" }) })).status === 400 &&
+      (await askB("/api/requests", { method: "POST", headers: b.headers,
+        body: JSON.stringify({ action: "edit", id: caseBId, product: "" }) })).status === 400 &&
+      (await askB("/api/requests", { method: "POST", headers: b.headers,
+        body: JSON.stringify({ action: "edit", id: caseBId }) })).status === 400 &&
+      (await askB("/api/requests", { method: "POST", headers: b.headers,
+        body: JSON.stringify({ action: "edit", id: "REQ-NOPE", qty: "1 ton" }) })).status === 404 &&
+      (await askB("/api/requests", { method: "POST", headers: b.headers,
+        body: JSON.stringify({ action: "steal", id: caseBId }) })).status === 400);
+    const mineAgain = await askB("/api/requests", { headers: { cookie: b.cookie } });
+    const mineSame = ((mineAgain.body && mineAgain.body.requests) || []).filter(function (one) {
+      return one.id === caseBId;
+    })[0] || {};
+    ok("a refused edit leaves the case exactly as it was",
+      mineSame.qty === "25 tons" && mineSame.path === "export" &&
+      mineSame.history.length === mineRow.history.length);
+    ok("a case edit needs a session",
+      (await askB("/api/requests", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "edit", id: caseBId, qty: "1 ton" }) })).status === 401);
+    const ownerCases = await askB("/api/requests", { headers: { cookie: owner.cookie } });
+    ok("the owner reads the case the account opened and edited",
+      ownerCases.status === 200 && ownerCases.text.indexOf(caseBId) >= 0 &&
+      ownerCases.text.indexOf("25 tons") >= 0);
+    ok("the portal page is served with the trade path filter",
+      (await askB("/irx-portal.html")).status === 200 &&
+      (await askB("/irx-portal.html")).text.indexOf("pathPick") >= 0);
+
+    /* ---- B4 and B7: a supplier and a party declare a trade path and delivery
+       levels; a word outside either list is refused ---- */
+    const supPath = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "supplier-create", name: "Stage B Supplier Co",
+        country: "IR", path: "domestic", levels: ["CIF"], certificates: ["ISO 9001"],
+        requestId: "stage-b-sup-path" }) });
+    ok("a supplier declares its trade path and delivery levels",
+      supPath.status === 200 && Boolean(supPath.body.id), supPath.text.slice(0, 120));
+    ok("a supplier refuses a path outside the four and a level outside the Incoterms list",
+      (await askB("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify({ type: "supplier-create", name: "Bad Supplier Path",
+          country: "IR", path: "teleport", requestId: "stage-b-sup-badpath" }) })).status === 400 &&
+      (await askB("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify({ type: "supplier-create", name: "Bad Supplier Level",
+          country: "IR", levels: ["TELEPORT"], requestId: "stage-b-sup-badlevel" }) })).status === 400);
+    const ownerState = await askB("/api/state", { headers: { cookie: owner.cookie } });
+    const supRow = ((ownerState.body && ownerState.body.data &&
+      ownerState.body.data.suppliers) || []).filter(function (one) {
+      return one.id === (supPath.body && supPath.body.id);
+    })[0] || {};
+    ok("the supplier row keeps the trade path, levels and certificates it declared",
+      supRow.path === "domestic" && supRow.levels && supRow.levels.indexOf("CIF") >= 0 &&
+      supRow.certificates && supRow.certificates.indexOf("ISO 9001") >= 0,
+      JSON.stringify(supRow).slice(0, 160));
+
+    const capParty = await askB("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Stage B Capability Party", country: "IR", levels: ["CIF"],
+        path: "export", certificates: ["ISO 9001"] }) });
+    const capId = String((capParty.body && capParty.body.party && capParty.body.party.id) || "");
+    ok("a party declares its delivery capability and trade path over HTTP",
+      capParty.status === 200 && capParty.body.party.levels.indexOf("CIF") >= 0 &&
+      capParty.body.party.path === "export", capParty.text.slice(0, 140));
+    ok("a party refuses a delivery level outside the Incoterms list over HTTP",
+      (await askB("/api/parties", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "create", kind: "supplier",
+          company: "Stage B Bad Capability", country: "IR", levels: ["TELEPORT"] }) })).status === 400);
+    const capProduct = await askB("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "product", id: capId, product: "Pistachio kernels",
+        status: "verified", levels: ["CIF"] }) });
+    ok("the product of the party declares its own delivery level",
+      capProduct.status === 200 && capProduct.body.party.products[0].levels.indexOf("CIF") >= 0,
+      capProduct.text.slice(0, 140));
+    const capBuyer = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "buyer-create", company: "Stage B Capability Buyer",
+        country: "Germany", requestId: "stage-b-cap-buyer" }) });
+    const capCase = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "request-create", buyerId: capBuyer.body.id,
+        product: "Pistachio kernels", qty: 20, incoterm: "CIF", destCountry: "DE",
+        path: "export", requestId: "stage-b-cap-case" }) });
+    const capMatch = await askB("/api/matching?request=" + encodeURIComponent(capCase.body.id),
+      { headers: { cookie: owner.cookie } });
+    ok("the matching engine finds the party by the delivery capability it declared",
+      capCase.status === 200 && capMatch.status === 200 &&
+      capMatch.text.indexOf(capId) >= 0 &&
+      capMatch.text.indexOf("the supplier offers the requested delivery term (CIF)") >= 0,
+      capMatch.text.slice(0, 220));
+
+    /* ---- B6: the service-provider registry, its licence expiry and its use on
+       two service requests ---- */
+    const prov = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Forwarder", country: "IR",
+        kinds: ["freight_sea", "customs"],
+        licence: { number: "LIC-HTTP-1", validUntil: "2027-01-01" },
+        contact: { email: "stage.b.provider@example.com", phone: "+981234567890" },
+        rating: 4 }) });
+    const provId = String((prov.body && prov.body.provider && prov.body.provider.id) || "");
+    ok("a service provider is registered over HTTP with its kinds and licence",
+      prov.status === 200 && provId.indexOf("PRV-") === 0 &&
+      prov.body.provider.licence.expired === false &&
+      prov.body.provider.contact.email === "stage.b.provider@example.com",
+      prov.text.slice(0, 160));
+    ok("the same provider in the same country is a duplicate over HTTP",
+      (await askB("/api/providers", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "create", name: "Stage B Forwarder", country: "IR",
+          kinds: ["freight_sea"],
+          licence: { number: "LIC-HTTP-2", validUntil: "2027-01-01" } }) })).status === 409);
+    ok("a provider kind outside the service kinds is refused over HTTP",
+      (await askB("/api/providers", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "create", name: "Stage B Bad Kind", country: "IR",
+          kinds: ["teleport"], licence: { number: "LIC-HTTP-3", validUntil: "2027-01-01" } }) })).status === 400);
+    const expiredProv = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Expired", country: "IR",
+        kinds: ["customs"], licence: { number: "LIC-HTTP-4", validUntil: "2020-01-01" } }) });
+    ok("a licence whose date has passed is shown expired over HTTP",
+      expiredProv.status === 200 && expiredProv.body.provider.licence.expired === true);
+    const ownerProviders = await askB("/api/providers", { headers: { cookie: owner.cookie } });
+    const salesProviders = await askB("/api/providers", { headers: { cookie: b.cookie } });
+    ok("the provider contact reaches the owner and is withheld from a sales account over HTTP",
+      ownerProviders.status === 200 &&
+      ownerProviders.text.indexOf("stage.b.provider@example.com") >= 0 &&
+      salesProviders.status === 200 &&
+      salesProviders.text.indexOf("stage.b.provider@example.com") === -1 &&
+      (salesProviders.body.providers || []).every(function (one) { return one.contact === null; }));
+    ok("a supplier account reads no provider registry over HTTP",
+      (await askB("/api/providers", { headers: { cookie: a.cookie } })).status === 403);
+    const svcOne = await askB("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Stage B sea freight one", requestId: caseBId, origin: "Bandar Abbas",
+        destination: "Hamburg", quantity: "20", unit: "t", currency: "USD",
+        providers: [provId] }) });
+    const svcTwo = await askB("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Stage B sea freight two", requestId: caseBId, origin: "Bandar Abbas",
+        destination: "Rotterdam", quantity: "20", unit: "t", currency: "USD",
+        providers: [provId] }) });
+    ok("the provider is named by its id on two service requests",
+      svcOne.status === 200 && svcTwo.status === 200 &&
+      svcOne.body.request.providers.indexOf(provId) >= 0 &&
+      svcTwo.body.request.providers.indexOf(provId) >= 0 &&
+      svcOne.body.request.providerIds.indexOf(provId) >= 0,
+      svcOne.text.slice(0, 160) + " / " + svcTwo.text.slice(0, 100));
+    ok("an unknown provider id is refused before a service request is made",
+      (await askB("/api/services", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "create", kind: "freight_sea",
+          title: "Stage B sea freight bad", requestId: caseBId,
+          destination: "Hamburg", currency: "USD", providers: ["PRV-NOT-THERE"] }) })).status === 404);
+
+    /* ---- B8: the duplicate check across the entities ---- */
+    const partyD = await askB("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "Stage B Dedupe Co",
+        country: "DE" }) });
+    const dedupePartyId = String((partyD.body && partyD.body.party && partyD.body.party.id) || "");
+    const buyerD = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "buyer-create", company: "Stage B Dedupe Co Ltd",
+        country: "Germany", requestId: "stage-b-dedupe-buyer" }) });
+    const dedupeOut = await askB("/api/dedupe", { headers: { cookie: owner.cookie } });
+    ok("the duplicate check reports a company and its buyer row as one group with their ids",
+      partyD.status === 200 && buyerD.status === 200 && dedupeOut.status === 200 &&
+      (dedupeOut.body.groups || []).some(function (one) {
+        return one.ids.indexOf(dedupePartyId) >= 0 &&
+          one.ids.indexOf(String(buyerD.body.id || "")) >= 0;
+      }), dedupeOut.text.slice(0, 200));
+    ok("a supplier account reads no duplicate check over HTTP",
+      (await askB("/api/dedupe", { headers: { cookie: a.cookie } })).status === 403);
+    ok("the duplicate check needs a session", (await askB("/api/dedupe")).status === 401);
+
+    /* ---- B9: the company 360 view, scoped to the caller ---- */
+    const party360 = await askB("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "Stage B 360 Co",
+        country: "DE", contact: { name: "Stage B Contact", email: "stage.b.360@example.com" } }) });
+    const party360Id = String((party360.body && party360.body.party &&
+      party360.body.party.id) || "");
+    const bBuyer360 = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "buyer-create", company: "Stage B 360 Co",
+        country: "Germany", requestId: "stage-b-360-buyer-b" }) });
+    const bCase360 = await askB("/api/requests", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ product: "Saffron", qty: 10, path: "domestic",
+        destCountry: "DE" }) });
+    const cBuyer360 = await askB("/api/action", { method: "POST", headers: c.headers,
+      body: JSON.stringify({ type: "buyer-create", company: "Stage B 360 Co",
+        country: "Germany", requestId: "stage-b-360-buyer-c" }) });
+    const cCase360 = await askB("/api/requests", { method: "POST", headers: c.headers,
+      body: JSON.stringify({ product: "Dates", qty: 40, path: "import",
+        destCountry: "DE" }) });
+    const ownerView = await askB("/api/company?id=" + encodeURIComponent(party360Id),
+      { headers: { cookie: owner.cookie } });
+    const ownerCaseIds = ((ownerView.body && ownerView.body.requests) || []).map(function (one) {
+      return one.id;
+    });
+    ok("the owner's 360 view shows the company's whole relationship",
+      party360.status === 200 && ownerView.status === 200 &&
+      ownerCaseIds.indexOf(bCase360.body.id) >= 0 &&
+      ownerCaseIds.indexOf(cCase360.body.id) >= 0 &&
+      String(ownerView.text).indexOf("stage.b.360@example.com") >= 0,
+      ownerView.text.slice(0, 220));
+    const bView = await askB("/api/company?id=" + encodeURIComponent(party360Id),
+      { headers: { cookie: b.cookie } });
+    const bCaseIds = ((bView.body && bView.body.requests) || []).map(function (one) {
+      return one.id;
+    });
+    ok("the scoped account reads only its own case in the 360 view",
+      bView.status === 200 && bCaseIds.indexOf(bCase360.body.id) >= 0 &&
+      bCaseIds.indexOf(cCase360.body.id) === -1 &&
+      bView.body.company && bView.body.company.contact === null &&
+      String(bView.text).indexOf("stage.b.360@example.com") === -1,
+      bView.text.slice(0, 240));
+    ok("a supplier account reads no company 360 view",
+      (await askB("/api/company?id=" + encodeURIComponent(party360Id),
+        { headers: { cookie: a.cookie } })).status === 403);
+    ok("the 360 view names a missing or unknown company",
+      (await askB("/api/company", { headers: { cookie: owner.cookie } })).status === 400 &&
+      (await askB("/api/company?id=BUY-NOT-THERE",
+        { headers: { cookie: owner.cookie } })).status === 404);
+    ok("the 360 view needs a session", (await askB("/api/company?id=" +
+      encodeURIComponent(party360Id))).status === 401);
+    const companyPage = await askB("/irx-company.html");
+    ok("the company page is served to a visitor and reads its route",
+      companyPage.status === 200 && companyPage.text.indexOf("/api/company") >= 0 &&
+      companyPage.text.indexOf("viewport") >= 0);
+  } catch (err) {
+    ok("the Stage B HTTP test completes", false, err.message);
   } finally {
     child.kill("SIGKILL");
   }

@@ -173,6 +173,7 @@ function view(record) {
     role: record.role,
     supplierId: record.supplierId || "",
     partyId: record.partyId || "",
+    intakeId: record.intakeId || "",
     repId: record.repId || "",
     active: Boolean(record.active),
     pending: Boolean(record.invite),
@@ -241,6 +242,10 @@ async function create(input, by) {
        id, linked by server/parties.js. The supplier id above stays the key the
        document rows use for a supplier's own offers. */
     partyId: cleanText(body.partyId, 80),
+    /* Which supplier file this account reads and answers: the intake id of
+       server/showcase.js. server/store.js proves the file exists before it is
+       linked, so an account never points at a file nobody made. */
+    intakeId: cleanText(body.intakeId, 80),
     /* Which representative this account is: the one key a representative reads its
        own customers, missions and record with. */
     repId: cleanText(body.repId, 80),
@@ -518,6 +523,9 @@ async function sessionStart(input) {
     /* The buyer or supplier company this account acts for; the session keeps it so
        a page can say which company is signed in without carrying the id in a cookie. */
     partyId: cleanText(body.partyId, 80),
+    /* The supplier file the session reads and answers; the cookie never carries
+       it, and the session record is the one source of it. */
+    intakeId: cleanText(body.intakeId, 80),
     repId: cleanText(body.repId, 80),
     at: at,
     last: at,

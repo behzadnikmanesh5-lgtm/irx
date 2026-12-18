@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IRX Company</title>
+<style>
+  :root { --bg:#070f1e; --panel:#0e1a2c; --line:rgba(255,255,255,.08);
+    --text:#e9eff8; --muted:#8497ae; --gold:#d8b055; --green:#35c98a; --red:#e2566a;
+    --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  * { box-sizing:border-box; }
+  html, body { overflow-x:hidden; max-width:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:var(--font);
+    font-size:15px; line-height:1.5; }
+  h1, h2, p { margin:0; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 14px;
+    border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; background:#08111f; }
+  header b { font-size:1rem; letter-spacing:.18em; }
+  header .who { font-size:.78rem; color:var(--muted); }
+  header .spacer { flex:1; }
+  main { display:grid; gap:12px; padding:12px; max-width:980px; margin:0 auto; }
+  .panel { padding:13px; border:1px solid var(--line); border-radius:13px; background:var(--panel); min-width:0; }
+  .panel h2 { font-size:.9rem; margin-bottom:8px; }
+  .field { display:grid; gap:4px; margin-bottom:9px; }
+  .field span { font-size:.7rem; color:var(--muted); }
+  input { width:100%; padding:10px 11px; border:1px solid var(--line); border-radius:9px;
+    background:rgba(255,255,255,.05); color:var(--text); font:inherit; font-size:.86rem; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:42px;
+    padding:9px 14px; border:1px solid var(--line); border-radius:10px;
+    background:rgba(255,255,255,.04); color:var(--text); font:inherit; font-size:.8rem;
+    font-weight:600; cursor:pointer; }
+  .btn[hidden] { display:none; }
+  .btn.gold { background:linear-gradient(180deg,#f0cf85,#d8b055); color:#142038; border-color:transparent; }
+  .btn.wide { width:100%; }
+  .row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:end; }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table { width:100%; border-collapse:collapse; font-size:.76rem; }
+  th { text-align:start; padding:7px 6px; font-size:.62rem; text-transform:uppercase;
+    letter-spacing:.06em; color:var(--muted); border-bottom:1px solid var(--line); }
+  td { padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top;
+    overflow-wrap:anywhere; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:99px; font-size:.62rem;
+    border:1px solid var(--line); color:var(--muted); }
+  .tag.good { color:#6fe3b0; border-color:rgba(53,201,138,.35); }
+  .err { color:#f08fa0; font-size:.78rem; min-height:18px; }
+  .mut { color:var(--muted); font-size:.76rem; }
+  .empty { padding:16px; text-align:center; color:var(--muted); font-size:.8rem; }
+  .lang { display:flex; gap:4px; }
+  .lang button { border:1px solid var(--line); border-radius:8px; background:none;
+    color:var(--muted); font-size:.68rem; padding:6px 9px; cursor:pointer; }
+  .lang button.on { background:var(--gold); color:#142038; font-weight:700; }
+  @media (max-width:480px) { .row { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <b>IRX</b>
+  <span class="who" id="who"></span>
+  <span class="spacer"></span>
+  <span class="lang" id="lang"></span>
+  <button class="btn" id="out" type="button" hidden>Sign out</button>
+</header>
+<main id="app"></main>
+<script>
+/* IRX — company 360: one company's cases, deals, contacts and messages read
+   together by its id through /api/company. The server decides what the caller
+   may read: a role that reads every row is given every related record, and a
+   scoped account only the rows that are its own. The page shows what it read
+   and decides nothing itself. */
+(function () {
+  "use strict";
+  var T = {
+    en: {
+      title: "Company 360", signIn: "Sign in", email: "Email", password: "Password",
+      code: "Authenticator code (if set)", signOut: "Sign out",
+      noConfig: "Sign-in is not configured on this server.",
+      wrong: "Wrong address or password.", noReach: "The server is not reachable.",
+      companyId: "Company id", load: "Read the company", company: "Company",
+      status: "Status", country: "Country", contact: "Contact", withheld: "Not available for this role.",
+      requests: "Cases", deals: "Deals", contacts: "Contacts", messages: "Messages",
+      id: "Id", product: "Product", qty: "Quantity", path: "Trade path", price: "Price",
+      stage: "Stage", buyer: "Buyer", supplier: "Supplier", name: "Name", titleCol: "Title",
+      message: "Message", channel: "Channel", none: "Nothing here yet.",
+      notFound: "Company not found.",
+      hint: "Name the company id in the address: /irx-company.html?id=SUP-…"
+    },
+    fa: {
+      title: "پروندهٔ ۳۶۰ شرکت", signIn: "ورود", email: "ایمیل", password: "رمز عبور",
+      code: "کد احرازگر (اگر فعال است)", signOut: "خروج",
+      noConfig: "ورود روی این سرور تنظیم نشده است.",
+      wrong: "ایمیل یا رمز نادرست است.", noReach: "سرور در دسترس نیست.",
+      companyId: "شناسهٔ شرکت", load: "خواندن شرکت", company: "شرکت",
+      status: "وضعیت", country: "کشور", contact: "راه تماس", withheld: "برای این نقش در دسترس نیست.",
+      requests: "پرونده‌ها", deals: "معاملات", contacts: "مخاطبین", messages: "پیام‌ها",
+      id: "شناسه", product: "محصول", qty: "مقدار", path: "مسیر تجارت", price: "قیمت",
+      stage: "مرحله", buyer: "خریدار", supplier: "تأمین‌کننده", name: "نام", titleCol: "عنوان",
+      message: "پیام", channel: "کانال", none: "هنوز چیزی نیست.", notFound: "شرکت پیدا نشد.",
+      hint: "شناسهٔ شرکت را در نشانی بنویس: /irx-company.html?id=SUP-…"
+    }
+  };
+  var S = { lang: "en", me: null, id: "", view: null, error: "", note: "" };
+  try { S.lang = localStorage.getItem("irx.company.lang") === "fa" ? "fa" : "en"; } catch (e) {}
+  try {
+    var params = new URLSearchParams(window.location.search || "");
+    S.id = String(params.get("id") || "").trim();
+  } catch (e) { S.id = ""; }
+
+  function t(k) { return (T[S.lang] && T[S.lang][k]) || T.en[k] || k; }
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function node(id) { return document.getElementById(id); }
+  function val(id) { var n = node(id); return n ? String(n.value || "").trim() : ""; }
+  function api(path, options) {
+    return fetch(path, Object.assign({ credentials: "same-origin" }, options || {}))
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          return { status: res.status, body: body || {} };
+        });
+      });
+  }
+
+  function paintShell() {
+    document.documentElement.lang = S.lang;
+    document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
+    node("lang").innerHTML = ["en", "fa"].map(function (l) {
+      return "<button type='button' data-lang='" + l + "'" +
+        (S.lang === l ? " class='on'" : "") + ">" + (l === "fa" ? "فارسی" : "English") + "</button>";
+    }).join("");
+    node("out").hidden = !(S.me && S.me.signedIn);
+    node("out").textContent = t("signOut");
+    node("who").textContent = S.me && S.me.signedIn
+      ? (S.me.user || "") + " · " + (S.me.role || "") : t("title");
+  }
+
+  function signInForm() {
+    if (S.me && S.me.configured === false) {
+      return "<section class='panel'><p class='mut'>" + esc(t("noConfig")) + "</p></section>";
+    }
+    return "<section class='panel'><h2>" + esc(t("signIn")) + "</h2>" +
+      "<form id='in'>" +
+      "<label class='field'><span>" + esc(t("email")) + "</span>" +
+      "<input id='email' type='email' autocomplete='username' required /></label>" +
+      "<label class='field'><span>" + esc(t("password")) + "</span>" +
+      "<input id='password' type='password' autocomplete='current-password' required /></label>" +
+      "<label class='field'><span>" + esc(t("code")) + "</span>" +
+      "<input id='code' inputmode='numeric' autocomplete='one-time-code' /></label>" +
+      "<p class='err' id='inErr'></p>" +
+      "<button class='btn gold wide' type='submit'>" + esc(t("signIn")) + "</button>" +
+      "</form></section>";
+  }
+
+  function table(head, rows) {
+    if (!rows.length) return "<div class='empty'>" + esc(t("none")) + "</div>";
+    return "<div class='scroll'><table><thead><tr>" + head.map(function (one) {
+      return "<th>" + esc(one) + "</th>";
+    }).join("") + "</tr></thead><tbody>" + rows.map(function (cells) {
+      return "<tr>" + cells.map(function (one) {
+        return "<td>" + esc(one) + "</td>";
+      }).join("") + "</tr>";
+    }).join("") + "</tbody></table></div>";
+  }
+
+  function renderView(v) {
+    if (!v.ok) return "<p class='err'>" + esc(v.error || "") + "</p>";
+    var c = v.company || {};
+    var contact = c.contact;
+    var withheld = (v.withheld || []).map(function (one) {
+      return "<p class='mut'>" + esc(one.list) + ": " + esc(one.why) + "</p>";
+    }).join("");
+    return "<section class='panel'><h2>" + esc(c.company || c.id || t("company")) + "</h2>" +
+      "<p class='mut'>" + esc(c.id || "") + " · " + esc(c.kind || "") + " · " +
+      esc(c.country || "") + " · <span class='tag" + (c.status === "verified" ? " good" : "") +
+      "'>" + esc(c.status || "") + "</span>" +
+      (c.path ? " · " + esc(t("path")) + ": " + esc(c.path) : "") + "</p>" +
+      (contact ? "<p class='mut'>" + esc(t("contact")) + ": " + esc(contact.name || "") +
+        " " + esc(contact.email || "") + " " + esc(contact.phone || "") + "</p>"
+        : "<p class='mut'>" + esc(t("contact")) + ": " + esc(t("withheld")) + "</p>") +
+      (withheld ? "<div>" + withheld + "</div>" : "") + "</section>" +
+      "<section class='panel'><h2>" + esc(t("requests")) + "</h2>" +
+      table([t("id"), t("product"), t("qty"), t("path"), t("status")],
+        (v.requests || []).map(function (r) {
+          return [r.id || "", r.product || "", String(r.qty === undefined ? "" : r.qty),
+            r.path || "—", r.status || ""];
+        })) + "</section>" +
+      "<section class='panel'><h2>" + esc(t("deals")) + "</h2>" +
+      table([t("id"), t("product"), t("buyer"), t("supplier"), t("stage"), t("status")],
+        (v.deals || []).map(function (r) {
+          return [r.id || "", r.product || "", r.buyerCompany || "", r.supplierName || "",
+            r.stage || "", r.status || ""];
+        })) + "</section>" +
+      "<section class='panel'><h2>" + esc(t("contacts")) + "</h2>" +
+      table([t("id"), t("name"), t("titleCol"), t("channel")],
+        (v.contacts || []).map(function (r) {
+          return [r.id || "", r.name || "", r.title || "", r.channel || ""];
+        })) + "</section>" +
+      "<section class='panel'><h2>" + esc(t("messages")) + "</h2>" +
+      table([t("id"), t("buyer"), t("message")],
+        (v.messages || []).map(function (r) {
+          return [r.id || "", r.buyer || "", r.en || r.fa || ""];
+        })) + "</section>";
+  }
+
+  function render() {
+    paintShell();
+    var app = node("app");
+    if (!S.me) { app.innerHTML = "<section class='panel'><p class='mut'>…</p></section>"; return; }
+    if (!S.me.signedIn) { app.innerHTML = signInForm(); wireSignIn(); return; }
+    app.innerHTML =
+      "<section class='panel'><h2>" + esc(t("company")) + "</h2>" +
+      "<form id='look'>" +
+      "<div class='row'><label class='field'><span>" + esc(t("companyId")) + "</span>" +
+      "<input id='companyId' value='" + esc(S.id) + "' placeholder='SUP-…' /></label>" +
+      "<button class='btn gold' type='submit'>" + esc(t("load")) + "</button></div>" +
+      "</form>" +
+      "<p class='mut'>" + esc(t("hint")) + "</p>" +
+      "<p class='err' id='lookErr'>" + esc(S.error) + "</p>" +
+      "<p class='mut'>" + esc(S.note) + "</p>" +
+      (S.view ? renderView(S.view) : "") + "</section>";
+    var look = node("look");
+    if (look) look.addEventListener("submit", function (event) {
+      event.preventDefault();
+      S.id = val("companyId");
+      load();
+    });
+  }
+
+  function wireSignIn() {
+    var form = node("in");
+    if (!form) return;
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = node("inErr");
+      if (err) err.textContent = "";
+      api("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: val("email"), password: val("password"),
+          code: val("code") || undefined }) }).then(function (out) {
+        if (out.status !== 200 || !out.body.ok) {
+          if (err) err.textContent = t("wrong");
+          return;
+        }
+        boot();
+      }).catch(function () { if (err) err.textContent = t("noReach"); });
+    });
+  }
+
+  function load() {
+    S.error = "";
+    S.note = "";
+    if (!S.id) { S.view = null; render(); return null; }
+    return api("/api/company?id=" + encodeURIComponent(S.id)).then(function (out) {
+      if (out.status !== 200) {
+        S.view = { ok: false, error: String(out.body.error || t("notFound")) };
+        render();
+        return null;
+      }
+      S.view = out.body;
+      render();
+      return out.body;
+    }).catch(function () {
+      S.error = t("noReach");
+      render();
+      return null;
+    });
+  }
+
+  function boot() {
+    api("/api/auth/me").then(function (out) {
+      S.me = out.body || {};
+      if (S.me.signedIn) load(); else render();
+    }).catch(function () {
+      S.me = { configured: true, signedIn: false };
+      render();
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target && event.target.closest ? event.target.closest("[data-lang]") : null;
+    if (target) {
+      S.lang = target.getAttribute("data-lang") === "fa" ? "fa" : "en";
+      try { localStorage.setItem("irx.company.lang", S.lang); } catch (e) {}
+      render();
+      return;
+    }
+    var out = event.target && event.target.closest ? event.target.closest("#out") : null;
+    if (out) {
+      api("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
+        .then(function () { S.me = null; S.view = null; boot(); });
+    }
+  });
+
+  boot();
+})();
+</script>
+</body>
+</html>

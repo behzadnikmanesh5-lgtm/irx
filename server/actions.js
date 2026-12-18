@@ -108,10 +108,21 @@ function applyAction(doc, action) {
     const name = cleanText(action && action.name, 120);
     if (name.length < 2) return fail("a supplier needs its name");
     const city = cleanText(action && action.city, 80);
+    const path = cleanText(action && action.path, 20).toLowerCase();
+    if (path && requestEngine.PATHS.indexOf(path) === -1) {
+      return fail("the trade path is one of: " + requestEngine.PATHS.join(", "));
+    }
+    /* The delivery capability the supplier declares (EXW…DDP) and the
+       certificates it names: a level outside the one Incoterms list is refused,
+       and the row carries exactly what the supplier wrote. */
+    const delivery = showcase.delivery(action);
+    if (!delivery.ok) return fail(delivery.error);
     const row = { id: nextId(doc, "sup", "SUP"), name: name,
       city: { fa: city, en: city }, product: cleanText(action && action.product, 120),
       level: 0, capacity: cleanText(action && action.capacity, 120),
-      moq: cleanText(action && action.moq, 80), score: 40 };
+      moq: cleanText(action && action.moq, 80), score: 40, path: path,
+      incoterms: delivery.levels, levels: delivery.levels,
+      certificates: delivery.certificates };
     doc.suppliers = Array.isArray(doc.suppliers) ? doc.suppliers : [];
     doc.suppliers.unshift(row);
     logBoth(doc, "تأمین‌کننده " + name + " ثبت شد", "Supplier " + name + " registered");
