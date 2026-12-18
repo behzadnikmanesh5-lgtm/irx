@@ -6745,6 +6745,229 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- P1/P2 round 40: channel accounts of a contact, the suppliers, offers and
+   threads of one case, a held message and its review, and the image metadata
+   taken off before a document is kept. All pure rules; no server, no database. ---- */
+(function () {
+  const readFile = function (file) {
+    return require("fs").readFileSync(require("path").join(__dirname, "..", file), "utf8");
+  };
+  const scopeForTest = require("../server/scope.js");
+  const boss = scopeForTest.person({ id: "USR-OWNER", role: "owner" });
+  const sellerA = scopeForTest.person({ id: "USR-A", role: "sales" });
+  const sellerB = scopeForTest.person({ id: "USR-B", role: "sales" });
+  const freshDoc = function () {
+    return { seq: {}, buyers: [{ id: "BUY-A", company: "A buyer", ownerId: "USR-A" },
+      { id: "BUY-B", company: "B buyer", ownerId: "USR-B" }],
+      suppliers: [], rfqs: [], requests: [], offers: [], auctions: [], bids: [],
+      participants: [], tasks: [], alerts: [], deals: [], messages: [],
+      outbox: [], contacts: [], trash: [], log: [] };
+  };
+  const doc0 = freshDoc();
+  doc0.contacts = [{ id: "C-1", name: "Ali Rezaei", title: "Buyer",
+    channel: "telegram", at: 1, ownerId: "USR-A" }];
+  const added1 = actions.applyAction(doc0, { type: "contact-account-add",
+    id: "C-1", channel: "telegram", handle: "@Ali_Rezaei", label: "Personal",
+    person: sellerA });
+  const added2 = actions.applyAction(doc0, { type: "contact-account-add",
+    id: "C-1", channel: "whatsapp", handle: "+98 912 111 2233", person: sellerA });
+  const dupAccount = actions.applyAction(doc0, { type: "contact-account-add",
+    id: "C-1", channel: "telegram", handle: "ali_rezaei", person: sellerA });
+  const badChannel = actions.applyAction(doc0, { type: "contact-account-add",
+    id: "C-1", channel: "telepath", handle: "x", person: sellerA });
+  const accounts = (doc0.contacts[0] || {}).accounts || [];
+  ok("a contact carries several channel accounts of its own, each normalised",
+    added1.ok === true && added2.ok === true && accounts.length === 2 &&
+    accounts[0].channel === "telegram" && accounts[0].handle === "Ali_Rezaei" &&
+    accounts[1].channel === "whatsapp" &&
+    accounts[1].handle === "+98 912 111 2233", JSON.stringify(accounts));
+  ok("the same channel and handle twice on one contact is a conflict, and an unknown channel is refused",
+    dupAccount.ok === false && dupAccount.conflict === true &&
+    badChannel.ok === false && accounts.length === 2);
+  const removedAccount = actions.applyAction(doc0, { type: "contact-account-remove",
+    id: "C-1", channel: "telegram", handle: "ali_rezaei", person: sellerA });
+  ok("taking one channel account off keeps the contact and its other account",
+    removedAccount.ok === true && removedAccount.channel === "telegram" &&
+    (doc0.contacts[0].accounts || []).length === 1 &&
+    doc0.contacts[0].accounts[0].channel === "whatsapp" &&
+    doc0.contacts.length === 1);
+  ok("an account that is not on the contact is refused",
+    actions.applyAction(doc0, { type: "contact-account-remove", id: "C-1",
+      channel: "telegram", handle: "ali_rezaei", person: sellerA }).ok === false);
+
+  const accountsDoc = freshDoc();
+  accountsDoc.contacts = [{ id: "C-1", name: "Sara", title: "Buyer",
+    ownerId: "USR-A" }];
+  const createdWithAccounts = actions.applyAction(accountsDoc, { type: "contact-create",
+    name: "With Accounts", email: "with.accounts@example.com",
+    accounts: [{ channel: "telegram", handle: "@with_accounts" }], person: sellerA });
+  ok("a contact is created with its channel accounts and keeps its e-mail",
+    createdWithAccounts.ok === true &&
+    accountsDoc.contacts[0].accounts.length === 1 &&
+    accountsDoc.contacts[0].email === "with.accounts@example.com");
+
+  const caseDoc = freshDoc();
+  caseDoc.requests = [];
+  caseDoc.seq = { req: 1 };
+  const opened = actions.applyAction(caseDoc, { type: "request-create",
+    buyerId: "BUY-A", product: "Pistachio kernels", qty: 20, unit: "t",
+    path: "export", destCountry: "Germany", person: boss });
+  const caseId = opened.id;
+  const supplierA = actions.applyAction(caseDoc, { type: "request-supplier-add",
+    id: caseId, supplierId: "SUP-1", person: boss });
+  const supplierB = actions.applyAction(caseDoc, { type: "request-supplier-add",
+    id: caseId, supplierId: "SUP-2", person: boss });
+  const supplierDup = actions.applyAction(caseDoc, { type: "request-supplier-add",
+    id: caseId, supplierId: "SUP-1", person: boss });
+  const offer1 = actions.applyAction(caseDoc, { type: "request-offer-add",
+    id: caseId, supplierId: "SUP-1", price: 1200, currency: "USD", person: boss });
+  const offer2 = actions.applyAction(caseDoc, { type: "request-offer-add",
+    id: caseId, supplierId: "SUP-2", price: 1150, currency: "USD", person: boss });
+  const offer3 = actions.applyAction(caseDoc, { type: "request-offer-add",
+    id: caseId, supplierId: "SUP-1", price: 1190, currency: "USD", person: boss });
+  const offerUnknown = actions.applyAction(caseDoc, { type: "request-offer-add",
+    id: caseId, supplierId: "SUP-9", price: 1000, currency: "USD", person: boss });
+  const caseRow = caseDoc.requests.filter(function (one) { return one.id === caseId; })[0] || {};
+  ok("two suppliers sit on one case and each has its own offers",
+    supplierA.ok === true && supplierB.ok === true &&
+    caseRow.suppliers.length === 2 && supplierDup.ok === false &&
+    caseRow.suppliers[0].offers === 1 && caseRow.suppliers[1].offers === 1 &&
+    offer1.ok === true && offer2.ok === true && offer3.ok === true &&
+    offer1.offer.version === 1 && offer3.offer.version === 2 &&
+    offer3.offer.id !== offer1.offer.id &&
+    caseRow.offers.length === 3 && offerUnknown.ok === false &&
+    caseRow.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 2 &&
+    caseRow.offers.filter(function (one) { return one.supplierId === "SUP-2"; }).length === 1,
+    JSON.stringify([(caseRow.suppliers || []).length, (caseRow.offers || []).length]));
+  const noteA = actions.applyAction(caseDoc, { type: "request-supplier-note",
+    id: caseId, supplierId: "SUP-1", text: "We can do 20 t CIF Hamburg", person: boss });
+  const noteB = actions.applyAction(caseDoc, { type: "request-supplier-note",
+    id: caseId, supplierId: "SUP-2", text: "Our price is 1150 USD", person: boss });
+  const noteGone = actions.applyAction(caseDoc, { type: "request-supplier-note",
+    id: caseId, supplierId: "SUP-2", text: "" });
+  const removedNoReason = actions.applyAction(caseDoc, { type: "request-supplier-remove",
+    id: caseId, supplierId: "SUP-1", person: boss });
+  const removed = actions.applyAction(caseDoc, { type: "request-supplier-remove",
+    id: caseId, supplierId: "SUP-1", reason: "no capacity this month", person: boss });
+  const noteRemoved = actions.applyAction(caseDoc, { type: "request-supplier-note",
+    id: caseId, supplierId: "SUP-1", text: "later", person: boss });
+  ok("each supplier has its own thread of notes and one is never the other",
+    noteA.ok === true && noteB.ok === true && noteGone.ok === false &&
+    caseRow.threads["SUP-1"].length === 1 &&
+    caseRow.threads["SUP-1"][0].text === "We can do 20 t CIF Hamburg" &&
+    caseRow.threads["SUP-2"].length === 1 &&
+    caseRow.threads["SUP-2"][0].text === "Our price is 1150 USD", JSON.stringify(caseRow.threads));
+  ok("taking a supplier off needs its reason, keeps its offers and stops its thread",
+    removedNoReason.ok === false && removed.ok === true &&
+    caseRow.suppliers.filter(function (one) { return one.id === "SUP-1"; })[0].status === "removed" &&
+    caseRow.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 2 &&
+    noteRemoved.ok === false);
+
+  const msgDoc2 = freshDoc();
+  msgDoc2.messages = [];
+  msgDoc2.outbox = [];
+  msgDoc2.contacts = [{ id: "C-9", name: "Buyer", channel: "telegram",
+    ownerId: "USR-A" }];
+  const heldMsg = actions.applyAction(msgDoc2, { type: "message-create",
+    fa: "تماس ما +98 912 345 6789 یا t.me/irx_buyer", en: "Call me on +98 912 345 6789",
+    to: "12345", channel: "telegram", requestId: "hold-1", person: sellerA });
+  ok("a message carrying a phone or a link is held for the owner, not queued",
+    heldMsg.ok === true && heldMsg.held === true &&
+    heldMsg.flags && heldMsg.flags.phone === true && heldMsg.flags.link === true &&
+    msgDoc2.outbox.length === 0 &&
+    msgDoc2.messages[0].held === true && msgDoc2.messages[0].ownerId === "USR-A",
+    JSON.stringify([heldMsg, msgDoc2.outbox.length]));
+  const reviewBySales = actions.applyAction(msgDoc2, { type: "message-review",
+    id: heldMsg.id, decision: "release", person: sellerA });
+  const released = actions.applyAction(msgDoc2, { type: "message-review",
+    id: heldMsg.id, decision: "release", person: boss });
+  const releasedAgain = actions.applyAction(msgDoc2, { type: "message-review",
+    id: heldMsg.id, decision: "release", person: boss });
+  ok("only a role that reads every row releases a held message, and the release queues it once",
+    reviewBySales.ok === false && reviewBySales.permission === "records:all" &&
+    released.ok === true && released.queued === true && msgDoc2.outbox.length === 1 &&
+    msgDoc2.outbox[0].messageId === heldMsg.id &&
+    releasedAgain.ok === false, JSON.stringify([reviewBySales, released]));
+  const heldMsg2 = actions.applyAction(msgDoc2, { type: "message-create",
+    fa: "ایمیل من a@b.example است", en: "My email is a@b.example",
+    to: "12345", channel: "telegram", person: sellerA });
+  const rejected = actions.applyAction(msgDoc2, { type: "message-review",
+    id: heldMsg2.id, decision: "reject", person: boss });
+  ok("a rejected message stays out of the outbox and is recorded as rejected",
+    heldMsg2.ok === true && heldMsg2.flags.email === true &&
+    rejected.ok === true && msgDoc2.outbox.length === 1 &&
+    msgDoc2.messages[0].rejected === true && msgDoc2.messages[0].held === false);
+
+  const docs = require("../server/documents.js");
+  docs.forget();
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+    Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
+    Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);
+  const jpegSaved = docs.create({ who: boss, title: "JPEG photo", kind: "other",
+    dealId: "DEAL-1", fileName: "photo.jpg", mime: "image/jpeg",
+    data: jpeg.toString("base64") });
+  const jpegBytes = jpegSaved.ok ? Buffer.from(jpegSaved.document.file.bytes ? "" : "", "base64") : Buffer.alloc(0);
+  const jpegFile = jpegSaved.ok ? docs.file({ id: jpegSaved.document.id, who: boss }) : {};
+  const jpegClean = jpegFile.ok ? Buffer.from(jpegFile.data, "base64") : Buffer.alloc(0);
+  ok("a JPEG document is kept without its EXIF APP1 segment and the pixels stay",
+    jpegSaved.ok === true && jpegSaved.document.file.withoutMetadata === true &&
+    jpegSaved.document.file.bytes === jpeg.length - app1.length &&
+    jpegClean.length === jpeg.length - app1.length &&
+    jpegClean.indexOf(Buffer.from("Exif", "latin1")) === -1 &&
+    jpegClean[0] === 0xff && jpegClean[1] === 0xd8 &&
+    jpegClean[jpegClean.length - 2] === 0xff && jpegClean[jpegClean.length - 1] === 0xd9,
+    JSON.stringify([jpeg.length, app1.length, jpegSaved.document && jpegSaved.document.file]));
+
+  const pngChunk = function (type, data) {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 4, "ascii");
+    return Buffer.concat([head, data, Buffer.alloc(4, 1)]);
+  };
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", Buffer.alloc(13, 2)), pngChunk("tEXt", Buffer.from("Author\u0000Camera", "latin1")),
+    pngChunk("IEND", Buffer.alloc(0))]);
+  const pngSaved = docs.create({ who: boss, title: "PNG photo", kind: "other",
+    dealId: "DEAL-1", fileName: "photo.png", mime: "image/png",
+    data: png.toString("base64") });
+  const pngFile = pngSaved.ok ? docs.file({ id: pngSaved.document.id, who: boss }) : {};
+  const pngClean = pngFile.ok ? Buffer.from(pngFile.data, "base64") : Buffer.alloc(0);
+  ok("a PNG document is kept without its tEXt chunk and keeps its image chunks",
+    pngSaved.ok === true && pngSaved.document.file.withoutMetadata === true &&
+    pngClean.toString("ascii", 1, 4) === "PNG" &&
+    pngClean.indexOf(Buffer.from("tEXt", "ascii")) === -1 &&
+    pngClean.indexOf(Buffer.from("Author", "ascii")) === -1 &&
+    pngClean.indexOf(Buffer.from("IHDR", "ascii")) >= 0 &&
+    pngClean.indexOf(Buffer.from("IEND", "ascii")) >= 0 &&
+    pngClean.length < png.length,
+    JSON.stringify([png.length, pngClean.length, pngSaved.ok]));
+  docs.forget();
+
+  const scopeRules = require("../server/scope.js");
+  const A = scopeRules.person({ id: "USR-A", role: "sales" });
+  const B = scopeRules.person({ id: "USR-B", role: "sales" });
+  ok("a scoped account changes its own channel accounts and case supplier and never another's",
+    scopeRules.checkChange(A, { type: "contact-account-add", id: "C-1" },
+      { contacts: [{ id: "C-1", ownerId: "USR-A" }] }).ok === true &&
+    scopeRules.checkChange(A, { type: "contact-account-remove", id: "C-1" },
+      { contacts: [{ id: "C-1", ownerId: "USR-B" }] }).ok === false &&
+    scopeRules.checkChange(A, { type: "request-supplier-note", id: "REQ-1" },
+      { requests: [{ id: "REQ-1", ownerId: "USR-A" }] }).ok === true &&
+    scopeRules.checkChange(A, { type: "request-offer-add", id: "REQ-1" },
+      { requests: [{ id: "REQ-1", ownerId: "USR-B" }] }).ok === false &&
+    scopeRules.checkChange(A, { type: "message-review", id: "MSG-1" },
+      { messages: [{ id: "MSG-1", ownerId: "USR-A" }] }).ok === true &&
+    scopeRules.checkChange(B, { type: "message-review", id: "MSG-1" },
+      { messages: [{ id: "MSG-1", ownerId: "USR-A" }] }).ok === false);
+  ok("the new change types are in the scope table and the channel list is one list",
+    ["contact-account-add", "contact-account-remove", "request-supplier-add",
+      "request-supplier-remove", "request-offer-add", "request-supplier-note",
+      "message-review"].every(function (type) {
+      return Boolean(scopeRules.CHANGES[type]);
+    }) && readFile("irx-command.html").indexOf("data-openchat") > 0);
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

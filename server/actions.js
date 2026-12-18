@@ -229,7 +229,21 @@ function applyAction(doc, action) {
     doc.messages = doc.messages.slice(0, 80);
     const to = cleanText(body.chat || body.to, 120);
     const requestId = cleanText(body.requestId, 120);
-    const queued = to
+    /* A message that carries a way to reach someone round IRX - an e-mail, a
+       phone number, a link, a messenger handle or a QR code - is held for the
+       owner before it is queued, so nothing reaches a channel unseen. Nothing is
+       delivered by this action; the release queues it. */
+    const flags = showcase.signs([fa, en, message.buyer].join(" "));
+    const held = Boolean(flags.email || flags.phone || flags.link || flags.handle || flags.qr);
+    if (held) {
+      message.held = true;
+      message.flags = flags;
+      message.to = to;
+      message.channel = cleanText(body.channel, 20) || "internal";
+      logBoth(doc, "پیام دارای راه تماس برای بررسی مالک کنار گذاشته شد",
+        "A message with a way to reach someone was held for the owner");
+    }
+    const queued = to && !held
       ? outbox.queue(doc, {
         /* A command names its channel; when it names none the row is kept for
            the internal channel, never handed to a channel outside the company. */
@@ -246,7 +260,7 @@ function applyAction(doc, action) {
     }
     logBoth(doc, "پیام ثبت شد" + (queued ? " و در صف ارسال قرار گرفت" : ""),
       "Message recorded" + (queued ? " and queued for delivery" : ""));
-    return { ok: true, id: message.id, at: at,
+    return { ok: true, id: message.id, at: at, held: held, flags: flags,
       outbox: queued && queued.entry ? queued.entry.id : "",
       queued: Boolean(queued && queued.entry && !queued.repeated),
       audit: [{
@@ -541,6 +555,53 @@ function applyAction(doc, action) {
     return { ok: true, id: taskId };
   }
 
+  /* A message held for the owner is released or rejected by a role that reads
+     every row (`records:all`): the release queues it once, the rejection keeps
+     it out of the outbox, and a second review is refused. Holding is recorded,
+     so a page cannot release a message nobody looked at. */
+  if (type === "message-review") {
+    const list = Array.isArray(doc.messages) ? doc.messages : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown message");
+    const person = action && action.person;
+    if (person && person.role && !rbac.allows(person.role, "records:all")) {
+      return { ok: false, permission: "records:all",
+        error: "only a role that reads every row may review a held message" };
+    }
+    if (!row.held) return fail("this message is not held for review");
+    const decision = cleanText(action && action.decision, 20).toLowerCase() || "release";
+    if (decision !== "release" && decision !== "reject") {
+      return fail("the decision is release or reject");
+    }
+    const by = cleanText(person && person.id, 80) || "owner";
+    row.held = false;
+    row.reviewedBy = by;
+    row.reviewedAt = Date.now();
+    row.reviewDecision = decision;
+    if (decision === "reject") {
+      row.rejected = true;
+      logBoth(doc, "پیام مشکوک توسط مالک رد شد", "A held message was rejected by the owner");
+      return { ok: true, id: row.id, decision: decision };
+    }
+    row.rejected = false;
+    let queued = null;
+    const to = cleanText(row.to, 120);
+    if (to) {
+      queued = outbox.queue(doc, {
+        channel: cleanText(row.channel, 20) || "internal",
+        to: to, body: row.en || row.fa, messageId: row.id, at: Date.now(),
+        key: "REL:" + row.id
+      });
+      if (queued && queued.ok === false) {
+        return fail(queued.error || "the outbox refused the message");
+      }
+    }
+    logBoth(doc, "پیام مشکوک توسط مالک آزاد شد", "A held message was released by the owner");
+    return { ok: true, id: row.id, decision: decision,
+      outbox: queued && queued.entry ? queued.entry.id : "",
+      queued: Boolean(queued && queued.entry && !queued.repeated) };
+  }
+
   /* A message is moved to the trash whole, so it can be put back exactly as it
      was; the trash is the same list the page shows under Settings. */
   if (type === "message-delete") {
@@ -610,6 +671,145 @@ function applyAction(doc, action) {
     Object.assign(row, card.fields);
     logBoth(doc, "مخاطب " + row.name + " ویرایش شد", "Contact " + row.name + " edited");
     return { ok: true, id: row.id };
+  }
+
+  /* One contact may be reached on several channel accounts; each is added and
+     taken off on its own, so removing one never removes the contact or another
+     account, and the same channel and handle twice is refused as a conflict. */
+  if (type === "contact-account-add") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown contact");
+    const made = normalAccount(action);
+    if (!made.ok) return fail(made.error);
+    row.accounts = Array.isArray(row.accounts) ? row.accounts.slice() : [];
+    if (row.accounts.length >= 10) return fail("a contact keeps at most ten channel accounts");
+    const twin = row.accounts.filter(function (one) {
+      return one && one.channel === made.record.channel &&
+        contactHandle(one.handle) === contactHandle(made.record.handle);
+    })[0];
+    if (twin) {
+      return { ok: false, conflict: true,
+        error: "this " + made.record.channel + " account is already on the contact" };
+    }
+    row.accounts.push(made.record);
+    logBoth(doc, "حساب " + made.record.channel + " به مخاطب " + row.name + " افزوده شد",
+      "A " + made.record.channel + " account was added to contact " + row.name);
+    return { ok: true, id: row.id, account: made.record };
+  }
+
+  if (type === "contact-account-remove") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown contact");
+    const accounts = Array.isArray(row.accounts) ? row.accounts.slice() : [];
+    const channel = cleanText(action && action.channel, 20).toLowerCase();
+    const handle = contactHandle(action && action.handle);
+    const at = accounts.findIndex(function (one) {
+      return one && one.channel === channel && contactHandle(one.handle) === handle;
+    });
+    if (at < 0) return fail("this channel account is not on the contact");
+    const gone = accounts.splice(at, 1)[0];
+    row.accounts = accounts;
+    logBoth(doc, "حساب " + gone.channel + " از مخاطب " + row.name + " برداشته شد",
+      "The " + gone.channel + " account was taken off contact " + row.name);
+    return { ok: true, id: row.id, channel: gone.channel, handle: gone.handle };
+  }
+
+  /* ---- the suppliers, offers and threads of one case ----
+     A supplier invited to a case has its own offers and its own thread of notes:
+     two suppliers on one case never share a thread, an offer names the supplier
+     that made it, and taking a supplier off needs its reason and keeps its offers
+     and notes as what they were. Every rule is server/request.js; this file finds
+     the case and applies it in one change. ---- */
+  if (type === "request-supplier-add") {
+    const list = Array.isArray(doc.requests) ? doc.requests : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown request");
+    const out = requestEngine.addSupplier(row, cleanText(action && action.supplierId, 80), Date.now());
+    if (!out.ok) {
+      return { ok: false, conflict: /already/.test(out.error), status: 400, error: out.error };
+    }
+    logBoth(doc, "تأمین‌کننده به پرونده " + row.id + " افزوده شد",
+      "A supplier was invited to case " + row.id);
+    return { ok: true, id: row.id, count: out.count, audit: [{
+      action: "request.supplierAdd", recordTable: "requests", recordId: row.id,
+      requestId: row.id, actor: cleanText(action && action.person && action.person.id, 80) || "owner",
+      role: cleanText(action && action.person && action.person.role, 40) || "owner",
+      after: { supplierId: cleanText(action && action.supplierId, 80) },
+      note: "a supplier was invited to the case" }] };
+  }
+
+  if (type === "request-supplier-remove") {
+    const list = Array.isArray(doc.requests) ? doc.requests : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown request");
+    const supplierId = cleanText(action && action.supplierId, 80);
+    const out = requestEngine.removeSupplier(row, supplierId,
+      action && (action.reason || action.why), Date.now());
+    if (!out.ok) {
+      return { ok: false, conflict: /already off/.test(out.error), status: 400, error: out.error };
+    }
+    logBoth(doc, "تأمین‌کننده از پرونده " + row.id + " برداشته شد",
+      "A supplier was taken off case " + row.id);
+    return { ok: true, id: row.id, offers: out.offers, audit: [{
+      action: "request.supplierRemove", recordTable: "requests", recordId: row.id,
+      requestId: row.id, actor: cleanText(action && action.person && action.person.id, 80) || "owner",
+      role: cleanText(action && action.person && action.person.role, 40) || "owner",
+      before: { supplierId: supplierId },
+      note: cleanText(action && (action.reason || action.why), 300) || "supplier taken off" }] };
+  }
+
+  if (type === "request-offer-add") {
+    const list = Array.isArray(doc.requests) ? doc.requests : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown request");
+    const offer = Object.assign({}, action || {}, { id: undefined, type: undefined,
+      person: undefined, requestId: undefined });
+    const out = requestEngine.addOffer(row, offer, Date.now());
+    if (!out.ok) return { ok: false, status: 400, error: out.error };
+    logBoth(doc, "پیشنهاد برای پرونده " + row.id + " ثبت شد",
+      "An offer was recorded on case " + row.id);
+    return { ok: true, id: row.id, offer: out.offer, audit: [{
+      action: "request.offerAdd", recordTable: "requests", recordId: row.id,
+      requestId: row.id, actor: cleanText(action && action.person && action.person.id, 80) || "owner",
+      role: cleanText(action && action.person && action.person.role, 40) || "owner",
+      after: { offerId: out.offer.id, supplierId: out.offer.supplierId,
+        price: out.offer.price, currency: out.offer.currency },
+      note: "a supplier's offer was recorded on the case" }] };
+  }
+
+  if (type === "request-supplier-note") {
+    const list = Array.isArray(doc.requests) ? doc.requests : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown request");
+    const supplierId = cleanText(action && action.supplierId, 80);
+    const note = cleanText(action && (action.text || action.note), 2000);
+    if (!supplierId) return fail("a note names the supplier whose thread it is");
+    if (!note) return fail("a note needs its text");
+    const supplier = (row.suppliers || []).filter(function (one) {
+      return one && one.id === supplierId;
+    })[0];
+    if (!supplier) return fail("this supplier is not on the case");
+    if (supplier.status === "removed") return fail("this supplier is off the case");
+    row.threads = row.threads && typeof row.threads === "object" ? row.threads : {};
+    row.threads[supplierId] = Array.isArray(row.threads[supplierId])
+      ? row.threads[supplierId] : [];
+    const at = Date.now();
+    const person = action && action.person;
+    row.threads[supplierId].unshift({ at: at,
+      by: cleanText(person && person.id, 80) || "owner", text: note });
+    row.threads[supplierId] = row.threads[supplierId].slice(0, 100);
+    row.history = Array.isArray(row.history) ? row.history : [];
+    row.history.unshift({ at: at, from: row.status, to: row.status,
+      by: cleanText(person && person.id, 80) || "owner",
+      note: "note to supplier " + supplierId });
+    return { ok: true, id: row.id, supplierId: supplierId,
+      thread: row.threads[supplierId], audit: [{
+        action: "request.supplierNote", recordTable: "requests", recordId: row.id,
+        requestId: row.id, actor: cleanText(person && person.id, 80) || "owner",
+        role: cleanText(person && person.role, 40) || "owner",
+        after: { supplierId: supplierId }, note: "a note was written in one supplier's thread" }] };
   }
 
   /* A contact is moved to the trash whole, so it can be put back exactly as it
@@ -1133,6 +1333,10 @@ function contactCard(action, base, creating) {
     return { ok: false, error: "the phone number needs at least seven digits" };
   }
   fields.phone = phone;
+  const accounts = has("accounts") ? normalAccounts(body.accounts)
+    : { ok: true, list: Array.isArray(old.accounts) ? old.accounts.slice() : [] };
+  if (!accounts.ok) return { ok: false, error: accounts.error };
+  fields.accounts = accounts.list;
   return { ok: true, fields: fields, creating: Boolean(creating) };
 }
 
@@ -1159,6 +1363,47 @@ function contactTwin(doc, fields, exceptId, person) {
     if (sameBook) return "phone";
   }
   return "";
+}
+
+/* ---- the channel accounts of a contact: one person, several ways to be reached ----
+   A contact may carry more than one channel account (a Telegram handle, a WhatsApp
+   number, an e-mail address, an Instagram handle), kept on the contact in its own
+   list so one account can be taken off without losing the contact or another
+   account. The channel is one of the six, the handle is kept without a leading @
+   and compared in its normal form. */
+const CONTACT_CHANNELS = ["telegram", "whatsapp", "instagram", "email", "linkedin", "other"];
+
+function contactHandle(value) {
+  return String(value === null || value === undefined ? "" : value).trim()
+    .replace(/^@+/, "").toLowerCase().slice(0, 120);
+}
+
+function normalAccount(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const channel = cleanText(body.channel, 20).toLowerCase();
+  if (CONTACT_CHANNELS.indexOf(channel) === -1) {
+    return { ok: false, error: "the channel is one of: " + CONTACT_CHANNELS.join(", ") };
+  }
+  const handle = cleanText(body.handle, 120).replace(/^@+/, "");
+  if (!handle) return { ok: false, error: "a channel account needs its handle" };
+  return { ok: true, record: { channel: channel, handle: handle,
+    label: cleanText(body.label, 80), at: Date.now() } };
+}
+
+function normalAccounts(value) {
+  const rows = Array.isArray(value) ? value : [];
+  const out = [];
+  for (const one of rows.slice(0, 10)) {
+    const made = normalAccount(one);
+    if (!made.ok) return { ok: false, error: made.error };
+    const twin = out.filter(function (two) {
+      return two.channel === made.record.channel &&
+        contactHandle(two.handle) === contactHandle(made.record.handle);
+    })[0];
+    if (twin) continue;
+    out.push(made.record);
+  }
+  return { ok: true, list: out };
 }
 
 /* A price or a quantity arrives as a number or as text with a unit in it; the

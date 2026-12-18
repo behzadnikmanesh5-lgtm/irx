@@ -130,7 +130,8 @@ function view(record) {
     validUntil: record.validUntil, expired: expired(record), version: record.version,
     replaces: record.replaces || "", supersededBy: record.supersededBy || "",
     file: { name: record.file.name, mime: record.file.mime,
-      bytes: record.file.bytes, sha256: record.file.sha256 },
+      bytes: record.file.bytes, sha256: record.file.sha256,
+      withoutMetadata: Boolean(record.file.withoutMetadata) },
     by: record.by, at: record.at, updated: record.updated, verifiedBy: record.verifiedBy || "",
     verifiedAt: record.verifiedAt || 0,
     history: (record.history || []).slice(0, 20) };
@@ -154,6 +155,62 @@ async function list(input) {
     return true;
   }).sort(function (left, right) { return Number(right.at || 0) - Number(left.at || 0); });
   return { ok: true, storage: mode(), documents: rows.slice(0, KEEP).map(view) };
+}
+
+/* The metadata an image carries is taken off before it is kept: a JPEG loses its
+   APP1 segment (EXIF, XMP) and a PNG loses its tEXt, iTXt, zTXt and eXIf chunks,
+   so the camera, the place, the time and the author do not travel with the file
+   to a page or a download. The pixels are untouched; anything this file cannot
+   read with confidence is left exactly as it arrived. */
+function stripJpeg(buffer) {
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return buffer;
+  const parts = [buffer.slice(0, 2)];
+  let at = 2;
+  while (at + 4 <= buffer.length) {
+    if (buffer[at] !== 0xff) break;
+    const marker = buffer[at + 1];
+    if (marker === 0xda || marker === 0xd9) break;
+    const length = buffer.readUInt16BE(at + 2);
+    if (length < 2 || at + 2 + length > buffer.length) break;
+    const end = at + 2 + length;
+    /* APP1 is EXIF or XMP: the one segment that names the camera and the place. */
+    if (marker !== 0xe1) parts.push(buffer.slice(at, end));
+    at = end;
+  }
+  if (at < buffer.length) parts.push(buffer.slice(at));
+  return Buffer.concat(parts);
+}
+
+const PNG_METADATA = ["tEXt", "iTXt", "zTXt", "eXIf"];
+
+function stripPng(buffer) {
+  if (buffer.length < 8 || buffer.readUInt32BE(0) !== 0x89504e47) return buffer;
+  const parts = [buffer.slice(0, 8)];
+  let at = 8;
+  while (at + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(at);
+    const end = at + 12 + length;
+    if (end > buffer.length) return buffer;
+    const type = buffer.toString("ascii", at + 4, at + 8);
+    if (PNG_METADATA.indexOf(type) === -1) parts.push(buffer.slice(at, end));
+    at = end;
+    if (type === "IEND") break;
+  }
+  if (at < buffer.length && parts[parts.length - 1].toString("ascii", 4, 8) !== "IEND") {
+    parts.push(buffer.slice(at));
+  }
+  return Buffer.concat(parts);
+}
+
+function stripMetadata(buffer, mime) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) return buffer;
+  try {
+    const out = mime === "image/jpeg" ? stripJpeg(buffer)
+      : (mime === "image/png" ? stripPng(buffer) : buffer);
+    return out.length ? out : buffer;
+  } catch (err) {
+    return buffer;
+  }
 }
 
 function decode(value) {
@@ -198,6 +255,13 @@ async function create(input) {
   }
   const content = decode(body.data);
   if (!content.ok) return { ok: false, error: content.error };
+  /* The metadata the image arrived with is taken off before it is kept: the stored
+     bytes and the checksum are those of the file without it. */
+  const stripped = stripMetadata(Buffer.from(String(body.data), "base64"), mime);
+  const bytes = stripped.length;
+  const sha256 = crypto.createHash("sha256").update(stripped).digest("hex");
+  const dataBase64 = stripped.toString("base64");
+  const withoutMetadata = bytes !== content.bytes;
   const validUntil = text(body.validUntil, 10);
   if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) {
     return { ok: false, error: "the validity date is YYYY-MM-DD" };
@@ -223,12 +287,12 @@ async function create(input) {
   const by = text(body.by, 80) || text(who.id, 80) || "owner";
   const record = { id: idOf(), title: title, kind: kind, dealId: dealId, partyId: partyId,
     status: "pending", validUntil: validUntil, version: version, replaces: replaces,
-    file: { name: name, mime: mime, bytes: content.bytes, sha256: content.sha256,
-      data: String(body.data) },
+    file: { name: name, mime: mime, bytes: bytes, sha256: sha256,
+      withoutMetadata: withoutMetadata, data: dataBase64 },
     by: by, at: at, updated: at,
-    history: [{ at: at, by: by, what: "uploaded", reason: name + " (" + content.bytes + " bytes)" }] };
+    history: [{ at: at, by: by, what: "uploaded", reason: name + " (" + bytes + " bytes)" }] };
   const audit = [entry("document.create", record, { after: { title: title, kind: kind,
-    dealId: dealId, partyId: partyId, version: version, bytes: content.bytes, sha256: content.sha256 },
+    dealId: dealId, partyId: partyId, version: version, bytes: bytes, sha256: sha256 },
     note: name })];
   if (old) {
     old.status = "superseded";

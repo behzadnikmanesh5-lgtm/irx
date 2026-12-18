@@ -363,6 +363,56 @@ async function main() {
       (await ask(port, "/api/requests", { method: "POST", headers: headers(b.cookie),
         body: JSON.stringify({ action: "edit", id: caseBId, path: "space" }) })).status === 400 &&
       (await one("select incoterm from requests where id = $1", [caseBId])).incoterm === "CIF");
+
+    /* ---- 4a. the suppliers, offers and one thread each of account B's case ---- */
+    const casePost = function (cookie, body) {
+      return ask(port, "/api/requests", { method: "POST", headers: headers(cookie),
+        body: JSON.stringify(body) });
+    };
+    const caseListB = async function () {
+      const out = await ask(port, "/api/requests", { headers: { cookie: b.cookie } });
+      return ((out.body && out.body.requests) || []).filter(function (one) {
+        return one.id === caseBId;
+      })[0] || {};
+    };
+    const pSupA = await casePost(b.cookie, { action: "supplier-add", id: caseBId,
+      supplierId: "SUP-1" });
+    const pSupB = await casePost(b.cookie, { action: "supplier-add", id: caseBId,
+      supplierId: "SUP-2" });
+    const pSupDup = await casePost(b.cookie, { action: "supplier-add", id: caseBId,
+      supplierId: "SUP-1" });
+    const pOffer = await casePost(b.cookie, { action: "offer-add", id: caseBId,
+      supplierId: "SUP-1", price: 1200, currency: "USD" });
+    const pNoteA = await casePost(b.cookie, { action: "supplier-note", id: caseBId,
+      supplierId: "SUP-1", text: "PG supplier A thread" });
+    const pNoteB = await casePost(b.cookie, { action: "supplier-note", id: caseBId,
+      supplierId: "SUP-2", text: "PG supplier B thread" });
+    const pCaseRow = await caseListB();
+    ok("two suppliers sit on account B's case in Postgres, each with its own offer and thread",
+      pSupA.status === 200 && pSupB.status === 200 && pSupDup.status === 409 &&
+      pOffer.status === 200 && pNoteA.status === 200 && pNoteB.status === 200 &&
+      pCaseRow.suppliers.length === 2 && pCaseRow.offers.length === 1 &&
+      pCaseRow.threads["SUP-1"][0].text === "PG supplier A thread" &&
+      pCaseRow.threads["SUP-2"][0].text === "PG supplier B thread",
+      JSON.stringify([pSupDup.status, pCaseRow.threads || {}]).slice(0, 180));
+    ok("another account cannot add a supplier to account B's case, and an unknown case is 404",
+      (await casePost(c.cookie, { action: "supplier-add", id: caseBId,
+        supplierId: "SUP-3" })).status === 403 &&
+      (await casePost(b.cookie, { action: "supplier-add", id: "REQ-NOT-THERE",
+        supplierId: "SUP-3" })).status === 404);
+    const pRemoveNo = await casePost(b.cookie, { action: "supplier-remove", id: caseBId,
+      supplierId: "SUP-1" });
+    const pRemove = await casePost(b.cookie, { action: "supplier-remove", id: caseBId,
+      supplierId: "SUP-1", reason: "PG no capacity" });
+    const pNoteOff = await casePost(b.cookie, { action: "supplier-note", id: caseBId,
+      supplierId: "SUP-1", text: "later" });
+    const pCaseAfter = await caseListB();
+    ok("taking a supplier off needs its reason, keeps its offer and stops its thread",
+      pRemoveNo.status === 400 && pRemove.status === 200 && pNoteOff.status === 400 &&
+      pCaseAfter.suppliers.filter(function (one) { return one.id === "SUP-1"; })[0].status ===
+        "removed" &&
+      pCaseAfter.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 1,
+      JSON.stringify([pRemoveNo.status, pRemove.status, pNoteOff.status]));
     const stateB = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
     const stateC = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
     const stateOwner = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
@@ -490,6 +540,45 @@ async function main() {
         stateContactC.body.data.contacts) || []).every(function (one) {
         return one.id !== contactId;
       }), contact.text.slice(0, 120));
+    const contactState = async function () {
+      const out = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+      return ((out.body && out.body.data && out.body.data.contacts) || []).filter(function (one) {
+        return one.id === contactId;
+      })[0] || {};
+    };
+    const contactAccountA = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-account-add", id: contactId,
+        channel: "telegram", handle: "@pg_buyer", label: "PG Telegram",
+        requestId: "pg-contact-account-a" }) });
+    const contactAccountB = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-account-add", id: contactId,
+        channel: "whatsapp", handle: "+98 912 345 6790",
+        requestId: "pg-contact-account-b" }) });
+    const contactAccountDup = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-account-add", id: contactId,
+        channel: "telegram", handle: "pg_buyer",
+        requestId: "pg-contact-account-dup" }) });
+    const withAccounts = await contactState();
+    ok("two channel accounts of the contact are written to Postgres, and the same twice is 409",
+      contactAccountA.status === 200 && contactAccountB.status === 200 &&
+      contactAccountDup.status === 409 && withAccounts.accounts.length === 2 &&
+      withAccounts.accounts[0].channel === "telegram" &&
+      withAccounts.accounts[1].channel === "whatsapp",
+      JSON.stringify([contactAccountDup.status, withAccounts.accounts || []]).slice(0, 180));
+    const contactAccountGone = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-account-remove", id: contactId,
+        channel: "telegram", handle: "PG_BUYER",
+        requestId: "pg-contact-account-gone" }) });
+    const afterAccounts = await contactState();
+    ok("one channel account is taken off, and the contact and the other account stay",
+      contactAccountGone.status === 200 && afterAccounts.id === contactId &&
+      afterAccounts.accounts.length === 1 &&
+      afterAccounts.accounts[0].channel === "whatsapp",
+      JSON.stringify(afterAccounts.accounts || []));
     const contactDb = await one("select email from contacts where id = $1", [contactId]);
     const cardMeta = await one("select value from meta where key = $1",
       ["irx:contactcard:" + contactId]);
@@ -599,8 +688,10 @@ async function main() {
       contactBackRow.email === "pg.contact@example.com" &&
       contactBackRow.company === "PG Buyer Co Ltd" &&
       contactBackRow.note === "PG contact note edited" &&
+      contactBackRow.accounts && contactBackRow.accounts.length === 1 &&
+      contactBackRow.accounts[0].channel === "whatsapp" &&
       contactBackDb && contactBackDb.email === "pg.contact@example.com",
-      JSON.stringify(contactBackRow).slice(0, 140));
+      JSON.stringify(contactBackRow).slice(0, 160));
 
     /* P1 1.18 — a message goes to the trash and comes back on the real
        Postgres, with its own id, its text and its owner; another account
@@ -642,6 +733,52 @@ async function main() {
       msgBackC.status === 403 && msgBack.status === 200 &&
       msgBackRow.id === bMessageId && msgBackRow.en === "PG message" &&
       msgBackRow.ownerId === b.id, JSON.stringify(msgBackRow).slice(0, 140));
+
+    /* P1 1.12 — a message with a phone or an email is held for the owner:
+       it is queued by the owner's release, once, and a second review is
+       refused; the held state and its release survive a restart (meta). */
+    const heldMessage = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "message-create", fa: "تماس +98 912 345 6789",
+        en: "Call +98 912 345 6789", chat: "12345", channel: "telegram",
+        requestId: "pg-held-message" }) });
+    const heldMessageId = String((heldMessage.body && heldMessage.body.id) || "");
+    const stateHeld = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
+    const heldOutbox = ((stateHeld.body && stateHeld.body.data &&
+      stateHeld.body.data.outbox) || []).filter(function (one) {
+        return one && one.messageId === heldMessageId;
+      });
+    ok("a message with a phone is held on Postgres and is not queued before the owner releases it",
+      heldMessage.status === 200 && heldMessage.body.held === true &&
+      heldMessage.body.queued === false && Boolean(heldMessageId) &&
+      heldOutbox.length === 0, JSON.stringify(heldMessage.body).slice(0, 160));
+    const heldReviewC = await ask(port, "/api/action", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ type: "message-review", id: heldMessageId,
+        decision: "release", requestId: "pg-held-review-c" }) });
+    const heldRelease = await ask(port, "/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "message-review", id: heldMessageId,
+        decision: "release", requestId: "pg-held-release" }) });
+    const heldAgain = await ask(port, "/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "message-review", id: heldMessageId,
+        decision: "release", requestId: "pg-held-again" }) });
+    const stateHeldAfter = await ask(port, "/api/state", { headers: { cookie: ownerCookie } });
+    const heldAfterRow = ((stateHeldAfter.body && stateHeldAfter.body.data &&
+      stateHeldAfter.body.data.messages) || []).filter(function (one) {
+        return one.id === heldMessageId;
+      })[0] || {};
+    const heldQueued = ((stateHeldAfter.body && stateHeldAfter.body.data &&
+      stateHeldAfter.body.data.outbox) || []).filter(function (one) {
+        return one && one.messageId === heldMessageId;
+      });
+    ok("only the owner releases the held message once, the release queues it and a second is refused",
+      heldReviewC.status === 403 && heldRelease.status === 200 &&
+      heldRelease.body.queued === true && heldAgain.status === 400 &&
+      heldAfterRow.held === false && heldQueued.length === 1,
+      JSON.stringify([heldReviewC.status, heldRelease.status, heldAgain.status,
+        heldQueued.length]).slice(0, 160));
 
     const buyerMoved = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
@@ -895,6 +1032,31 @@ async function main() {
       raceServer = null;
     }
 
+    /* ---- 6c. A JPEG document is kept in Postgres without its EXIF segment ---- */
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+      Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
+      Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);
+    const jpegDoc = await ask(port, "/api/documents", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", title: "PG JPEG photo", kind: "other",
+        dealId: "DEAL-1", fileName: "photo.jpg", mime: "image/jpeg",
+        data: jpeg.toString("base64") }) });
+    const jpegDocId = String((jpegDoc.body && jpegDoc.body.document &&
+      jpegDoc.body.document.id) || "");
+    const jpegRaw = await ask(port, "/api/documents?raw=" + encodeURIComponent(jpegDocId),
+      { headers: { cookie: ownerCookie } });
+    const jpegMeta = await one("select value from meta where key = $1",
+      ["irx:doc:" + jpegDocId]);
+    ok("a JPEG document is kept in Postgres without its EXIF segment and the pixels stay",
+      jpegDoc.status === 200 && jpegDoc.body.document.file.withoutMetadata === true &&
+      jpegDoc.body.document.file.bytes === jpeg.length - app1.length &&
+      jpegRaw.status === 200 &&
+      Number(jpegRaw.headers.get("content-length")) === jpeg.length - app1.length &&
+      Boolean(jpegMeta) && String(jpegMeta.value).indexOf("Exif") === -1,
+      JSON.stringify([jpegDoc.status, jpegDoc.body.document &&
+        jpegDoc.body.document.file]).slice(0, 180));
+
     /* ---- 7. The audit rows and the count of them ---- */
     const auditRows = await pool.query(
       "select action, record_table, record_id, actor, role from audit_event order by id");
@@ -1009,8 +1171,43 @@ async function main() {
       crudStillContact.tags.join(",") === "vip,priority" &&
       crudStillContact.note === "PG contact note edited" &&
       crudStillContact.ownerId === b.id &&
+      Array.isArray(crudStillContact.accounts) && crudStillContact.accounts.length === 1 &&
+      crudStillContact.accounts[0].channel === "whatsapp" &&
       cardStill && cardStill.email === "pg.contact@example.com",
       JSON.stringify(crudStillContact).slice(0, 180));
+    const crudStillCaseB = (crudStillData.requests || []).filter(function (one) {
+      return one.id === caseBId;
+    })[0] || {};
+    const crudStillHeld = (crudStillData.messages || []).filter(function (one) {
+      return one.id === heldMessageId;
+    })[0] || {};
+    const ownerStill = await ask(port2, "/api/state", { headers: { cookie: ownerCookie } });
+    const ownerStillOutbox = (ownerStill.body && ownerStill.body.data &&
+      ownerStill.body.data.outbox) || [];
+    ok("the case suppliers, offers, threads and the reviewed message survive the restart",
+      crudStillCaseB.suppliers && crudStillCaseB.suppliers.length === 2 &&
+      crudStillCaseB.offers && crudStillCaseB.offers.length === 1 &&
+      crudStillCaseB.threads && crudStillCaseB.threads["SUP-1"] &&
+      crudStillCaseB.threads["SUP-1"][0].text === "PG supplier A thread" &&
+      crudStillCaseB.threads["SUP-2"] &&
+      crudStillCaseB.threads["SUP-2"][0].text === "PG supplier B thread" &&
+      crudStillHeld.id === heldMessageId && crudStillHeld.held === false &&
+      crudStillHeld.reviewDecision === "release" &&
+      ownerStillOutbox.filter(function (one) {
+        return one && one.messageId === heldMessageId;
+      }).length === 1,
+      JSON.stringify([crudStillCaseB.id, crudStillHeld.id, ownerStillOutbox.length])
+        .slice(0, 180));
+    const jpegStill = await ask(port2,
+      "/api/documents?raw=" + encodeURIComponent(jpegDocId),
+      { headers: { cookie: ownerCookie } });
+    const jpegMetaStill = await one("select value from meta where key = $1",
+      ["irx:doc:" + jpegDocId]);
+    ok("the JPEG document without its EXIF segment survives the restart",
+      jpegStill.status === 200 &&
+      Number(jpegStill.headers.get("content-length")) === jpeg.length - app1.length &&
+      Boolean(jpegMetaStill) && String(jpegMetaStill.value).indexOf("Exif") === -1,
+      jpegStill.status + " " + jpegStill.headers.get("content-length"));
     const dupAfterRestart = await ask(port2, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "contact-create", name: "PG Dup After Restart",

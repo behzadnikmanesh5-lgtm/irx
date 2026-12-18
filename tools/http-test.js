@@ -1514,6 +1514,230 @@ async function ownerListsTest() {
   }
 }
 
+/* Round 40: the channel accounts of a contact, the suppliers, offers and threads
+   of one case, a message held for the owner and its review, and the metadata
+   taken off an image before a document is kept - over HTTP, in memory, no database. */
+async function round40Test() {
+  const port = 8141;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", DATABASE_URL: "",
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function askR(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = {};
+    try { body = JSON.parse(text); } catch (err) { body = {}; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try { if ((await askR("/api/health")).status === 200) { up = true; break; } } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the round 40 server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const login = await askR("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    const act = function (type, extra) {
+      return askR("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify(Object.assign({ type: type }, extra || {})) });
+    };
+    const contactsState = async function () {
+      const out = await askR("/api/state", { headers: { cookie: owner.cookie } });
+      return {
+        contacts: (out.body && out.body.data && out.body.data.contacts) || [],
+        messages: (out.body && out.body.data && out.body.data.messages) || [],
+        outbox: (out.body && out.body.data && out.body.data.outbox) || [],
+        requests: (out.body && out.body.data && out.body.data.requests) || []
+      };
+    };
+
+    /* ---- a contact's channel accounts ---- */
+    const card = await act("contact-create", { name: "Channel Contact",
+      email: "channel.contact@example.com" });
+    const cardId = String((card.body && card.body.id) || "");
+    const accountA = await act("contact-account-add", { id: cardId,
+      channel: "telegram", handle: "@Ali_Buyer" });
+    const accountB = await act("contact-account-add", { id: cardId,
+      channel: "whatsapp", handle: "+98 912 111 2233" });
+    const accountDup = await act("contact-account-add", { id: cardId,
+      channel: "telegram", handle: "ali_buyer" });
+    const accountBad = await act("contact-account-add", { id: cardId,
+      channel: "telepath", handle: "x" });
+    const firstState = await contactsState();
+    const firstCard = firstState.contacts.filter(function (one) {
+      return one.id === cardId;
+    })[0] || {};
+    ok("two channel accounts of a contact are added over HTTP, and the same twice is 409",
+      accountA.status === 200 && accountB.status === 200 &&
+      accountDup.status === 409 && accountBad.status === 400 &&
+      Array.isArray(firstCard.accounts) && firstCard.accounts.length === 2 &&
+      firstCard.accounts[0].channel === "telegram" &&
+      firstCard.accounts[1].channel === "whatsapp",
+      JSON.stringify([accountDup.status, firstCard.accounts || []]));
+    const accountGone = await act("contact-account-remove", { id: cardId,
+      channel: "telegram", handle: "ali_buyer" });
+    const afterAccount = (await contactsState()).contacts.filter(function (one) {
+      return one.id === cardId;
+    })[0] || {};
+    ok("one channel account is taken off, and the contact and its other account stay",
+      accountGone.status === 200 && afterAccount.id === cardId &&
+      afterAccount.accounts.length === 1 &&
+      afterAccount.accounts[0].channel === "whatsapp",
+      JSON.stringify(afterAccount.accounts || []));
+
+    /* ---- the suppliers, offers and one thread each on one case ---- */
+    const caseMade = await askR("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 20, unit: "t",
+        path: "export", destCountry: "Germany" }) });
+    const caseId = String((caseMade.body && caseMade.body.id) || "");
+    const casePost = function (body) {
+      return askR("/api/requests", { method: "POST", headers: owner,
+        body: JSON.stringify(body) });
+    };
+    const supA = await casePost({ action: "supplier-add", id: caseId,
+      supplierId: "SUP-1" });
+    const supB = await casePost({ action: "supplier-add", id: caseId,
+      supplierId: "SUP-2" });
+    const supDup = await casePost({ action: "supplier-add", id: caseId,
+      supplierId: "SUP-1" });
+    const offerA = await casePost({ action: "offer-add", id: caseId,
+      supplierId: "SUP-1", price: 1200, currency: "USD" });
+    const offerB = await casePost({ action: "offer-add", id: caseId,
+      supplierId: "SUP-2", price: 1150, currency: "USD" });
+    const noteA = await casePost({ action: "supplier-note", id: caseId,
+      supplierId: "SUP-1", text: "our price 1200 USD CIF Hamburg" });
+    const noteB = await casePost({ action: "supplier-note", id: caseId,
+      supplierId: "SUP-2", text: "we can ship next week" });
+    const caseList = await askR("/api/requests", { headers: { cookie: owner.cookie } });
+    const caseRow = ((caseList.body && caseList.body.requests) || []).filter(function (one) {
+      return one.id === caseId;
+    })[0] || {};
+    ok("two suppliers sit on one case over HTTP, each with its own offer and its own thread",
+      caseMade.status === 200 && Boolean(caseId) && supA.status === 200 &&
+      supB.status === 200 && supDup.status === 409 && offerA.status === 200 &&
+      offerB.status === 200 && noteA.status === 200 && noteB.status === 200 &&
+      caseRow.suppliers.length === 2 && caseRow.offers.length === 2 &&
+      caseRow.threads["SUP-1"].length === 1 &&
+      caseRow.threads["SUP-1"][0].text === "our price 1200 USD CIF Hamburg" &&
+      caseRow.threads["SUP-2"].length === 1 &&
+      caseRow.threads["SUP-2"][0].text === "we can ship next week",
+      JSON.stringify([supDup.status, caseRow.threads || {}]).slice(0, 180));
+    const removeNoReason = await casePost({ action: "supplier-remove", id: caseId,
+      supplierId: "SUP-1" });
+    const removeWithReason = await casePost({ action: "supplier-remove", id: caseId,
+      supplierId: "SUP-1", reason: "no capacity this month" });
+    const noteOff = await casePost({ action: "supplier-note", id: caseId,
+      supplierId: "SUP-1", text: "later" });
+    const caseAfter = ((await askR("/api/requests",
+      { headers: { cookie: owner.cookie } })).body.requests || []).filter(function (one) {
+      return one.id === caseId;
+    })[0] || {};
+    ok("taking a supplier off needs its reason, keeps its offer and stops its thread",
+      removeNoReason.status === 400 && removeWithReason.status === 200 &&
+      noteOff.status === 400 &&
+      caseAfter.suppliers.filter(function (one) { return one.id === "SUP-1"; })[0].status ===
+        "removed" &&
+      caseAfter.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 1,
+      JSON.stringify([removeNoReason.status, removeWithReason.status, noteOff.status]));
+
+    /* ---- a held message and the owner's review ---- */
+    const heldMsg = await askR("/api/message", { method: "POST", headers: owner,
+      body: JSON.stringify({ fa: "تماس من +98 912 345 6789", en: "Call me on +98 912 345 6789",
+        chat: "12345", channel: "telegram", requestId: "round40-hold" }) });
+    const heldId = String((heldMsg.body && heldMsg.body.id) || "");
+    const stateHeld = await contactsState();
+    const heldRow = stateHeld.messages.filter(function (one) {
+      return one.id === heldId;
+    })[0] || {};
+    ok("a message with a phone is held for the owner over HTTP and not queued",
+      heldMsg.status === 200 && heldMsg.body.held === true &&
+      heldMsg.body.queued === false && heldRow.held === true &&
+      stateHeld.outbox.length === 0,
+      JSON.stringify([heldMsg.body, stateHeld.outbox.length]).slice(0, 180));
+    const invitedSales = await askR("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Round 40 Sales",
+        email: "round40.sales@example.com", role: "sales" }) });
+    await askR("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invitedSales.body.token, password: "round40-pass-9" }) });
+    const salesLogin = await askR("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "round40.sales@example.com", password: "round40-pass-9" }) });
+    const sales = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(salesLogin.headers.get("set-cookie") || "").split(";")[0] };
+    const salesReview = await askR("/api/action", { method: "POST", headers: sales,
+      body: JSON.stringify({ type: "message-review", id: heldId, decision: "release" }) });
+    const released = await act("message-review", { id: heldId, decision: "release" });
+    const twice = await act("message-review", { id: heldId, decision: "release" });
+    const stateReleased = await contactsState();
+    const releasedRow = stateReleased.messages.filter(function (one) {
+      return one.id === heldId;
+    })[0] || {};
+    ok("only the owner releases a held message, its release queues it once and a second is refused",
+      salesReview.status === 403 && released.status === 200 &&
+      released.body.queued === true && twice.status === 400 &&
+      stateReleased.outbox.length === 1 &&
+      stateReleased.outbox[0].messageId === heldId && releasedRow.held === false,
+      JSON.stringify([salesReview.status, released.status, twice.status,
+        stateReleased.outbox.length]));
+    const heldMsg2 = await askR("/api/message", { method: "POST", headers: owner,
+      body: JSON.stringify({ fa: "ایمیل من a@b.example", en: "My email is a@b.example",
+        chat: "12345", channel: "telegram", requestId: "round40-hold-2" }) });
+    const rejected = await act("message-review", { id: heldMsg2.body.id, decision: "reject" });
+    const stateRejected = await contactsState();
+    const rejectedRow = stateRejected.messages.filter(function (one) {
+      return one.id === heldMsg2.body.id;
+    })[0] || {};
+    ok("a rejected message stays out of the outbox and is recorded as rejected",
+      heldMsg2.body.held === true && rejected.status === 200 &&
+      stateRejected.outbox.length === 1 && rejectedRow.rejected === true &&
+      rejectedRow.held === false);
+
+    /* ---- an image document is kept without its metadata ---- */
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x10]),
+      Buffer.from("Exif\u0000\u0000", "latin1"), Buffer.alloc(10, 7)]);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1,
+      Buffer.from([0xff, 0xda, 0x00, 0x02, 0x01, 0x02, 0xff, 0xd9])]);
+    const docMade = await askR("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "JPEG photo", kind: "other",
+        dealId: "DEAL-1", fileName: "photo.jpg", mime: "image/jpeg",
+        data: jpeg.toString("base64") }) });
+    const docId = String((docMade.body && docMade.body.document &&
+      docMade.body.document.id) || "");
+    const rawDoc = await askR("/api/documents?raw=" + encodeURIComponent(docId),
+      { headers: { cookie: owner.cookie } });
+    ok("a JPEG document is kept without its EXIF segment and the pixels stay",
+      docMade.status === 200 && docMade.body.document.file.withoutMetadata === true &&
+      docMade.body.document.file.bytes === jpeg.length - app1.length &&
+      rawDoc.status === 200 && rawDoc.text.indexOf("Exif") === -1 &&
+      Number(rawDoc.headers.get("content-length")) === jpeg.length - app1.length,
+      JSON.stringify([docMade.status, docMade.body.document && docMade.body.document.file,
+        rawDoc.headers.get("content-length")]).slice(0, 180));
+  } catch (err) {
+    ok("the round 40 HTTP test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 async function main() {
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: Object.assign({}, process.env, {
@@ -2752,6 +2976,7 @@ async function main() {
   await scopeTest();
   await repsTest();
   await servicesTest();
+  await round40Test();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));

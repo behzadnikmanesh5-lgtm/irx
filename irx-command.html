@@ -1214,6 +1214,80 @@
     toast(t("saved"));
   }
 
+  /* ---- the channel account: one way to reach a contact on one service ----
+     Every account carries its channel's icon, the handle it is reached at, and a
+     button that opens the messaging view on that handle; one account can be taken
+     off without losing the contact or another account. Each channel is one of the
+     six; the handle is compared without a leading @ and in lower case. */
+  function channelIcon(channel) {
+    var c = String(channel || "").toLowerCase();
+    if (c === "telegram") return "<svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'><path d='M21 4 3 11l6 2 2 6 4-5 6-10z'/></svg>";
+    if (c === "whatsapp") return "<svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'><path d='M21 12a9 9 0 1 1-4-7.5L21 4l-1 4a9 9 0 0 1 1 4z'/><path d='M8 10c1 3 3 5 6 6'/></svg>";
+    if (c === "instagram") return "<svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'><rect x='3' y='3' width='18' height='18' rx='5'/><circle cx='12' cy='12' r='4'/><circle cx='17.5' cy='6.5' r='1'/></svg>";
+    if (c === "email") return "<svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'><rect x='3' y='5' width='18' height='14' rx='2'/><path d='m3 7 9 6 9-6'/></svg>";
+    if (c === "linkedin") return "<svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'><rect x='3' y='3' width='18' height='18' rx='3'/><path d='M7 10v7M7 7v.01M11 17v-4a2 2 0 0 1 4 0v4M11 10v1'/></svg>";
+    return "<svg viewBox='0 0 24 24' width='18' height='18' fill='none' stroke='currentColor' stroke-width='1.7' aria-hidden='true'><circle cx='12' cy='12' r='9'/><path d='M12 8v5M12 16v.01'/></svg>";
+  }
+
+  var CHANNELS = ["telegram", "whatsapp", "instagram", "email", "linkedin", "other"];
+
+  function aliasHandle(value) {
+    return String(value === null || value === undefined ? "" : value).trim()
+      .replace(/^@+/, "").toLowerCase();
+  }
+
+  function contactAccountAdd(index) {
+    var contact = (state.data.contacts || [])[Number(index)];
+    if (!contact) return;
+    var channelInput = document.getElementById("accountChannel");
+    var handleInput = document.getElementById("accountHandle");
+    var channel = String(channelInput ? channelInput.value : "").trim().toLowerCase();
+    var handle = String(handleInput ? handleInput.value : "").trim().replace(/^@+/, "");
+    if (CHANNELS.indexOf(channel) === -1) {
+      toast(pick({ fa: "کانال یکی از شش کانال است", en: "The channel is one of the six channels" }));
+      return;
+    }
+    if (!handle) {
+      toast(pick({ fa: "شناسهٔ حساب را بنویس", en: "Write the account handle" }));
+      return;
+    }
+    contact.accounts = Array.isArray(contact.accounts) ? contact.accounts : [];
+    if (contact.accounts.length >= 10) {
+      toast(pick({ fa: "هر مخاطب حداکثر ده حساب کانال دارد", en: "A contact keeps at most ten channel accounts" }));
+      return;
+    }
+    var twin = contact.accounts.filter(function (one) {
+      return one && one.channel === channel && aliasHandle(one.handle) === aliasHandle(handle);
+    })[0];
+    if (twin) {
+      toast(pick({ fa: "این حساب کانال همین حالا روی مخاطب است", en: "This channel account is already on the contact" }));
+      return;
+    }
+    contact.accounts.push({ channel: channel, handle: handle, label: "", at: Date.now() });
+    log("Channel account added: " + channel + " " + handle,
+      "حساب کانال افزوده شد: " + channel + " " + handle);
+    saveData();
+    toast(t("saved"));
+    render();
+  }
+
+  function contactAccountRemove(index, channel, handle) {
+    var contact = (state.data.contacts || [])[Number(index)];
+    if (!contact) return;
+    var accounts = Array.isArray(contact.accounts) ? contact.accounts : [];
+    var at = accounts.findIndex(function (one) {
+      return one && one.channel === channel && aliasHandle(one.handle) === aliasHandle(handle);
+    });
+    if (at < 0) return;
+    var gone = accounts.splice(at, 1)[0];
+    contact.accounts = accounts;
+    log("Channel account taken off: " + gone.channel + " " + gone.handle,
+      "حساب کانال برداشته شد: " + gone.channel + " " + gone.handle);
+    saveData();
+    toast(t("saved"));
+    render();
+  }
+
   function removeAt(kind, list, index) {
     var record = list[index];
     if (!record) return;
@@ -4364,7 +4438,12 @@
 
   VIEWS.messaging = function () {
     if (!MSG.loaded && !MSG.loading) loadMessages();
-    var list = (MSG.list.length ? MSG.list : (state.data.messages || []));
+    var all = (MSG.list.length ? MSG.list : (state.data.messages || []));
+    var q = moduleQuery("messaging");
+    var list = q ? all.filter(function (message) {
+      var text = [message.fa, message.en, message.buyer, message.to, message.from].join(" ");
+      return String(text).toLowerCase().indexOf(q) >= 0;
+    }) : all;
     var rows = list.map(function (message) {
       var out = message.dir === "out";
       var who = out ? (message.to || "") : (message.buyer || message.from || "");
@@ -4396,7 +4475,7 @@
 
     return pageHead("messaging") +
       "<section class='panel'><div class='head'><h2>" + esc(t("messaging")) + "</h2>" + status +
-      "</div>" +
+      "</div>" + moduleSearch("messaging", t("searchHint")) +
       "<label class='field'><span>" + esc(pick({ fa: "متن فارسی", en: "Persian text" })) + "</span>" +
       "<textarea id='msgFa' rows='3' autocomplete='off'></textarea></label>" +
       "<div class='chips'><button class='btn' type='button' data-msg='translate'>" +
@@ -4466,9 +4545,20 @@
       var index = state.data.contacts.indexOf(item);
       var sub = [item.title, item.company, item.role].filter(Boolean).join(" · ");
       var reach = [item.email, item.phone].filter(Boolean).join(" · ");
+      var chats = (Array.isArray(item.accounts) ? item.accounts : []).map(function (one) {
+        var handle = String(one && one.handle || "");
+        var channel = String(one && one.channel || "").toLowerCase();
+        return "<button class='btn mini' type='button' aria-label='" +
+          esc(channel + " " + handle).replace(/'/g, "&#39;") +
+          "' data-openchat='" + esc(channel + "|" + handle + "|" + item.name)
+            .replace(/'/g, "&#39;") + "'>" +
+          channelIcon(channel) + " " + esc(handle) + "</button>";
+      }).join(" ");
       return "<tr data-open='contact|" + index + "'><td><b>" + hi(item.name) + "</b>" +
         (sub ? "<br><small>" + hi(sub) + "</small>" : "") +
         (reach ? "<br><small>" + esc(reach) + "</small>" : "") +
+        (chats ? "<div style='margin-top:6px;display:flex;flex-wrap:wrap;gap:6px'>" +
+          chats + "</div>" : "") +
         "</td><td>" + esc(item.channel || "") + "</td><td style='white-space:nowrap'>" +
         "<button class='btn mini' type='button' data-reply='" + index + "'>" +
         esc(t("reply")) + "</button> <button class='btn mini' type='button' data-del='contacts|" +
@@ -5052,6 +5142,37 @@
           "' /></div>";
       });
       state.form = { kind: "contact", index: Number(index) };
+      var ownAccounts = Array.isArray(contact.accounts) ? contact.accounts : [];
+      var accountRows = ownAccounts.map(function (one) {
+        var channel = String(one && one.channel || "").toLowerCase();
+        var handle = String(one && one.handle || "");
+        var del = String(index) + "|" + channel + "|" + handle;
+        return "<div style='display:flex;align-items:center;gap:8px;margin:4px 0'>" +
+          channelIcon(channel) + "<span dir='ltr'>" + esc(channel + ": " + handle) + "</span>" +
+          "<button class='btn mini' type='button' aria-label='" +
+          esc(pick({ fa: "برداشتن حساب کانال ", en: "Take off channel account " }) + channel + " " + handle)
+            .replace(/'/g, "&#39;") +
+          "' data-accountdel='" + esc(del).replace(/'/g, "&#39;") + "'>✕</button></div>";
+      }).join("");
+      rowsC += "<div class='field'><span>" +
+        esc(pick({ fa: "حساب‌های کانال", en: "Channel accounts" })) + "</span>" +
+        (accountRows || "<div class='mut'>" +
+          esc(pick({ fa: "هیچ حساب کانالی ندارد", en: "No channel account yet" })) + "</div>") +
+        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;margin-top:6px'>" +
+        "<input id='accountChannel' list='accountChannels' autocomplete='off' aria-label='" +
+        esc(pick({ fa: "کانال", en: "Channel" })) + "' placeholder='" +
+        esc(pick({ fa: "کانال، مثلاً telegram", en: "Channel, e.g. telegram" })) +
+        "' style='padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
+        "<datalist id='accountChannels'><option value='telegram'></option>" +
+        "<option value='whatsapp'></option><option value='instagram'></option>" +
+        "<option value='email'></option><option value='linkedin'></option>" +
+        "<option value='other'></option></datalist>" +
+        "<input id='accountHandle' autocomplete='off' aria-label='" +
+        esc(pick({ fa: "شناسهٔ حساب", en: "Account handle" })) + "' placeholder='" +
+        esc(pick({ fa: "شناسه، مثلاً @ali", en: "Handle, e.g. @ali" })) +
+        "' style='padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
+        "<button class='btn mini gold' type='button' data-accountadd='" + esc(index) + "'>" +
+        esc(pick({ fa: "افزودن حساب", en: "Add account" })) + "</button></div></div>";
       document.getElementById("sheet").innerHTML = "<h3>" + esc(t("contactEdit")) + "</h3>" +
         "<p class='mut'>" + esc(t("contactEditHint")) + "</p>" + rowsC +
         "<div class='actions'><button type='button' class='btn gold' data-save='1'>" +
@@ -5776,6 +5897,7 @@
       "[data-csv],[data-backup],[data-health],[data-print],[data-next],[data-lost],[data-msg]," +
       "[data-del],[data-restore],[data-purge],[data-empty],[data-msgdel],[data-comm]," +
       "[data-note],[data-aidel],[data-aiclear],[data-save],[data-copy],[data-copyai]," +
+      "[data-openchat],[data-accountadd],[data-accountdel]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
       "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-workspace]") : null;
@@ -6157,6 +6279,21 @@
         var box2 = document.getElementById("msgFa");
         if (box2) { box2.value = pick({ fa: "به ", en: "To " }) + who3.name + ":\n"; box2.focus(); }
       }, 120);
+      return;
+    }
+    if (target.hasAttribute("data-openchat")) {
+      var openedChat = String(target.getAttribute("data-openchat")).split("|");
+      state.filters["messaging.q"] = openedChat[1] || openedChat[0] || "";
+      go("messaging");
+      return;
+    }
+    if (target.hasAttribute("data-accountadd")) {
+      contactAccountAdd(target.getAttribute("data-accountadd"));
+      return;
+    }
+    if (target.hasAttribute("data-accountdel")) {
+      var cutAccount = String(target.getAttribute("data-accountdel")).split("|");
+      contactAccountRemove(cutAccount[0], cutAccount[1] || "", cutAccount[2] || "");
       return;
     }
     if (target.hasAttribute("data-save")) { saveDetail(); return; }

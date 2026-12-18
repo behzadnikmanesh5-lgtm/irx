@@ -88,6 +88,13 @@ let ownerReady = false;
    migration 001; where it is not there, the email lives in the card alone. */
 const CONTACT_CARD_PREFIX = "irx:contactcard:";
 
+/* The review of a message held for the owner (held, the ways to reach someone
+   found in it, its decision, who decided and the recipient it waits for) is kept in
+   `meta` under `irx:msgreview:<id>` in the same transaction as the message row:
+   the message table has no such columns and a restart must not release a message
+   nobody reviewed. */
+const MESSAGE_REVIEW_PREFIX = "irx:msgreview:";
+
 let contactEmailReady = false;
 
 /* Migration 001 predates several fields on the current case model. Keep the full
@@ -762,6 +769,7 @@ async function write(client, doc, full, audit) {
     await writeOwner(client, "alerts", alert);
   }
 
+  const heldReviews = [];
   for (const message of doc.messages || []) {
     await client.query(
       "insert into messages (id, dir, at_ms, fa, en, buyer, read) values ($1,$2,$3,$4,$5,$6,$7)" +
@@ -778,7 +786,34 @@ async function write(client, doc, full, audit) {
         Boolean(message.read)
       ]
     );
+    const review = {
+      held: Boolean(message.held),
+      flags: message.flags && typeof message.flags === "object" ? message.flags : null,
+      to: String(message.to || "").slice(0, 120),
+      channel: String(message.channel || "").slice(0, 20),
+      reviewedBy: String(message.reviewedBy || "").slice(0, 80),
+      reviewedAt: Number(message.reviewedAt) || 0,
+      reviewDecision: String(message.reviewDecision || "").slice(0, 20),
+      rejected: Boolean(message.rejected)
+    };
+    const hasReview = review.held || review.flags || review.to || review.channel ||
+      review.reviewedBy || review.reviewedAt || review.reviewDecision || review.rejected;
+    if (hasReview) {
+      heldReviews.push(MESSAGE_REVIEW_PREFIX + String(message.id));
+      await client.query(
+        "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+        [MESSAGE_REVIEW_PREFIX + String(message.id), JSON.stringify(review)]
+      );
+    }
     await writeOwner(client, "messages", message);
+  }
+  const staleReviews = await client.query(
+    "select key, value from meta where key like $1", [MESSAGE_REVIEW_PREFIX + "%"]);
+  for (const row of (staleReviews.rows || [])) {
+    const key = String(row.key || "");
+    if (key && heldReviews.indexOf(key) === -1) {
+      await client.query("delete from meta where key = $1", [key]);
+    }
   }
 
   /* The address book: each name with its short title and the way to reach it.
@@ -802,7 +837,13 @@ async function write(client, doc, full, audit) {
       tags: Array.isArray(contact.tags)
         ? contact.tags.slice(0, 12).map(function (tag) { return String(tag).slice(0, 30); }) : [],
       status: String(contact.status || "").slice(0, 20),
-      note: String(contact.note || "").slice(0, 400)
+      note: String(contact.note || "").slice(0,400),
+      accounts: Array.isArray(contact.accounts) ? contact.accounts.slice(0, 10).map(function (one) {
+        const account = one && typeof one === "object" ? one : {};
+        return { channel: String(account.channel || "").slice(0, 20),
+          handle: String(account.handle || "").slice(0, 120),
+          label: String(account.label || "").slice(0, 80), at: Number(account.at) || 0 };
+      }) : []
     };
     heldCards.push(CONTACT_CARD_PREFIX + contactId);
     if (contactEmailReady) {
@@ -1088,6 +1129,8 @@ async function read(pool) {
   const owners = await readOwnerIndex(pool);
   /* P1: the rest of every contact's card, read with the same document. */
   const contactCards = await readContactCards(pool);
+  /* P1: the review of every held message, read with the same document. */
+  const messageReviews = await readMessageReviews(pool);
   const units = mapped.units;
   const buyers = mapped.buyers;
   const suppliers = mapped.suppliers;
@@ -1141,7 +1184,8 @@ async function read(pool) {
       };
     }),
     messages: messages.rows.map(function (row) {
-      return {
+      const review = messageReviews[String(row.id)] || {};
+      return Object.assign({}, review, {
         id: row.id,
         dir: row.dir,
         at: Number(row.at_ms),
@@ -1152,7 +1196,7 @@ async function read(pool) {
         /* The person who sent it (the proposed 005): a row saved before the column
            existed carries none, and is read by the roles that read every row. */
         ownerId: row.owner_id || owners["messages:" + String(row.id)] || ""
-      };
+      });
     }),
     buyers: buyers.rows.map(function (row) {
       return {
@@ -1447,6 +1491,24 @@ async function readContactCards(pool) {
       } catch (err) { /* a value this file did not write is left alone */ }
     });
   } catch (err) { /* no meta table yet: a contact keeps its own columns */ }
+  return out;
+}
+
+/* P1 — the review of a message held for the owner: kept in `meta` under
+   `irx:msgreview:<id>`, in the same transaction as the row. A value this file
+   did not write is ignored. */
+async function readMessageReviews(pool) {
+  const out = {};
+  try {
+    const rows = await readMeta(pool, MESSAGE_REVIEW_PREFIX);
+    rows.forEach(function (row) {
+      try {
+        const id = String(row.key || "").slice(MESSAGE_REVIEW_PREFIX.length);
+        const one = JSON.parse(row.value);
+        if (id && one && typeof one === "object" && !Array.isArray(one)) out[id] = one;
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+  } catch (err) { /* no meta table yet: no message is held after a restart */ }
   return out;
 }
 

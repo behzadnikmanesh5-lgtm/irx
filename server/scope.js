@@ -93,8 +93,15 @@ const CHANGES = {
   "task-delete": "tasks",
   "task-back": "tasks",
   "message-create": "messages",
+  "message-review": "messages",
   "contact-create": "contacts",
   "contact-edit": "contacts",
+  "contact-account-add": "contacts",
+  "contact-account-remove": "contacts",
+  "request-supplier-add": "requests",
+  "request-supplier-remove": "requests",
+  "request-offer-add": "requests",
+  "request-supplier-note": "requests",
   /* Taking one channel off a contact is not deleting the contact: the account
      that owns the contact does it on its own row. */
   "contact-channel": "contacts",

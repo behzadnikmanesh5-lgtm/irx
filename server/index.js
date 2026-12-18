@@ -1617,8 +1617,11 @@ async function handler(req, res) {
       return;
     }
     const action = String((body && body.action) || "create");
-    if (action !== "create" && action !== "edit") {
-      sendJSON(res, 400, { ok: false, error: "action must be create or edit" });
+    const CASE_ACTIONS = ["create", "edit", "supplier-add", "supplier-remove",
+      "offer-add", "supplier-note"];
+    if (CASE_ACTIONS.indexOf(action) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be create, edit, supplier-add, " +
+        "supplier-remove, offer-add or supplier-note" });
       return;
     }
     const person = personOf(req);
@@ -1632,6 +1635,20 @@ async function handler(req, res) {
         const changed = await store.requestEdit(shared);
         sendJSON(res, changed.ok ? 200 : (changed.permission ? 403 : (changed.status || 400)),
           changed);
+        return;
+      }
+      if (action !== "create") {
+        const changed = await store.act(Object.assign({}, body,
+          { type: "request-" + action, person: person }));
+        if (!changed.ok) {
+          const status = changed.permission ? 403 :
+            (changed.conflict ? 409 : (changed.storage ? 503 : 400));
+          sendJSON(res, status, changed);
+          return;
+        }
+        sendJSON(res, 200, { ok: true, id: changed.id, version: changed.version,
+          answer: changed.answer || null,
+          storage: (store.snapshot() || {}).storage || "memory" });
         return;
       }
       const made = await store.requestOpen(shared);
