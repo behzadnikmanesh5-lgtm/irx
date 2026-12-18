@@ -582,3 +582,38 @@ call, external message, migration, secret change, deployment or Git operation.
 |---|---|---|---|---|
 | 100 | R-27, R-30, R-36, R-37 | **Discovery panel UX**: summary chips (sources/approved/pending reviews), quota left, candidate "Use" prefill of the lead form, quick Review "Decide", Lead "Check" and Source "Use" buttons, and a posting lock that disables forms during a request to stop duplicate taps. | `irx-command.html` | Code Inspected; Build Verified (`publish_preview` Dockerfile RUN steps); Browser panel behind owner session Not Verified |
 | 101 | R-34, R-36 | **GLEIF shape readiness**: `extractGleif` reads array-shaped `relationships["lei-records"].data` as well as the object shape and keeps the five-candidate limit; synthetic test added. | `server/sourcefetch.js`, `tools/selftest.js` | Code Inspected; Build Verified; Test Verified (synthetic) |
+
+
+
+## 29. Round 36 — Stage B: the core trade workflows (Phase B of the roadmap)
+
+Zero-cost; **Build Verified** by CI on the isolated branch `stage-b/verify`
+(commit `c6ef69e`, run 50190220397, job 154785340856, Node v22.23.5): every
+step exited 0. No migration, no DDL, no real database, no secret change, no
+preview publish, no deploy, no merge and no push to `main`. The scope and the
+acceptance criteria were recovered from `docs/IRX-FINAL-IMPLEMENTATION-ROADMAP.md`
+§ Phase B (B1–B10).
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 102 | B1, B10, TRD-02 | **The buyer's edit of its own case**: `request.edit` corrects a term while the case is before `validated` (refused after it), keeps both values in one history line (`changed` and `note`), refuses an empty required field and an unknown trade path, and carries its audit line. `store.requestEdit` checks the owner of the row (another account 403), route `POST /api/requests {action:"edit"}`. `request-create` now carries `incoterm`, so the matching engine reads the term the case names. | `server/request.js`, `server/store.js`, `server/index.js`, `server/actions.js` | Build Verified (selftest 903, store-test exit 0, http-test 729: buyer corrects 20→25 tons and the history shows both, other account 403, supplier 403, refused edit changes nothing) |
+| 103 | B2 | **The supplier's own file and its answer**: an account is linked to one intake id (`intakeId` on the account, session record and `/api/auth/me`; the store refuses an unknown file before an account is made). Route `/api/supplier-file` reads that file and answers the owner's request for information while the file is `needs_info`; the file leaves `needs_info` to `under_review`, answer and history kept; another file's id and an unlinked account are refused 403. `irx-supplier.html` shows the file and the answer form. | `server/accounts.js`, `server/auth.js`, `server/scope.js`, `server/showcase.js`, `server/store.js`, `server/index.js`, `server/rbac.js`, `irx-supplier.html` | Build Verified (store-test, http-test: invite with unknown file 404, own file 200, needs_info answer 200, second answer 400, cross-file 403; selftest file rule) |
+| 104 | B4, LOG-02 | **Trade path and delivery capability**: `costing.deliveryLevels` accepts only EXW…DDP (one list); `showcase.delivery` validates levels and certificates; `supplier-create`, `parties.create` and `parties.product` carry the trade path (the four of `request.PATHS`) and the levels; `matching.score` finds a supplier by its declared levels at company or product level; the buyer's portal labels the path and filters by the four paths. | `server/costing.js`, `server/showcase.js`, `server/actions.js`, `server/parties.js`, `server/matching.js`, `irx-portal.html` | Build Verified (selftest, http-test: CIF supplier found with the delivery reason; bad level/path 400; portal pathPick) |
+| 105 | B6, LOG-01 | **The service-provider registry**: `server/providers.js` (one record per provider in `meta`: name, country, kinds of `services.KINDS`, licence number and validity, contact private to owner/manager/compliance, rating; duplicate refused; expiry computed). `services.create` accepts a provider id (`PRV-…`) that must exist and keeps it on the request; route `/api/providers`. | `server/providers.js`, `server/services.js`, `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (selftest, store-test, http-test: duplicate 409, bad kind 400, expired true, two requests name the id, unknown id 404, contact withheld from sales) |
+| 106 | B8 | **The duplicate check across the entities**: `server/dedupe.js` (one check over the normalised name, domain, e-mail, phone, registry/trade and tax id; groups with ids and reasons; no merge, no private value). Route `GET /api/dedupe`. | `server/dedupe.js`, `server/store.js`, `server/index.js`, `server/rbac.js` | Build Verified (selftest, store-test, http-test: a company and its buyer row reported as one group with both ids; 401/403) |
+| 107 | B9 | **The company 360 view**: `store.companyView` joins a company's cases, deals, contacts and messages by its id, scoped to the caller (a scoped account reads only its own rows; contact private), route `GET /api/company`, page `irx-company.html`. | `server/store.js`, `server/index.js`, `server/rbac.js`, `irx-company.html` | Build Verified (store-test, http-test: owner sees both cases, scoped account only its own, supplier 403, unknown 404, page served) |
+| 108 | B1, B3, B5 | **The three already in the tree stand on the Stage B run**: the buyer account and its scoped case read (`BUY-01`, `scope.buyerLink`), the supplier/product verification split (`PRT-01`), and the one case engine (`ensureCase` calls `requestEngine.open`). | `server/request.js`, `server/actions.js`, `server/scope.js`, `server/parties.js` | Build Verified by the same CI (Stage A suites: stage-a-gap 15, http-test Stage A part; store-test) |
+
+Test output of job 154785340856 (Node v22.23.5, memory mode, no database):
+`pages.js` 42 pages / 43 urls; `secret-scan.js` 247 files, no key; `site-test.js`
+69; `publish-site.js --check` 75 files; `migration-check.js` 20; `matrix-count.js`
+110 rows; `env-check.js` 30 names; `selftest.js` 903 checks passed, exit 0;
+`store-test.js` exit 0 (KNOWN GAP line); `http-test.js` 729 checks passed,
+exit 0; `stage-a-gap-test.js` 15 checks passed, exit 0; `outbox-test.js` 15;
+`offline-test.js` 13.
+
+Not claimed: real PostgreSQL persistence or transactions for the new modules
+(no database is opened in CI); browser/phone measurement of `irx-company.html`
+and the changed portal/supplier pages; a new static-site page (the three pages
+are served by the server like the portal and supplier pages and are not in
+`tools/site-files.js`); any merge, deploy, preview publish or migration.
