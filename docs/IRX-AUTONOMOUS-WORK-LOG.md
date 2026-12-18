@@ -617,3 +617,29 @@ Not claimed: real PostgreSQL persistence or transactions for the new modules
 and the changed portal/supplier pages; a new static-site page (the three pages
 are served by the server like the portal and supplier pages and are not in
 `tools/site-files.js`); any merge, deploy, preview publish or migration.
+
+
+## 30. Round 37 — Stage B: آزمون یکپارچگی PostgreSQL و آزمون مرورگر واقعی در CI
+
+صفر هزینه؛ **Test Verified** روی شاخهٔ `stage-b/verify`، commit `c9da5e1`
+(run `50199435122`، job `154816737304`، **success**، 55s، Node `v22.24.0`).
+هیچ migration روی دیتابیس واقعی، هیچ secret، هیچ preview publish، هیچ
+deploy، هیچ merge و هیچ push به `main` انجام نشد. گزارش کامل:
+`docs/STAGE-B-INTEGRATION-REPORT.md`.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 109 | Stage B acceptance (گام ۱) | **آزمون یکپارچگی PostgreSQL**: `tools/stage-b-pg-test.js` — فقط با `IRX_PG_TEST_URL`، پایگاه موقت `irx_test` در container `postgres:16-alpine` همان job، `drop schema public cascade/create`، اعمال واقعی migrationهای ۰۰۱ تا ۰۰۵ با `tools/migrate.js`، سپس سرور واقعی روی همان پایگاه: پروندهٔ تأمین‌کننده و پاسخش، ویرایش خریدار و `owner_id`/payload، جداسازی حساب‌ها، مجوزها (۴۰۳/۴۰۴/۴۰۰)، دفتر ارائه‌دهندگان و `providerIds`، نمای ۳۶۰ و dedupe، ردیف‌های audit، Restart واقعی، Rollback واقعی با trigger خطا، و جدول‌های ناموجود (`a missing table`). | `tools/stage-b-pg-test.js` (new)، `.github/workflows/ci.yml` (سرویس postgres و سه step) | Test Verified (CI: migrations 001–005 applied، ۴۶ جدول؛ `stage-b-pg: 60 checks passed on PostgreSQL (restart, rollback, ownership, permissions, error paths)`؛ log موتور: `ERROR: stage b rollback test` و `ERROR: relation "audit_event" does not exist`) |
+| 110 | Stage B acceptance (گام ۲) | **آزمون مرورگر واقعی**: `tools/browser-test.js` — Chrome واقعی روی runner از طریق DevTools Protocol و WebSocket داخلی Node، بدون هیچ بستهٔ npm تازه؛ دو اندازهٔ ۴۳۰×۹۳۲ و ۱۲۸۰×۸۰۰؛ صفحه‌های `irx-company.html`، `irx-supplier.html` و `irx-portal.html`؛ ورود واقعی، دیدن داده، پاسخ پرونده، فیلتر مسیر، ثبت درخواست، سوئیچ فارسی/RTL، سرریز افقی، نام و اندازهٔ ≥۲۴px، خطای کنسول صفر و زمان بار < ۸s؛ تصاویر در Artifact `browser-shots`. | `tools/browser-test.js` (new)، `.gitignore` (`browser-shots/`)، `.github/workflows/ci.yml` | Test Verified (CI: `Chrome/159.0.8154.58`، `101 checks passed, phone 430x932 and desktop 1280x800`؛ Artifact `browser-shots`، ۶ فایل، 673484 بایت، ID 17183274683) |
+| 111 | B6, B2, B9, B10 | **نقص واقعی ۱**: `providers` در `store.init` به pool وصل نمی‌شد؛ دفتر ارائه‌دهندگان روی PostgreSQL پس از Restart از دست می‌رفت. **نقص واقعی ۲**: حساب مدیر با یک رمز روی نصبی که `OWNER_MFA_SECRET` ندارد ۴۰۳ می‌گرفت («این نقش احرازگر می‌خواهد و حساب ندارد»)، پس صفحه‌های Stage B «Wrong address or password» نشان می‌دادند. **نقص واقعی ۳**: ستون `suppliers_intake.body` از نوع `jsonb` است و `db.read` آن را با `JSON.parse` می‌خواند، پس از Restart سطوح، پاسخ‌ها و history پرونده از دست می‌رفت. **نقص واقعی ۴**: شناسهٔ پاسخ خدمت فقط میلی‌ثانیه بود (`ANS-…`) و دو پاسخ هم‌میلی‌ثانیه هم‌شناسه می‌شدند؛ انتخاب پاسخ اول می‌توانست پاسخ دوم را پیدا کند. | `server/store.js`، `server/accounts.js`، `server/db.js`، `server/services.js` | Test Verified (commit `268d982`، `7b065ff`، `c9da5e1`؛ هر چهار مورد با اجرای واقعی CI پیدا و رفع شدند؛ http-test 729 و هر دو مجموعهٔ Stage B پس از رفع سبز) |
+| 112 | B1, B2, B9, B10 (نمایش/دسترس‌پذیری) | **اصلاح صفحه‌ها**: نبود پنل تودرتو در `irx-company.html`؛ `role=alert` و `role=status`؛ `scope=col` روی سرستون‌ها؛ `aria-pressed` روی دکمه‌های زبان؛ `<link rel="icon" href="data:," />` در هر سه صفحه (خطای ۴۰۴ کنسول)؛ برچسب‌های فارسی مسیر تجارت در `irx-portal.html`؛ صفحهٔ تأمین‌کننده برای حساب بدون `supplierId` دیگر `/api/state` و `/api/logistics` (۴۰۳) را صدا نمی‌زند. | `irx-company.html`، `irx-supplier.html`، `irx-portal.html` | Test Verified (آزمون مرورگر: سرریز، نام/اندازهٔ کنترل‌ها، زبان/RTL، خطای کنسول صفر، در هر دو اندازه) |
+
+خروجی واقعی job 154816737304 (Node `v22.24.0`): `selftest.js` 903 (exit 0)؛
+`store-test.js` exit 0؛ `http-test.js` 729 (exit 0)؛ `stage-a-gap-test.js`
+15 (exit 0)؛ `outbox-test.js` 15؛ `offline-test.js` 13؛
+`stage-b-pg-test.js` 60 بررسی روی PostgreSQL (exit 0)؛ `browser-test.js`
+101 بررسی (exit 0)؛ Artifact `browser-shots` بارگذاری شد.
+
+ادعا نمی‌شود: اجرای migration روی دیتابیس واقعی (live)، آزمون Safari/iOS/
+Firefox، بازبینی چشمی تصاویر Artifact، بار همزمان/کارایی روی PostgreSQL
+واقعی، Merge/Deploy/Publish. این‌ها تصمیم مالک یا دور بعد است.
