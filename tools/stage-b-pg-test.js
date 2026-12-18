@@ -370,6 +370,222 @@ async function main() {
       idsOwner.indexOf(caseBId) >= 0 && idsOwner.indexOf(caseCId) >= 0,
       JSON.stringify([idsB.length, idsC.length, idsOwner.length]));
 
+    /* ---- 4b. CRUD, archive, delete and restore, status and API permissions ---- */
+    const crudCase = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Saffron", qty: "5 kg", unit: "kg",
+        path: "export", destCountry: "DE" }) });
+    const crudCaseId = String((crudCase.body && crudCase.body.id) || "");
+    ok("account B opens a case for the archive and trash checks", crudCase.status === 200 &&
+      crudCaseId.indexOf("REQ-ACCT-") === 0 && crudCaseId !== caseBId,
+      crudCase.text.slice(0, 140));
+    const archived = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "request-archive", id: crudCaseId,
+        requestId: "pg-archive-b" }) });
+    const listArchived = await ask(port, "/api/requests", { headers: { cookie: b.cookie } });
+    const archivedRow = ((listArchived.body && listArchived.body.requests) || []).filter(
+      function (one) { return one.id === crudCaseId; })[0] || {};
+    const stateArchived = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    ok("account B archives its own case without deleting it",
+      archived.status === 200 && archived.body.ok === true &&
+      archivedRow.archived === true && Number(archivedRow.archivedAt) > 0 &&
+      listArchived.status === 200 &&
+      ((stateArchived.body && stateArchived.body.data &&
+        stateArchived.body.data.trash) || []).every(function (one) {
+        return !one || !one.record || one.record.id !== crudCaseId;
+      }), JSON.stringify(archivedRow).slice(0, 160));
+    ok("another account cannot archive account B's case and a supplier cannot either",
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "request-archive", id: crudCaseId,
+          requestId: "pg-archive-c" }) })).status === 403 &&
+      (await ask(port, "/api/action", { method: "POST", headers: headers(a.cookie),
+        body: JSON.stringify({ type: "request-archive", id: crudCaseId,
+          requestId: "pg-archive-a" }) })).status === 403);
+    const unarchived = await ask(port, "/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "request-unarchive", id: crudCaseId,
+        requestId: "pg-unarchive-owner" }) });
+    const listUnarchived = await ask(port, "/api/requests", { headers: { cookie: b.cookie } });
+    const unarchivedRow = ((listUnarchived.body && listUnarchived.body.requests) || []).filter(
+      function (one) { return one.id === crudCaseId; })[0] || {};
+    ok("the owner restores the case from the archive without a delete",
+      unarchived.status === 200 && unarchivedRow.archived === false &&
+      Number(unarchivedRow.archivedAt || 0) === 0 &&
+      listUnarchived.status === 200, JSON.stringify(unarchivedRow).slice(0, 160));
+    const archivedAgain = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "request-archive", id: crudCaseId,
+        requestId: "pg-archive-b-again" }) });
+    const trashCase = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "request-delete", id: crudCaseId,
+        requestId: "pg-trash-b" }) });
+    const stateAfterTrash = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const afterTrashRequests = ((stateAfterTrash.body && stateAfterTrash.body.data &&
+      stateAfterTrash.body.data.requests) || []).map(function (one) { return one.id; });
+    const trashRow = ((stateAfterTrash.body && stateAfterTrash.body.data &&
+      stateAfterTrash.body.data.trash) || []).filter(function (one) {
+      return one && one.kind === "request" && one.record && one.record.id === crudCaseId;
+    })[0] || null;
+    ok("account B deletes its own case to the trash, not out of the records",
+      archivedAgain.status === 200 && trashCase.status === 200 &&
+      afterTrashRequests.indexOf(crudCaseId) === -1 && Boolean(trashRow) &&
+      Boolean(trashRow.id), stateAfterTrash.text.slice(0, 160));
+    const stateCTrash = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
+    ok("another account reads none of account B's trash item",
+      ((stateCTrash.body && stateCTrash.body.data && stateCTrash.body.data.trash) || [])
+        .every(function (one) { return !one || !one.record || one.record.id !== crudCaseId; }));
+    ok("another account cannot restore account B's trash item",
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "request-back", id: trashRow && trashRow.id,
+          requestId: "pg-back-c" }) })).status === 403);
+    const restored = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "request-back", id: trashRow && trashRow.id,
+        requestId: "pg-back-b" }) });
+    const stateRestored = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const restoredRow = ((stateRestored.body && stateRestored.body.data &&
+      stateRestored.body.data.requests) || []).filter(function (one) {
+        return one.id === crudCaseId;
+      })[0] || {};
+    ok("account B restores its case with the archive flag it was trashed with",
+      restored.status === 200 && restoredRow.id === crudCaseId &&
+      restoredRow.archived === true && restoredRow.ownerId === b.id,
+      JSON.stringify(restoredRow).slice(0, 160));
+
+    const contact = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-create", name: "PG CRUD Contact",
+        title: "Buyer", channel: "telegram", requestId: "pg-contact-create" }) });
+    const contactId = String((contact.body && contact.body.id) || "");
+    const stateContact = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const stateContactC = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
+    const contactRow = ((stateContact.body && stateContact.body.data &&
+      stateContact.body.data.contacts) || []).filter(function (one) {
+        return one.id === contactId;
+      })[0] || {};
+    ok("account B creates a contact of its own, and account C does not read it",
+      contact.status === 200 && Boolean(contactId) && contactRow.id === contactId &&
+      contactRow.name === "PG CRUD Contact" && contactRow.channel === "telegram" &&
+      ((stateContactC.body && stateContactC.body.data &&
+        stateContactC.body.data.contacts) || []).every(function (one) {
+        return one.id !== contactId;
+      }), contact.text.slice(0, 120));
+    const channelOff = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-channel", id: contactId,
+        requestId: "pg-contact-channel" }) });
+    const contactTrash = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-delete", id: contactId,
+        requestId: "pg-contact-trash" }) });
+    const stateContactTrash = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const contactTrashRow = ((stateContactTrash.body && stateContactTrash.body.data &&
+      stateContactTrash.body.data.trash) || []).filter(function (one) {
+        return one && one.kind === "contact" && one.record && one.record.id === contactId;
+      })[0] || null;
+    ok("the channel is taken off, then the contact goes to the trash",
+      channelOff.status === 200 && channelOff.body.channel === "telegram" &&
+      contactTrash.status === 200 && Boolean(contactTrashRow) &&
+      ((stateContactTrash.body.data.contacts) || []).every(function (one) {
+        return one.id !== contactId;
+      }), stateContactTrash.text.slice(0, 140));
+    ok("another account cannot restore account B's contact from the trash",
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "contact-back",
+          id: contactTrashRow && contactTrashRow.id,
+          requestId: "pg-contact-back-c" }) })).status === 403);
+    const contactRestored = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-back", id: contactTrashRow && contactTrashRow.id,
+        requestId: "pg-contact-back" }) });
+    const stateContactBack = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const contactBackRow = ((stateContactBack.body && stateContactBack.body.data &&
+      stateContactBack.body.data.contacts) || []).filter(function (one) {
+        return one.id === contactId;
+      })[0] || {};
+    ok("the contact comes back with its id, its channel off and its owner",
+      contactRestored.status === 200 && contactBackRow.id === contactId &&
+      contactBackRow.channel === "" && contactBackRow.ownerId === b.id,
+      JSON.stringify(contactBackRow).slice(0, 140));
+
+    const buyerMoved = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "buyer-advance", id: bBuyer.body.id,
+        requestId: "pg-buyer-advance" }) });
+    const taskMade = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "task-create", id: bBuyer.body.id,
+        requestId: "pg-task-create" }) });
+    const taskId = String((taskMade.body && taskMade.body.id) || "");
+    const taskDone = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "task-done", id: taskId,
+        requestId: "pg-task-done" }) });
+    const stateMoved = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const movedBuyer = ((stateMoved.body && stateMoved.body.data &&
+      stateMoved.body.data.buyers) || []).filter(function (one) {
+        return one.id === (bBuyer.body && bBuyer.body.id);
+      })[0] || {};
+    const movedTask = ((stateMoved.body && stateMoved.body.data &&
+      stateMoved.body.data.tasks) || []).filter(function (one) {
+        return one.id === taskId;
+      })[0] || {};
+    ok("the buyer advances and its task changes status to done on Postgres",
+      buyerMoved.status === 200 && taskMade.status === 200 &&
+      taskDone.status === 200 && movedBuyer.stage === "verified" &&
+      movedBuyer.verified === true && movedTask.status === "done" &&
+      movedTask.ownerId === b.id,
+      JSON.stringify([movedBuyer.stage, movedTask.status]).slice(0, 140));
+    ok("another account cannot advance account B's buyer or finish its task",
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "buyer-advance", id: bBuyer.body.id,
+          requestId: "pg-buyer-advance-c" }) })).status === 403 &&
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "task-done", id: taskId,
+          requestId: "pg-task-done-c" }) })).status === 403);
+
+    /* ---- the API permissions of each role, on the real server ---- */
+    ok("no session reads no record: state, messages and requests are 401",
+      (await ask(port, "/api/state")).status === 401 &&
+      (await ask(port, "/api/messages")).status === 401 &&
+      (await ask(port, "/api/requests")).status === 401);
+    ok("a sales account is refused the owner's routes",
+      (await ask(port, "/api/audit", { headers: { cookie: b.cookie } })).status === 403 &&
+      (await ask(port, "/api/intake", { headers: { cookie: b.cookie } })).status === 403 &&
+      (await ask(port, "/api/accounts", { headers: { cookie: b.cookie } })).status === 403 &&
+      (await ask(port, "/api/cost?deal=DEAL-000005",
+        { headers: { cookie: b.cookie } })).status === 403 &&
+      (await ask(port, "/api/reset", { method: "POST", headers: headers(b.cookie),
+        body: JSON.stringify({ action: "reset" }) })).status === 403);
+    ok("a sales account reads its own book and the routes its role owns",
+      (await ask(port, "/api/messages", { headers: { cookie: b.cookie } })).status === 200 &&
+      (await ask(port, "/api/report", { headers: { cookie: b.cookie } })).status === 200 &&
+      (await ask(port, "/api/dedupe", { headers: { cookie: b.cookie } })).status === 200 &&
+      (await ask(port, "/api/requests", { headers: { cookie: b.cookie } })).status === 200);
+    ok("a supplier account reads the state and messages but not the company routes",
+      (await ask(port, "/api/state", { headers: { cookie: a.cookie } })).status === 200 &&
+      (await ask(port, "/api/messages", { headers: { cookie: a.cookie } })).status === 200 &&
+      (await ask(port, "/api/audit", { headers: { cookie: a.cookie } })).status === 403 &&
+      (await ask(port, "/api/intake", { headers: { cookie: a.cookie } })).status === 403 &&
+      (await ask(port, "/api/report", { headers: { cookie: a.cookie } })).status === 403 &&
+      (await ask(port, "/api/services", { headers: { cookie: a.cookie } })).status === 403 &&
+      (await ask(port, "/api/company?id=BUY-000001",
+        { headers: { cookie: a.cookie } })).status === 403);
+    const migrationStatus = await ask(port, "/api/migration-status",
+      { headers: { cookie: ownerCookie } });
+    const migrationBody = migrationStatus.body || {};
+    ok("the owner reads the applied migrations from the real Postgres",
+      migrationStatus.status === 200 && migrationBody.ok === true &&
+      ["001", "002", "003", "004", "005"].every(function (id) {
+        return String(migrationBody["irx:migration:" + id + ":status"] || "")
+          .indexOf("applied@") === 0;
+      }) && Boolean(migrationBody["irx:target"]), migrationStatus.text.slice(0, 160));
+    ok("the migration record is refused to a sales account",
+      (await ask(port, "/api/migration-status",
+        { headers: { cookie: b.cookie } })).status === 403);
+
     /* ---- 5. The provider registry in meta, the service request and the audit ---- */
     const prov = await ask(port, "/api/providers", { method: "POST",
       headers: headers(ownerCookie),
@@ -515,6 +731,14 @@ async function main() {
     const auditCount = Number((await one("select count(*)::int as n from audit_event")).n);
     const versionBefore = Number((await ask(port, "/api/health")).body.version);
 
+    /* A legacy case written before the payload marker existed and with no
+       owner: the restarted server must still read it as it was. */
+    await pool.query(
+      "insert into requests (id, code, product, status, note, updated_ms) " +
+      "values ($1, $2, $3, $4, $5, $6) on conflict (id) do nothing",
+      ["REQ-LEGACY-PG", "IRX-REQ-999991", "Walnuts", "received",
+        "a legacy note with no marker", 1700000000000]);
+
     /* ---- 8. A real restart: the same cookies, the same records ---- */
     await stopServer(server);
     const port2 = 8136;
@@ -548,6 +772,47 @@ async function main() {
       caseRow.history[0].changed.qty.before === "20 tons" &&
       caseRow.history[0].changed.qty.after === "25 tons",
       JSON.stringify(caseRow).slice(0, 200));
+    const legacyList = await ask(port2, "/api/requests", { headers: { cookie: ownerCookie } });
+    const legacyRow = ((legacyList.body && legacyList.body.requests) || []).filter(function (one) {
+      return one.id === "REQ-LEGACY-PG";
+    })[0] || {};
+    ok("a legacy case with a plain note and no owner reads back after the restart",
+      legacyList.status === 200 && legacyRow.id === "REQ-LEGACY-PG" &&
+      legacyRow.note === "a legacy note with no marker" &&
+      legacyRow.ownerId === "" && legacyRow.product === "Walnuts" &&
+      legacyRow.status === "received", JSON.stringify(legacyRow).slice(0, 200));
+    const legacyB = await ask(port2, "/api/requests", { headers: { cookie: b.cookie } });
+    ok("the legacy ownerless case is not in a scoped account's list and it cannot change it",
+      legacyB.status === 200 &&
+      ((legacyB.body && legacyB.body.requests) || []).every(function (one) {
+        return one.id !== "REQ-LEGACY-PG";
+      }) &&
+      (await ask(port2, "/api/action", { method: "POST", headers: headers(b.cookie),
+        body: JSON.stringify({ type: "request-archive", id: "REQ-LEGACY-PG",
+          requestId: "pg-legacy-archive-b" }) })).status === 403 &&
+      (await ask(port2, "/api/requests", { method: "POST", headers: headers(b.cookie),
+        body: JSON.stringify({ action: "edit", id: "REQ-LEGACY-PG", qty: "9 kg" }) })).status === 403);
+    const crudStill = await ask(port2, "/api/state", { headers: { cookie: b.cookie } });
+    const crudStillData = (crudStill.body && crudStill.body.data) || {};
+    const crudStillCase = (crudStillData.requests || []).filter(function (one) {
+      return one.id === crudCaseId;
+    })[0] || {};
+    const crudStillContact = (crudStillData.contacts || []).filter(function (one) {
+      return one.id === contactId;
+    })[0] || {};
+    const crudStillBuyer = (crudStillData.buyers || []).filter(function (one) {
+      return one.id === (bBuyer.body && bBuyer.body.id);
+    })[0] || {};
+    const crudStillTask = (crudStillData.tasks || []).filter(function (one) {
+      return one.id === taskId;
+    })[0] || {};
+    ok("the archived, restored and status-changed rows survive the restart",
+      crudStill.status === 200 && crudStillCase.id === crudCaseId &&
+      crudStillCase.archived === true && crudStillContact.id === contactId &&
+      crudStillContact.channel === "" && crudStillBuyer.stage === "verified" &&
+      crudStillTask.status === "done",
+      JSON.stringify([crudStillCase.archived, crudStillContact.id, crudStillBuyer.stage,
+        crudStillTask.status]).slice(0, 160));
     const provStill = await ask(port2, "/api/providers", { headers: { cookie: ownerCookie } });
     ok("the provider registry survives the restart from Postgres",
       provStill.status === 200 && provStill.text.indexOf(provId) >= 0 &&
@@ -633,6 +898,18 @@ async function main() {
       rowRetried && rowRetried.status === "under_review" &&
       rowRetried.body.answers[0].text === "The answer is kept after the rollback" &&
       auditRetried && auditRetried.actor === a2.id, retried.text.slice(0, 160));
+    const legacyAfter = await ask(port2, "/api/requests", { headers: { cookie: ownerCookie } });
+    const legacyAgain = ((legacyAfter.body && legacyAfter.body.requests) || []).filter(function (one) {
+      return one.id === "REQ-LEGACY-PG";
+    })[0] || {};
+    const legacyDb = await one("select owner_id, note from requests where id = $1",
+      ["REQ-LEGACY-PG"]);
+    ok("the legacy case keeps its plain note and no owner after the later writes",
+      legacyAgain.id === "REQ-LEGACY-PG" &&
+      legacyAgain.note === "a legacy note with no marker" &&
+      legacyAgain.ownerId === "" && legacyDb && legacyDb.owner_id === null &&
+      String(legacyDb.note).indexOf("IRX_REQUEST_V1:") === 0,
+      JSON.stringify(legacyAgain).slice(0, 160));
 
     /* ---- 10. A database without the trade tables refuses before writing ---- */
     await stopServer(server2);

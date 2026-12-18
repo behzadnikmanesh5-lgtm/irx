@@ -360,6 +360,12 @@
     html { font-size:14px; }
     body { font-size:13px; }
     .wrap { padding:10px; gap:9px; }
+    /* The phone dashboard is the two panels the owner acts from (what is waiting
+       on you, and the trade core's doors) under the five figures: the globe, the
+       charts, the assistant card and the channel table stay for the desk or
+       their own views, so the phone does not scroll through them to reach a
+       button. */
+    .dash-wide, .dash-charts, .dash-comm { display:none; }
     .kpi { padding:9px 8px; gap:6px; border-radius:11px; }
     .kpi i { width:26px; height:26px; border-radius:8px; }
     .kpi svg { width:14px; height:14px; }
@@ -2063,7 +2069,7 @@
       "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) + esc(t("pipeline")) +
       "</h2><a class='btn mini' href='#/reports'>" + esc(t("openPage")) + "</a></div>" +
       "<div class='chips'>" + strip + "</div></section>" +
-      "<section class='row3'>" +
+      "<section class='row3 dash-wide'>" +
       "<article class='panel span2'><div class='head'><h2>" + icon("<path d='M3 12l4-4 4 3 3-3 4 4'/><path d='M7 15l3 3 3-2 3 2'/>") +
       esc(t("gto")) + "</h2></div><div class='maprow'>" +
       "<div class='map'><div class='globe' id='globe' aria-hidden='true'></div></div>" +
@@ -2082,7 +2088,7 @@
       "<a class='btn' href='#/ai'>" + esc(t("aiS2")) + "</a>" +
       "<a class='btn' href='#/ai'>" + esc(t("aiS3")) + "</a></div></div></article>" +
       "</section>" +
-      "<section class='row3'>" +
+      "<section class='row3 dash-charts'>" +
       "<article class='panel'><div class='head'><h2>" + esc(t("pipeline")) + "</h2></div>" +
       "<p class='big'>" + money(pipeline) + "</p><p class='mut'>" + esc(t("value")) + "</p>" +
       "<div class='bar'>" + bars + "</div></article>" +
@@ -2094,7 +2100,7 @@
       "<div class='ship'></div></article>" +
       "</section>" +
       "" +
-      "<section class='panel'><div class='head'><h2>" +
+      "<section class='panel dash-comm'><div class='head'><h2>" +
       icon(I_MAIL) + esc(pick({ fa: "پل ارتباطات", en: "Communication hub" })) + "</h2>" +
       "<a class='btn mini' href='#/settings'>" +
       esc(pick({ fa: "تغییر تنظیمات", en: "Change the settings" })) + "</a></div>" +
@@ -5174,6 +5180,8 @@
     stopGlobe();
     var box = document.getElementById("globe");
     if (!box || !window.THREE) return;
+    /* A globe in a section the phone hides is not drawn behind the page. */
+    if (!box.getClientRects().length) return;
 
     var renderer;
     try { renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true }); }
@@ -5459,6 +5467,7 @@
       "<button data-lang='en'" + (state.lang === "en" ? " class='on'" : "") + ">English</button>" +
       "<button data-lang='fa'" + (state.lang === "fa" ? " class='on'" : "") + ">فارسی</button>";
     document.getElementById("q").placeholder = t("searchHint");
+    document.getElementById("q").setAttribute("aria-label", t("searchHint"));
     paintSample();
 
     var unread = actionBuckets(state.data).alerts.length;

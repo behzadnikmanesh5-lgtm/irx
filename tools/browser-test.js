@@ -485,6 +485,96 @@ async function portalScenario(page, viewport, data) {
   await cleanErrors(page, label);
 }
 
+async function commandScenario(page, viewport) {
+  const label = "command/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-command.html");
+  ok(label + ": the server's owner gate loads for a signed-out visitor", opened &&
+    await page.waitFor("document.getElementById('p') !== null", 8000));
+  await layout(page, label + " gate");
+  await page.setValue("#p", OWNER_PASS);
+  await page.submit("#f");
+  const ready = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5 && " +
+    "document.getElementById('view').textContent.length > 200", 10000);
+  ok(label + ": the owner signs in and the dashboard renders", ready);
+  if (!ready) return;
+  function measure(extra) {
+    return page.ev("(function(){var v=document.getElementById('view');" +
+      "function shown(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+      "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+      "var panels=Array.prototype.filter.call(v.querySelectorAll('.panel'),shown).length;" +
+      "var k=document.querySelector('#view .kpis');" +
+      "var cols=k?String(getComputedStyle(k).gridTemplateColumns||'').split(' ').filter(Boolean).length:0;" +
+      "return {inner:window.innerWidth,height:window.innerHeight," +
+      "scroll:document.documentElement.scrollHeight,width:document.documentElement.scrollWidth," +
+      "bodyW:document.body.scrollWidth," +
+      "screens:Math.round((document.documentElement.scrollHeight/window.innerHeight)*100)/100," +
+      "panels:panels,kpiCols:cols,lang:document.documentElement.lang," +
+      "dir:document.documentElement.dir,title:document.title," +
+      "viewport:Boolean(document.querySelector('meta[name=viewport]'))};})()");
+  }
+  const m = await measure();
+  console.log("[irx] browser test: dashboard " + viewport.name + " screens=" +
+    (m && m.screens) + " height=" + (m && m.scroll) + " panels=" + (m && m.panels) +
+    " kpiCols=" + (m && m.kpiCols));
+  ok(label + ": no horizontal overflow on the dashboard", m &&
+    m.inner > 0 && m.width <= m.inner + 1 && m.bodyW <= m.inner + 1, JSON.stringify(m));
+  ok(label + ": the dashboard declares language, direction and viewport", m &&
+    m.viewport === true && Boolean(m.title) && m.lang === "en" && m.dir === "ltr",
+    JSON.stringify(m));
+  ok(label + ": every visible control has a name and a target size of 24 px or more",
+    await (async function () {
+      const out = await page.ev("(function(){var issues=[];" +
+        "function visible(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+        "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+        "var count=0;Array.prototype.forEach.call(document.querySelectorAll('input,select,textarea,button')," +
+        "function(el){if(!visible(el))return;count+=1;var name='';" +
+        "if(el.tagName==='BUTTON'){name=String(el.textContent||'').trim()||" +
+        "el.getAttribute('aria-label')||'';}else{name=el.getAttribute('aria-label')||" +
+        "el.getAttribute('title')||'';if(!name&&el.labels&&el.labels.length){" +
+        "name=String(el.labels[0].textContent||'').trim();}}" +
+        "if(!name)issues.push('no name: '+el.tagName+'#'+el.id);" +
+        "var r=el.getBoundingClientRect();if(r.height<24||r.width<24)issues.push(" +
+        "'small target: '+(el.id||el.tagName)+' '+Math.round(r.width)+'x'+Math.round(r.height));});" +
+        "return {issues:issues,count:count};})()");
+      return out && out.issues.length === 0 && out.count > 0;
+    })(), "dashboard controls");
+  if (viewport.name === "phone") {
+    ok(label + ": the phone dashboard fits in two screens", m && m.screens <= 2,
+      "screens " + (m && m.screens) + " height " + (m && m.scroll));
+    ok(label + ": the phone dashboard shows at most two panels and two cards per row",
+      m && m.panels <= 2 && m.kpiCols <= 2,
+      "panels " + (m && m.panels) + " cols " + (m && m.kpiCols));
+  } else {
+    ok(label + ": the desktop dashboard keeps the wide arrangement",
+      m && m.panels >= 6 && m.kpiCols === 5,
+      "panels " + (m && m.panels) + " cols " + (m && m.kpiCols));
+  }
+  await page.shot("command-" + viewport.name);
+  if (viewport.name === "phone") await page.click("#burger");
+  await page.click("#lang [data-lang='fa']");
+  const fa = await page.waitFor("document.documentElement.lang === 'fa'", 5000);
+  if (viewport.name === "phone") await page.click("#veil");
+  await wait(200);
+  const faM = await measure();
+  console.log("[irx] browser test: dashboard fa " + viewport.name + " screens=" +
+    (faM && faM.screens) + " height=" + (faM && faM.scroll) + " panels=" +
+    (faM && faM.panels));
+  ok(label + ": the Persian dashboard is RTL without overflow",
+    fa && faM && faM.dir === "rtl" && faM.width <= faM.inner + 1 &&
+    faM.bodyW <= faM.inner + 1, JSON.stringify(faM));
+  if (viewport.name === "phone") {
+    ok(label + ": the Persian phone dashboard still fits two screens and two panels",
+      faM && faM.screens <= 2 && faM.panels <= 2,
+      "screens " + (faM && faM.screens) + " panels " + (faM && faM.panels));
+  }
+  await page.shot("command-fa-" + viewport.name);
+  await page.click("#lang [data-lang='en']");
+  await page.waitFor("document.documentElement.lang === 'en'", 5000);
+  await cleanErrors(page, label);
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -606,6 +696,10 @@ async function main() {
       try {
         await portalScenario(pageThree, viewport, portalData);
       } finally { await pageThree.dispose(); }
+      const pageFour = await openPage(cdp, viewport);
+      try {
+        await commandScenario(pageFour, viewport);
+      } finally { await pageFour.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();
