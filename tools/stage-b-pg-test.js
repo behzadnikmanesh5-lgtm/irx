@@ -1361,6 +1361,238 @@ async function main() {
       mktPublic.text.indexOf("SUP-9") === -1,
       JSON.stringify([mktAgain.status, mktReject.status, mktPublic.status]).slice(0, 160));
 
+    /* ---- 6g. Finance, logistics, meetings, tickets and sessions on Postgres ---- */
+    const pgInv = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 500000, dueDate: "2027-01-31" }) });
+    const pgInvId = String((pgInv.body && pgInv.body.invoice && pgInv.body.invoice.id) || "");
+    const pgInvIssue = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie), body: JSON.stringify({ action: "issue", id: pgInvId }) });
+    const pgInvPay = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "pay", id: pgInvId, paymentId: "PAY-PG-1",
+        amount: 200000, ref: "PG-REF-1", eventId: "COL-PG-1" }) });
+    const pgInvPayAgain = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "pay", id: pgInvId, paymentId: "PAY-PG-1",
+        amount: 100000, ref: "PG-REF-1", eventId: "COL-PG-1" }) });
+    const pgInvOver = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "pay", id: pgInvId, paymentId: "PAY-PG-2",
+        amount: 400000, ref: "PG-REF-2", eventId: "COL-PG-2" }) });
+    const pgInvVoidPaid = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "void", id: pgInvId, reason: "PG late" }) });
+    const pgInv2 = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000006", currency: "USD",
+        amount: 100000 }) });
+    const pgInv2Id = String((pgInv2.body && pgInv2.body.invoice && pgInv2.body.invoice.id) || "");
+    await ask(port, "/api/invoices", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "issue", id: pgInv2Id }) });
+    const pgInvVoidNo = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie), body: JSON.stringify({ action: "void", id: pgInv2Id }) });
+    const pgInvVoid = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "void", id: pgInv2Id, reason: "PG cancelled" }) });
+    const pgInvVoidTwice = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "void", id: pgInv2Id, reason: "PG again" }) });
+    const pgInvList = await ask(port, "/api/invoices?deal=DEAL-000005",
+      { headers: { cookie: ownerCookie } });
+    const pgInvB = await ask(port, "/api/invoices?deal=DEAL-000005",
+      { headers: { cookie: b.cookie } });
+    ok("an invoice is issued and paid in Postgres, a payment is once, and a void needs its reason",
+      pgInv.status === 200 && pgInvId.indexOf("INV-") === 0 && pgInvIssue.status === 200 &&
+      pgInvIssue.body.invoice.status === "issued" && pgInvPay.status === 200 &&
+      pgInvPay.body.invoice.paid === 200000 && pgInvPay.body.invoice.balance === 300000 &&
+      pgInvPay.body.invoice.status === "partially_paid" &&
+      pgInvPayAgain.status === 409 && pgInvOver.status === 400 &&
+      pgInvVoidPaid.status === 400 && pgInv2.status === 200 &&
+      pgInvVoidNo.status === 400 && pgInvVoid.status === 200 &&
+      pgInvVoid.body.invoice.status === "void" && pgInvVoidTwice.status === 409 &&
+      pgInvB.status === 403 && pgInvList.status === 200 &&
+      (pgInvList.body.invoices || []).some(function (one) {
+        return one.id === pgInvId && one.paid === 200000 && one.balance === 300000;
+      }),
+      JSON.stringify([pgInv.status, pgInvIssue.status, pgInvPay.status, pgInvPayAgain.status,
+        pgInvVoid.status, pgInvVoidTwice.status]).slice(0, 160));
+    const pgInvMeta = await one("select value from meta where key = $1", ["irx:invoice:" + pgInvId]);
+    ok("the invoice and its payment are rows in Postgres meta",
+      Boolean(pgInvMeta) && String(pgInvMeta.value).indexOf('"id":"PAY-PG-1"') >= 0 &&
+      String(pgInvMeta.value).indexOf('"amount":200000') >= 0,
+      JSON.stringify([Boolean(pgInvMeta)]));
+    const pgDue = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "due", dealId: "DEAL-000007", currency: "USD",
+        due: 500000 }) });
+    const pgCollect = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000007", id: "COL-PG-1",
+        amount: 300000, ref: "PG-RCPT-1", tax: 0, passThrough: 0 }) });
+    const pgCollectAgain = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000007", id: "COL-PG-1",
+        amount: 300000, ref: "PG-RCPT-1" }) });
+    const pgRefund = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "refund", dealId: "DEAL-000007", id: "COL-PG-2",
+        amount: 50000, ref: "PG-RFND-1" }) });
+    const pgLedger = await ask(port, "/api/collections?deal=DEAL-000007",
+      { headers: { cookie: ownerCookie } });
+    const pgLedgerB = await ask(port, "/api/collections?deal=DEAL-000007",
+      { headers: { cookie: b.cookie } });
+    ok("the commission due and its collection are recorded in Postgres and one event id counts once",
+      pgDue.status === 200 && pgDue.body.ledger.due === 500000 &&
+      pgCollect.status === 200 && pgCollect.body.ledger.totals.collected === 300000 &&
+      pgCollectAgain.status === 409 && pgRefund.status === 200 &&
+      pgLedger.status === 200 && pgLedger.body.ledger.events.length === 2 &&
+      pgLedgerB.status === 403,
+      JSON.stringify([pgDue.status, pgCollect.status, pgCollectAgain.status,
+        pgRefund.status, pgLedgerB.status]).slice(0, 160));
+    const pgRate = await ask(port, "/api/rates", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "add", from: "USD", to: "EUR", rate: "0.9200",
+        source: "PG test board", kind: "market", at: 1765000000000 }) });
+    const pgRateId = String((pgRate.body && pgRate.body.rate && pgRate.body.rate.id) || "");
+    const pgRateDup = await ask(port, "/api/rates", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "add", from: "USD", to: "EUR", rate: "0.9200",
+        source: "PG test board", kind: "market", at: 1765000000000 }) });
+    const pgRateExpire = await ask(port, "/api/rates", { method: "POST",
+      headers: headers(ownerCookie), body: JSON.stringify({ action: "expire", id: pgRateId }) });
+    const pgRateExpireTwice = await ask(port, "/api/rates", { method: "POST",
+      headers: headers(ownerCookie), body: JSON.stringify({ action: "expire", id: pgRateId }) });
+    const pgRateList = await ask(port, "/api/rates", { headers: { cookie: ownerCookie } });
+    ok("a rate is recorded and expired in Postgres once, and the same rate twice is 409",
+      pgRate.status === 200 && pgRateId.indexOf("RATE-") === 0 &&
+      pgRateDup.status === 409 && pgRateExpire.status === 200 &&
+      pgRateExpire.body.rate.expires > 0 && pgRateExpireTwice.status === 409 &&
+      pgRateList.status === 200 &&
+      (pgRateList.body.rates || []).some(function (one) {
+        return one.id === pgRateId && one.from === "USD" && one.to === "EUR";
+      }),
+      JSON.stringify([pgRate.status, pgRateDup.status, pgRateExpire.status,
+        pgRateExpireTwice.status]).slice(0, 160));
+    const pgShip = await ask(port, "/api/logistics", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", simulated: false,
+        carrier: "PG Line" }) });
+    const pgShipId = String((pgShip.body && pgShip.body.shipment && pgShip.body.shipment.id) || "");
+    const pgShipEvent = await ask(port, "/api/logistics", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "event", id: pgShipId, code: "in_transit",
+        place: "Jebel Ali", simulated: true }) });
+    const pgShipNoLabel = await ask(port, "/api/logistics", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "event", id: pgShipId, code: "customs", place: "Hamburg" }) });
+    const pgShipBadStep = await ask(port, "/api/logistics", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "event", id: pgShipId, code: "delivered",
+        simulated: false }) });
+    const pgShipList = await ask(port, "/api/logistics?deal=DEAL-000005",
+      { headers: { cookie: ownerCookie } });
+    ok("a shipment and its events are recorded in Postgres with simulated and recorded kept apart",
+      pgShip.status === 200 && pgShipId.indexOf("SHP-") === 0 &&
+      pgShip.body.shipment.status === "booked" &&
+      pgShipEvent.status === 200 && pgShipEvent.body.shipment.status === "in_transit" &&
+      pgShipEvent.body.shipment.simulatedEvents === 1 &&
+      pgShipEvent.body.shipment.recordedEvents === 1 &&
+      pgShipNoLabel.status === 400 && pgShipBadStep.status === 400 &&
+      pgShipList.status === 200 &&
+      (pgShipList.body.shipments || []).some(function (one) {
+        return one.id === pgShipId && one.status === "in_transit";
+      }),
+      JSON.stringify([pgShip.status, pgShipEvent.status, pgShipNoLabel.status,
+        pgShipBadStep.status]).slice(0, 160));
+    const pgMeet = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", title: "PG meeting",
+        startsAt: Date.now() + 3600000, timezone: "Asia/Tehran", durationMin: 45,
+        dealId: "DEAL-000005",
+        participants: [{ name: "PG Guest", role: "attendee", tz: "Europe/Berlin" }] }) });
+    const pgMeetId = String((pgMeet.body && pgMeet.body.meeting && pgMeet.body.meeting.id) || "");
+    const pgMeetInvite = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "invite", id: pgMeetId,
+        participants: [{ name: "PG Second", role: "attendee", tz: "UTC" }] }) });
+    const pgMeetPropose = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "propose", zones: ["Asia/Tehran", "Europe/Berlin"] }) });
+    const pgMeetTranslate = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "translate", from: "en", to: "fa",
+        text: "shipment and invoice" }) });
+    const pgMeetList = await ask(port, "/api/meetings", { headers: { cookie: ownerCookie } });
+    const pgMeetC = await ask(port, "/api/meetings", { headers: { cookie: c.cookie } });
+    const pgMeetCId = await ask(port, "/api/meetings?id=" + encodeURIComponent(pgMeetId),
+      { headers: { cookie: c.cookie } });
+    ok("a meeting is created and managed in Postgres, a proposed slot keeps the working hours, and a stranger reads none",
+      pgMeet.status === 200 && pgMeetId.indexOf("MTG-") === 0 &&
+      pgMeet.body.meeting.status === "scheduled" &&
+      pgMeet.body.meeting.participants.length === 2 &&
+      pgMeetInvite.status === 200 && pgMeetInvite.body.added === 1 &&
+      pgMeetPropose.status === 200 && pgMeetPropose.body.slots.length > 0 &&
+      pgMeetPropose.body.zones.indexOf("Asia/Tehran") >= 0 &&
+      pgMeetTranslate.status === 200 && pgMeetTranslate.body.method === "glossary" &&
+      pgMeetList.status === 200 &&
+      (pgMeetList.body.meetings || []).some(function (one) { return one.id === pgMeetId; }) &&
+      pgMeetC.status === 200 &&
+      (pgMeetC.body.meetings || []).every(function (one) { return one.id !== pgMeetId; }) &&
+      pgMeetCId.status === 403,
+      JSON.stringify([pgMeet.status, pgMeetInvite.status, pgMeetPropose.status,
+        pgMeetTranslate.status, pgMeetCId.status]).slice(0, 160));
+    const pgTicket = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", subject: "PG ticket",
+        message: "The PG ticket body", kind: "support", priority: "high",
+        dealId: "DEAL-000005" }) });
+    const pgTicketId = String((pgTicket.body && pgTicket.body.ticket &&
+      pgTicket.body.ticket.id) || "");
+    const pgTicketReply = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "reply", id: pgTicketId, message: "PG reply" }) });
+    const pgTicketCloseNo = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(ownerCookie), body: JSON.stringify({ action: "close", id: pgTicketId }) });
+    const pgTicketClose = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "close", id: pgTicketId, reason: "PG solved" }) });
+    const pgTicketLate = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "reply", id: pgTicketId, message: "late" }) });
+    const pgTicketTwice = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "close", id: pgTicketId, reason: "again" }) });
+    const pgTicketsB = await ask(port, "/api/tickets", { headers: { cookie: b.cookie } });
+    ok("a ticket is opened, answered and closed in Postgres once, and another account reads none of it",
+      pgTicket.status === 200 && pgTicketId.indexOf("TCK-") === 0 &&
+      pgTicket.body.ticket.status === "open" &&
+      pgTicketReply.status === 200 && pgTicketReply.body.ticket.messages.length === 2 &&
+      pgTicketCloseNo.status === 400 && pgTicketClose.status === 200 &&
+      pgTicketClose.body.ticket.status === "closed" &&
+      pgTicketLate.status === 400 && pgTicketTwice.status === 409 &&
+      pgTicketsB.status === 200 &&
+      (pgTicketsB.body.tickets || []).every(function (one) { return one.id !== pgTicketId; }),
+      JSON.stringify([pgTicket.status, pgTicketReply.status, pgTicketCloseNo.status,
+        pgTicketClose.status, pgTicketLate.status, pgTicketTwice.status]).slice(0, 160));
+    const pgSessList = await ask(port, "/api/accounts/sessions",
+      { headers: { cookie: ownerCookie } });
+    const pgSessB = ((pgSessList.body && pgSessList.body.sessions) || []).filter(function (one) {
+      return one && one.uid === b.id;
+    });
+    const pgRevoke = await ask(port, "/api/accounts/revoke", { method: "POST",
+      headers: headers(ownerCookie), body: JSON.stringify({ uid: c.id }) });
+    const pgRevokedRead = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
+    const pgOtherRead = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    ok("the owner lists the sessions in Postgres and revoking an account's sessions ends them at once",
+      pgSessList.status === 200 && pgSessB.length >= 1 && pgRevoke.status === 200 &&
+      Array.isArray(pgRevoke.body.ended) && pgRevoke.body.ended.length >= 1 &&
+      pgRevokedRead.status === 401 && pgOtherRead.status === 200,
+      JSON.stringify([pgSessList.status, pgSessB.length, pgRevoke.status,
+        pgRevokedRead.status, pgOtherRead.status]).slice(0, 160));
+
     /* ---- 7. The audit rows and the count of them ---- */
     const auditRows = await pool.query(
       "select action, record_table, record_id, actor, role from audit_event order by id");
@@ -1597,11 +1829,51 @@ async function main() {
       (seedData.deals || []).every(function (one) { return one.sample === true; }) &&
       (seedData.alerts || []).length > 0 &&
       (seedData.alerts || []).every(function (one) { return one.sample === true; }) &&
-      (seedData.products || []).length > 0 &&
-      (seedData.products || []).every(function (one) { return one.sample === true; }) &&
+      (seedData.products || []).filter(function (one) { return one.sample === true; }).length === 15 &&
+      (seedData.products || []).some(function (one) { return one.sample !== true; }) &&
       seedTasksAll.filter(function (one) { return one.sample === true; }).length === 5 &&
       seedTasksAll.some(function (one) { return one.sample !== true; }),
       JSON.stringify([seedBuyersAll.length, seedTasksAll.length]).slice(0, 140));
+    const pgInvStill = await ask(port2, "/api/invoices?deal=DEAL-000005",
+      { headers: { cookie: ownerCookie } });
+    const pgLedgerStill = await ask(port2, "/api/collections?deal=DEAL-000007",
+      { headers: { cookie: ownerCookie } });
+    const pgRateStill = await ask(port2, "/api/rates", { headers: { cookie: ownerCookie } });
+    const pgShipStill = await ask(port2, "/api/logistics?deal=DEAL-000005",
+      { headers: { cookie: ownerCookie } });
+    const pgMeetStill = await ask(port2, "/api/meetings", { headers: { cookie: ownerCookie } });
+    const pgTicketStill = await ask(port2, "/api/tickets", { headers: { cookie: ownerCookie } });
+    const pgRevokedStill = await ask(port2, "/api/state", { headers: { cookie: c.cookie } });
+    ok("the invoice, ledger, rate, shipment, meeting, ticket and session end survive the restart",
+      pgInvStill.status === 200 &&
+      (pgInvStill.body.invoices || []).some(function (one) {
+        return one.id === pgInvId && one.paid === 200000 && one.balance === 300000;
+      }) &&
+      pgLedgerStill.status === 200 && pgLedgerStill.body.ledger.events.length === 2 &&
+      pgLedgerStill.body.ledger.totals.collected === 300000 &&
+      pgRateStill.status === 200 &&
+      (pgRateStill.body.rates || []).some(function (one) {
+        return one.id === pgRateId && one.expires > 0;
+      }) &&
+      pgShipStill.status === 200 &&
+      (pgShipStill.body.shipments || []).some(function (one) {
+        return one.id === pgShipId && one.status === "in_transit" &&
+          one.simulatedEvents === 1 && one.recordedEvents === 1;
+      }) &&
+      pgMeetStill.status === 200 &&
+      (pgMeetStill.body.meetings || []).some(function (one) {
+        return one.id === pgMeetId && one.participants.length === 3 &&
+          one.status === "scheduled";
+      }) &&
+      pgTicketStill.status === 200 &&
+      (pgTicketStill.body.tickets || []).some(function (one) {
+        return one.id === pgTicketId && one.status === "closed" &&
+          one.closeReason === "PG solved" && one.messages.length === 3;
+      }) &&
+      pgRevokedStill.status === 401,
+      JSON.stringify([pgInvStill.status, pgLedgerStill.status, pgRateStill.status,
+        pgShipStill.status, pgMeetStill.status, pgTicketStill.status,
+        pgRevokedStill.status]).slice(0, 160));
     const jpegStill = await ask(port2,
       "/api/documents?raw=" + encodeURIComponent(jpegDocId),
       { headers: { cookie: ownerCookie } });
