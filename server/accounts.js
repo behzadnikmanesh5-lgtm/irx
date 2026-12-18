@@ -353,9 +353,13 @@ async function signin(input) {
     if (!checked.ok) {
       return { ok: false, status: 401, mfa: true, error: checked.error };
     }
-  } else if (rbac.needsSecondFactor(record.role)) {
+  } else if (rbac.needsSecondFactor(record.role) && mfa.configured()) {
     /* Only reachable for an account made before the rule, or one whose secret was
-       removed by hand: it is not allowed to sign in without its second factor. */
+       removed by hand: it is not allowed to sign in without its second factor.
+       On an install with no second factor set at all (OWNER_MFA_SECRET unset) the
+       owner's own sign-in already takes one password, and the owner's account
+       seeded from the key cards was made without a secret: requiring one here
+       would lock the owner out of every account-based page. */
     return { ok: false, status: 403, mfa: true,
       error: "this role needs a second factor and the account has none: ask the owner to re-enrol it" };
   }
