@@ -687,7 +687,7 @@
       contacts: "Contacts", reply: "Reply", forward: "Forward",
       contactAdd: "Save a contact", contactName: "Name, for example Mohammad",
       contactTitle: "A short title, for example Bitumen buyer from China",
-      contactHint: "Every name the desk knows, with a short title; a message can be answered or passed on by the name on it. Write «مخاطب: نام — عنوان» to the assistant and it is saved.",
+      contactHint: "Every name the desk knows, with its company, e-mail, phone, role and note; open a contact to edit its whole card, and a message can be answered or passed on by the name on it. Write «مخاطب: نام — عنوان» to the assistant and it is saved.",
       channel: "Channel",
       trashHint: "Every record you delete waits here; put it back, or delete it for good.",
       restoreOne: "Put it back", purge: "Delete for good", trashEmpty: "Empty the trash",
@@ -823,7 +823,9 @@
       discDiscReviewId: "Approved review id (after the manager approved a probable duplicate)",
       discDiscUrl: "Evidence page URL (https, on the source's domain)",
       discDiscEvidence: "Evidence reviewed by manager", discDiscConfidence: "Confidence (0–100)",
-      discDiscoverRun: "Record the lead"
+      discDiscoverRun: "Record the lead",
+      phone: "Phone", role: "Role", tags: "Tags (comma separated)", note: "Note",
+      contactEdit: "Contact details", contactEditHint: "Change any field of this contact and save; the rest stays as it was."
     },
     fa: {
       gCommand: "مرکز فرماندهی", gNetwork: "شبکه تجاری", gMarket: "هوش بازار",
@@ -894,7 +896,7 @@
       contacts: "مخاطبین", reply: "پاسخ", forward: "هدایت",
       contactAdd: "ثبت مخاطب", contactName: "نام، مثلاً محمد",
       contactTitle: "عنوان کوتاه، مثلاً خریدار قیر از چین",
-      contactHint: "همهٔ نام‌هایی که میز می‌شناسد، با یک عنوان کوتاه؛ هر پیام را می‌شود با همان نام پاسخ داد یا هدایت کرد. «مخاطب: نام — عنوان» را به دستیار بنویس تا ذخیره شود.",
+      contactHint: "همهٔ نام‌هایی که میز می‌شناسد، با شرکت، ایمیل، تلفن، نقش و یادداشت؛ هر مخاطب را باز کن تا کل کارت ویرایش شود، و هر پیام را می‌شود با همان نام پاسخ داد یا هدایت کرد. «مخاطب: نام — عنوان» را به دستیار بنویس تا ذخیره شود.",
       channel: "کانال",
       trashHint: "هر رکوردی که حذف کنی اینجا می‌ماند؛ برگردانش یا برای همیشه پاکش کن.",
       restoreOne: "برگرداندن", purge: "حذف نهایی", trashEmpty: "خالی کردن سطل",
@@ -1030,7 +1032,9 @@
       discDiscReviewId: "شناسهٔ بازبینی تأییدشده (پس از تأیید مدیر برای تکراری احتمالی)",
       discDiscUrl: "نشانی صفحهٔ شواهد (https، روی دامنهٔ منبع)",
       discDiscEvidence: "شواهد بازبینی‌شده توسط مدیر", discDiscConfidence: "میزان اطمینان (۰–۱۰۰)",
-      discDiscoverRun: "ثبت سرنخ"
+      discDiscoverRun: "ثبت سرنخ",
+      phone: "تلفن", role: "نقش", tags: "برچسب‌ها (با ویرگول جدا کن)", note: "یادداشت",
+      contactEdit: "جزئیات مخاطب", contactEditHint: "هر فیلد این مخاطب را تغییر بده و ذخیره کن؛ بقیه همان‌طور می‌ماند."
     }
   };
   ["en", "fa"].forEach(function (lang) {
@@ -1186,14 +1190,25 @@
     toast(pick({ fa: "کپی شد", en: "Copied" }));
   }
 
-  function saveContact(name, title, channel) {
+  function saveContact(name, title, channel, extra) {
     state.data.contacts = state.data.contacts || [];
+    var more = extra && typeof extra === "object" ? extra : {};
     var twin = state.data.contacts.filter(function (item) {
       return String(item.name || "").toLowerCase() === String(name || "").toLowerCase();
     })[0];
-    if (twin) twin.title = title || twin.title;
-    else state.data.contacts.unshift({ id: "C-" + Date.now(), name: name, title: title,
-      channel: channel || "", at: Date.now() });
+    if (twin) {
+      twin.title = title || twin.title;
+      Object.keys(more).forEach(function (key) {
+        if (more[key] !== "" && more[key] !== undefined && more[key] !== null) twin[key] = more[key];
+      });
+    } else {
+      var row = { id: "C-" + Date.now(), name: name, title: title,
+        channel: channel || "", at: Date.now() };
+      Object.keys(more).forEach(function (key) {
+        if (more[key] !== "" && more[key] !== undefined && more[key] !== null) row[key] = more[key];
+      });
+      state.data.contacts.unshift(row);
+    }
     log("Contact saved: " + name + (title ? " — " + title : ""), "مخاطب ذخیره شد: " + name);
     saveData();
     toast(t("saved"));
@@ -4432,24 +4447,38 @@
       "<div class='scroll'><table class='table'><tbody>" + reminders + "</tbody></table></div></section>";
   };
 
-  /* ---- contacts: every name the desk knows, with a short title of its own, so a
-     message can be answered or passed on by the name on it ---- */
+  /* ---- contacts: every name the desk knows, with the whole card behind it — the
+     company, e-mail, phone, role and note — so a message can be answered or
+     passed on by the name on it, and every field is edited in the sheet ---- */
+  var CONTACT_FIELD = ["name", "title", "channel", "company", "role", "country", "city",
+    "email", "phone", "language", "status", "tags", "note"];
   VIEWS.contacts = function () {
     state.data.contacts = state.data.contacts || [];
     var q = moduleQuery("contacts");
     var found = state.data.contacts.filter(function (item) {
       if (!q) return true;
-      var text = (item.name || "") + " " + (item.title || "") + " " + (item.channel || "");
+      var text = [item.name, item.title, item.channel, item.company, item.role,
+        item.country, item.city, item.email, item.phone, item.note,
+        Array.isArray(item.tags) ? item.tags.join(" ") : ""].join(" ");
       return text.toLowerCase().indexOf(q) >= 0;
     });
     var rows = found.map(function (item) {
       var index = state.data.contacts.indexOf(item);
-      return "<tr><td><b>" + hi(item.name) + "</b><br><small>" + hi(item.title || "") +
-        "</small></td><td>" + esc(item.channel || "") + "</td><td style='white-space:nowrap'>" +
+      var sub = [item.title, item.company, item.role].filter(Boolean).join(" · ");
+      var reach = [item.email, item.phone].filter(Boolean).join(" · ");
+      return "<tr data-open='contact|" + index + "'><td><b>" + hi(item.name) + "</b>" +
+        (sub ? "<br><small>" + hi(sub) + "</small>" : "") +
+        (reach ? "<br><small>" + esc(reach) + "</small>" : "") +
+        "</td><td>" + esc(item.channel || "") + "</td><td style='white-space:nowrap'>" +
         "<button class='btn mini' type='button' data-reply='" + index + "'>" +
         esc(t("reply")) + "</button> <button class='btn mini' type='button' data-del='contacts|" +
         index + "'>✕</button></td></tr>";
     }).join("") || emptyRow(3);
+    var input = function (id, key, hint) {
+      return "<input id='" + id + "' autocomplete='off' aria-label='" + esc(t(key)) +
+        "' placeholder='" + esc(t(hint || key)) +
+        "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />";
+    };
     return pageHead("contacts") +
       "<p class='mut'>" + esc(t("contactHint")) + "</p>" +
       "<p class='mut'><span class='tag " +
@@ -4468,12 +4497,22 @@
       "</th><th>" + esc(t("channel")) + "</th><th></th></tr></thead><tbody>" + rows +
       "</tbody></table></div></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("contactAdd")) + "</h2></div>" +
-      "<form id='contactForm' style='display:grid;gap:8px'>" +
-      "<input id='contactName' autocomplete='off' placeholder='" + esc(t("contactName")) +
-      "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
-      "<input id='contactTitle' autocomplete='off' placeholder='" + esc(t("contactTitle")) +
-      "' style='padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05)' />" +
-      "<button class='btn gold' type='submit'>" + esc(t("saved")) + "</button></form></section>";
+      "<form id='contactForm' style='display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))'>" +
+      input("contactName", "name", "contactName") +
+      input("contactTitle", "title", "contactTitle") +
+      input("contactChannel", "channel") +
+      input("contactCompany", "company") +
+      input("contactRole", "role") +
+      input("contactEmail", "email") +
+      input("contactPhone", "phone") +
+      input("contactCountry", "country") +
+      input("contactCity", "city") +
+      input("contactLanguage", "language") +
+      input("contactStatus", "status") +
+      input("contactTags", "tags") +
+      input("contactNote", "note") +
+      "<button class='btn gold' type='submit' style='grid-column:1/-1'>" +
+      esc(t("contactAdd")) + "</button></form></section>";
   };
 
   VIEWS.users = function () {
@@ -4999,6 +5038,30 @@
   /* Every text in the record is an editable field of its own, so anything here
      can be selected, copied, cut and pasted, and saved back as it was written. */
   function openDetail(kind, index) {
+    if (kind === "contact") {
+      var contact = (state.data.contacts || [])[Number(index)];
+      if (!contact) return;
+      var rowsC = "";
+      CONTACT_FIELD.forEach(function (key) {
+        var value = contact[key];
+        if (key === "tags") value = Array.isArray(value) ? value.join(", ") : (value || "");
+        rowsC += "<div class='field'><span>" + esc(keyLabel(key)) + "</span>" +
+          "<input class='edit' data-field='" + esc(key) + "' dir='auto' aria-label='" +
+          esc(keyLabel(key)) + "' value='" +
+          esc(String(value === undefined || value === null ? "" : value)).replace(/'/g, "&#39;") +
+          "' /></div>";
+      });
+      state.form = { kind: "contact", index: Number(index) };
+      document.getElementById("sheet").innerHTML = "<h3>" + esc(t("contactEdit")) + "</h3>" +
+        "<p class='mut'>" + esc(t("contactEditHint")) + "</p>" + rowsC +
+        "<div class='actions'><button type='button' class='btn gold' data-save='1'>" +
+        esc(pick({ fa: "ذخیره", en: "Save" })) + "</button>" +
+        "<button type='button' class='btn' data-del='contacts|" + esc(index) + "'>" +
+        esc(t("del")) + "</button>" +
+        "<button type='button' class='btn' data-close='1'>" + esc(t("close")) + "</button></div>";
+      document.getElementById("modal").classList.add("open");
+      return;
+    }
     var list = kind === "buyer" ? state.data.buyers : state.data.suppliers;
     var record = list[Number(index)];
     if (!record) return;
@@ -5035,12 +5098,27 @@
   function saveDetail() {
     var form = state.form;
     if (!form) return;
-    var list = form.kind === "buyer" ? state.data.buyers : state.data.suppliers;
+    var list = form.kind === "buyer" ? state.data.buyers
+      : (form.kind === "contact" ? state.data.contacts : state.data.suppliers);
     var record = list[Number(form.index)];
     if (!record) return;
     var sheet = document.getElementById("sheet");
     Array.prototype.forEach.call(sheet.querySelectorAll("[data-field]"), function (input) {
       var key = input.getAttribute("data-field");
+      if (form.kind === "contact" && key === "tags") {
+        record.tags = String(input.value || "").split(",").map(function (tag) {
+          return tag.trim();
+        }).filter(function (tag) { return Boolean(tag); });
+        return;
+      }
+      if (form.kind === "contact" && (key === "email" || key === "phone")) {
+        record[key] = String(input.value || "").trim().toLowerCase();
+        return;
+      }
+      if (form.kind === "contact") {
+        record[key] = String(input.value || "").trim();
+        return;
+      }
       record[key] = NUMBER_FIELD[key] ? Number(input.value) || 0 : input.value;
     });
     log("Record " + (record.company || record.name || record.id) + " edited",
@@ -5549,10 +5627,21 @@
     if (contactForm) contactForm.addEventListener("submit", function (event) {
       event.preventDefault();
       var nameInput = document.getElementById("contactName");
-      var titleInput = document.getElementById("contactTitle");
       var who = nameInput ? nameInput.value.trim() : "";
       if (!who) return;
-      saveContact(who, titleInput ? titleInput.value.trim() : "", "");
+      var field = function (id) {
+        var input = document.getElementById(id);
+        return input ? String(input.value || "").trim() : "";
+      };
+      var tags = field("contactTags").split(",").map(function (tag) {
+        return tag.trim();
+      }).filter(function (tag) { return Boolean(tag); });
+      var more = { company: field("contactCompany"), role: field("contactRole"),
+        country: field("contactCountry"), city: field("contactCity"),
+        email: field("contactEmail").toLowerCase(), phone: field("contactPhone"),
+        language: field("contactLanguage"), status: field("contactStatus"),
+        tags: tags, note: field("contactNote") };
+      saveContact(who, field("contactTitle"), field("contactChannel"), more);
       render();
     });
 

@@ -2093,6 +2093,94 @@ ok("the audit trail can be read, and only read",
     trashDoc.contacts.some(function (one) { return one.id === "C-1"; }) &&
     trashDoc.messages.length === 1);
 
+  /* contact-create and contact-edit: the whole card — company, country, city,
+     the way to reach it, role, language, tags, status and note — its normal
+     form, and the duplicate check on the email and the phone. */
+  const cardDoc = stageADoc();
+  cardDoc.seq = { contact: 1 };
+  const sellerB = scope.person({ id: "USR-B", role: "sales" });
+  const cardMade = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "  Card Contact ", title: "Buyer", channel: "telegram",
+    company: "Card Co", country: "Germany", city: "Hamburg",
+    email: "  Card.Contact@Example.com ", phone: "+98 912 555 0101",
+    role: "Purchasing manager", language: "en", tags: "vip, buyer, vip",
+    note: "A full contact card", person: sellerA });
+  const cardRow = cardDoc.contacts[0] || {};
+  cardRow.ownerId = "USR-A";
+  ok("contact-create writes the whole card and keeps the email in its normal form",
+    cardMade.ok === true && cardMade.id === "C-000002" &&
+    cardRow.name === "Card Contact" && cardRow.title === "Buyer" &&
+    cardRow.channel === "telegram" && cardRow.company === "Card Co" &&
+    cardRow.country === "Germany" && cardRow.city === "Hamburg" &&
+    cardRow.email === "card.contact@example.com" &&
+    cardRow.phone === "+98 912 555 0101" && cardRow.role === "Purchasing manager" &&
+    cardRow.language === "en" && cardRow.status === "active" &&
+    cardRow.tags.join(",") === "vip,buyer" && cardRow.note === "A full contact card",
+    JSON.stringify(cardRow));
+  const cardCount = cardDoc.contacts.length;
+  const dupEmail = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "Second", email: "CARD.CONTACT@example.com", person: sellerA });
+  const dupPhone = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "Second", phone: "+989125550101", person: sellerA });
+  const badEmail = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "Second", email: "not-an-email", person: sellerA });
+  const badPhone = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "Second", phone: "123", person: sellerA });
+  ok("a second contact with the same email or phone is a conflict and writes nothing",
+    dupEmail.ok === false && dupEmail.conflict === true &&
+    dupPhone.ok === false && dupPhone.conflict === true &&
+    badEmail.ok === false && badPhone.ok === false &&
+    cardDoc.contacts.length === cardCount, JSON.stringify([dupEmail, dupPhone]));
+  const otherBook = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "B's contact", email: "b.contact@example.com", phone: "+98 912 555 0101",
+    person: sellerB });
+  const otherRow = cardDoc.contacts.filter(function (one) {
+    return one.id === otherBook.id;
+  })[0] || {};
+  otherRow.ownerId = "USR-B";
+  ok("another account may keep the same phone in its own book",
+    otherBook.ok === true && cardDoc.contacts.length === cardCount + 1);
+  const secondA = actions.applyAction(cardDoc, { type: "contact-create",
+    name: "A second", email: "a.second@example.com", phone: "+98 912 555 0102",
+    person: sellerA });
+  const secondRow = cardDoc.contacts.filter(function (one) {
+    return one.id === secondA.id;
+  })[0] || {};
+  secondRow.ownerId = "USR-A";
+  const cardEdited = actions.applyAction(cardDoc, { type: "contact-edit",
+    id: cardMade.id, company: "Card Co Ltd", tags: "vip, priority",
+    note: "Edited card note", person: sellerA });
+  ok("contact-edit changes the fields it names and keeps the rest of the card",
+    cardEdited.ok === true && cardRow.name === "Card Contact" &&
+    cardRow.title === "Buyer" && cardRow.channel === "telegram" &&
+    cardRow.email === "card.contact@example.com" &&
+    cardRow.phone === "+98 912 555 0101" && cardRow.company === "Card Co Ltd" &&
+    cardRow.tags.join(",") === "vip,priority" && cardRow.note === "Edited card note");
+  const editDupEmail = actions.applyAction(cardDoc, { type: "contact-edit",
+    id: secondRow.id, email: "CARD.CONTACT@example.com", person: sellerA });
+  const editDupPhone = actions.applyAction(cardDoc, { type: "contact-edit",
+    id: secondRow.id, phone: "+989125550101", email: "", person: sellerA });
+  const editOtherPhone = actions.applyAction(cardDoc, { type: "contact-edit",
+    id: otherRow.id, phone: "+989125550101", email: "", person: sellerB });
+  ok("an edit to another contact's email or phone in the same book is a conflict",
+    editDupEmail.ok === false && editDupEmail.conflict === true &&
+    editDupPhone.ok === false && editDupPhone.conflict === true &&
+    secondRow.email === "a.second@example.com" &&
+    secondRow.phone === "+98 912 555 0102", JSON.stringify([editDupEmail, editDupPhone]));
+  ok("the same phone in another account's book is not a conflict on edit",
+    editOtherPhone.ok === true && otherRow.phone === "+989125550101");
+  ok("contact-edit refuses an unknown contact and an invalid email",
+    actions.applyAction(cardDoc, { type: "contact-edit", id: "C-NONE",
+      note: "x", person: sellerA }).ok === false &&
+    actions.applyAction(cardDoc, { type: "contact-edit", id: cardMade.id,
+      email: "not-an-email", person: sellerA }).ok === false &&
+    cardRow.email === "card.contact@example.com");
+  const dupList = actions.applyAction(cardDoc, { type: "records", list: "contacts",
+    rows: [{ id: "C-1", name: "One", email: "same@example.com" },
+      { id: "C-2", name: "Two", email: "SAME@example.com" }] });
+  ok("a contacts list with the same email twice is refused as a conflict",
+    dupList.ok === false && dupList.conflict === true);
+
   /* rfq-create: the site's one validated intake; every record it names is written
      into the draft or none of them is. */
   const rfqDoc = stageADoc();
@@ -4509,6 +4597,13 @@ ok("the audit trail can be read, and only read",
     scope.checkChange(A, { type: "contact-back", id: "TR-1" }, { trash: basket }).ok === true &&
     scope.checkChange(A, { type: "contact-back", id: "TR-2" }, { trash: basket }).ok === false &&
     scope.checkChange(A, { type: "contact-back", id: "TR-3" }, { trash: basket }).ok === false);
+  ok("an account edits its own contact and never another account's",
+    scope.checkChange(A, { type: "contact-edit", id: "C-1" },
+      { contacts: [{ id: "C-1", ownerId: "USR-A" }] }).ok === true &&
+    scope.checkChange(A, { type: "contact-edit", id: "C-2" },
+      { contacts: [{ id: "C-2", ownerId: "USR-B" }] }).ok === false &&
+    scope.checkChange(A, { type: "contact-edit", id: "C-3" },
+      { contacts: [{ id: "C-3" }] }).ok === false);
 })();
 
 /* ---- P1 durable ownership: writeOwner keeps the owner in meta in the same

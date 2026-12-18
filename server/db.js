@@ -3,6 +3,7 @@
    the in-memory document, and the activity log is append-only. */
 
 const { irxSeedState } = require("../irx-data.js");
+const registry = require("./registry.js");
 
 const SCHEMA = [
   "create table if not exists meta (key text primary key, value text not null)",
@@ -78,6 +79,16 @@ const OWNER_INDEXES = ["messages_owner", "contacts_owner", "tasks_owner", "reque
 let ownerIndexes = 0;
 
 let ownerReady = false;
+
+/* The rest of a contact's card (company, country, city, phone, role, language,
+   tags, status, note) is kept in `meta` under `irx:contactcard:<id>` in the same
+   transaction as the row, so a database made before the columns keeps the whole
+   address book, and a contact restored from the trash brings its card back with
+   the record it was trashed as. The email column of a contact comes with
+   migration 001; where it is not there, the email lives in the card alone. */
+const CONTACT_CARD_PREFIX = "irx:contactcard:";
+
+let contactEmailReady = false;
 
 /* Migration 001 predates several fields on the current case model. Keep the full
    case payload in its existing note column under a versioned marker, while the
@@ -230,6 +241,15 @@ async function ensure(pool) {
     [OWNER_INDEXES]
   );
   ownerIndexes = (indexes.rows || []).length;
+
+  /* The email column of a contact, read once with the same question: a database
+     without migration 001 keeps the email in the contact's card and never
+     writes a column that is not there. */
+  const emails = await pool.query(
+    "select 1 from information_schema.columns where table_schema = 'public'" +
+      " and table_name = 'contacts' and column_name = 'email'"
+  );
+  contactEmailReady = emails.rows.length > 0;
 }
 
 async function isEmpty(pool) {
@@ -761,23 +781,70 @@ async function write(client, doc, full, audit) {
     await writeOwner(client, "messages", message);
   }
 
-  /* The address book: each name with its short title, so a message can be
-     answered by the name on it from any device. */
+  /* The address book: each name with its short title and the way to reach it.
+     The whole card is kept in `meta` under `irx:contactcard:<id>` in the same
+     transaction as the row, and the normalised email is written in its own
+     column where migration 001 made it, so the unique index there is the one
+     that refuses a second contact with the same address. */
+  const heldCards = [];
   for (const contact of (doc.contacts || []).slice(0, 500)) {
+    const contactId = String(contact.id || "C-" + String(contact.name || "").slice(0, 20));
+    const email = contact.email
+      ? String(registry.emailOf(contact.email) || contact.email).trim().slice(0, 160) : "";
+    const card = {
+      company: String(contact.company || "").slice(0, 120),
+      country: String(contact.country || "").slice(0, 60),
+      city: String(contact.city || "").slice(0, 80),
+      phone: String(contact.phone || "").slice(0, 40),
+      email: email,
+      role: String(contact.role || "").slice(0, 80),
+      language: String(contact.language || "").slice(0, 20),
+      tags: Array.isArray(contact.tags)
+        ? contact.tags.slice(0, 12).map(function (tag) { return String(tag).slice(0, 30); }) : [],
+      status: String(contact.status || "").slice(0, 20),
+      note: String(contact.note || "").slice(0, 400)
+    };
+    heldCards.push(CONTACT_CARD_PREFIX + contactId);
+    if (contactEmailReady) {
+      await client.query(
+        "insert into contacts (id, name, title, channel, at_ms, email) values ($1,$2,$3,$4,$5,$6)" +
+          " on conflict (id) do update set name = excluded.name, title = excluded.title," +
+          " channel = excluded.channel, at_ms = excluded.at_ms, email = excluded.email," +
+          " rev = contacts.rev + 1",
+        [
+          contactId,
+          String(contact.name || "").slice(0, 120),
+          String(contact.title || "").slice(0, 160),
+          String(contact.channel || "").slice(0, 40),
+          Number(contact.at) || 0,
+          email || null
+        ]
+      );
+    } else {
+      await client.query(
+        "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)" +
+          " on conflict (id) do update set name = excluded.name, title = excluded.title," +
+          " channel = excluded.channel, at_ms = excluded.at_ms, rev = contacts.rev + 1",
+        [
+          contactId,
+          String(contact.name || "").slice(0, 120),
+          String(contact.title || "").slice(0, 160),
+          String(contact.channel || "").slice(0, 40),
+          Number(contact.at) || 0
+        ]
+      );
+    }
     await client.query(
-      "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)" +
-        " on conflict (id) do update set name = excluded.name, title = excluded.title," +
-        " channel = excluded.channel, at_ms = excluded.at_ms, rev = contacts.rev + 1",
-      [
-        contact.id || "C-" + String(contact.name || "").slice(0, 20),
-        String(contact.name || "").slice(0, 120),
-        String(contact.title || "").slice(0, 160),
-        String(contact.channel || "").slice(0, 40),
-        Number(contact.at) || 0
-      ]
+      "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+      [CONTACT_CARD_PREFIX + contactId, JSON.stringify(card)]
     );
     await writeOwner(client, "contacts", contact);
   }
+  /* A card whose contact has left the book goes with its row, in the same
+     transaction: a contact restored from the trash brings its own card back
+     from the record it was trashed as, and no stale card is left in `meta`. */
+  await client.query("delete from meta where key like $1 and key <> all($2::text[])",
+    [CONTACT_CARD_PREFIX + "%", heldCards]);
 
   /* The supplier intake: the two answers a supplier gives, its own private
      details beside them, and the status that decides whether the product may
@@ -1013,6 +1080,8 @@ async function read(pool) {
   const mapped = readResultSets(results);
   /* P1: the owner payload of the four lists, read with the document. */
   const owners = await readOwnerIndex(pool);
+  /* P1: the rest of every contact's card, read with the same document. */
+  const contactCards = await readContactCards(pool);
   const units = mapped.units;
   const buyers = mapped.buyers;
   const suppliers = mapped.suppliers;
@@ -1187,9 +1256,14 @@ async function read(pool) {
       return { id: row.id, kind: row.kind, at: Number(row.at_ms), record: record };
     }),
     contacts: contacts.rows.map(function (row) {
-      return { id: row.id, name: row.name, title: row.title || "",
-        channel: row.channel || "", at: Number(row.at_ms),
-        ownerId: row.owner_id || owners["contacts:" + String(row.id)] || "" };
+      const card = contactCards[String(row.id)] || {};
+      return Object.assign({}, card, {
+        id: row.id, name: row.name, title: row.title || "",
+        channel: row.channel || "",
+        email: row.email || card.email || "",
+        at: Number(row.at_ms),
+        ownerId: row.owner_id || owners["contacts:" + String(row.id)] || ""
+      });
     }),
     intake: intake.rows.map(function (row) {
       /* `body` is a jsonb column: the driver hands it back as the object it was
@@ -1348,6 +1422,25 @@ async function readOwnerIndex(pool) {
       } catch (err) { /* a value this file did not write is left alone */ }
     });
   } catch (err) { /* no meta table yet: legacy rows stay unowned */ }
+  return out;
+}
+
+/* P1 — the rest of a contact's card (company, country, city, phone, role,
+   language, tags, status, note): kept in `meta` under `irx:contactcard:<id>`, in
+   the same transaction as the row. A value this file did not write is ignored,
+   and a database without the table leaves every contact to its own columns. */
+async function readContactCards(pool) {
+  const out = {};
+  try {
+    const rows = await readMeta(pool, CONTACT_CARD_PREFIX);
+    rows.forEach(function (row) {
+      try {
+        const id = String(row.key || "").slice(CONTACT_CARD_PREFIX.length);
+        const one = JSON.parse(row.value);
+        if (id && one && typeof one === "object" && !Array.isArray(one)) out[id] = one;
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+  } catch (err) { /* no meta table yet: a contact keeps its own columns */ }
   return out;
 }
 

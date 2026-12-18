@@ -16,6 +16,7 @@ const requestEngine = require("./request.js");
 const outbox = require("./outbox.js");
 const scope = require("./scope.js");
 const rbac = require("./rbac.js");
+const registry = require("./registry.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 
@@ -570,17 +571,44 @@ function applyAction(doc, action) {
   }
 
   /* A contact of the account's own address book: the row is stamped with the
-     account that made it by server/scope.js, so two accounts' books do not mix. */
+     account that made it by server/scope.js, so two accounts' books do not mix.
+     The row carries the whole card — the name, title and channel, and the
+     company, country, city, phone, email, role, language, tags, status and
+     note — and the same way to reach a person twice is one contact, not two
+     (a conflict the page answers with the row already there). */
   if (type === "contact-create") {
-    const name = cleanText(action && action.name, 120);
-    if (name.length < 2) return fail("a contact needs its name");
-    const row = { id: nextId(doc, "contact", "C"), name: name,
-      title: cleanText(action && action.title, 80),
-      channel: cleanText(action && action.channel, 40), at: Date.now() };
+    const card = contactCard(action, null, true);
+    if (!card.ok) return fail(card.error);
+    const twin = contactTwin(doc, card.fields, "", action && action.person);
+    if (twin) {
+      return { ok: false, conflict: true,
+        error: "a contact with this " + twin + " is already in the address book" };
+    }
+    const row = Object.assign({ id: nextId(doc, "contact", "C") }, card.fields,
+      { at: Date.now() });
     doc.contacts = Array.isArray(doc.contacts) ? doc.contacts : [];
     doc.contacts.unshift(row);
     doc.contacts = doc.contacts.slice(0, 500);
-    logBoth(doc, "مخاطب " + name + " افزوده شد", "Contact " + name + " added");
+    logBoth(doc, "مخاطب " + row.name + " افزوده شد", "Contact " + row.name + " added");
+    return { ok: true, id: row.id };
+  }
+
+  /* An edit changes the fields the action names and leaves the rest of the
+     card as it was; the contact keeps its id, its owner and its place in the
+     book, so a message that points at it still does. */
+  if (type === "contact-edit") {
+    const list = Array.isArray(doc.contacts) ? doc.contacts : [];
+    const row = findById(list, id);
+    if (!row) return fail("unknown contact");
+    const card = contactCard(action, row, false);
+    if (!card.ok) return fail(card.error);
+    const twin = contactTwin(doc, card.fields, row.id, action && action.person);
+    if (twin) {
+      return { ok: false, conflict: true,
+        error: "a contact with this " + twin + " is already in the address book" };
+    }
+    Object.assign(row, card.fields);
+    logBoth(doc, "مخاطب " + row.name + " ویرایش شد", "Contact " + row.name + " edited");
     return { ok: true, id: row.id };
   }
 
@@ -654,6 +682,33 @@ function applyAction(doc, action) {
     if (!Array.isArray(rows)) return fail("records are not a list");
     if (rows.length > LISTS[key]) return fail("too many records for " + key);
     if (JSON.stringify(rows).length > 18000) return fail("records are too large for " + key);
+    /* The address book keeps one contact per way to reach a person: a list
+       that carries the same email twice (the database's own unique index) or
+       the same phone twice in one account's book is a conflict, not a list
+       that silently drops one of them. */
+    if (key === "contacts") {
+      const seen = {};
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const email = registry.emailOf(row.email);
+        if (email) {
+          if (seen["email:" + email]) {
+            return { ok: false, conflict: true,
+              error: "two contacts carry the same email: " + email };
+          }
+          seen["email:" + email] = true;
+        }
+        const phone = registry.phoneOf(row.phone);
+        if (phone) {
+          const book = "phone:" + String(row.ownerId || "") + ":" + phone;
+          if (seen[book]) {
+            return { ok: false, conflict: true,
+              error: "two contacts carry the same phone: " + phone };
+          }
+          seen[book] = true;
+        }
+      }
+    }
     doc[key] = rows;
     const name = { buyers: ["خریداران", "buyers"], suppliers: ["تأمین‌کنندگان", "suppliers"],
       products: ["محصولات", "products"], rfqs: ["درخواست‌ها", "RFQs"], deals: ["معاملات", "deals"],
@@ -1019,6 +1074,91 @@ function applyAction(doc, action) {
 
 function cleanText(value, max) {
   return String(value == null ? "" : value).trim().slice(0, max || 160);
+}
+
+/* ---- the address book: the card of one contact ----
+   A contact is more than a name: the company, the country and the city, the
+   way to reach it (email and phone), its role, language, tags, status and
+   note. The name, title and channel sit in the row's own columns; the rest of
+   the card follows the same action, so a contact is created and edited whole. */
+const CONTACT_LINES = [["company", 120], ["country", 60], ["city", 80],
+  ["role", 80], ["language", 20], ["status", 20], ["note", 400]];
+
+function contactTags(value) {
+  const raw = Array.isArray(value) ? value
+    : String(value === null || value === undefined ? "" : value).split(",");
+  const out = [];
+  raw.forEach(function (one) {
+    const tag = cleanText(one, 30);
+    if (tag && out.indexOf(tag) === -1) out.push(tag);
+  });
+  return out.slice(0, 12);
+}
+
+/* The card a create or an edit writes: a field the action names replaces the
+   one the row had, and a field it does not name stays as it was, so an edit
+   can change one line without erasing the others. The email is kept in its
+   normal form (lower case) and must be a real address; a phone needs at least
+   seven digits to be compared. */
+function contactCard(action, base, creating) {
+  const body = action && typeof action === "object" ? action : {};
+  const old = base && typeof base === "object" ? base : {};
+  const has = function (key) {
+    return Object.prototype.hasOwnProperty.call(body, key);
+  };
+  const pickText = function (key, max) {
+    return has(key) ? cleanText(body[key], max) : cleanText(old[key], max);
+  };
+  const name = pickText("name", 120);
+  if (name.length < 2) return { ok: false, error: "a contact needs its name" };
+  const fields = { name: name, title: pickText("title", 80),
+    channel: pickText("channel", 40) };
+  CONTACT_LINES.forEach(function (pair) {
+    fields[pair[0]] = pickText(pair[0], pair[1]);
+  });
+  fields.status = fields.status || "active";
+  fields.tags = has("tags") ? contactTags(body.tags) : contactTags(old.tags);
+  const emailGiven = has("email") ? body.email : old.email;
+  const emailText = cleanText(emailGiven, 160);
+  if (emailText) {
+    const email = registry.emailOf(emailText);
+    if (!email) return { ok: false, error: "the email address is not valid" };
+    fields.email = email;
+  } else {
+    fields.email = "";
+  }
+  const phoneGiven = has("phone") ? body.phone : old.phone;
+  const phone = cleanText(phoneGiven, 40);
+  if (phone && !registry.phoneOf(phone)) {
+    return { ok: false, error: "the phone number needs at least seven digits" };
+  }
+  fields.phone = phone;
+  return { ok: true, fields: fields, creating: Boolean(creating) };
+}
+
+/* The same way to reach a person twice is one contact, not two: the email and
+   the phone are compared in their normal form. The email is the one the
+   database keeps unique (migration 001), so it is checked across the book;
+   the phone is checked inside the book the account reads, so two accounts can
+   write the same number. The answer names the field that matched, never
+   another account's row. */
+function contactTwin(doc, fields, exceptId, person) {
+  const email = registry.emailOf(fields && fields.email);
+  const phone = registry.phoneOf(fields && fields.phone);
+  if (!email && !phone) return "";
+  const rows = Array.isArray(doc && doc.contacts) ? doc.contacts : [];
+  const who = person && typeof person === "object" ? person : {};
+  const own = String(who.id || "");
+  const all = Boolean(who.role) && rbac.allows(who.role, "records:all");
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row || (exceptId && String(row.id || "") === String(exceptId))) continue;
+    if (email && registry.emailOf(row.email) === email) return "email";
+    if (!phone || registry.phoneOf(row.phone) !== phone) continue;
+    const sameBook = all || (own ? String(row.ownerId || "") === own : !row.ownerId);
+    if (sameBook) return "phone";
+  }
+  return "";
 }
 
 /* A price or a quantity arrives as a number or as text with a unit in it; the

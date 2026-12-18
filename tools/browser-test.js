@@ -485,7 +485,7 @@ async function portalScenario(page, viewport, data) {
   await cleanErrors(page, label);
 }
 
-async function commandScenario(page, viewport) {
+async function commandScenario(page, viewport, contactData) {
   const label = "command/" + viewport.name;
   page.errors.length = 0;
   const opened = await page.goto("/irx-command.html");
@@ -583,6 +583,41 @@ async function commandScenario(page, viewport) {
   await page.shot("command-fa-" + viewport.name);
   await page.click("#lang [data-lang='en']");
   await page.waitFor("document.documentElement.lang === 'en'", 5000);
+  if (contactData && contactData.contactId) {
+    const loaded = await page.waitFor("(state.data.contacts||[]).some(function(one){" +
+      "return one.id===" + JSON.stringify(contactData.contactId) + " && " +
+      "one.email===" + JSON.stringify(contactData.contactEmail) + ";})", 8000);
+    ok(label + ": the command page reads the contact from the server", loaded);
+    await page.ev("location.hash = '#/contacts'");
+    const listed = await page.waitFor("document.getElementById('contactForm') !== null && " +
+      "document.body.textContent.indexOf(" + JSON.stringify(contactData.contactName) + ") >= 0 && " +
+      "document.body.textContent.indexOf(" + JSON.stringify(contactData.contactEmail) + ") >= 0", 8000);
+    ok(label + ": the contacts view lists the full card with its email", listed);
+    const openedCard = await page.ev("(function(){var rows=document.querySelectorAll('tr[data-open]');" +
+      "for(var i=0;i<rows.length;i++){if((rows[i].getAttribute('data-open')||'').indexOf('contact|')===0){" +
+      "rows[i].click();return true;}}return false;})()");
+    const sheet = await page.waitFor("document.getElementById('sheet') !== null && " +
+      "document.getElementById('sheet').querySelector(\"[data-field='company']\") !== null", 5000);
+    const fields = await page.ev("(function(){var s=document.getElementById('sheet');" +
+      "function val(k){var el=s.querySelector(\"[data-field='\"+k+\"']\");return el?el.value:null;}" +
+      "return {email:val('email'),phone:val('phone'),company:val('company'),note:val('note')," +
+      "tags:val('tags'),count:s.querySelectorAll('[data-field]').length};})()");
+    ok(label + ": a contact opens in the sheet with every field of its card editable",
+      openedCard && sheet && fields && fields.count === 13 &&
+      fields.email === contactData.contactEmail && fields.company === "Browser Card Co" &&
+      fields.phone === "+98 912 000 1234" && fields.tags === "vip, buyer",
+      JSON.stringify(fields));
+    await page.setValue("#sheet [data-field='note']", "Edited in Chrome");
+    await page.click("#sheet [data-save]");
+    const editedInChrome = await page.waitFor("(function(){var c=(state.data.contacts||[])" +
+      ".filter(function(one){return one.id===" + JSON.stringify(contactData.contactId) + ";});" +
+      "return c.length === 1 && c[0].note === 'Edited in Chrome' && " +
+      "c[0].email === " + JSON.stringify(contactData.contactEmail) + " && " +
+      "c[0].company === 'Browser Card Co';})()", 5000);
+    ok(label + ": an edit in the sheet changes the note and keeps the rest of the card",
+      editedInChrome);
+    await page.shot("command-contacts-" + viewport.name);
+  }
   await cleanErrors(page, label);
 }
 
@@ -685,6 +720,19 @@ async function main() {
       Boolean(companyId) && companyBuyer.status === 200 && companyCase.status === 200,
       companyCase.text.slice(0, 120));
     const portalData = { email: "browser.buyer@example.com" };
+    const browserContact = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "contact-create", name: "Browser Card Contact",
+        title: "Buyer", channel: "telegram", company: "Browser Card Co",
+        country: "Germany", city: "Hamburg", email: "browser.card@example.com",
+        phone: "+98 912 000 1234", role: "Purchasing manager", language: "en",
+        tags: "vip, buyer", note: "Created for the browser test",
+        requestId: "browser-contact-card" }) });
+    const contactData = { contactId: String((browserContact.body && browserContact.body.id) || ""),
+      contactName: "Browser Card Contact", contactEmail: "browser.card@example.com" };
+    ok("the full contact card is ready for the command page",
+      browserContact.status === 200 && Boolean(contactData.contactId),
+      browserContact.text.slice(0, 120));
 
     chrome = await launchChrome(bin);
     const ws = await openSocket(chrome.socket);
@@ -709,7 +757,7 @@ async function main() {
       } finally { await pageThree.dispose(); }
       const pageFour = await openPage(cdp, viewport);
       try {
-        await commandScenario(pageFour, viewport);
+        await commandScenario(pageFour, viewport, contactData);
       } finally { await pageFour.dispose(); }
     }
     await cdp.send("Browser.close", {});

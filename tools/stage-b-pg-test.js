@@ -205,6 +205,13 @@ async function main() {
       "and indexname = any($1::text[])", [["messages_owner", "contacts_owner",
         "tasks_owner", "requests_owner", "deals_owner"]]);
     ok("the five indexes of 005 exist", indexes.rows.length === 5, indexes.rows.length);
+    const emailOnce = await pool.query(
+      "select indexdef from pg_indexes where schemaname = 'public' " +
+      "and indexname = 'contacts_email_once'");
+    ok("the contact email unique index of 001 is in the test database",
+      emailOnce.rows.length === 1 &&
+      String(emailOnce.rows[0].indexdef).indexOf("lower(email)") >= 0,
+      emailOnce.rows.length + "");
 
     /* ---- 2. The real server on the real test database ---- */
     const port = 8135;
@@ -457,7 +464,10 @@ async function main() {
     const contact = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "contact-create", name: "PG CRUD Contact",
-        title: "Buyer", channel: "telegram", requestId: "pg-contact-create" }) });
+        title: "Buyer", channel: "telegram", company: "PG Buyer Co", country: "Germany",
+        city: "Hamburg", email: "  PG.Contact@Example.com ", phone: "+98 912 345 6789",
+        role: "Purchasing manager", language: "en", tags: "vip, buyer", status: "active",
+        note: "PG contact note", requestId: "pg-contact-create" }) });
     const contactId = String((contact.body && contact.body.id) || "");
     const stateContact = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
     const stateContactC = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
@@ -465,13 +475,88 @@ async function main() {
       stateContact.body.data.contacts) || []).filter(function (one) {
         return one.id === contactId;
       })[0] || {};
-    ok("account B creates a contact of its own, and account C does not read it",
+    ok("account B creates a full contact card of its own, and account C does not read it",
       contact.status === 200 && Boolean(contactId) && contactRow.id === contactId &&
-      contactRow.name === "PG CRUD Contact" && contactRow.channel === "telegram" &&
+      contactRow.name === "PG CRUD Contact" && contactRow.title === "Buyer" &&
+      contactRow.channel === "telegram" && contactRow.company === "PG Buyer Co" &&
+      contactRow.country === "Germany" && contactRow.city === "Hamburg" &&
+      contactRow.email === "pg.contact@example.com" &&
+      contactRow.phone === "+98 912 345 6789" && contactRow.role === "Purchasing manager" &&
+      contactRow.language === "en" && contactRow.status === "active" &&
+      Array.isArray(contactRow.tags) && contactRow.tags.join(",") === "vip,buyer" &&
+      contactRow.note === "PG contact note" &&
       ((stateContactC.body && stateContactC.body.data &&
         stateContactC.body.data.contacts) || []).every(function (one) {
         return one.id !== contactId;
       }), contact.text.slice(0, 120));
+    const contactDb = await one("select email from contacts where id = $1", [contactId]);
+    const cardMeta = await one("select value from meta where key = $1",
+      ["irx:contactcard:" + contactId]);
+    ok("the email is in the contacts.email column and the card is a meta row in Postgres",
+      Boolean(contactDb) && contactDb.email === "pg.contact@example.com" &&
+      Boolean(cardMeta) && String(cardMeta.value).indexOf("PG Buyer Co") >= 0 &&
+      String(cardMeta.value).indexOf("pg.contact@example.com") >= 0,
+      JSON.stringify([contactDb, cardMeta && String(cardMeta.value).slice(0, 80)]));
+    const contactDupEmail = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-create", name: "PG Duplicate Email",
+        email: "PG.CONTACT@EXAMPLE.COM", requestId: "pg-contact-dup-email" }) });
+    const contactDupPhone = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-create", name: "PG Duplicate Phone",
+        phone: "+989123456789", requestId: "pg-contact-dup-phone" }) });
+    const badContact = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-create", name: "PG Bad Email",
+        email: "not-an-email", requestId: "pg-contact-bad-email" }) });
+    const stateAfterDup = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    ok("a second contact with the same email or phone is 409 in the database, and a bad field is 400",
+      contactDupEmail.status === 409 && contactDupPhone.status === 409 &&
+      badContact.status === 400 &&
+      ((stateAfterDup.body && stateAfterDup.body.data &&
+        stateAfterDup.body.data.contacts) || []).length === 1,
+      [contactDupEmail.status, contactDupPhone.status, badContact.status].join(","));
+    const contactSecond = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-create", name: "PG Second Contact",
+        email: "pg.second@example.com", phone: "+98 912 345 6790",
+        requestId: "pg-contact-second" }) });
+    const contactSecondId = String((contactSecond.body && contactSecond.body.id) || "");
+    const editDupEmail = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-edit", id: contactSecondId,
+        email: "PG.CONTACT@EXAMPLE.COM", requestId: "pg-contact-edit-dup-email" }) });
+    const editDupPhone = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-edit", id: contactSecondId,
+        phone: "+989123456789", email: "", requestId: "pg-contact-edit-dup-phone" }) });
+    ok("an edit to the same email or phone as another contact is 409 on Postgres",
+      editDupEmail.status === 409 && editDupPhone.status === 409,
+      [editDupEmail.status, editDupPhone.status].join(","));
+    const contactEdited = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-edit", id: contactId,
+        company: "PG Buyer Co Ltd", tags: "vip, priority", note: "PG contact note edited",
+        requestId: "pg-contact-edit" }) });
+    const stateEdited = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const editedRow = ((stateEdited.body && stateEdited.body.data &&
+      stateEdited.body.data.contacts) || []).filter(function (one) {
+        return one.id === contactId;
+      })[0] || {};
+    ok("the contact is edited field by field, keeps what was not given and stays in Postgres",
+      contactEdited.status === 200 && editedRow.title === "Buyer" &&
+      editedRow.channel === "telegram" && editedRow.email === "pg.contact@example.com" &&
+      editedRow.phone === "+98 912 345 6789" && editedRow.company === "PG Buyer Co Ltd" &&
+      editedRow.tags.join(",") === "vip,priority" &&
+      editedRow.note === "PG contact note edited",
+      JSON.stringify(editedRow).slice(0, 160));
+    ok("another account cannot edit account B's contact, and an unknown contact is 400",
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "contact-edit", id: contactId, note: "C edited",
+          requestId: "pg-contact-edit-c" }) })).status === 403 &&
+      (await ask(port, "/api/action", { method: "POST", headers: headers(b.cookie),
+        body: JSON.stringify({ type: "contact-edit", id: "C-NOT-THERE", note: "none",
+          requestId: "pg-contact-edit-none" }) })).status === 400);
     const channelOff = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "contact-channel", id: contactId,
@@ -506,9 +591,14 @@ async function main() {
       stateContactBack.body.data.contacts) || []).filter(function (one) {
         return one.id === contactId;
       })[0] || {};
-    ok("the contact comes back with its id, its channel off and its owner",
+    const contactBackDb = await one("select email from contacts where id = $1", [contactId]);
+    ok("the contact comes back with its id, its channel off, its card and its owner",
       contactRestored.status === 200 && contactBackRow.id === contactId &&
-      contactBackRow.channel === "" && contactBackRow.ownerId === b.id,
+      contactBackRow.channel === "" && contactBackRow.ownerId === b.id &&
+      contactBackRow.email === "pg.contact@example.com" &&
+      contactBackRow.company === "PG Buyer Co Ltd" &&
+      contactBackRow.note === "PG contact note edited" &&
+      contactBackDb && contactBackDb.email === "pg.contact@example.com",
       JSON.stringify(contactBackRow).slice(0, 140));
 
     const buyerMoved = await ask(port, "/api/action", { method: "POST",
@@ -814,6 +904,25 @@ async function main() {
       crudStillTask.status === "done",
       JSON.stringify([crudStillCase.archived, crudStillContact.id, crudStillBuyer.stage,
         crudStillTask.status]).slice(0, 160));
+    const cardStill = await one("select email from contacts where id = $1", [contactId]);
+    ok("the full contact card and its email column survive the restart",
+      crudStillContact.email === "pg.contact@example.com" &&
+      crudStillContact.company === "PG Buyer Co Ltd" &&
+      crudStillContact.phone === "+98 912 345 6789" &&
+      crudStillContact.country === "Germany" && crudStillContact.city === "Hamburg" &&
+      crudStillContact.role === "Purchasing manager" &&
+      Array.isArray(crudStillContact.tags) &&
+      crudStillContact.tags.join(",") === "vip,priority" &&
+      crudStillContact.note === "PG contact note edited" &&
+      crudStillContact.ownerId === b.id &&
+      cardStill && cardStill.email === "pg.contact@example.com",
+      JSON.stringify(crudStillContact).slice(0, 180));
+    const dupAfterRestart = await ask(port2, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "contact-create", name: "PG Dup After Restart",
+        email: " PG.Contact@Example.com ", requestId: "pg-contact-dup-after" }) });
+    ok("a second contact with the same email is still a conflict after the restart",
+      dupAfterRestart.status === 409, "status " + dupAfterRestart.status);
     const provStill = await ask(port2, "/api/providers", { headers: { cookie: ownerCookie } });
     ok("the provider registry survives the restart from Postgres",
       provStill.status === 200 && provStill.text.indexOf(provId) >= 0 &&

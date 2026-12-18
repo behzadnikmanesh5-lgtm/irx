@@ -399,10 +399,17 @@ async function commit(full, audit) {
   } catch (err) {
     console.error("[irx] write failed:", (err && err.code) || "", err.message);
     /* A conflict is a change made on a stale copy: the client retries it on the
-       reloaded data. A storage failure is the server's; the change is not kept. */
-    return err.conflict
-      ? { ok: false, conflict: true, error: "the data changed in another session; the copy was reloaded, try the change again" }
-      : { ok: false, storage: true, error: "database write failed", why: whyWrite(err) };
+       reloaded data. A value the table keeps unique (a contact's email, a
+       case's code) is a conflict too, not a storage fault: the record the
+       page tried to add is already there. A storage failure is the server's;
+       the change is not kept. */
+    if (err.conflict) {
+      return { ok: false, conflict: true, error: "the data changed in another session; the copy was reloaded, try the change again" };
+    }
+    if (err && err.code === "23505") {
+      return { ok: false, conflict: true, error: "a record with the same value is already there" };
+    }
+    return { ok: false, storage: true, error: "database write failed", why: whyWrite(err) };
   }
 }
 
