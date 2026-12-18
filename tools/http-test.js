@@ -3835,12 +3835,14 @@ async function stageBTest() {
         country: "Germany", requestId: "stage-b-360-buyer-b" }) });
     const bCase360 = await askB("/api/requests", { method: "POST", headers: b.headers,
       body: JSON.stringify({ product: "Saffron", qty: 10, path: "domestic",
+        buyerId: String((bBuyer360.body && bBuyer360.body.id) || ""),
         destCountry: "DE" }) });
     const cBuyer360 = await askB("/api/action", { method: "POST", headers: c.headers,
       body: JSON.stringify({ type: "buyer-create", company: "Stage B 360 Co",
         country: "Germany", requestId: "stage-b-360-buyer-c" }) });
     const cCase360 = await askB("/api/requests", { method: "POST", headers: c.headers,
       body: JSON.stringify({ product: "Dates", qty: 40, path: "import",
+        buyerId: String((cBuyer360.body && cBuyer360.body.id) || ""),
         destCountry: "DE" }) });
     const ownerView = await askB("/api/company?id=" + encodeURIComponent(party360Id),
       { headers: { cookie: owner.cookie } });

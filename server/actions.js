@@ -160,6 +160,7 @@ function applyAction(doc, action) {
       unit: cleanText(action && action.unit, 20),
       path: cleanText(action && action.path, 20).toLowerCase(),
       destCountry: cleanText(action && (action.destCountry || action.country), 80),
+      incoterm: cleanText(action && action.incoterm, 20).toUpperCase(),
       paymentTerms: cleanText(action && action.paymentTerms, 120),
       source: "action",
       owner: cleanText(person && person.id, 80) || "owner",

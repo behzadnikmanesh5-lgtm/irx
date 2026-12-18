@@ -864,7 +864,7 @@ async function handler(req, res) {
           error: "action must be invite, role, active, remove, password, mfa-start or mfa-confirm" });
         return;
       }
-      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : 400), made);
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
     } catch (err) {
       console.error("[irx] account change failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "the account could not be changed" });
