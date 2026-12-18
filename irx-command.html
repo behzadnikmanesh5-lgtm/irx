@@ -378,6 +378,7 @@
     .cats { gap:9px; }
     .cats svg { width:64px; height:64px; }
     .me b { display:none; }
+  }
 
   /* ---- one dashboard, two arrangements: a drawer and a stack on a phone, a
      rail and the wide grid at a desk. The switch chooses; automatic follows
@@ -417,6 +418,7 @@
     html[data-device="laptop"] .kpis { overflow-x:auto; }
     html[data-device="laptop"] .wrap { padding:10px 10px 24px; }
   }
+  @media (max-width:760px) {
     .table { font-size:.72rem; }
     .table th, .table td { padding:7px 8px; }
     /* Even if laptop layout was selected earlier, a narrow phone needs a drawer. */
