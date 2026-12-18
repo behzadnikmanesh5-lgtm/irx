@@ -1,6 +1,6 @@
 # IRX — بررسی آمادگی انتشار Stage B (بدون Merge/Deploy/Publish)
 
-دامنه: شاخهٔ `stage-b/verify` در commit `9c35728` (و commit‌های همان دور)؛
+دامنه: شاخهٔ `stage-b/verify` در commit کد `60920f1` (و commit سند پس از آن)؛
 هیچ Merge، Push به `main`، Deploy، Preview publish، Secret change یا
 Migration روی دیتابیس واقعی انجام نشد.
 
@@ -9,20 +9,19 @@ Migration روی دیتابیس واقعی انجام نشد.
 | مورد | مقدار |
 |---|---|
 | شاخه | `stage-b/verify`، همگام با `origin/stage-b/verify` |
-| commit کد تأییدشده | `9c35728` |
-| commit‌های این دور | `9c1a585`، `a89f89b`، `9c35728` |
-| CI | run `50204786930`، job `154834493687` — **success** (1m5s) |
+| commit کد تأییدشده | `60920f1` |
+| commit‌های این دور | `06bce62`، `5121634`، `60920f1` (و commit سند پس از آن) |
+| CI | run `50274644782`، job `155065361977` — **success** (1m10s) |
 | Node | `v22.24.0` |
 | PostgreSQL آزمون | `postgres:16-alpine` (16.16)، پایگاه موقت `irx_test` |
 | مرورگر آزمون | `Chrome/159.0.8154.58` (headless، DevTools Protocol) |
 
-خروجی واقعی job: `pages.js` 42 صفحه/43 نشانی؛ `secret-scan` 247 فایل بدون
-کلید؛ `site-test` 69؛ `publish-site --check` 75 فایل؛ `migration-check` 20؛
-`matrix-count` 110 ردیف؛ `env-check` 30 نام؛ `selftest` 903؛ `store-test`
-exit 0؛ `http-test` 729؛ `stage-a-gap-test` 15؛ `outbox-test` 15؛
-`offline-test` 13؛ `stage-b-pg-test` **84** روی PostgreSQL واقعی (exit 0)؛
-`browser-test` **121** (exit 0)؛ Artifact `browser-shots` با ۱۰ فایل
-(1,479,045 بایت، ID `17185674624`).
+خروجی واقعی job: `migration-check` 20؛ `matrix-count` 110 ردیف؛ `env-check`
+30 نام؛ `selftest` **913**؛ `store-test` exit 0 (خط KNOWN GAP)؛ `http-test`
+**736**؛ `stage-a-gap-test` 15؛ `outbox-test` 15؛ `offline-test` 13؛
+`stage-b-pg-test` **98** روی PostgreSQL واقعی (exit 0)؛ `browser-test`
+**128** (exit 0)؛ Artifact `browser-shots` با ۱۲ فایل (1,812,938 بایت،
+ID `17215564778`).
 
 ## ۲. وابستگی‌ها
 
@@ -60,7 +59,14 @@ exit 0؛ `http-test` 729؛ `stage-a-gap-test` 15؛ `outbox-test` 15؛
   که حساب مدیر روی نصبی که احرازگر تنظیم نشده با یک رمز وارد شود.
 - CSRF: هدر `x-irx-csrf: 1` روی هر نوشتن + بررسی همان‌مبدأ؛ CI-HTTP.
 - RBAC و scope: ماتریس واقعی نقش‌ها روی PostgreSQL (بی‌نشست/فروش/تأمین‌کننده/
-  مالک) در CI-PG؛ `contact-channel` به `scope.CHANGES` اضافه شد.
+  مالک) در CI-PG؛ `contact-channel` و `contact-edit` در `scope.CHANGES`؛
+  ویرایش حساب C روی مخاطب B ۴۰۳ در CI-PG.
+- یکتایی مخاطب: ایندکس `contacts_email_once` (migration 001) اکنون با نوشتن
+  `email` نرمال در ستون `contacts.email` واقعاً اعمال می‌شود؛ نقض یکتایی از
+  Postgres (`23505`) در `store.commit` به ۴۰۹ ترجمه می‌شود؛ کارت کامل مخاطب
+  در `meta` با کلید `irx:contactcard:<id>` و در همان تراکنش ردیف است؛
+  جداسازی حساب‌ها (تلفن در هر دفترچه، ایمیل یکتا در پایگاه) در CI-PG و
+  CI-HTTP آزموده شد.
 - هدرهای امنیتی و CSP فقط‌گزارشی‌اند (`server/index.js`)؛ اعمال CSP تصمیم
   مالک است (ریسک: frame-ancestors اجرا نمی‌شود).
 - `OWNER_MFA_SECRET` هنوز تنظیم نشده (تصمیم مالک).
@@ -74,6 +80,10 @@ exit 0؛ `http-test` 729؛ `stage-a-gap-test` 15؛ `outbox-test` 15؛
   برای مالک همین پنج وضعیت را برگرداند (CI-PG).
 - سرور در startup هیچ migration اجرا نمی‌کند (`store-test` این را تضمین
   می‌کند)؛ اجرای migration یک دستور صریح است.
+- ستون `email` جدول `contacts` از 001 فقط جایی نوشته می‌شود که ستون وجود
+  داشته باشد (`contactEmailReady` یک بار در start-up خوانده می‌شود)؛ بدون آن
+  ایمیل در کارت `meta` می‌ماند و هیچ ستون ناموجودی نوشته نمی‌شود. کارت‌ها و
+  یکتایی اپلیکیشن به هیچ ستون تازه‌ای وابسته نیستند.
 - روی دیتابیس واقعی (live) هیچ migration اجرا نشد؛ اجرای مجاز آن تصمیم مالک
   است.
 - بازگشت:

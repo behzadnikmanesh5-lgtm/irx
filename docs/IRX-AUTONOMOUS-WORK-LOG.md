@@ -672,3 +672,35 @@ Merge؛ آزمون Safari دسکتاپ، Firefox و Android؛ بازبینی چ�
 PostgreSQL فعلی؛ پیاده‌سازی شکاف‌های feature-ای P1/P2 فهرست‌شده (فیلدهای
 کامل مخاطب، تحریم، اتاق مذاکره، اتاق قرارداد، چند حساب کانال، CSV بازار،
 برچسب کامل نمونه).
+
+
+## 32. Round 39 — کارت کامل مخاطب، ویرایش و یکتایی، تعارض دو سرور روی Postgres، پیام و قانون پیام اول
+
+صفر هزینه؛ **Test Verified** روی `stage-b/verify`، commit کد `60920f1`
+(run `50274644782`، job `155065361977`، **success**، 1m10s، Node `v22.24.0`).
+هیچ Merge، Push به `main`، Deploy، Preview publish، Secret change یا
+Migration روی دیتابیس واقعی انجام نشد. Stage B بازگشایی نشد؛ همهٔ B1–B10 و
+شواهد دور ۳۸ حفظ شد.
+
+| # | Register row | Change | File | Evidence |
+|---|---|---|---|---|
+| 119 | P1 1.1 | **کارت کامل مخاطب و ویرایش**: `contact-create`/`contact-edit` با ۱۳ فیلد (نام، عنوان، کانال، شرکت، کشور، شهر، ایمیل، تلفن، نقش، زبان، برچسب‌ها، وضعیت، یادداشت)؛ ایمیل نرمال و اعتبارسنجی‌شده (بد ۴۰۰)، تلفن ≥۷ رقم، برچسب یکتا؛ ویرایش فقط فیلدهای داده‌شده را عوض می‌کند؛ ذخیره در Postgres با ستون `contacts.email` (001) و ردیف `meta` با کلید `irx:contactcard:<id>` در همان تراکنش؛ خواندن ادغام؛ `scope.CHANGES` نوع `contact-edit`؛ صفحهٔ `VIEWS.contacts` با فرم کامل و شیت جزئیات (`openDetail`/`saveDetail`، ۱۳ فیلد). | `server/actions.js`، `server/db.js`، `server/scope.js`، `irx-command.html` | Test Verified (CI-PG: ۸ بررسی تازه — کارت/ستون/meta/ویرایش/۴۰۳ حساب C/۴۰۰ مالک/ماندگاری؛ CI-HTTP: ۴ بررسی؛ CI-Chrome: ۱۳ فیلد در شیت، ویرایش و بازخوانی در ۴۳۰ و ۱۲۸۰؛ `selftest`: ۸ بررسی) |
+| 120 | P1 1.2 | **یکتایی ایمیل و تلفن**: ایمیل در ستون `contacts.email` نوشته می‌شود و ایندکس `contacts_email_once` واقعاً اعمال می‌شود؛ ثبت دوم/ویرایش تکراری ۴۰۹ و بدون نوشتن؛ تلفن در هر دفترچهٔ حساب جدا (دو حساب یک شماره را می‌توانند)؛ فهرست `records` با ایمیل/تلفن تکراری ۴۰۹؛ `23505` در `store.commit` به ۴۰۹ نه ۵۰۳. | `server/actions.js`، `server/db.js`، `server/store.js` | Test Verified (CI-PG: ایندکس 001، ۴۰۹ ساخت و ویرایش، ۴۰۹ پس از Restart؛ CI-HTTP: ۴۰۹ حافظه و بلوک جداسازی؛ `selftest`: ۶ بررسی) |
+| 121 | P1 1.18 | **حذف/بازیابی پیام روی Postgres**: ساخت، حذف به سطل (`kind:"message"`)، ۴۰۳ حساب C برای `message-back`، بازگردانی حساب B با همان شناسه/متن/مالک، خواندن پس از Restart. | `tools/stage-b-pg-test.js` | Test Verified (CI-PG: ۳ بررسی + بررسی Restart) |
+| 122 | P1 1.15 | **تعارض واقعی دو سرور روی یک پایگاه**: دو سرور جدا (`8135`/`8139`) روی یک Postgres، نسخهٔ یکسان، دو `records` هم‌زمان با یک `at` → یکی ۲۰۰ و دیگری ۴۰۹، ردیف برنده در پایگاه و بازنده نه، نسخه `+1` (قفل ردیف `meta`). | `tools/stage-b-pg-test.js` | Test Verified (CI-PG: ۳ بررسی) |
+| 123 | P1 1.19 | **آزمون نام‌دار قانون پیام اول**: `SYSTEM` از `server/assistant.js` صادر شد و `selftest` سه بخش قانون را روی همان متن می‌سنجد؛ رفتار مدل آزموده نشده (کلید/هزینه). | `server/assistant.js`، `tools/selftest.js` | Test Verified (CI-SELFTEST: ۱ بررسی) |
+| 124 | Stage A/B fixes | **رفع‌های پیدا شده در CI**: `23505`→۴۰۹؛ شکل SQL پاک‌سازی کارت‌ها برای پایگاه بدل Stage A (`stage-a-gap` شکست و با `select`+`delete` شناخته‌شده سبز شد)؛ ۴۰۳ scope برای مخاطب ناموجود با حساب محدود (آزمون با مالک برای ۴۰۰)؛ خواندن شیت پس از ذخیره در آزمون Chrome (به‌جای `state` داخل IIFE). | `server/db.js`، `server/store.js`، `tools/stage-b-pg-test.js`، `tools/http-test.js`، `tools/browser-test.js` | Test Verified (CI: run `50272507633` شکست و پس از رفع، run `50274644782` سبز) |
+| 125 | P1/P2 acceptance | **به‌روزرسانی سند تطبیق و آمادگی انتشار**: ردیف‌های 1.1، 1.2، 1.15، 1.18، 1.19 و بخش‌های ۳/۴/۵ با شواهد واقعی این دور؛ سند آمادگی انتشار روی commit و شماره‌های CI تازه. | `docs/P1-P2-ACCEPTANCE-VERIFICATION.md`، `docs/RELEASE-READINESS-STAGE-B.md` | سند؛ شواهدش همان CI بالا |
+
+خروجی واقعی job 155065361977: `selftest` 913؛ `store-test` exit 0؛
+`http-test` 736؛ `stage-a-gap` 15؛ `outbox` 15؛ `offline` 13؛
+`stage-b-pg` 98؛ `browser-test` 128؛ Artifact `browser-shots` ۱۲ فایل،
+1,812,938 بایت، ID `17215564778`. اعداد داشبورد: تلفن `screens=1, height=932,
+panels=2, kpiCols=2`؛ فارسی تلفن `screens=1, panels=2`؛ دسکتاپ `screens=1.66,
+height=1331, panels=9, kpiCols=5`؛ فارسی دسکتاپ `screens=1.97, panels=9`.
+
+ادعا نمی‌شود: اجرای migration روی دیتابیس واقعی (live)؛ Publish/Deploy/Merge؛
+آزمون Safari دسکتاپ، Firefox و Android؛ اجرای واقعی مدل با قانون پیام اول؛
+شکاف‌های باقی‌ماندهٔ P1/P2 (1.3 پیوند تأمین‌کننده از HTTP، 1.5، 1.12/1.13،
+1.14، 2.5/2.6، 2.9، 2.12، 2.13، 2.14)؛ آزمون مالی/لجستیک/جلسه/تیکت/نشست
+روی PostgreSQL فعلی؛ Preview قدیمی.
