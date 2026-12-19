@@ -127,12 +127,12 @@
 | ۰٫۱ آزمون شش‌گانهٔ بازیابی روی Dev | **BLOCKED** | اندازه‌گیری `/api/backup/status`: `separate:false`، `why:"DATABASE_URL_DEV is not a connection string"`، `signing:{"ok":false}`؛ `/api/backup/selftest/last`: `stage:"none"` |
 | ۰٫۲ بکاپ معتبر: خطای خواندن بکاپ را رد کند؛ checksum امضاشده | **انجام شد** | `server/backup.js:331-340` (تنها `42P01` خالی)؛ `http-test` 459 (۴۰۹ بدون کلید)، 461 («the refusal names the key»)، 469 («never echoes the key») |
 | ۰٫۳ گارد نشست برای `/api/messages`، `/api/translate`، `/api/assistant` و گارد سرور برای `/irx-command.html` | **انجام شد** | `http-test` 90، 118، 125 (هر سه ۴۰۱)، 81-83 و 288 (`/irx-command.html`) |
-| ۰٫۴ هدرهای امنیتی و CSP گزارشی | **نیمه** | `http-test` 152-156 (nosniff، referrer، CSP گزارش‌گیری، بدون میزبان بیرونی)؛ **اعمال** CSP تصمیم مالک است |
+| ۰٫۴ هدرهای امنیتی و CSP | **انجام شد (دور ۴۱)** | `content-security-policy` اعمال‌شده (کپی report-only هم می‌ماند)، `frame-ancestors 'self'`، `x-frame-options: SAMEORIGIN`، HSTS فقط روی https؛ `http-test` (CSP اعمال‌شده، XFO، HSTS)؛ میزبان بیرونی فرم فقط با `https:` — تصمیم مالک برای میزبان فرم |
 | ۰٫۵ `audit_event` | **BLOCKED** | نیازمند تأیید Migration 001 |
 | ۰٫۶ و ۰٫۷ مهاجرت نسخه‌دار و نوشتن ردیفی | **BLOCKED** | نیازمند تأیید Migration و PASS بازیابی |
 | ۰٫۸ حذف نرم با revision | **BLOCKED** | وابسته به ۰٫۷؛ حذف نرم فعلی سطل آشغال آزمون‌شده است (`http-test` 635، 656) |
 | ۰٫۹ صف ارسال با `outbox` | **BLOCKED** | idempotency در همان پروسه آزمون‌شده (`http-test` 502، 519، 522)؛ صف پایدار نیازمند Migration |
-| ۱٫۱۶ آزمون رابط موبایل | **باز** | شاهد مالک روی گوشی لازم است؛ در این محیط ساخته نمی‌شود |
+| ۱٫۱۶ آزمون رابط موبایل | **نیمه — CHROME PASS، شاهد مالک روی گوشی باز** | `browser-test` در دو viewport (430x932 و 1280x800) و دو زبان برای اتاق‌ها و نماهای جدید؛ شاهد مالک روی دستگاه خودش همچنان لازم است |
 | ۱٫۱۷ گزارش اجرایی کامل | **نیمه** | گزارش و CSV آزمون‌شده (`http-test` 217-256)؛ «کامل» تعریف نشده |
 | ۱٫۱۹ ایمنی پیام اول | **انجام شد (قانون)** | assert نام‌دار روی متن `assistant.SYSTEM` در `selftest`؛ رفتار مدل واقعی باز (کلید/هزینه) |
 | ۱٫۳، ۱٫۵ چند تأمین‌کننده و برداشتن پیوند | **انجام شد** | CI-HTTP و CI-PG بخش ۵؛ `supplier-remove` با دلیل، حفظ پیشنهاد، توقف مکاتبه؛ دو تأمین‌کننده و دو رشته |
@@ -147,6 +147,10 @@
 | G27/G31 — شرایط پرداخت ساخت‌یافته/چک و خلاصهٔ مالی دوره‌ای | **انجام شد (دور ۴۱)** | `server/paymentterms.js`؛ روی پرونده/پیشنهاد و در ستون `payment_terms` با نشان `IRX_PAY_V1:`؛ `server/finance.js` و `/api/finance-summary`؛ CI-PG/HTTP/SELFTEST/STORE/CHROME |
 | G22 — کنترل افشا | **انجام شد (دور ۴۱)** | `server/disclosure.js` و `/api/disclosure`؛ فیلدهای مجاز به تفکیک موضوع، `held` با `showcase.signs`، `review` مالک/مدیر/انطباق؛ CI-PG/HTTP/SELFTEST/STORE/CHROME |
 | G19/G23/G24 — نماهای اتاق‌ها و خلاصهٔ مالی در صفحهٔ فرمان | **انجام شد (دور ۴۱)** | `irx-command.html`: مذاکره، قرارداد، تحریم، بازار، افشا و فرم خلاصهٔ مالی؛ CI-CHROME در هر دو viewport و هر دو زبان |
+| دور ۴۲ — CSRF/همان‌مبدأ و سقف نوشتن اتاق‌ها | **انجام شد (دور ۴۲)** | `auth.sameOrigin` و `tooManyRoomWrites` (۲۴۰ در دقیقه برای هر نشانی) روی POST `negotiations`/`sanctions`/`contracts`/`market`/`disclosure`؛ CI-HTTP (`round42Test`: نوشتن بین‌سایتی ۴۰۳، همان‌مبدأ ۲۰۰/۴۰۰، نوشتن ۲۴۱ام ۴۲۹) |
+| دور ۴۲ — خواندن آمادگی پایلوت | **انجام شد (دور ۴۲)** | `server/readiness.js` و `GET /api/pilot-readiness` (نقش `report:read`؛ ۶ بررسی الزامی و ۴ مشورتی، بدون رمز/میزبان/رکورد)؛ CI-HTTP/CI-STORE/CI-PG (دو بار: پیش و پس از Restart، `ready:true` روی Postgres 001–005)/CI-CHROME (نمای `readiness`) |
+| دور ۴۲ — نماهای اسناد، تیکت‌ها و محموله‌ها | **انجام شد (دور ۴۲)** | `irx-command.html`: `documents` (بارگذاری/فهرست/تأیید/رد/فایل خام)، `tickets` (ایجاد/فهرست/پاسخ/بستن)، `logistics` (ایجاد/فهرست/رویداد)؛ CI-CHROME |
+| دور ۴۲ — بازبینی پوشش پشتیبان | **تأییدشده با خواندن کد** | `backup.js` جدول `meta` را کامل می‌خواند و بازمی‌نویسد، پس همهٔ رکوردهای meta-محور (حساب/نشست، مذاکره، قرارداد، سند، تیکت، محموله، وصول، افشا، بازار، تحریم) در backup/restore هستند؛ اجرای واقعی Backup/Restore روی Dev منتظر تصمیم مالک (۰٫۱) است |
 
 هر گامی که در این جدول نیست، همان‌گونه که در جدول‌های بالا آمده باز است. شاهد
 این ردیف‌ها commit کد `cbd7007` و run `50352841752` (job `155334350287`،

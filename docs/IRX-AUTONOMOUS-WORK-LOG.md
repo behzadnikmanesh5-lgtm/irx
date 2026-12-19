@@ -829,3 +829,30 @@ run `50427273426`، job `155591820830` — **success** (52s)، Node `v22.24.0`. 
 - `partyLink` با همان `requestId` که `requestOpen` خودش پیوند داده بود ۴۰۹ می‌شد؛ آزمون‌ها اکنون یک حساب کانال پیوند می‌کنند (commit `4383559`).
 - در آزمون PG، `versionBefore` پیش از نوشتن‌های ۴۱ خوانده می‌شد و مقایسهٔ Restart می‌شکست؛ اکنون `versionAtRestart` درست پیش از Restart خوانده می‌شود، و حساب `c` که نشستش در آزمون‌های پیشین لغو شده بود برای ۴۰۳ افشا با حساب تأمین‌کننده `a` عوض شد (commit `ecbe8a7`).
 - یک بار `browser-test` در شروع Chrome با خطای dbus نتوانست پورت را در ۲۵ ثانیه باز کند و در اجرای بعدی سبز شد؛ علت در کد صفحه دیده نشد.
+
+## 37. Round 42 — operational hardening and pilot readiness
+
+All changes below are committed on `stage-b/verify` (code commit `9bf7c05` and the
+documentation commit for this section) and run in CI; the real run numbers are in the
+green-run record beneath the table. No Merge, Deploy, Preview publish, real migration,
+Secret change, cost or real message/payment; Acquisition stayed paused.
+
+| # | Area | Change | File |
+|---|---|---|---|
+| 160 | Security — same-origin on the rooms | `auth.sameOrigin` now guards POST on `/api/negotiations`, `/api/sanctions`, `/api/contracts` and `/api/market` (disclosure already had it from round 41): a session-cookie write with `sec-fetch-site: cross-site` or a foreign `Origin` answers 403; a same-origin write still reaches the route. | `server/index.js` |
+| 161 | Security — room write cap | The four rooms and disclosure share one allowance of 240 writes per minute per address (kept apart from the owner's `/api/action` allowance of 120); the 241st answers 429. | `server/index.js` |
+| 162 | Pilot readiness reading | New `server/readiness.js` and `GET /api/pilot-readiness` (role `report:read`; 405 on non-GET; 401 without a session): 6 required checks (PostgreSQL storage, trade tables, owner column, 5/5 owner indexes, owner sign-in configured, audit trail in the database) and 4 advisory checks (second factor, durable outbox, `BACKUP_SIGNING_KEY`, separate development database), `ready` true only when all required pass, per-level counts, record counts, no secret/host/connection string/record. `/api/readiness` still serves the historical `docs/READINESS-REPORT.md`. | `server/readiness.js` (new), `server/store.js`, `server/index.js` |
+| 163 | Command page views | New views and nav entries: `documents` (load, upload a file through the browser as base64, verify/reject with a reason, raw file link, metadata-removed flag), `tickets` (load, open, reply, close with reason), `logistics` (load, create shipment, record an event, simulated count apart from recorded), `readiness` (load the checks table); each write reloads its list; Persian and English labels. `tickets` moved to Communications, `readiness` to Settings; `documents` and `logistics` are no longer phase placeholders. | `irx-command.html` |
+| 164 | Data stability review | `server/backup.js` covers the `meta` table whole, so every meta-keyed module (accounts, sessions, TOTP step, sign-in window, negotiations, contracts, documents, tickets, shipments, collections, invoices, disclosure, sanctions, market, rewards) is inside a backup and a restore beside the trade tables; restore validates signature and checksum in one transaction. Code-inspected; a real dump/restore against Dev still needs `DATABASE_URL_DEV` and the signing key (owner). | `server/backup.js` (read) |
+| 165 | Tests | `store-test`: readiness in memory (not ready, storage check required and failing, no connection string). `http-test` `round42Test`: cross-site 403 on the four rooms and disclosure, same-origin reaches them; readiness 401/403/405/200 in memory; the 241st room write from one address is 429. `stage-b-pg-test` 7c + after Restart: `ready:true` on PostgreSQL with the required checks passed and the audit trail in the database, supplier 403. `browser-test` `roomsScenario`: the four new views render with no overflow in both viewports; the readiness load shows the check table with no error; Persian RTL. | `tools/store-test.js`, `tools/http-test.js`, `tools/stage-b-pg-test.js`, `tools/browser-test.js` |
+| 166 | Report | The single comprehensive report of this round: what is complete and tested, what remains, which tests were not run, and exactly which owner decisions and permissions are needed. | `docs/IRX-ROUND-42-PILOT-READINESS-REPORT.md` (new), `docs/MASTER-REMAINING-WORK.md` |
+
+### نتیجهٔ CI این گام (commit `9bf7c05`)
+
+run `50430995620`، job `155604152252` — **success** (1m16s)، Node `v22.24.0`. خروجی واقعی job:
+`selftest` **952**؛ `store-test` exit 0؛ `http-test` **778**؛ `stage-a-gap` **15**؛
+`outbox` **15**؛ `offline` **13**؛ `stage-b-pg` **153** روی PostgreSQL 16.16 یک‌بارمصرف (001–005، ۳۰ جدول ۰۰۱–۰۰۳، ستون‌های ۰۰۴/۰۰۵، ۴۶ جدول در schema؛ `ready:true` پیش و پس از Restart)؛
+`browser-test` **169** با `Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800)؛ Artifact `browser-shots`: ۱۴ فایل (2,085,017 بایت، ID `17286416070`، SHA256 `6cb72e4d4824bc77bcf0bea6ed482242ab115b4f65ec3e81b0b4b3ef37120a00`).
+`migration-check` 20؛ `matrix-count` ۱۱۰ ردیف (۲۳ آزمون نام‌برده)؛ `env-check` ۳۲ نام / ۲۳ خوانده‌شده.
+
+نکتهٔ فنی این گام: `server/readiness.js` پیوند `store`/`auth`/`backup` را در زمان خواندن می‌گیرد نه در زمان بارگذاری، چون خود `store.js` این فایل را بارگذاری می‌کند و پیوند چرخه‌ای در سطح ماژول به هر دو نیمه‌ساخته می‌داد.
