@@ -2726,6 +2726,34 @@ ok("the audit trail can be read, and only read",
   ok("that account signs in with its password alone", reza.ok === true && reza.role === "sales",
     reza.error);
 
+  /* The trade desk holds every row of the company and may replace it, so it needs
+     the second factor as the manager does (round 50: the roadmap's A14). */
+  const rbacRules = require("../server/rbac.js");
+  ok("the trade role needs a second factor, and the sales, supplier and auditor roles do not",
+    rbacRules.needsSecondFactor("trade") === true &&
+    rbacRules.SECOND_FACTOR.indexOf("trade") >= 0 &&
+    rbacRules.needsSecondFactor("sales") === false &&
+    rbacRules.needsSecondFactor("supplier") === false &&
+    rbacRules.needsSecondFactor("auditor") === false);
+  const tradeInvite = await accounts.create({ name: "Nima Rahimi",
+    email: "nima@example.com", role: "trade" }, "owner");
+  const tradeFirst = await accounts.accept({ token: tradeInvite.token,
+    password: "cedar-market-7" });
+  ok("a trade account is not active from the password alone: it gets a secret first",
+    tradeFirst.status === 428 && tradeFirst.step === "mfa" &&
+    String(tradeFirst.secret).length >= 10, JSON.stringify(tradeFirst).slice(0, 120));
+  const tradeDone = await accounts.accept({ token: tradeInvite.token,
+    password: "cedar-market-7", mfaSecret: tradeFirst.secret,
+    code: mfa.code(tradeFirst.secret, Date.now()) });
+  ok("the trade account is active once its authenticator is proved",
+    tradeDone.ok === true && tradeDone.account.active === true &&
+    tradeDone.account.mfa === true && tradeDone.account.mfaRequired === true,
+    tradeDone.error);
+  const nima = await accounts.signin({ email: "nima@example.com",
+    password: "cedar-market-7", code: mfa.code(tradeFirst.secret, Date.now()) });
+  ok("the trade account signs in with its password and its own code",
+    nima.ok === true && nima.account && nima.account.role === "trade", nima.error);
+
   /* A role that needs a second factor cannot be handed to an account that has none. */
   ok("a role that needs a second factor is not given to an account without one",
     (await accounts.setRole(reza.account.id, "finance", "owner")).ok === false);

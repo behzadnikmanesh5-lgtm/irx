@@ -647,6 +647,55 @@ async function main() {
       JSON.stringify([mfaInvited.status, mfaFirst.status, mfaDone.status, mfaSigned.status,
         mfaAgain.status, mfaAgain.body && mfaAgain.body.error]).slice(0, 240));
 
+    /* ---- 10c. The reverse auction on the trade tables: a sealed bid, a second
+       version and the owner's award are written before the restart and read back
+       after it (auctions, auction_participants, auction_bids - migration 002) ---- */
+    const auctionRfq = await ask(port1, "/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", message: "PG flow reverse auction",
+        company: "PG Flow Auction Co", email: "auction.flow@example.com",
+        country: "Germany", quantity: "500 kg", unit: "kg", incoterm: "CIF" }) });
+    const auctionRfqId = String((auctionRfq.body && auctionRfq.body.id) || "");
+    const auctionMade = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqId, currency: "USD",
+        qty: "500", unit: "kg", minutes: "60" }) });
+    const auctionId = String((auctionMade.body && auctionMade.body.id) || "");
+    const auctionInvite = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-invite", auctionId: auctionId,
+        supplierId: "SUP-000002" }) });
+    const auctionAccept = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-accept", auctionId: auctionId,
+        supplierId: "SUP-000002" }) });
+    const auctionOpen = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-open", auctionId: auctionId }) });
+    const auctionFirst = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
+        supplierId: "SUP-000002", price: "1150", currency: "USD",
+        requestKey: "PGFLOW-B1" }) });
+    const auctionNext = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
+        supplierId: "SUP-000002", price: "1130", currency: "USD",
+        requestKey: "PGFLOW-B2" }) });
+    const auctionAwarded = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-award", auctionId: auctionId,
+        bidId: auctionFirst.body && auctionFirst.body.id,
+        reason: "best total cost and transit" }) });
+    ok("pg-flow: the reverse auction opens, a sealed bid is taken in two versions and the owner awards one with a reason",
+      auctionRfq.status === 200 && auctionRfqId.length > 0 &&
+      auctionMade.status === 200 && auctionId.indexOf("AUC-") === 0 &&
+      auctionInvite.status === 200 && auctionAccept.status === 200 &&
+      auctionOpen.status === 200 && auctionOpen.body.answer &&
+      auctionOpen.body.answer.status === "running" &&
+      auctionFirst.status === 200 && auctionFirst.body.answer &&
+      auctionFirst.body.answer.version === 1 &&
+      auctionNext.status === 200 && auctionNext.body.answer &&
+      auctionNext.body.answer.version === 2 &&
+      auctionAwarded.status === 200,
+      JSON.stringify([auctionRfq.status, auctionRfqId, auctionMade.status, auctionId,
+        auctionInvite.status, auctionAccept.status, auctionOpen.status,
+        auctionFirst.status, auctionNext.status, auctionAwarded.status,
+        auctionAwarded.body && auctionAwarded.body.error]).slice(0, 280));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -681,6 +730,35 @@ async function main() {
       JSON.stringify([mfaAfterAgain.status, mfaAfterAgain.body && mfaAfterAgain.body.error,
         mfaAfterIn.status, mfaAfterIn.body && mfaAfterIn.body.error,
         stillClosed.status]).slice(0, 240));
+
+    /* ---- 11c. The awarded auction and its bid versions read back from the
+       trade tables after the restart ---- */
+    const auctionAfter = await ask(port2, "/api/state",
+      { headers: { cookie: owner2.cookie } });
+    const auctionData = (auctionAfter.body && auctionAfter.body.data) || {};
+    const auctionRow = (auctionData.auctions || []).filter(function (one) {
+      return one && one.id === auctionId;
+    })[0] || {};
+    const auctionBids = (auctionData.bids || []).filter(function (one) {
+      return one && one.auctionId === auctionId;
+    });
+    const auctionParts = (auctionData.participants || []).filter(function (one) {
+      return one && one.auctionId === auctionId;
+    });
+    ok("pg-flow: the awarded auction, its two bid versions and the supplier's acceptance read back after the restart",
+      auctionAfter.status === 200 && auctionRow.id === auctionId &&
+      auctionRow.status === "awarded" &&
+      auctionRow.chosenBidId === (auctionFirst.body && auctionFirst.body.id) &&
+      auctionRow.chosenReason === "best total cost and transit" &&
+      auctionBids.length === 2 &&
+      auctionBids.every(function (one) { return one.supplierId === "SUP-000002"; }) &&
+      auctionBids.some(function (one) { return one.version === 1 && one.price === 1150; }) &&
+      auctionBids.some(function (one) { return one.version === 2 && one.price === 1130; }) &&
+      auctionParts.length === 1 && auctionParts[0].supplierId === "SUP-000002" &&
+      auctionParts[0].status === "accepted",
+      JSON.stringify([auctionAfter.status, auctionRow.id, auctionRow.status,
+        String(auctionRow.chosenBidId || ""), auctionBids.length, auctionParts.length,
+        auctionParts[0] && auctionParts[0].status]).slice(0, 280));
 
     const requestsAfter = await ask(port2, "/api/requests",
       { headers: { cookie: owner2.cookie } });

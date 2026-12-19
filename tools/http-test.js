@@ -1333,7 +1333,38 @@ async function ownerListsTest() {
     }
     const repLinked = await account("lists.rep.a@example.com", "Rep A", repAId);
     const repOther = await account("lists.rep.b@example.com", "Rep B", "REP-NOT-A-REP");
-    const trader = await account("lists.trade@example.com", "Trader", "", "trade");
+    /* The trade desk holds every row and may replace it, so its account is not
+       active until an authenticator is proved (round 50: the role joined the
+       second-factor list, the roadmap's A14). */
+    const mfaRule = require("../server/mfa.js");
+    const traderInvite = await askL("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Trader",
+        email: "lists.trade@example.com", role: "trade" }) });
+    const traderToken = String((traderInvite.body && traderInvite.body.token) || "");
+    const traderFirst = await askL("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: traderToken, password: "lists-pass-9" }) });
+    const traderSecret = String((traderFirst.body && traderFirst.body.secret) || "");
+    const traderDone = await askL("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: traderToken, password: "lists-pass-9",
+        mfaSecret: traderSecret, code: mfaRule.code(traderSecret, Date.now()) }) });
+    const traderLogin = await askL("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "lists.trade@example.com", password: "lists-pass-9",
+        code: mfaRule.code(traderSecret, Date.now()) }) });
+    ok("a trade account is not activated without an authenticator, and signs in with its own code",
+      traderInvite.status === 200 && traderToken.length >= 8 &&
+      traderFirst.status === 428 && traderSecret.length >= 10 &&
+      traderDone.status === 200 && traderDone.body.account &&
+      traderDone.body.account.mfa === true &&
+      traderLogin.status === 200 && traderLogin.body.role === "trade" &&
+      traderLogin.body.mfa === true,
+      JSON.stringify([traderInvite.status, traderFirst.status, traderDone.status,
+        traderLogin.status, traderLogin.text.slice(0, 80)]).slice(0, 200));
+    const trader = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(traderLogin.headers.get("set-cookie") || "").split(";")[0],
+      id: String((traderLogin.body && (traderLogin.body.account || traderLogin.body) || {}).id || "") };
     ok("the representative's account is linked to its representative",
       Boolean(repLinked.cookie) && Boolean(repOther.cookie) && Boolean(trader.cookie));
     const payDeal = "DEAL-PAY-1";

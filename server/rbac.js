@@ -171,9 +171,12 @@ function label(role, fa) {
    their own. The test is what the role can reach: a role that may hand out an
    account, replace records, turn on the migration, read or move money, or sign off
    compliance can take the whole company with one stolen password, so its account is
-   not activated until its owner has proved an authenticator. The other roles may
-   sign in with one factor and enrol a second one later. */
-const SECOND_FACTOR = ["owner", "manager", "finance", "compliance"];
+   not activated until its owner has proved an authenticator. The trade desk holds
+   `records:all` and `records:write` — every row of the company, and the right to
+   replace it — so it is on the list with the manager, the finance and the
+   compliance roles (round 50; the roadmap's A14). The other roles may sign in
+   with one factor and enrol a second one later. */
+const SECOND_FACTOR = ["owner", "manager", "finance", "compliance", "trade"];
 
 function needsSecondFactor(role) {
   return SECOND_FACTOR.indexOf(String(role || "")) !== -1;

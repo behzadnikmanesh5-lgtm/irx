@@ -278,8 +278,10 @@ function load() {
       (out.data.storage === "memory"
         ? " — the accounts live in this process and a restart forgets them."
         : " — accounts and sessions survive a restart.") +
-      " Seven roles sign in with one factor; " + (out.data.secondFactor || []).join(", ") +
-      " need a proved authenticator first.";
+      " " + (out.data.secondFactor || []).join(", ") +
+      " need a proved authenticator first; the other " +
+      Math.max(0, ALL_ROLES.length - (out.data.secondFactor || []).length) +
+      " roles sign in with one password and may enrol one later.";
     render();
     return ask("/api/accounts/sessions").then(function (open) {
       renderSessions((open.data && open.data.sessions) || []);
