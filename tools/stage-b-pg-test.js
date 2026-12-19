@@ -1630,6 +1630,7 @@ async function main() {
       JSON.stringify(actions.slice(0, 12)));
     const auditCount = Number((await one("select count(*)::int as n from audit_event")).n);
     const versionBefore = Number((await ask(port, "/api/health")).body.version);
+    let versionAtRestart = versionBefore;
 
     /* ---- 7b. Round 41 on Postgres: the structured payment term and cheque,
        the supplier hold on the paths that write, the review of a held text,
@@ -1794,7 +1795,7 @@ async function main() {
     const r41DiscRead = await ask(port, "/api/disclosure?id=" + encodeURIComponent(r41DiscId),
       { headers: { cookie: ownerCookie } });
     const r41DiscOther = await ask(port, "/api/disclosure?id=" + encodeURIComponent(r41DiscId),
-      { headers: { cookie: c.cookie } });
+      { headers: { cookie: a.cookie } });
     const r41DiscMeta = await one("select value from meta where key = $1",
       ["irx:disclose:" + r41DiscId]);
     ok("a held disclosure leaves nothing in Postgres until it is released, then only the named fields",
@@ -1892,6 +1893,9 @@ async function main() {
       r41GifRaw.text.indexOf("pg-pixels") >= 0,
       JSON.stringify([r41GifMade.status, r41GifMade.body.document &&
         r41GifMade.body.document.file]).slice(0, 180));
+    /* The version the restart is compared with is read after the round-41
+       writes: a change made before the restart is in the document it reads. */
+    versionAtRestart = Number((await ask(port, "/api/health")).body.version);
 
     /* A legacy case written before the payload marker existed and with no
        owner: the restarted server must still read it as it was. */
@@ -1908,7 +1912,7 @@ async function main() {
     ok("the server starts again on the same Postgres", server2.up === true, server2.log());
     if (!server2.up) return;
     ok("the restart reads the same version and the trade core from Postgres",
-      server2.health.version === versionBefore && server2.health.storage === "postgres" &&
+      server2.health.version === versionAtRestart && server2.health.storage === "postgres" &&
       server2.health.trade === true && server2.health.owner === true &&
       Boolean(server2.health.ownerIndexes) &&
       Number(server2.health.ownerIndexes.present) === 5, JSON.stringify(server2.health));
