@@ -1212,3 +1212,33 @@ run `50540258843`، job `155946248069` — **success**، ۲m 12s، Node `v22.24.
 همان job سبز (exit 0)؛ `migration-check`، `matrix-count`، `env-check`، `secret-scan`،
 `site-test`، `publish-site --check` و `pages` گام‌های پیشین همان job سبز (exit 0).
 `https://github.com/behzadnikmanesh5-lgtm/irx/actions/runs/50540258843`.
+
+---
+
+## ۴۶. دور ۵۲ — خطاهای قابل ردیابی بدون افشای اطلاعات (G36، بند ۲۵۸): شناسهٔ درخواست روی هر پاسخ، خط ساخت‌یافته در لاگ برای هر پاسخ ناموفق `/api/`، و بلوک وابستگی در `/api/health` با ۵۰۳
+
+commit کد و آزمون: `0da5bbb` (فقط روی `stage-b/verify`؛ commit مستندات همین پرونده است). پیوند خریدار حراج دور ۵۱ دست‌نخورده ماند.
+
+| # | بند/موضوع | چه شد | کجا |
+|---|---|---|---|
+| 218 | بند ۲۵۸ (G36) — خطاهای قابل ردیابی بدون افشا | هر پاسخ سرور سرآیند `x-irx-request-id` دارد (`RQ-` + زمان base36 + ۳ بایت تصادفی hex؛ بی‌حساب، بی‌نشانی، بی‌رکورد، بی‌هدر و بی‌بدن). هر پاسخ خطای JSON (status ≥ 400) همان شناسه را در بدن به‌نام `requestId` می‌آورد؛ پاسخ موفق بدن خود را دست‌نخورده نگه می‌دارد. هر پاسخ ناموفق `/api/` هنگام تمام‌شدن یک خط ساخت‌یافته در لاگ سرور می‌نویسد: `[irx] request id=… method=… path=… status=… ms=…`؛ مسیر پیش از `?` بریده می‌شود (پس جست‌وجو/ایمیل/توکن در query هرگز به لاگ نمی‌رسد). خطای کنترل‌نشدهٔ درخواست هم با همان شناسه در لاگ و پاسخ ۵۰۰ از `sendJSON` (پس با شناسه در سرآیند و بدن) ثبت می‌شود. پاسخ ۵۰۳ «busy» و همهٔ ردهای `sendJSON` (401/403/404/405/409/429/500/503) بدون تغییر در هر مسیر همان شناسه را می‌گیرند. هیچ stack، SQL یا رشتهٔ اتصال به پاسخ افزوده نمی‌شود. | `server/index.js` (`nextRequestId`، `logPath`، `sendJSON`، سرور `createServer`) |
+| 219 | بند ۲۵۸ — بلوک وابستگی `/api/health` و ۵۰۳ | `/api/health` اکنون `dependencies.database` دارد: `required` فقط در فرایند زنده (`env.production`) درست است؛ `ok` فقط وقتی رکوردها واقعاً در PostgreSQL‌اند (`snap.storage === "postgres"`)؛ `storage` و `reason` (جملهٔ کوتاه خود snapshot؛ بی‌میزبان/رمز/رشته). وابستگی الزامی که ok نیست پاسخ را **۵۰۳** می‌کند (`ok:false`)؛ پیش‌نمایش روی حافظه (یا محیط blocked) همچنان **۲۰۰** می‌دهد و در بلوک می‌گوید پایگاه داده نیست و الزامی نیست. فیلدهای پیشین (`storage`، `version`، `auth`، `env`، `started`، `sandboxed`، `blocked`، `dev`، `writes`، `saves`، `pool`، `trade`، `road`، `cost`، `owner`، `ownerIndexes`، `outbox`) بی‌تغییرند. | `server/index.js` (`dependencies`، `dependenciesReady`، مسیر `/api/health`) |
+| 220 | آزمون‌ها | `tools/http-test.js`: سناریوی تازهٔ `traceableErrorTest` (پیش‌نمایش روی حافظه، رمز تنظیم‌شده، پورت 8116) — ۱۰ بررسی: سلامت ۲۰۰ با بلوک وابستگی غیرالزامی و بی‌رشتهٔ اتصال؛ شناسه در سرآیند و نه در بدن موفق؛ خواندن ردشده `/api/state?secret=marker-value-1&token=abc` ۴۰۱ با شناسه در سرآیند و بدن، بی‌stack/رشتهٔ اتصال/نشانگر؛ دو شناسهٔ متفاوت برای دو درخواست؛ ۴۰۴ نقطهٔ ناشناخته با شناسه؛ وجود خط `[irx] request id=<id> method=GET path=/api/state status=401 ms=` در لاگ و نبودن `marker-value-1`/`token=abc`/`postgresql://`/` at Object.` در لاگ؛ ورود نادرست ۴۰۱ با شناسه و خط ساخت‌یافتهٔ خود (`method=POST path=/api/auth/login status=401`). `productionOpenTest`: حلقهٔ شروع ۵۰۳ را هم «بالا» می‌شمارد و سلامت **۵۰۳** با `required:true`، `ok:false`، `storage:"memory"`، `requestId` برابر سرآیند و بی‌رشتهٔ اتصال را می‌سنجد. `productionNoDbTest`: همان ۵۰۳ و بلوک وابستگی و شناسه. `tools/offline-test.js` (۱۳ → ۱۴): پیش‌نمایش با پایگاه دادهٔ بریده سلامت ۲۰۰ با `"dependencies":{"database":{"required":false,"ok":false`، سرآیند شناسه و بی‌رشتهٔ اتصال. `tools/stage-b-pg-flow-test.js` (۶۹، پس از Restart واقعی روی PostgreSQL): `dependencies.database.ok:true`، `storage:"postgres"`، `required:false`. | `tools/http-test.js`، `tools/offline-test.js`، `tools/stage-b-pg-flow-test.js` |
+| 221 | جدول ۳۲۱ | یک بند تغییر کرد: **۲۵۸** از «جزئی» به «کامل» (**۲۰۶ کامل ۶۴٫۲٪، ۹۹ جزئی ۳۰٫۸٪، ۱۳ نیست ۴٫۰٪، ۳ مالک ۰٫۹٪**؛ جمع ۳۲۱، جمع دقیق درصدها ۱۰۰٫۰، جمع یک‌رقمی ۹۹٫۹). هیچ بند بسته‌شده‌ای باز نشد؛ ردیف‌های دور ۴۴–۵۱ (جز ۲۵۸) دست‌نخورده‌اند. | `docs/IRX-ROUND-43-RECONCILIATION-321.md` §۲، ردیف ۲۵۸، §۵؛ `docs/IRX-ROUND-52-REPORT.md` |
+
+### نتیجهٔ CI این گام (commit `0da5bbb`)
+
+run `50552421903`، job `155984281646` — **success**، ۱m 47s، Node `v22.24.0` (اولین push سبز بود).
+خروجی واقعی job: `offline-test` **14** (۱۴ بررسی، سرور با پایگاه دادهٔ بریده زنده ماند)؛
+`stage-b-pg` **153**؛ `backup-pg` **15**؛ `stage-b-pg-flow` **69** روی PostgreSQL 16.16
+یک‌بارمصرف (زنجیره + Restart واقعی + جداسازی + مجوزها)؛ `browser-test` **291** با
+`Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800)؛ `firefox-test` **90** با
+`Firefox 162.0` (desktop واقعی 1280×714، phone واقعی 500×846)؛ `outbox-test` **15**؛
+Artifact `browser-shots`: ۲۰ فایل (2,547,484 بایت، ID `17336226221`، SHA256
+`52a12116a74cccdd32afa8fdf5c9bde79dadf45d763348e11a54aae0fdf8baee`).
+گام Stage A (selftest، store-test، http-test، stage-a-gap) و گام‌های
+`pages`، `secret-scan`، `site-test`، `publish-site --check`، `migration-check`،
+`matrix-count`، `env-check` در همان job سبز (exit 0)؛ شمارش‌های داخل گام Stage A بالای
+بُریدگی لاگ این ابزار است (در job پیشین `selftest` ۹۶۵ خوانده شد و در این دور کد
+`selftest` تغییری نداشت).
+`https://github.com/behzadnikmanesh5-lgtm/irx/actions/runs/50552421903`.
