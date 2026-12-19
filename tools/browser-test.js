@@ -428,45 +428,51 @@ async function portalScenario(page, viewport, data) {
   await accessibility(page, label + " signed out");
   const started = Date.now();
   await signIn(page, data.email, PASS);
+  /* The portal carries more than one table now: the listings and the saved
+     lists have tables of their own, so the buyer's cases are read from the
+     case table itself (the one marked data-reqtable), not from every row of
+     the page. The check is the same check: the buyer's two cases and their
+     path filter. */
+  const reqRows = "#app table[data-reqtable] tbody tr";
   const ready = await page.waitFor("document.querySelector('#pathPick') !== null && " +
-    "document.querySelectorAll('#app table tbody tr').length >= 2", 10000);
+    "document.querySelectorAll('" + reqRows + "').length >= 2", 10000);
   const elapsed = Date.now() - started;
   ok(label + ": the buyer signs in and its two cases with their path filter load in under 8 s",
     ready && elapsed < 8000, elapsed + " ms");
   await layout(page, label + " signed in");
   await accessibility(page, label + " signed in");
   const labels = await page.ev("(function(){var out=[];" +
-    "document.querySelectorAll('#app table tbody tr').forEach(function (tr) {" +
+    "document.querySelectorAll('" + reqRows + "').forEach(function (tr) {" +
     "out.push(tr.textContent.replace(/\\s+/g,' ').trim());});return out;})()");
   ok(label + ": each case carries its trade path label, not the raw key only",
     labels.some(function (one) { return one.indexOf("Saffron") >= 0 && one.indexOf("Export") >= 0; }) &&
     labels.some(function (one) { return one.indexOf("Dates") >= 0 && one.indexOf("Domestic") >= 0; }),
     JSON.stringify(labels));
-  const tableInScroll = await page.ev("(function(){var t=document.querySelector('#app table');" +
+  const tableInScroll = await page.ev("(function(){var t=document.querySelector('#app table[data-reqtable]');" +
     "return Boolean(t&&t.parentElement&&t.parentElement.classList.contains('scroll')&&" +
     "getComputedStyle(t.parentElement).overflowX==='auto');})()");
   ok(label + ": the case table sits in a horizontal scroll wrapper", tableInScroll === true);
   await page.setValue("#pathPick", "export");
-  const onlyExport = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+  const onlyExport = await page.waitFor("(function(){var rows=document.querySelectorAll('" + reqRows + "');" +
     "return rows.length===1&&rows[0].textContent.indexOf('Saffron')>=0&&" +
     "rows[0].textContent.indexOf('Export')>=0;})()", 5000);
   ok(label + ": the path filter keeps the export case only", onlyExport);
   await page.setValue("#pathPick", "domestic");
-  const onlyDomestic = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+  const onlyDomestic = await page.waitFor("(function(){var rows=document.querySelectorAll('" + reqRows + "');" +
     "return rows.length===1&&rows[0].textContent.indexOf('Dates')>=0&&" +
     "rows[0].textContent.indexOf('Domestic')>=0;})()", 5000);
   ok(label + ": the path filter keeps the domestic case only", onlyDomestic);
   await page.setValue("#pathPick", "");
-  const allAgain = await page.waitFor("document.querySelectorAll('#app table tbody tr').length >= 2", 5000);
+  const allAgain = await page.waitFor("document.querySelectorAll('" + reqRows + "').length >= 2", 5000);
   ok(label + ": the filter returns to every case", allAgain);
-  const before = await page.ev("document.querySelectorAll('#app table tbody tr').length");
+  const before = await page.ev("document.querySelectorAll('" + reqRows + "').length");
   await page.setValue("#product", "Pistachio kernels");
   await page.setValue("#qty", "5 tons");
   await page.setValue("#path", "import");
   await page.setValue("#dest", "DE");
   await page.submit("#req");
   const created = await page.waitFor("document.body.textContent.indexOf(\"The request was opened.\") >= 0 && " +
-    "document.querySelectorAll('#app table tbody tr').length === " + (before + 1) +
+    "document.querySelectorAll('" + reqRows + "').length === " + (before + 1) +
     " && document.body.textContent.indexOf('Pistachio kernels') >= 0", 10000);
   ok(label + ": the buyer opens a request through the page and it appears with its path label",
     created && (await page.ev("document.body.textContent.indexOf('Import') >= 0")) === true);

@@ -209,7 +209,7 @@
       return String(r.path || "") === S.pathFilter;
     }) : all;
     if (!rows.length) return "<div class='empty'>" + esc(t("none")) + "</div>";
-    return "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("id")) +
+    return "<div class='scroll'><table data-reqtable><thead><tr><th scope='col'>" + esc(t("id")) +
       "</th><th scope='col'>" + esc(t("product")) + "</th><th scope='col'>" +
       esc(t("qty")) + "</th><th scope='col'>" + esc(t("path")) +
       "</th><th scope='col'>" + esc(t("status")) + "</th></tr></thead><tbody>" +
