@@ -159,6 +159,10 @@ const ROOMS = [
   ["market", "#mktImportForm", "market"]
 ];
 
+/* The rooms that render buttons and no form: their page is read and their
+   actions are buttons, so a form count is not the measure of them. */
+const NO_FORM_ROOMS = ["emailMgmt", "security", "readiness"];
+
 async function pageSuite(port, session, label, width, height) {
   await drive(port, "POST", "/session/" + session + "/window/rect",
     { width: width, height: height, x: 0, y: 0 });
@@ -253,7 +257,7 @@ async function pageSuite(port, session, label, width, height) {
       "buttons:v?v.querySelectorAll('button').length:0};})()");
     ok(label + ": the " + room[2] + " page renders in Firefox with no horizontal overflow",
       shown && shape && shape.buttons >= 1 &&
-      (room[0] === "emailMgmt" ? true : shape.forms >= 1) &&
+      (NO_FORM_ROOMS.indexOf(room[0]) !== -1 ? true : shape.forms >= 1) &&
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }

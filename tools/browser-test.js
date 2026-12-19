@@ -792,8 +792,8 @@ async function roomsScenario(page, viewport) {
   await page.ev("location.hash = '#/emailMgmt'");
   await page.waitFor("document.querySelector(\"[data-room-act='mail-load']\") !== null", 8000);
   await page.click("[data-room-act='mail-load']");
-  const mailShown = await page.waitFor("document.getElementById('view').textContent.indexOf('Received') >= 0 || " +
-    "document.getElementById('view').textContent.indexOf('دریافت') >= 0", 8000);
+  const mailShown = await page.waitFor("document.getElementById('view').textContent.indexOf('Correspondence') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('مکاتبات') >= 0", 8000);
   const mailOut = await page.ev("(function(){var v=document.getElementById('view');" +
     "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
     "rows:v.querySelectorAll('table tbody tr').length," +
@@ -802,8 +802,9 @@ async function roomsScenario(page, viewport) {
     mailShown && mailOut && mailOut.rows >= 1 && mailOut.err === "" &&
     mailOut.width <= mailOut.inner + 1, JSON.stringify(mailOut));
   await page.click("[data-room-act='mail-queue']");
-  const queueShown = await page.waitFor("document.getElementById('view').textContent.indexOf('Durable') >= 0 || " +
-    "document.getElementById('view').textContent.indexOf('پایدار') >= 0", 8000);
+  const queueShown = await page.waitFor(
+    "document.getElementById('view').textContent.indexOf('Outbox queue') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('صف صندوق خروجی') >= 0", 8000);
   ok(label + ": the outbox queue is read from the server and shows its own state", queueShown);
   await page.click("[data-room-act='mail-test']");
   const queued = await page.waitFor("document.getElementById('view').textContent.indexOf('internal') >= 0", 8000);
