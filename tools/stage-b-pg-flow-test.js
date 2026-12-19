@@ -597,6 +597,56 @@ async function main() {
       JSON.stringify([outboxQueued.status, outboxId,
         outboxBefore.body && outboxBefore.body.durable]).slice(0, 200));
 
+    /* ---- 10b. The two controls of sign-in kept in the database: the window of
+       wrong passwords from one address, and the step of an account's own code ---- */
+    const mfaRule = require("../server/mfa.js");
+    const windowAddress = "203.0.113.77";
+    const windowHead = { "content-type": "application/json", "x-irx-csrf": "1",
+      "x-forwarded-for": windowAddress };
+    const wrongCodes = [];
+    for (let i = 0; i < 5; i += 1) {
+      const wrongOut = await ask(port1, "/api/auth/login", { method: "POST",
+        headers: windowHead, body: JSON.stringify({ password: "pg-flow-wrong-" + i }) });
+      wrongCodes.push(wrongOut.status);
+    }
+    const sixthOut = await ask(port1, "/api/auth/login", { method: "POST",
+      headers: windowHead, body: JSON.stringify({ password: OWNER_PASS }) });
+    ok("pg-flow: five wrong passwords from one address close the sign-in window there and the sixth waits",
+      wrongCodes.every(function (code) { return code === 401; }) && sixthOut.status === 429,
+      JSON.stringify(wrongCodes.concat(sixthOut.status)));
+
+    const MFA_EMAIL = "finance-flow@irx.test";
+    const MFA_PASS = "pg-flow-mfa-pass-44";
+    const mfaInvited = await ask(port1, "/api/accounts", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "invite", name: "PG Flow Finance", email: MFA_EMAIL,
+        role: "finance" }) });
+    const mfaToken = String((mfaInvited.body && mfaInvited.body.token) || "");
+    const mfaFirst = await ask(port1, "/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: mfaToken, password: MFA_PASS }) });
+    const mfaSecret = String((mfaFirst.body && mfaFirst.body.secret) || "");
+    const mfaCode = mfaRule.code(mfaSecret, Date.now());
+    const mfaDone = await ask(port1, "/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: mfaToken, password: MFA_PASS, mfaSecret: mfaSecret,
+        code: mfaCode }) });
+    const mfaSigned = await ask(port1, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: MFA_EMAIL, password: MFA_PASS, code: mfaCode }) });
+    const mfaAgain = await ask(port1, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: MFA_EMAIL, password: MFA_PASS, code: mfaCode }) });
+    ok("pg-flow: a finance account proves its authenticator, one code is one sign-in, and the same code is refused again",
+      mfaInvited.status === 200 && mfaToken.length >= 8 && mfaFirst.status === 428 &&
+      mfaSecret.length >= 10 && mfaDone.status === 200 &&
+      Boolean(mfaDone.body && mfaDone.body.account) && mfaDone.body.account.mfa === true &&
+      mfaSigned.status === 200 && mfaSigned.body && mfaSigned.body.role === "finance" &&
+      mfaAgain.status === 401 && mfaAgain.body && mfaAgain.body.mfa === true &&
+      String(mfaAgain.body.error || "").indexOf("already used") >= 0,
+      JSON.stringify([mfaInvited.status, mfaFirst.status, mfaDone.status, mfaSigned.status,
+        mfaAgain.status, mfaAgain.body && mfaAgain.body.error]).slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -612,6 +662,25 @@ async function main() {
     ok("pg-flow: the owner signs in again after the restart",
       owner2.status === 200 && Boolean(owner2.cookie), owner2.status + "");
     if (!owner2.cookie) return;
+
+    /* ---- 11b. The sign-in window and the authenticator step read back from the
+       database: the new process refuses the same code and the same address ---- */
+    const mfaAfterAgain = await ask(port2, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: MFA_EMAIL, password: MFA_PASS, code: mfaCode }) });
+    const mfaNext = mfaRule.code(mfaSecret, Date.now() + 30000);
+    const mfaAfterIn = await ask(port2, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: MFA_EMAIL, password: MFA_PASS, code: mfaNext }) });
+    const stillClosed = await ask(port2, "/api/auth/login", { method: "POST",
+      headers: windowHead, body: JSON.stringify({ password: OWNER_PASS }) });
+    ok("pg-flow: the code used before the restart is refused after it, the next code signs in, and the closed sign-in window is still closed",
+      mfaAfterAgain.status === 401 && mfaAfterAgain.body && mfaAfterAgain.body.mfa === true &&
+      mfaAfterIn.status === 200 && mfaAfterIn.body && mfaAfterIn.body.role === "finance" &&
+      stillClosed.status === 429,
+      JSON.stringify([mfaAfterAgain.status, mfaAfterAgain.body && mfaAfterAgain.body.error,
+        mfaAfterIn.status, mfaAfterIn.body && mfaAfterIn.body.error,
+        stillClosed.status]).slice(0, 240));
 
     const requestsAfter = await ask(port2, "/api/requests",
       { headers: { cookie: owner2.cookie } });

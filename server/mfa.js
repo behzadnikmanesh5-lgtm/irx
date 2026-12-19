@@ -13,11 +13,14 @@
    database string, the seed reset) are refused to a session that was signed in
    without a code — see `strong()` in server/auth.js.
 
-   What this file does NOT claim: a code that was used is refused again only in
-   this process (the step number is kept here, not in a table). A restart forgets
-   that, so the window is the one the code is valid in: thirty seconds plus the
-   drift. Making it durable needs a column in the proposed migration, which is not
-   run.
+   What this file does NOT claim: without a database the step a code was used for
+   is kept only in this process (`verify`), so a restart forgets it and the
+   window is the one the code is valid in: thirty seconds plus the drift. With a
+   database attached (`attach`, wired in server/store.js) the sign-in uses
+   `verifyStored`, which reads `irx:totp:<scope>` from `meta` before checking
+   and writes the accepted step after — so a restart or a second instance still
+   refuses the code that was just used. On PostgreSQL that is proved by
+   `tools/stage-b-pg-flow-test.js` across a real restart.
 
    Lost phone: the recovery path of a single-owner install is the key card itself —
    delete or replace OWNER_MFA_SECRET (which ends every session) and enrol again

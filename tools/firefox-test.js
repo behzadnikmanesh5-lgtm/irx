@@ -509,6 +509,71 @@ async function portalSuite(port, session, label, data) {
   await waitFor(port, session, "!!document.getElementById('in')", 10000);
 }
 
+/* The public catalogue's own filter in Firefox: the generated page hides and
+   shows its cards inside the browser with no request, in English and in
+   Persian (RTL). The page is static and needs no account; the window is the
+   one the suite before it set, so the same checks run at both page sizes. */
+async function catalogueSuite(port, session, label) {
+  const cardLabel = "catalogue-firefox/" + label;
+  await drive(port, "POST", "/session/" + session + "/url",
+    { url: BASE + "/products/?run=catalogue-" + label + "-" + Date.now() });
+  const opened = await waitFor(port, session,
+    "!!document.querySelector('[data-cat-filters]') && " +
+    "document.querySelectorAll('.grid .card[data-words]').length >= 3", 15000);
+  ok(cardLabel + ": the catalogue loads with its filter and every card in Firefox", opened === true);
+  if (!opened) return;
+  const total = Number(await run(port, session,
+    "document.querySelectorAll('.grid .card[data-words]').length"));
+  const counted = await waitFor(port, session,
+    "(function(){var c=document.querySelector('[data-cat-count]');" +
+    "return !!c && c.textContent.indexOf(" + JSON.stringify(String(total)) + ") === 0;})()", 5000);
+  ok(cardLabel + ": the catalogue says how many products are shown in Firefox",
+    counted === true && total >= 3, String(total));
+  await run(port, session, setValueScript("[data-cat-search]", "saffron"));
+  const searched = await waitFor(port, session,
+    "(function(){var shown=[];document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden)shown.push(c.textContent.toLowerCase());});" +
+    "return shown.length===2 && shown.every(function(t){return t.indexOf('saffron')>=0;});})()", 5000);
+  ok(cardLabel + ": the search keeps only the matching products in Firefox", searched === true);
+  await run(port, session, setValueScript("[data-cat-search]", "zzz-no-such-product"));
+  const noMatch = await waitFor(port, session,
+    "(function(){var e=document.querySelector('[data-cat-empty]');var shown=0;" +
+    "document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden)shown+=1;});return shown===0 && !!e && e.hidden===false;})()", 5000);
+  ok(cardLabel + ": a search with no match hides every card and shows the no-match text in Firefox",
+    noMatch === true);
+  await run(port, session, setValueScript("[data-cat-search]", ""));
+  await run(port, session, setValueScript("[data-cat-market]", "rugs"));
+  const byMarket = await waitFor(port, session,
+    "(function(){var shown=0,good=true;document.querySelectorAll('.grid .card[data-words]')" +
+    ".forEach(function(c){if(!c.hidden){shown+=1;if(c.getAttribute('data-cat')!=='rugs')good=false;}});" +
+    "return good && shown===2;})()", 5000);
+  ok(cardLabel + ": the market filter keeps only the cards of that market in Firefox",
+    byMarket === true);
+  await run(port, session, setValueScript("[data-cat-market]", ""));
+  await run(port, session, setValueScript("[data-cat-country]", "IR"));
+  const byCountry = await waitFor(port, session,
+    "(function(){var shown=0,good=true;document.querySelectorAll('.grid .card[data-words]')" +
+    ".forEach(function(c){if(!c.hidden){shown+=1;if(c.getAttribute('data-origin')!=='IR')good=false;}});" +
+    "return good && shown===" + String(total) + ";})()", 5000);
+  ok(cardLabel + ": the origin filter keeps the cards of that origin in Firefox",
+    byCountry === true);
+  await drive(port, "POST", "/session/" + session + "/url",
+    { url: BASE + "/fa/products/?run=catalogue-fa-" + label + "-" + Date.now() });
+  const faReady = await waitFor(port, session,
+    "!!document.querySelector('[data-cat-filters]') && document.documentElement.lang==='fa' && " +
+    "document.documentElement.dir==='rtl'", 15000);
+  await run(port, session, setValueScript("[data-cat-search]", "زعفران"));
+  const faFound = await waitFor(port, session,
+    "(function(){var shown=0;document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden)shown+=1;});return shown===2;})()", 5000);
+  const faFits = await run(port, session,
+    "(function(){return document.documentElement.scrollWidth<=window.innerWidth+1 && " +
+    "document.body.scrollWidth<=window.innerWidth+1;})()");
+  ok(cardLabel + ": the Persian catalogue filters in RTL with its own words and no horizontal overflow in Firefox",
+    faReady === true && faFound === true && faFits === true);
+}
+
 async function main() {
   const firefox = firstExisting([process.env.FIREFOX_BIN, "/usr/bin/firefox",
     "/usr/local/bin/firefox", "/opt/firefox/firefox", "/snap/bin/firefox"]);
@@ -615,8 +680,10 @@ async function main() {
 
     await pageSuite(driverPort, session, "desktop", 1280, 800, "desktop");
     await portalSuite(driverPort, session, "desktop", portalData);
+    await catalogueSuite(driverPort, session, "desktop");
     await pageSuite(driverPort, session, "phone", 430, 932, "phone");
     await portalSuite(driverPort, session, "phone", portalData);
+    await catalogueSuite(driverPort, session, "phone");
   } catch (err) {
     ok("firefox test completes", false, (err && err.message) || String(err));
   } finally {

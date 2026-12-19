@@ -2774,6 +2774,10 @@ ok("the audit trail can be read, and only read",
     mfa.verify(secret, "287082", at, "acc:two").ok === true);
   ok("and the same account cannot use it twice",
     mfa.verify(secret, "287082", at, "acc:one").ok === false);
+  ok("a code whose step the database already holds is refused, as after a restart",
+    mfa.verify(secret, "287082", at, "acc:restart", 1).ok === false &&
+    mfa.verify(secret, "287082", at, "acc:restart", 0).ok === true,
+    "the stored step 1 refuses the code of step 1; with no stored step it is accepted");
 })();
 
 /* ---- the money of a deal: currencies, rates, the cost file and the three prices ----
