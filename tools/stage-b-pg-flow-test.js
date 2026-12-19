@@ -682,16 +682,16 @@ async function main() {
     const auctionCaseRow = (auctionDataBefore.requests || []).filter(function (one) {
       return one && one.id === "REQ-" + auctionRfqId;
     })[0] || {};
-    /* The buyers are read from the table in their id order: the book's first
-       buyer row is a seed buyer, not either request's buyer, so a round that
-       took the first buyer row would link a company the deal never named. */
+    /* A second public request puts its own buyer in front of the book in this
+       process (the change is kept in the copy it was made on): the first
+       request's buyer is no longer the first buyer row, so a round that took
+       the first buyer row would link another company. */
     const firstBookBuyer = buyersBefore[0] || {};
-    ok("pg-flow: the request's case carries its own buyer and the first buyer row of the book is not that buyer",
+    ok("pg-flow: the second request's buyer is the first buyer row of the book and the request's case carries its own buyer",
       auctionRfq.status === 200 && auctionRfqTwo.status === 200 &&
       Boolean(auctionRfqTwoId) && Boolean(auctionBuyer.id) &&
       Boolean(otherBuyer.id) && auctionBuyer.id !== otherBuyer.id &&
-      Boolean(firstBookBuyer.id) && firstBookBuyer.id !== auctionBuyer.id &&
-      firstBookBuyer.id !== otherBuyer.id &&
+      firstBookBuyer.id === otherBuyer.id && firstBookBuyer.id !== auctionBuyer.id &&
       auctionCaseRow.id === "REQ-" + auctionRfqId &&
       auctionCaseRow.buyerId === auctionBuyer.id,
       JSON.stringify([auctionRfq.status, auctionRfqTwo.status, auctionBuyer.id,
@@ -775,6 +775,7 @@ async function main() {
       return one && one.company === "PG Flow Third Buyer";
     })[0] || {};
     const auctionsBeforeThree = (threeData.auctions || []).length;
+    const requestsBeforeThree = (threeData.requests || []).length;
     const wrongAuction = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
       body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqThreeId,
         buyerId: auctionBuyer.id, currency: "USD", qty: "40", minutes: "60" }) });
@@ -783,24 +784,31 @@ async function main() {
     const wrongAuctions = (wrongData.auctions || []).filter(function (one) {
       return one && one.rfqId === auctionRfqThreeId;
     });
+    /* The case of the third request is the one the public request opened; the
+       refused round adds no second case and leaves that case as it was. */
     const wrongCase = (wrongData.requests || []).filter(function (one) {
       return one && one.id === "REQ-" + auctionRfqThreeId;
     });
     const wrongRows = await pool.query(
-      "select count(*)::int as n from requests where id = $1",
+      "select buyer_id, status from requests where id = $1",
       ["REQ-" + auctionRfqThreeId]);
-    ok("pg-flow: an auction naming a buyer that is not the buyer of its request is refused and leaves no case or auction row",
+    ok("pg-flow: an auction naming a buyer that is not the buyer of its request is refused and leaves the case and the book as they were",
       auctionRfqThree.status === 200 && Boolean(auctionRfqThreeId) &&
       Boolean(thirdBuyerRow.id) && thirdBuyerRow.id !== auctionBuyer.id &&
       wrongAuction.status === 400 &&
       String((wrongAuction.body && wrongAuction.body.error) || "")
         .indexOf("buyer of this request") >= 0 &&
-      wrongAuctions.length === 0 && wrongCase.length === 0 &&
-      wrongRows.rows[0].n === 0 &&
-      (wrongData.auctions || []).length === auctionsBeforeThree,
+      wrongAuctions.length === 0 &&
+      (wrongData.auctions || []).length === auctionsBeforeThree &&
+      (wrongData.requests || []).length === requestsBeforeThree &&
+      wrongCase.length === 1 && wrongCase[0].buyerId === thirdBuyerRow.id &&
+      wrongCase[0].status === "received" &&
+      wrongRows.rows.length === 1 &&
+      wrongRows.rows[0].buyer_id === thirdBuyerRow.id &&
+      wrongRows.rows[0].status === "received",
       JSON.stringify([auctionRfqThree.status, wrongAuction.status,
         wrongAuction.body && wrongAuction.body.error, wrongAuctions.length,
-        wrongCase.length, wrongRows.rows[0].n]).slice(0, 280));
+        wrongCase.length, wrongRows.rows[0] && wrongRows.rows[0].buyer_id]).slice(0, 280));
 
     const rightAuction = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
       body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqThreeId,

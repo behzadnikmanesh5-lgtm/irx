@@ -4877,18 +4877,23 @@ async function tradeCoreTest() {
     const wrongAuctions = (wrongData.auctions || []).filter(function (row) {
       return row && row.rfqId === rfqThirdId;
     });
+    /* The case of the third request is the one the public request opened; the
+       refused round adds no second case and leaves that case as it was. */
     const wrongCase = (wrongData.requests || []).filter(function (row) {
       return row && row.id === "REQ-" + rfqThirdId;
     });
-    ok("an auction naming a buyer that is not the buyer of its request is refused and opens no case or auction",
+    ok("an auction naming a buyer that is not the buyer of its request is refused and leaves the case and the book as they were",
       rfqThird.status === 200 && Boolean(rfqThirdId) && Boolean(thirdBuyer.id) &&
       thirdBuyer.id !== testBuyer.id &&
       wrongBuyer.status === 400 &&
       String((wrongBuyer.body && wrongBuyer.body.error) || "").indexOf("buyer of this request") >= 0 &&
-      wrongAuctions.length === 0 && wrongCase.length === 0,
+      wrongAuctions.length === 0 && wrongCase.length === 1 &&
+      wrongCase[0].buyerId === thirdBuyer.id && wrongCase[0].status === "received" &&
+      (wrongData.requests || []).length ===
+        ((thirdState.body && thirdState.body.data && thirdState.body.data.requests) || []).length,
       JSON.stringify([rfqThird.status, wrongBuyer.status,
         wrongBuyer.body && wrongBuyer.body.error, wrongAuctions.length,
-        wrongCase.length]).slice(0, 240));
+        wrongCase.length, wrongCase[0] && wrongCase[0].buyerId]).slice(0, 240));
 
     const rightBuyer = await askTrade("/api/action", { method: "POST", headers: write,
       body: JSON.stringify({ type: "auction-create", rfqId: rfqThirdId, currency: "USD",
