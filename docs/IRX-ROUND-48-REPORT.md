@@ -59,8 +59,7 @@ No new dependency, no DDL, no new environment variable, no new permission name.
   description — the supplier's own figure, shown so a buyer can judge the lot
   without asking; it is not a price.
 - `registration()` reads `moq` from the public form (`clean(body.moq, 80)`) and
-  keeps it in the file; `viewFile()` returns it to the supplier's own file and to
-  the owner's queue.
+  keeps it in the file; `viewFile()` returns it in the supplier's own file.
 - The public card is still an allow-list: no company, no contact, no e-mail and no
   file name in it (**Code**; **Run**).
 
@@ -138,8 +137,8 @@ after each `pageSuite` (desktop, phone), 12 checks per label (**Browser/Firefox*
   list (it moves to the deleted lists with its restore button) and restores it
   with its item.
 
-Every click is a page button and every submit its own form; the expected
-answers (an empty listing) and the server's validation are the page's own.
+Every click is a page button and every submit its own form; the server decides
+every rule (an empty listing is refused and its message is shown in the form).
 
 ---
 
