@@ -18,6 +18,7 @@
 
 const crypto = require("crypto");
 const mfa = require("./mfa.js");
+const db = require("./db.js");
 
 const PASSWORD = process.env.OWNER_PASSWORD || "";
 const HASH = process.env.OWNER_PASSWORD_HASH || "";
