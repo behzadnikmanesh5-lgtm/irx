@@ -706,7 +706,11 @@ async function roomsScenario(page, viewport) {
     ["contracts", "#ctrCreateForm", "contracts"],
     ["sanctions", "#sanAddForm", "sanctions"],
     ["market", "#mktImportForm", "market"],
-    ["disclosure", "#dscMarkForm", "disclosure"]
+    ["disclosure", "#dscMarkForm", "disclosure"],
+    ["documents", "#docUploadForm", "documents"],
+    ["tickets", "#ticketCreateForm", "tickets"],
+    ["logistics", "#shipCreateForm", "logistics"],
+    ["readiness", "[data-room-act=ready-load]", "readiness"]
   ];
   for (const room of rooms) {
     await page.ev("location.hash = '#/" + room[0] + "'");
@@ -720,10 +724,25 @@ async function roomsScenario(page, viewport) {
       "bodyW:document.body.scrollWidth,forms:forms,buttons:buttons,fields:fields," +
       "lang:document.documentElement.lang,dir:document.documentElement.dir};})()");
     ok(label + ": the " + room[2] + " room renders its forms with no horizontal overflow",
-      shown && shape && shape.forms >= 1 && shape.buttons >= 1 && shape.fields >= 1 &&
+      shown && shape && shape.buttons >= 1 &&
+      (room[2] === "readiness" || (shape.forms >= 1 && shape.fields >= 1)) &&
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }
+  /* the pilot readiness reading: the load button fetches the server's answer
+     and the page shows its checks, with no error and no overflow */
+  await page.ev("location.hash = '#/readiness'");
+  await page.waitFor("document.querySelector(\"[data-room-act='ready-load']\") !== null", 8000);
+  await page.click("[data-room-act='ready-load']");
+  const readyShown = await page.waitFor("document.getElementById('view').textContent.indexOf('storage') >= 0 && " +
+    "document.getElementById('view').textContent.indexOf('tradeTables') >= 0", 8000);
+  const readyShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var rows=v.querySelectorAll('table tbody tr').length;" +
+    "return {rows:rows,err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the pilot readiness reading is shown from the server with its checks and no error",
+    readyShown && readyShape && readyShape.rows >= 6 && readyShape.err === "" &&
+    readyShape.width <= readyShape.inner + 1, JSON.stringify(readyShape));
   /* the sanctions register reads the server's answer: the load button fetches
      the list and the page shows it (empty or with entries), never an error */
   await page.ev("location.hash = '#/sanctions'");

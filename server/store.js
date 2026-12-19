@@ -33,6 +33,7 @@ const contracts = require("./contracts.js");
 const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
 const finance = require("./finance.js");
+const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
@@ -2219,6 +2220,14 @@ async function financeSummary(input) {
   return finance.summary(body, body.who || {});
 }
 
+/* ---- the pilot readiness reading: one answer about this process and its
+   database from the facts the server already holds; no secret, no host and
+   no record is in it. ---- */
+async function readinessRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return readiness.read(body);
+}
+
 /* ---- the market data store: price records and the review of a CSV import,
    held for the owner's approval before anything is recorded. Every rule is in
    server/marketstore.js and the price record's own rules in server/market.js. ---- */
@@ -2558,6 +2567,7 @@ module.exports = {
   disclosureRelease: guarded(disclosureRelease),
   disclosureRead: disclosureRead,
   financeSummary: financeSummary,
+  readinessRead: readinessRead,
   marketList: marketList,
   marketImport: guarded(marketImport),
   marketApprove: guarded(marketApprove),

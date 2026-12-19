@@ -305,6 +305,24 @@ function tooManyWrites(address) {
   return list.length > 120;
 }
 
+/* The room routes of a role account: a session left open is not a licence to
+   write in a loop either. The four rooms and disclosure share one allowance
+   of their own, kept apart from the owner's /api/action allowance, so one
+   account cannot spend the other's. A higher ceiling than /api/action because
+   a negotiation is a conversation. */
+const roomWrites = new Map();
+
+function tooManyRoomWrites(address) {
+  const now = Date.now();
+  const list = (roomWrites.get(address) || []).filter(function (at) {
+    return now - at < MINUTE;
+  });
+  list.push(now);
+  roomWrites.set(address, list);
+  if (roomWrites.size > 2000) roomWrites.clear();
+  return list.length > 240;
+}
+
 function sendJSON(res, status, body) {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -746,6 +764,29 @@ async function handler(req, res) {
       writeKey: Boolean(WRITE_KEY),
       integrations: integrations(snap)
     });
+    return;
+  }
+
+  /* ---- the pilot readiness reading: one answer about this process and its
+     database from the facts the server already holds. No secret, no host and
+     no record is in it; a role that reads reports reads it. The path is kept
+     apart from /api/readiness, which serves docs/READINESS-REPORT.md. ---- */
+  if (pathname === "/api/pilot-readiness") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "report:read")) return;
+    try {
+      sendJSON(res, 200, await store.readinessRead({ who: personOf(req) }));
+    } catch (err) {
+      console.error("[irx] the readiness reading could not be taken:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the readiness reading could not be taken" });
+    }
     return;
   }
 
@@ -1422,6 +1463,18 @@ async function handler(req, res) {
       return;
     }
     const negWho = personOf(req);
+    if (req.method === "POST") {
+      /* The session cookie is not a licence for another site, and a loop of
+         changes is capped: the change is accepted only from this page. */
+      if (!auth.sameOrigin(req)) {
+        sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+        return;
+      }
+      if (tooManyRoomWrites(clientAddress(req))) {
+        sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+        return;
+      }
+    }
     if (req.method === "GET") {
       if (refuses(req, res, "state:read")) return;
       try {
@@ -1479,6 +1532,16 @@ async function handler(req, res) {
     }
     if (refuses(req, res, "state:read")) return;
     const sanWho = personOf(req);
+    if (req.method === "POST") {
+      if (!auth.sameOrigin(req)) {
+        sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+        return;
+      }
+      if (tooManyRoomWrites(clientAddress(req))) {
+        sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+        return;
+      }
+    }
     if (req.method === "GET") {
       try {
         const listed = await store.sanctionList({ who: sanWho });
@@ -1537,6 +1600,16 @@ async function handler(req, res) {
       return;
     }
     const ctrWho = personOf(req);
+    if (req.method === "POST") {
+      if (!auth.sameOrigin(req)) {
+        sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+        return;
+      }
+      if (tooManyRoomWrites(clientAddress(req))) {
+        sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+        return;
+      }
+    }
     if (req.method === "GET") {
       if (refuses(req, res, "state:read")) return;
       try {
@@ -1620,6 +1693,10 @@ async function handler(req, res) {
       sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
       return;
     }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
     let dscBody = null;
     try {
       const rawDsc = await readBody(req);
@@ -1686,6 +1763,16 @@ async function handler(req, res) {
       return;
     }
     const mktWho = personOf(req);
+    if (req.method === "POST") {
+      if (!auth.sameOrigin(req)) {
+        sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+        return;
+      }
+      if (tooManyRoomWrites(clientAddress(req))) {
+        sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+        return;
+      }
+    }
     if (req.method === "GET") {
       if (refuses(req, res, "state:read")) return;
       try {

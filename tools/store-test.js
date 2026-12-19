@@ -515,6 +515,27 @@ async function main() {
   assert.strictEqual(finEmpty.ok, true, "a period with no event is an empty summary");
   assert.strictEqual(finEmpty.currencies.length, 0, "no currency is invented for an empty period");
 
+  /* ---- round 42: the pilot readiness reading in memory ---- */
+  const readyMemory = await store.readinessRead({ who: stageOwner });
+  assert.strictEqual(readyMemory.ok, true, "the readiness reading is answered in memory");
+  assert.strictEqual(readyMemory.storage, "memory", "the memory copy says so");
+  assert.strictEqual(readyMemory.ready, false, "a memory copy is not ready for a pilot");
+  assert.ok(Array.isArray(readyMemory.checks) && readyMemory.checks.length >= 8,
+    "the reading names its checks");
+  const readyStorage = readyMemory.checks.filter(function (one) {
+    return one.key === "storage";
+  })[0] || {};
+  assert.strictEqual(readyStorage.ok, false, "the storage check fails in memory");
+  assert.strictEqual(readyStorage.level, "required", "the storage check is required");
+  assert.ok(readyMemory.summary && readyMemory.summary.required &&
+    readyMemory.summary.required.total >= 5, "the required checks are counted");
+  assert.ok(readyMemory.summary.required.passed < readyMemory.summary.required.total,
+    "at least one required check fails in memory");
+  assert.ok(typeof readyMemory.counts.buyers === "number" && readyMemory.counts.buyers >= 1,
+    "the counts are numbers of records");
+  assert.strictEqual(JSON.stringify(readyMemory).indexOf("postgresql://"), -1,
+    "no connection string is in the reading");
+
   process.env.DATABASE_URL_DEV = DEV;
   assert.ok(store.targetUrl().indexOf("ep-dev-host") >= 0, "a preview targets its own database");
   assert.strictEqual(store.targetUrl().indexOf("ep-live-host"), -1,

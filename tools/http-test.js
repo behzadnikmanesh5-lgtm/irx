@@ -2408,6 +2408,123 @@ async function round41Test() {
   }
 }
 
+async function round42Test() {
+  const port = 8143;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", DATABASE_URL: "",
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function ask42(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = {};
+    try { body = JSON.parse(text); } catch (err) { body = {}; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try { if ((await ask42("/api/health")).status === 200) { up = true; break; } } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the round 42 server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const login = await ask42("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    const invitedSup = await ask42("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Round 42 Supplier",
+        email: "round42.supplier@example.com", role: "supplier" }) });
+    await ask42("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invitedSup.body.token, password: "round42-pass-9" }) });
+    const supLogin = await ask42("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "round42.supplier@example.com",
+        password: "round42-pass-9" }) });
+    const supCookie = String(supLogin.headers.get("set-cookie") || "").split(";")[0];
+
+    /* ---- a cross-site POST with a session cookie is refused on the rooms ---- */
+    const evil = { "content-type": "application/json", "x-irx-csrf": "1",
+      "sec-fetch-site": "cross-site", "origin": "https://evil.example",
+      cookie: owner.cookie };
+    const evilNeg = await ask42("/api/negotiations", { method: "POST", headers: evil,
+      body: JSON.stringify({ action: "review", id: "NEG-X", eventId: "NE-X",
+        decision: "release" }) });
+    const evilSan = await ask42("/api/sanctions", { method: "POST", headers: evil,
+      body: JSON.stringify({ action: "flags" }) });
+    const evilCtr = await ask42("/api/contracts", { method: "POST", headers: evil,
+      body: JSON.stringify({ action: "review", id: "CTR-X", decision: "release" }) });
+    const evilMkt = await ask42("/api/market", { method: "POST", headers: evil,
+      body: JSON.stringify({ action: "import", csv: "product,value\nx,1" }) });
+    const evilDsc = await ask42("/api/disclosure", { method: "POST", headers: evil,
+      body: JSON.stringify({ action: "release", id: "DSC-X", decision: "release" }) });
+    const sameNeg = await ask42("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "bogus" }) });
+    const sameSan = await ask42("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "flags" }) });
+    ok("a cross-site POST with a session cookie is refused on the rooms and a same-origin one still reaches them",
+      evilNeg.status === 403 && evilSan.status === 403 && evilCtr.status === 403 &&
+      evilMkt.status === 403 && evilDsc.status === 403 &&
+      sameNeg.status === 400 && sameSan.status === 200,
+      JSON.stringify([evilNeg.status, evilSan.status, evilCtr.status, evilMkt.status,
+        evilDsc.status, sameNeg.status, sameSan.status]).slice(0, 160));
+
+    /* ---- the pilot readiness reading ---- */
+    const readyAnon = await ask42("/api/pilot-readiness");
+    const readySup = await ask42("/api/pilot-readiness", { headers: { cookie: supCookie } });
+    const readyOwner = await ask42("/api/pilot-readiness", { headers: { cookie: owner.cookie } });
+    const readyPost = await ask42("/api/pilot-readiness", { method: "POST", headers: owner,
+      body: "{}" });
+    const readyStorage = ((readyOwner.body && readyOwner.body.checks) || []).filter(function (one) {
+      return one.key === "storage";
+    })[0] || {};
+    ok("the pilot readiness reading refuses a visitor and a supplier, and names the memory storage as not ready",
+      readyAnon.status === 401 && readySup.status === 403 && readyPost.status === 405 &&
+      readyOwner.status === 200 && readyOwner.body.ready === false &&
+      readyOwner.body.storage === "memory" &&
+      readyStorage.level === "required" && readyStorage.ok === false &&
+      readyOwner.body.summary.required.passed < readyOwner.body.summary.required.total &&
+      readyOwner.body.counts && readyOwner.body.counts.buyers >= 1 &&
+      readyOwner.text.indexOf("postgresql://") === -1,
+      JSON.stringify([readyAnon.status, readySup.status, readyPost.status,
+        readyOwner.status, readyStorage]).slice(0, 180));
+
+    /* ---- the room writes of one address are capped per minute ---- */
+    const flood = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: owner.cookie, "x-forwarded-for": "203.0.113.42" };
+    let allowedCount = 0;
+    let limitedCount = 0;
+    for (let i = 0; i < 241; i += 1) {
+      const reached = await ask42("/api/sanctions", { method: "POST", headers: flood,
+        body: JSON.stringify({ action: "flags" }) });
+      if (reached.status === 200) allowedCount += 1;
+      else if (reached.status === 429) limitedCount += 1;
+    }
+    ok("the room writes of one address are capped per minute and the next change is 429",
+      allowedCount === 240 && limitedCount === 1,
+      JSON.stringify([allowedCount, limitedCount]));
+  } catch (err) {
+    ok("the round 42 HTTP test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 async function main() {
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: Object.assign({}, process.env, {
@@ -3671,6 +3788,7 @@ async function main() {
   await servicesTest();
   await round40Test();
   await round41Test();
+  await round42Test();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));

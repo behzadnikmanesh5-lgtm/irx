@@ -1128,6 +1128,72 @@
     finReceived: "دریافتی", finOutstanding: "باقی‌مانده", finInvoiced: "صورتحساب‌شده",
     finPaidOut: "پرداخت‌شده"
   });
+  Object.assign(MORE.en, {
+    tickets: "Support tickets",
+    docHint: "A private document of a deal or a company is uploaded whole, kept in the database without its image metadata, and verified by the owner, the manager or compliance.",
+    docLoad: "Load the documents", docUpload: "Upload a document",
+    docTitle: "Document title", docKind: "Kind", docDeal: "Deal id", docParty: "Party id",
+    docFile: "The file (PDF, PNG, JPEG, WebP, GIF or text; 256 KB at most)",
+    docMime: "File type if the browser names none", docList: "Documents",
+    docVerifyYes: "Verify", docVerifyNo: "Reject", docReason: "Reason for rejecting",
+    docRaw: "Open the file", docId: "Document id", docStatus: "Status",
+    docNoList: "No document is loaded yet.", docVersion: "Version", docBy: "By",
+    docWithoutMeta: "metadata removed",
+    ticketHint: "One ticket of one person, its thread and its closing. A complaint or a dispute keeps the deal it is about; a closed ticket takes no reply.",
+    ticketLoad: "Load the tickets", ticketCreate: "Open a ticket", ticketSubject: "Subject",
+    ticketKind: "Kind", ticketPriority: "Priority", ticketDeal: "Deal id (optional)",
+    ticketMessage: "What it is about", ticketList: "Tickets", ticketReply: "Reply",
+    ticketReplyText: "The reply", ticketClose: "Close the ticket",
+    ticketReason: "Reason for closing", ticketId: "Ticket id",
+    ticketNoList: "No ticket is loaded yet.", ticketStatus: "Status",
+    shipHint: "One shipment of one deal, its events on the way, and a label on every event that says simulated or recorded. A forward chain booked to delivered; a delay or a cancellation is a side state with its reason.",
+    shipLoad: "Load the shipments", shipCreate: "Create a shipment", shipDeal: "Deal id",
+    shipMode: "Mode", shipOrigin: "Origin", shipDest: "Destination",
+    shipCarrier: "Carrier", shipTrack: "Tracking reference", shipSimulated: "The event is simulated (not recorded)",
+    shipEvent: "Record an event", shipCode: "Event", shipPlace: "Place", shipNote: "Note",
+    shipReason: "Reason (for delayed or cancelled)", shipId: "Shipment id",
+    shipList: "Shipments", shipNoList: "No shipment is loaded yet.",
+    shipStatus: "Status", shipEvents: "events", shipSimulatedN: "simulated",
+    readinessTitle: "Pilot readiness",
+    readyHint: "A reading of this process and its database from the facts it already holds: no secret, no host and no record is in it. A required check that fails means the process is not ready on that point; an advisory check is a hardening step named for the owner.",
+    readyLoad: "Read the readiness", readyReady: "Ready for a pilot",
+    readyNotReady: "Not ready yet", readyRequired: "Required checks",
+    readyAdvisory: "Advisory checks", readyCounts: "Records", readyWhy: "Note",
+    readyEnv: "Environment", readyStorage: "Storage", readyChecks: "Checks"
+  });
+  Object.assign(MORE.fa, {
+    tickets: "تیکت‌های پشتیبانی",
+    docHint: "سند خصوصی یک معامله یا شرکت کامل بارگذاری و بدون متادیتای تصویر در پایگاه‌داده نگه داشته می‌شود و مالک، مدیر یا انطباق آن را تأیید می‌کند.",
+    docLoad: "خواندن اسناد", docUpload: "بارگذاری سند",
+    docTitle: "عنوان سند", docKind: "نوع", docDeal: "شناسهٔ معامله", docParty: "شناسهٔ شرکت",
+    docFile: "فایل (PDF، PNG، JPEG، WebP، GIF یا متن؛ حداکثر ۲۵۶ کیلوبایت)",
+    docMime: "نوع فایل اگر مرورگر نتواند بگوید", docList: "اسناد",
+    docVerifyYes: "تأیید", docVerifyNo: "رد", docReason: "دلیل رد",
+    docRaw: "باز کردن فایل", docId: "شناسهٔ سند", docStatus: "وضعیت",
+    docNoList: "هنوز سندی خوانده نشده.", docVersion: "نسخه", docBy: "توسط",
+    docWithoutMeta: "متادیتا برداشته شد",
+    ticketHint: "یک تیکت از یک شخص، رشتهٔ آن و بستنش. شکایت یا اختلاف معامله‌ای را که دربارهٔ آن است نگه می‌دارد؛ تیکت بسته پاسخ نمی‌پذیرد.",
+    ticketLoad: "خواندن تیکت‌ها", ticketCreate: "باز کردن تیکت", ticketSubject: "موضوع",
+    ticketKind: "نوع", ticketPriority: "اولویت", ticketDeal: "شناسهٔ معامله (اختیاری)",
+    ticketMessage: "دربارهٔ چیست", ticketList: "تیکت‌ها", ticketReply: "پاسخ",
+    ticketReplyText: "متن پاسخ", ticketClose: "بستن تیکت",
+    ticketReason: "دلیل بستن", ticketId: "شناسهٔ تیکت",
+    ticketNoList: "هنوز تیکتی خوانده نشده.", ticketStatus: "وضعیت",
+    shipHint: "یک محموله از یک معامله، رویدادهای مسیر، و برچسب «شبیه‌سازی» یا «ثبت‌شده» روی هر رویداد. زنجیرهٔ رو به جلو از رزرو تا تحویل؛ تأخیر یا لغو یک وضعیت کناری با دلیل است.",
+    shipLoad: "خواندن محموله‌ها", shipCreate: "ایجاد محموله", shipDeal: "شناسهٔ معامله",
+    shipMode: "روش حمل", shipOrigin: "مبدأ", shipDest: "مقصد",
+    shipCarrier: "حمل‌کننده", shipTrack: "شمارهٔ رهگیری", shipSimulated: "رویداد شبیه‌سازی‌شده است (ثبت‌شده نیست)",
+    shipEvent: "ثبت رویداد", shipCode: "رویداد", shipPlace: "مکان", shipNote: "یادداشت",
+    shipReason: "دلیل (برای تأخیر یا لغو)", shipId: "شناسهٔ محموله",
+    shipList: "محموله‌ها", shipNoList: "هنوز محموله‌ای خوانده نشده.",
+    shipStatus: "وضعیت", shipEvents: "رویداد", shipSimulatedN: "شبیه‌سازی",
+    readinessTitle: "آمادگی پایلوت",
+    readyHint: "خوانشی از این پروسه و پایگاه‌داده‌اش از واقعیت‌هایی که همین حالا در دست است: هیچ رمز، میزبان یا رکوردی در آن نیست. شکست بررسی الزامی یعنی پروسه روی آن نکته آماده نیست؛ بررسی مشورتی یک گام سخت‌سازی است که برای مدیر نام برده می‌شود.",
+    readyLoad: "خواندن آمادگی", readyReady: "آمادهٔ پایلوت",
+    readyNotReady: "هنوز آماده نیست", readyRequired: "بررسی‌های الزامی",
+    readyAdvisory: "بررسی‌های مشورتی", readyCounts: "رکوردها", readyWhy: "یادداشت",
+    readyEnv: "محیط", readyStorage: "ذخیره‌سازی", readyChecks: "بررسی‌ها"
+  });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
   });
@@ -1710,8 +1776,9 @@
     ["gRfq", [["rfqs", 0], ["matching", 0]]],
     ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
     ["gContracts", [["contracts", 0], ["negotiations", 0], ["disclosure", 0],
-      ["documents", 5]]],
-    ["gComms", [["messaging", 0], ["contacts", 0], ["emailMgmt", 5], ["notifications", 0]]],
+      ["documents", 0]]],
+    ["gComms", [["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 5],
+      ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["market", 0], ["globalResearch", 4],
       ["opportunities", 0], ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
@@ -1720,7 +1787,7 @@
     ["gReports", [["reports", 0], ["audit", 0]]],
     ["gAI", [["ai", 0], ["discovery", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
       ["aiAutomation", 6], ["knowledge", 0]]],
-    ["gSettings", [["settings", 0], ["integrations", 0], ["database", 2],
+    ["gSettings", [["settings", 0], ["integrations", 0], ["readiness", 0], ["database", 2],
       ["security", 7], ["aiSettings", 6], ["trash", 0], ["logs", 0]]]
   ];
 
@@ -5745,15 +5812,20 @@
       });
   }
 
-  function roomSend(name, url, body) {
+  function roomSend(name, url, body, reloadPath) {
     ROOM.busy[name] = true;
     ROOM.error[name] = "";
     fetch(url, { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify(body) }).then(readJSON).then(function (data) {
       ROOM.busy[name] = false;
-      if (data && data.ok) { ROOM.data[name + ".last"] = data; ROOM.error[name] = ""; }
-      else ROOM.error[name] = String((data && (data.error || data.why)) || t("notReachable"));
+      if (data && data.ok) {
+        ROOM.data[name + ".last"] = data;
+        ROOM.error[name] = "";
+        if (reloadPath) { roomLoad(name, reloadPath); return; }
+      } else {
+        ROOM.error[name] = String((data && (data.error || data.why)) || t("notReachable"));
+      }
       render();
     }).catch(function () {
       ROOM.busy[name] = false;
@@ -5778,7 +5850,213 @@
       esc(t(label)) + "</button>";
   }
 
+  VIEWS.documents = function () {
+    var d = ROOM.data.documents;
+    var rows = "";
+    if (d && Array.isArray(d.documents)) {
+      rows = d.documents.map(function (one) {
+        var kind = one.status === "verified" ? "good"
+          : (one.status === "rejected" ? "bad" : "warn");
+        var file = one.file || {};
+        return "<tr><td><b>" + esc(one.title) + "</b><br><small>" + esc(one.id) +
+          " · " + esc(one.kind) + " · v" + num(one.version) + "</small></td><td>" +
+          esc(file.name) + "<br><small>" + esc(file.mime) + " · " + num(file.bytes) + " B" +
+          (file.withoutMetadata ? " · " + esc(t("docWithoutMeta")) : "") + "</small></td><td>" +
+          esc(one.dealId || one.partyId || "—") + "</td><td><span class='tag " + kind + "'>" +
+          esc(one.status) + "</span></td><td>" +
+          "<a class='btn mini' href='/api/documents?raw=" + encodeURIComponent(one.id) +
+          "' target='_blank' rel='noopener'>" + esc(t("docRaw")) + "</a> " +
+          (one.status === "pending"
+            ? "<button class='btn mini' type='button' data-room-act='doc-verify|" + esc(one.id) +
+              "|verified'>" + esc(t("docVerifyYes")) + "</button> " +
+              "<button class='btn mini' type='button' data-room-act='doc-verify|" + esc(one.id) +
+              "|rejected'>" + esc(t("docVerifyNo")) + "</button>"
+            : "") + "</td></tr>";
+      }).join("");
+    }
+    return pageHead("documents") +
+      "<p class='mut'>" + esc(t("docHint")) + "</p>" + roomNote("documents") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("docList")) + "</h2>" +
+      roomLoadButton("doc-load", "docLoad") + "</div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("docTitle")) +
+      "</th><th>" + esc(t("docFile")) + "</th><th>" + esc(t("deals")) + " / " +
+      esc(t("parties")) + "</th><th>" + esc(t("docStatus")) + "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='5'><div class='empty'>" + esc(t("docNoList")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      roomField("docReason", "docReason") + "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("docUpload")) + "</h2></div>" +
+      "<form id='docUploadForm' class='calcgrid'>" +
+      roomField("docTitleIn", "docTitle") +
+      "<label class='field'><span>" + esc(t("docKind")) + "</span><select id='docKind'>" +
+      ["contract", "invoice", "certificate", "receipt", "other"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("docDealIn", "docDeal") + roomField("docPartyIn", "docParty") +
+      "<label class='field'><span>" + esc(t("docFile")) + "</span>" +
+      "<input id='docFileIn' type='file' /></label>" +
+      roomField("docMimeIn", "docMime", " placeholder='image/png'") +
+      "<p class='err' id='docErr'></p>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("docUpload")) + "</button></div></form></section>";
+  };
+
+  VIEWS.tickets = function () {
+    var d = ROOM.data.tickets;
+    var rows = "";
+    if (d && Array.isArray(d.tickets)) {
+      rows = d.tickets.map(function (one) {
+        var kind = one.status === "closed" ? ""
+          : (one.status === "answered" ? "warn" : "good");
+        var thread = (one.messages || []).slice(0, 4).map(function (m) {
+          return "<li><b>" + esc(m.by) + "</b> · " + esc(m.text) + "</li>";
+        }).join("");
+        return "<tr><td><b>" + esc(one.subject) + "</b><br><small>" + esc(one.id) +
+          " · " + esc(one.kind) + " · " + esc(one.priority) +
+          (one.dealId ? " · " + esc(one.dealId) : "") + "</small></td><td><span class='tag " +
+          kind + "'>" + esc(one.status) + "</span></td><td>" + esc(one.by) +
+          "</td><td><ul class='feed'>" + thread + "</ul></td></tr>";
+      }).join("");
+    }
+    return pageHead("tickets") +
+      "<p class='mut'>" + esc(t("ticketHint")) + "</p>" + roomNote("tickets") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ticketList")) + "</h2>" +
+      roomLoadButton("ticket-load", "ticketLoad") + "</div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("ticketSubject")) +
+      "</th><th>" + esc(t("ticketStatus")) + "</th><th>" +
+      esc(pick({ fa: "بازکننده", en: "By" })) + "</th><th></th></tr>" +
+      "</thead><tbody>" + (rows || "<tr><td colspan='4'><div class='empty'>" +
+        esc(t("ticketNoList")) + "</div></td></tr>") + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ticketCreate")) + "</h2></div>" +
+      "<form id='ticketCreateForm' class='calcgrid'>" +
+      roomField("ticketSubjectIn", "ticketSubject") +
+      "<label class='field'><span>" + esc(t("ticketKind")) + "</span>" +
+      "<select id='ticketKind'><option value='support'>support</option>" +
+      "<option value='complaint'>complaint</option><option value='dispute'>dispute</option>" +
+      "</select></label>" +
+      "<label class='field'><span>" + esc(t("ticketPriority")) + "</span>" +
+      "<select id='ticketPriority'><option value='normal'>normal</option>" +
+      "<option value='low'>low</option><option value='high'>high</option>" +
+      "<option value='urgent'>urgent</option></select></label>" +
+      roomField("ticketDealIn", "ticketDeal") + roomField("ticketMessageIn", "ticketMessage") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("ticketCreate")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ticketReply")) +
+      " · " + esc(t("ticketClose")) + "</h2></div>" +
+      "<form id='ticketActForm' class='calcgrid'>" +
+      roomField("ticketId", "ticketId") + roomField("ticketReplyText", "ticketReplyText") +
+      roomField("ticketCloseReason", "ticketReason") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("ticketReply")) + "</button>" +
+      "<button class='btn' type='button' data-room-act='ticket-close'>" +
+      esc(t("ticketClose")) + "</button></div></form></section>";
+  };
+
+  VIEWS.logistics = function () {
+    var d = ROOM.data.logistics;
+    var rows = "";
+    if (d && Array.isArray(d.shipments)) {
+      rows = d.shipments.map(function (one) {
+        return "<tr><td><b>" + esc(one.id) + "</b><br><small>" + esc(one.dealId) +
+          " · " + esc(one.mode) + "</small></td><td>" + esc(one.origin) + " → " +
+          esc(one.destination) + "<br><small>" + esc(one.carrier) + " " +
+          esc(one.trackingRef) + "</small></td><td><span class='tag'>" +
+          esc(one.status) + "</span>" +
+          (one.onlySimulated ? " <span class='tag warn'>" + esc(t("shipSimulatedN")) +
+            "</span>" : "") + "<br><small>" + num(one.recordedEvents) + " / " +
+          num(one.simulatedEvents) + " " + esc(t("shipSimulatedN")) + "</small></td></tr>";
+      }).join("");
+    }
+    return pageHead("logistics") +
+      "<p class='mut'>" + esc(t("shipHint")) + "</p>" + roomNote("logistics") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("shipList")) + "</h2>" +
+      roomLoadButton("ship-load", "shipLoad") + "</div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("shipId")) +
+      "</th><th>" + esc(t("shipOrigin")) + " → " + esc(t("shipDest")) + "</th><th>" +
+      esc(t("shipStatus")) + "</th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='3'><div class='empty'>" + esc(t("shipNoList")) +
+        "</div></td></tr>") + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("shipCreate")) + "</h2></div>" +
+      "<form id='shipCreateForm' class='calcgrid'>" +
+      roomField("shipDealIn", "shipDeal") +
+      "<label class='field'><span>" + esc(t("shipMode")) + "</span><select id='shipMode'>" +
+      ["sea", "air", "road", "rail"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("shipOriginIn", "shipOrigin") + roomField("shipDestIn", "shipDest") +
+      roomField("shipCarrierIn", "shipCarrier") + roomField("shipTrackIn", "shipTrack") +
+      "<label class='field'><span>" + esc(t("shipSimulated")) + "</span>" +
+      "<input id='shipSimulatedIn' type='checkbox' /></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("shipCreate")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("shipEvent")) +
+      "</h2></div><form id='shipEventForm' class='calcgrid'>" +
+      roomField("shipId", "shipId") +
+      "<label class='field'><span>" + esc(t("shipCode")) + "</span><select id='shipCode'>" +
+      ["in_transit", "customs", "delivered", "delayed", "cancelled"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("shipPlace", "shipPlace") + roomField("shipNote", "shipNote") +
+      roomField("shipReason", "shipReason") +
+      "<label class='field'><span>" + esc(t("shipSimulated")) + "</span>" +
+      "<input id='shipEventSim' type='checkbox' /></label>" +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("shipEvent")) + "</button></div></form></section>";
+  };
+
+  VIEWS.readiness = function () {
+    var d = ROOM.data.readiness;
+    var out = "";
+    if (d && Array.isArray(d.checks)) {
+      var rows = d.checks.map(function (one) {
+        return "<tr><td><b>" + esc(String(one.key)) + "</b><br><small>" +
+          esc(one.level) + "</small></td><td>" + esc(one.title) + "</td><td><span class='tag " +
+          (one.ok ? "good" : (one.level === "required" ? "bad" : "warn")) + "'>" +
+          esc(one.ok ? t("readyReady") : t("readyNotReady")) + "</span></td><td>" +
+          esc(one.note) + "</td></tr>";
+      }).join("");
+      var counts = d.counts || {};
+      out = "<p class='mut'>" + esc(t("readyReady")) + ": <b>" +
+        esc(d.ready ? t("readyReady") : t("readyNotReady")) + "</b> · " +
+        esc(t("readyStorage")) + ": <b>" + esc(String(d.storage)) + "</b> · " +
+        esc(t("readyEnv")) + ": <b>" + esc(String(d.env)) + "</b></p>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("readyChecks")) +
+        "</th><th>" + esc(t("readyWhy")) + "</th><th>" + esc(t("status")) + "</th><th>" +
+        esc(t("readyWhy")) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+        "<p class='mut'>" + esc(t("readyRequired")) + ": " +
+        num(d.summary && d.summary.required && d.summary.required.passed) + " / " +
+        num(d.summary && d.summary.required && d.summary.required.total) + " · " +
+        esc(t("readyAdvisory")) + ": " +
+        num(d.summary && d.summary.advisory && d.summary.advisory.passed) + " / " +
+        num(d.summary && d.summary.advisory && d.summary.advisory.total) + "</p>" +
+        "<p class='mut'>" + esc(t("readyCounts")) + ": " +
+        num(counts.buyers) + " / " + num(counts.suppliers) + " / " +
+        num(counts.requests) + " / " + num(counts.deals) + "</p>" +
+        "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
+    }
+    return pageHead("readiness") +
+      "<p class='mut'>" + esc(t("readyHint")) + "</p>" + roomNote("readiness") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("readinessTitle")) + "</h2>" +
+      roomLoadButton("ready-load", "readyLoad") + "</div>" +
+      "<div id='readinessOut'>" + (out || "<p class='mut'>" + esc(t("readyLoad")) +
+        "</p>") + "</div></section>";
+  };
+
   function roomClick(act) {
+    if (act === "doc-load") { roomLoad("documents", "/api/documents"); return; }
+    if (act === "ticket-load") { roomLoad("tickets", "/api/tickets"); return; }
+    if (act === "ship-load") { roomLoad("logistics", "/api/logistics"); return; }
+    if (act === "ready-load") { roomLoad("readiness", "/api/pilot-readiness"); return; }
+    if (act === "ticket-close") {
+      roomSend("tickets", "/api/tickets", { action: "close", id: ledgerValue("ticketId"),
+        reason: ledgerValue("ticketCloseReason") }, "/api/tickets");
+      return;
+    }
+    var more = String(act || "").split("|");
+    if (more[0] === "doc-verify") {
+      roomSend("documents", "/api/documents", { action: "verify", id: more[1],
+        status: more[2], reason: ledgerValue("docReason") }, "/api/documents");
+      return;
+    }
     if (act === "neg-load") { roomLoad("negotiations", "/api/negotiations"); return; }
     if (act === "ctr-load") { roomLoad("contracts", "/api/contracts"); return; }
     if (act === "san-load") { roomLoad("sanctions", "/api/sanctions"); return; }
@@ -6250,6 +6528,71 @@
       roomLoad("disclosureRead", "/api/disclosure?id=" +
         encodeURIComponent(ledgerValue("dscReadId")));
     });
+    var docForm = document.getElementById("docUploadForm");
+    if (docForm) docForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var errBox = document.getElementById("docErr");
+      if (errBox) errBox.textContent = "";
+      var input = document.getElementById("docFileIn");
+      var chosen = input && input.files && input.files[0] ? input.files[0] : null;
+      if (!chosen) {
+        if (errBox) {
+          errBox.textContent = pick({ fa: "فایلی انتخاب نشده.", en: "No file is chosen." });
+        }
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var raw = String(reader.result || "");
+        var comma = raw.indexOf(",");
+        var base64 = comma >= 0 ? raw.slice(comma + 1) : "";
+        roomSend("documents", "/api/documents", { action: "create",
+          title: ledgerValue("docTitleIn"), kind: ledgerValue("docKind"),
+          dealId: ledgerValue("docDealIn"), partyId: ledgerValue("docPartyIn"),
+          fileName: chosen.name, mime: chosen.type || ledgerValue("docMimeIn"),
+          data: base64 }, "/api/documents");
+      };
+      reader.onerror = function () {
+        if (errBox) {
+          errBox.textContent = pick({ fa: "فایل خوانده نشد.", en: "The file could not be read." });
+        }
+      };
+      reader.readAsDataURL(chosen);
+    });
+    var ticketForm = document.getElementById("ticketCreateForm");
+    if (ticketForm) ticketForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("tickets", "/api/tickets", { action: "create",
+        subject: ledgerValue("ticketSubjectIn"), kind: ledgerValue("ticketKind"),
+        priority: ledgerValue("ticketPriority"), dealId: ledgerValue("ticketDealIn"),
+        message: ledgerValue("ticketMessageIn") }, "/api/tickets");
+    });
+    var ticketAct = document.getElementById("ticketActForm");
+    if (ticketAct) ticketAct.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("tickets", "/api/tickets", { action: "reply", id: ledgerValue("ticketId"),
+        message: ledgerValue("ticketReplyText") }, "/api/tickets");
+    });
+    var shipForm = document.getElementById("shipCreateForm");
+    if (shipForm) shipForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var sim = document.getElementById("shipSimulatedIn");
+      roomSend("logistics", "/api/logistics", { action: "create",
+        dealId: ledgerValue("shipDealIn"), mode: ledgerValue("shipMode"),
+        origin: ledgerValue("shipOriginIn"), destination: ledgerValue("shipDestIn"),
+        carrier: ledgerValue("shipCarrierIn"), trackingRef: ledgerValue("shipTrackIn"),
+        simulated: Boolean(sim && sim.checked) }, "/api/logistics");
+    });
+    var shipEvent = document.getElementById("shipEventForm");
+    if (shipEvent) shipEvent.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var sim2 = document.getElementById("shipEventSim");
+      roomSend("logistics", "/api/logistics", { action: "event",
+        id: ledgerValue("shipId"), code: ledgerValue("shipCode"),
+        place: ledgerValue("shipPlace"), note: ledgerValue("shipNote"),
+        reason: ledgerValue("shipReason"), simulated: Boolean(sim2 && sim2.checked) },
+        "/api/logistics");
+    });
   }
 
   function go(view) {
@@ -6400,7 +6743,8 @@
     if (view === "parties") wireParties();
     if (view === "discovery") wireDiscovery();
     if (view === "negotiations" || view === "contracts" || view === "sanctions" ||
-        view === "market" || view === "disclosure") wireRooms(view);
+        view === "market" || view === "disclosure" || view === "documents" ||
+        view === "tickets" || view === "logistics" || view === "readiness") wireRooms(view);
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {

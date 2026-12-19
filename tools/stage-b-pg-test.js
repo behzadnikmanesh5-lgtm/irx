@@ -1893,6 +1893,29 @@ async function main() {
       r41GifRaw.text.indexOf("pg-pixels") >= 0,
       JSON.stringify([r41GifMade.status, r41GifMade.body.document &&
         r41GifMade.body.document.file]).slice(0, 180));
+    /* ---- 7c. the pilot readiness reading on Postgres ---- */
+    const readyPg = await ask(port, "/api/pilot-readiness",
+      { headers: { cookie: ownerCookie } });
+    const readyPgSup = await ask(port, "/api/pilot-readiness",
+      { headers: { cookie: a.cookie } });
+    const readyPgChecks = (readyPg.body && readyPg.body.checks) || [];
+    const readyPgIndexes = readyPgChecks.filter(function (one) {
+      return one.key === "ownerIndexes";
+    })[0] || {};
+    const readyPgAudit = readyPgChecks.filter(function (one) {
+      return one.key === "auditTrail";
+    })[0] || {};
+    ok("the pilot readiness reading is ready on PostgreSQL and names its required checks as passed",
+      readyPg.status === 200 && readyPg.body.ready === true &&
+      readyPg.body.storage === "postgres" &&
+      readyPg.body.summary.required.total >= 5 &&
+      readyPg.body.summary.required.passed === readyPg.body.summary.required.total &&
+      readyPgIndexes.ok === true && readyPgIndexes.level === "required" &&
+      readyPgAudit.ok === true && readyPgAudit.level === "required" &&
+      readyPgSup.status === 403 && readyPg.text.indexOf("postgresql://") === -1,
+      JSON.stringify([readyPg.status, readyPg.body && readyPg.body.ready,
+        readyPg.body && readyPg.body.summary, readyPgSup.status]).slice(0, 200));
+
     /* The version the restart is compared with is read after the round-41
        writes: a change made before the restart is in the document it reads. */
     versionAtRestart = Number((await ask(port, "/api/health")).body.version);
@@ -2216,6 +2239,14 @@ async function main() {
         r41GifMade.body.document.file.bytes &&
       r41GifStill.text.indexOf("pg comment") === -1,
       JSON.stringify([r41WebpStill.status, r41GifStill.status]).slice(0, 120));
+    const readyPgStill = await ask(port2, "/api/pilot-readiness",
+      { headers: { cookie: ownerCookie } });
+    ok("the pilot readiness reading is still ready after the restart with its schema and its audit trail in Postgres",
+      readyPgStill.status === 200 && readyPgStill.body.ready === true &&
+      readyPgStill.body.storage === "postgres" &&
+      readyPgStill.body.summary.required.passed === readyPgStill.body.summary.required.total,
+      JSON.stringify([readyPgStill.status, readyPgStill.body && readyPgStill.body.ready,
+        readyPgStill.body && readyPgStill.body.summary]).slice(0, 160));
     const dupAfterRestart = await ask(port2, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "contact-create", name: "PG Dup After Restart",
