@@ -632,7 +632,10 @@ async function portalListingsScenario(page, viewport, data) {
     "(function(){var hs=document.querySelectorAll('#app .panel h2');for(var i=0;i<hs.length;i++){" +
     "if(hs[i].textContent.indexOf(" + JSON.stringify(listName) + ")>=0)return true;}return false;})()", 10000);
   ok(label + ": the buyer creates a list and it is shown with the add form", listMade);
-  await page.setValue("#mlPick", String(lstId));
+  const pickMade = await page.ev("(function(){var s=document.getElementById('mlPick');" +
+    "if(!s)return false;for(var i=0;i<s.options.length;i++){if(s.options[i].textContent.indexOf(" +
+    JSON.stringify(listName) + ")>=0){s.value=s.options[i].value;return true;}}return false;})()");
+  ok(label + ": the new list is the one the add form offers", pickMade === true);
   await page.setValue("#mlListing", String(lstId));
   await page.submit("#mlAddForm");
   const added = await page.waitFor("(function(){var hs=document.querySelectorAll('#app .panel h2');" +
