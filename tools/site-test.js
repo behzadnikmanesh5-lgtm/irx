@@ -239,6 +239,59 @@ catalogue.replace(/href="\/products\/([a-z0-9-]+)\.html"/g, function (all, name)
 });
 ok("the catalogue links to no page that is missing", deadLinks.length === 0, deadLinks.join(", "));
 
+/* The catalogue's own filter: a search box, a market select and an origin
+   select, each card carrying the words and the two keys the filter matches, and
+   the script that applies them inside the page (no request, no other host). Both
+   languages carry it and every product is on the page from the first load. */
+const cataloguePages = [["en", catalogue, "/products/"], ["fa", catalogueFa, "/fa/products/"]];
+ok("the catalogue has a search box, a market filter and an origin filter in both languages",
+  cataloguePages.every(function (pair) {
+    const page = pair[1];
+    return page.indexOf("data-cat-filters") >= 0 && page.indexOf("data-cat-search") >= 0 &&
+      page.indexOf("data-cat-market") >= 0 && page.indexOf("data-cat-country") >= 0 &&
+      page.indexOf("data-cat-count") >= 0 && page.indexOf("data-cat-empty") >= 0 &&
+      page.indexOf("function apply()") >= 0;
+  }));
+ok("every catalogue card carries its market, its origin and its searchable words in both languages",
+  cataloguePages.every(function (pair) {
+    const page = pair[1];
+    const dir = pair[0];
+    return products.every(function (product) {
+      const name = slug(product.name);
+      const shownName = dir === "fa"
+        ? ((product.fa && product.fa.name) || product.name)
+        : product.name;
+      return page.indexOf("href=\"" + pair[2] + name + ".html\"") >= 0 &&
+        page.indexOf("data-cat=\"" + esc(marketKey(product)) + "\"") >= 0 &&
+        page.indexOf("data-origin=\"" +
+          esc(String(product.origin || "").toUpperCase()) + "\"") >= 0 &&
+        page.indexOf("data-words=\"") >= 0 &&
+        page.indexOf(esc(String(shownName).toLowerCase())) >= 0;
+    });
+  }));
+ok("the catalogue's filters list every market and origin and its own no-match text",
+  cataloguePages.every(function (pair) {
+    const page = pair[1];
+    const dir = pair[0];
+    const marketsListed = markets.every(function (market) {
+      const first = market.products[0];
+      const name = dir === "fa" ? ((first.fa && first.fa.cat) || first.cat) : first.cat;
+      return page.indexOf("<option value=\"" + esc(market.key) + "\">" +
+        esc(name) + "</option>") >= 0;
+    });
+    const originsListed = countries.every(function (country) {
+      const code = String(country.code || "").toUpperCase();
+      if (!products.some(function (product) {
+        return String(product.origin || "").toUpperCase() === code;
+      })) return true;
+      return page.indexOf("<option value=\"" + esc(code) + "\">" +
+        esc(dir === "fa" ? country.name.fa : country.name.en) + "</option>") >= 0;
+    });
+    const noMatch = page.indexOf(dir === "fa"
+      ? "هیچ محصولی با این جست‌وجو پیدا نشد." : "No product matches the search.") >= 0;
+    return marketsListed && originsListed && noMatch;
+  }));
+
 /* The sitemap lists the home page, the catalogue and every product, once each. */
 const listed = [];
 sitemap.replace(/<loc>([^<]+)<\/loc>/g, function (all, url) {

@@ -16,6 +16,7 @@ const os = require("os");
 const nodePath = require("path");
 
 const OWNER_PASS = "browser-owner-pass-9";
+const ROLE_PASS = "firefox-role-pass-9";
 const PORT = 8122;
 const BASE = "http://127.0.0.1:" + PORT;
 const SHOTS = nodePath.join(__dirname, "..", "browser-shots");
@@ -40,6 +41,43 @@ async function ask(path, options) {
   let text = "";
   try { text = await res.text(); } catch (err) { text = ""; }
   return { status: res.status, headers: res.headers, text: text, body: parse(text) };
+}
+
+function headers(cookie) {
+  return { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+}
+
+/* One role account made the way the server makes one: the owner invites it and
+   the invitation's own token is accepted with a password. The session of the
+   browser is still the browser's own: this only makes the account it signs in
+   with through the portal's form. */
+async function inviteAccount(ownerCookie, name, email, role) {
+  const invited = await ask("/api/accounts", { method: "POST",
+    headers: headers(ownerCookie),
+    body: JSON.stringify({ action: "invite", name: name, email: email, role: role }) });
+  const token = String((invited.body && invited.body.token) || "");
+  if (invited.status !== 200 || !token) return false;
+  const accepted = await ask("/api/accounts/accept", { method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: token, password: ROLE_PASS }) });
+  return accepted.status === 200;
+}
+
+function setValueScript(selector, value) {
+  return "(function(){var el=document.querySelector(" + JSON.stringify(selector) + ");" +
+    "if(!el)return false;el.value=" + JSON.stringify(value) + ";" +
+    "el.dispatchEvent(new Event('input',{bubbles:true}));" +
+    "el.dispatchEvent(new Event('change',{bubbles:true}));return true;})()";
+}
+
+function submitScript(selector) {
+  return "(function(){var el=document.querySelector(" + JSON.stringify(selector) + ");" +
+    "if(!el)return false;el.requestSubmit();return true;})()";
+}
+
+function clickScript(selector) {
+  return "(function(){var el=document.querySelector(" + JSON.stringify(selector) + ");" +
+    "if(!el)return false;el.click();return true;})()";
 }
 
 function firstExisting(list) {
@@ -346,6 +384,131 @@ async function pageSuite(port, session, label, width, height, wanted) {
   ok(label + ": signing out brings the server gate back", outReady && gatedAgain);
 }
 
+/* The portal in Firefox: the supplier registers a listing through the form,
+   the server refuses an empty one and the form shows it, the publish button puts
+   the listing in the catalogue; the buyer signs in, searches for it, creates a
+   list, adds the listing, deletes the list and restores it with its item. Every
+   click is the page's own button and every submit its own form. */
+async function portalSuite(port, session, label, data) {
+  const tag = "Firefox listing " + label;
+  const listName = "Firefox list " + label;
+  const cardLabel = "portal-firefox/" + label;
+  await drive(port, "POST", "/session/" + session + "/url",
+    { url: BASE + "/irx-portal.html?run=portal-" + label + "-" + Date.now() });
+  const gate = await waitFor(port, session, "!!document.getElementById('in')", 15000);
+  ok(cardLabel + ": the portal loads for the supplier in Firefox", gate);
+  await run(port, session, setValueScript("#email", data.supplierEmail));
+  await run(port, session, setValueScript("#password", ROLE_PASS));
+  await run(port, session, submitScript("#in"));
+  const signed = await waitFor(port, session, "!!document.getElementById('myLstForm')", 15000);
+  ok(cardLabel + ": the supplier signs in at the portal in Firefox and its listing form is shown",
+    signed === true);
+  if (!signed) return;
+  await run(port, session, setValueScript("#myProd", ""));
+  await run(port, session, setValueScript("#myCountry", ""));
+  await run(port, session, submitScript("#myLstForm"));
+  const blankErr = await waitFor(port, session, "(function(){var e=document.getElementById('myLstErr');" +
+    "return !!e && e.textContent.indexOf('product') >= 0;})()", 10000);
+  ok(cardLabel + ": an empty listing is refused by the server and the form shows the error in Firefox",
+    blankErr === true);
+  await run(port, session, setValueScript("#myProd", tag));
+  await run(port, session, setValueScript("#myCountry", "IR"));
+  await run(port, session, setValueScript("#myCat", "Nuts"));
+  await run(port, session, setValueScript("#myPath", "export"));
+  await run(port, session, setValueScript("#myMoq", "5 t"));
+  await run(port, session, setValueScript("#myUnit", "t"));
+  await run(port, session, setValueScript("#myDesc", "Registered from the portal in Firefox."));
+  await run(port, session, setValueScript("#mySpecs", "Grade: Akbari"));
+  await run(port, session, submitScript("#myLstForm"));
+  const created = await waitFor(port, session,
+    "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
+    "if(t.indexOf(" + JSON.stringify(tag) + ")>=0 && t.indexOf('Draft')>=0)return true;}" +
+    "return false;})()", 15000);
+  ok(cardLabel + ": the supplier registers a listing in the portal in Firefox", created === true);
+  const lstId = await run(port, session,
+    "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){if(rows[i].textContent.indexOf(" + JSON.stringify(tag) + ")>=0){" +
+    "var s=rows[i].querySelector('small');if(s)return String(s.textContent||'').trim();}}return '';})()");
+  const publishClicked = await run(port, session,
+    "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){if(rows[i].textContent.indexOf(" + JSON.stringify(tag) + ")>=0){" +
+    "var b=rows[i].querySelector('[data-lstpub]');if(b){b.click();return true;}}}return false;})()");
+  const published = await waitFor(port, session,
+    "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
+    "if(t.indexOf(" + JSON.stringify(tag) + ")>=0 && t.indexOf('Published')>=0)return true;}" +
+    "return false;})()", 15000);
+  ok(cardLabel + ": the publish button puts the listing in the catalogue in Firefox",
+    publishClicked === true && published === true && String(lstId).indexOf("LST-") === 0);
+  const fits = await run(port, session,
+    "(function(){return document.documentElement.scrollWidth<=window.innerWidth+1 && " +
+    "document.body.scrollWidth<=window.innerWidth+1;})()");
+  ok(cardLabel + ": the portal with a listing has no horizontal overflow in Firefox",
+    fits === true);
+  await shot(port, session, "firefox-portal-listings-" + label);
+  await run(port, session, clickScript("#out"));
+  await waitFor(port, session, "!!document.getElementById('in')", 10000);
+  await run(port, session, setValueScript("#email", data.buyerEmail));
+  await run(port, session, setValueScript("#password", ROLE_PASS));
+  await run(port, session, submitScript("#in"));
+  const buyerIn = await waitFor(port, session, "!!document.getElementById('lstSearch') && " +
+    "!!document.getElementById('mlForm')", 15000);
+  ok(cardLabel + ": the buyer signs in at the portal in Firefox and the catalogue and My Lists are shown",
+    buyerIn === true);
+  if (!buyerIn) return;
+  await run(port, session, setValueScript("#lstQ", tag));
+  await run(port, session, setValueScript("#lstPath", "export"));
+  await run(port, session, submitScript("#lstSearch"));
+  const found = await waitFor(port, session,
+    "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
+    "if(t.indexOf(" + JSON.stringify(tag) + ")>=0 && t.indexOf('Export')>=0)return true;}" +
+    "return false;})()", 15000);
+  ok(cardLabel + ": the buyer's search finds the published listing in Firefox", found === true);
+  await run(port, session, setValueScript("#mlName", listName));
+  await run(port, session, submitScript("#mlForm"));
+  const listMade = await waitFor(port, session, "!!document.getElementById('mlAddForm') && " +
+    "(function(){var hs=document.querySelectorAll('#app .panel h2');for(var i=0;i<hs.length;i++){" +
+    "if(hs[i].textContent.indexOf(" + JSON.stringify(listName) + ")>=0)return true;}" +
+    "return false;})()", 15000);
+  ok(cardLabel + ": the buyer creates a list in the portal in Firefox", listMade === true);
+  if (!listMade) return;
+  await run(port, session, "(function(){var s=document.getElementById('mlPick');if(!s)return false;" +
+    "for(var i=0;i<s.options.length;i++){if(s.options[i].textContent.indexOf(" +
+    JSON.stringify(listName) + ")>=0){s.value=s.options[i].value;return true;}}return false;})()");
+  await run(port, session, setValueScript("#mlListing", String(lstId)));
+  await run(port, session, submitScript("#mlAddForm"));
+  const added = await waitFor(port, session,
+    "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(listName) +
+    ")>=0){var p=hs[i].parentElement;return Boolean(p.querySelector('[data-mlremove]')) && " +
+    "p.textContent.indexOf(" + JSON.stringify(tag) + ")>=0;}}return false;})()", 15000);
+  ok(cardLabel + ": the published listing is added to the list in Firefox", added === true);
+  await run(port, session, "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(listName) +
+    ")>=0){var b=hs[i].parentElement.querySelector('[data-mldel]');if(b){b.click();return true;}}}" +
+    "return false;})()");
+  const deleted = await waitFor(port, session,
+    "document.getElementById('app').textContent.indexOf('Deleted lists') >= 0 && " +
+    "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(listName) +
+    ")>=0){return Boolean(hs[i].parentElement.querySelector('[data-mlrestore]'));}}return false;})()", 15000);
+  ok(cardLabel + ": the deleted list moves to the deleted lists in Firefox", deleted === true);
+  await run(port, session, "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(listName) +
+    ")>=0){var b=hs[i].parentElement.querySelector('[data-mlrestore]');if(b){b.click();return true;}}}" +
+    "return false;})()");
+  const restored = await waitFor(port, session,
+    "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(listName) +
+    ")>=0){return Boolean(hs[i].parentElement.querySelector('[data-mlrename]')) && " +
+    "Boolean(hs[i].parentElement.querySelector('[data-mlremove]'));}}return false;})()", 15000);
+  ok(cardLabel + ": the deleted list is restored with its item in Firefox", restored === true);
+  await run(port, session, clickScript("#out"));
+  await waitFor(port, session, "!!document.getElementById('in')", 10000);
+}
+
 async function main() {
   const firefox = firstExisting([process.env.FIREFOX_BIN, "/usr/bin/firefox",
     "/usr/local/bin/firefox", "/opt/firefox/firefox", "/snap/bin/firefox"]);
@@ -379,6 +542,22 @@ async function main() {
     server.kill("SIGKILL");
     process.exit(1);
   }
+
+  /* The two role accounts the portal is driven with: the owner invites them by
+     the real route and each accepts its own token with its password; the
+     browser signs in through the portal's own form. */
+  const ownerLogin = await ask("/api/auth/login", { method: "POST",
+    headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+    body: JSON.stringify({ password: OWNER_PASS }) });
+  const ownerCookie = String(ownerLogin.headers.get("set-cookie") || "").split(";")[0];
+  const supplierMade = await inviteAccount(ownerCookie, "Firefox Supplier",
+    "firefox.supplier@example.com", "supplier");
+  const buyerMade = await inviteAccount(ownerCookie, "Firefox Buyer",
+    "firefox.buyer@example.com", "sales");
+  ok("firefox test: the supplier and buyer accounts are invited for the portal",
+    Boolean(ownerCookie) && supplierMade === true && buyerMade === true);
+  const portalData = { supplierEmail: "firefox.supplier@example.com",
+    buyerEmail: "firefox.buyer@example.com" };
 
   const driverPort = 4445;
   const profile = fs.mkdtempSync(nodePath.join(os.tmpdir(), "irx-firefox-"));
@@ -435,7 +614,9 @@ async function main() {
     ok("firefox test: the engine reports its own version", engine.length > 0, engine);
 
     await pageSuite(driverPort, session, "desktop", 1280, 800, "desktop");
+    await portalSuite(driverPort, session, "desktop", portalData);
     await pageSuite(driverPort, session, "phone", 430, 932, "phone");
+    await portalSuite(driverPort, session, "phone", portalData);
   } catch (err) {
     ok("firefox test completes", false, (err && err.message) || String(err));
   } finally {

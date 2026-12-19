@@ -20,8 +20,9 @@ const STATUS_LABEL = {
 
 /* What a visitor may see. Nothing about the supplier is in this list, on
    purpose: no company, no contact, no file name, no location beyond the country
-   of origin the supplier declared. */
-const PUBLIC_FIELDS = ["code", "product", "country", "category", "description"];
+   of origin the supplier declared. The MOQ is the supplier's own figure, shown
+   so a buyer can judge the lot without asking; it is not a price. */
+const PUBLIC_FIELDS = ["code", "product", "country", "category", "moq", "description"];
 
 /* The private fields the owner fills in later, in the supplier's own file. */
 const PRIVATE_FIELDS = ["company", "contact", "phone", "email", "city", "capacity",
@@ -88,6 +89,7 @@ function registration(body) {
   const product = clean(body && body.product, 120);
   const country = clean(body && body.country, 80);
   const category = clean(body && body.category, 80);
+  const moq = clean(body && body.moq, 80);
   const description = clean(body && body.description, 600);
   const company = clean(body && body.company, 160);
   const contact = clean(body && (body.contact || body.name), 120);
@@ -107,6 +109,7 @@ function registration(body) {
       product: product,
       country: country,
       category: category,
+      moq: moq,
       description: description,
       status: "submitted",
       flags: signs([description, category, product].join(" ")),
@@ -155,6 +158,7 @@ function viewFile(record) {
     product: record.product,
     country: record.country,
     category: record.category || "",
+    moq: record.moq || "",
     description: record.description || "",
     status: record.status,
     statusFa: label(record.status, true),

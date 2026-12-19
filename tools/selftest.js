@@ -6618,6 +6618,15 @@ ok("the audit trail can be read, and only read",
       registered.record.answers.length === 0 && registered.record.ownerId === "" &&
       showcase.registration({ product: "Walnuts", country: "IR",
         levels: ["TELEPORT"] }).ok === false);
+    const moqFile = showcase.registration({ product: "Saffron, Negin", country: "IR",
+      category: "Saffron & spices", moq: "MOQ 1 kg", description: "Packed in tins" });
+    const moqCard = showcase.project([Object.assign({}, moqFile.record, { status: "approved" })]);
+    ok("a supplier file keeps the MOQ it declared and the approved public card carries it",
+      moqFile.ok === true && moqFile.record.moq === "MOQ 1 kg" &&
+      moqCard.length === 1 && moqCard[0].moq === "MOQ 1 kg" &&
+      showcase.viewFile(moqFile.record).moq === "MOQ 1 kg" &&
+      showcase.PUBLIC_FIELDS.indexOf("moq") >= 0,
+      JSON.stringify([moqFile.record && moqFile.record.moq, moqCard[0] && moqCard[0].moq]));
     const fileB = registered.record;
     fileB.id = "SUP-INT-B";
     ok("a file that is not waiting for information takes no answer",

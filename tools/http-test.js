@@ -3334,6 +3334,33 @@ async function round46Test() {
         mlActiveList.body && mlActiveList.body.count, mlRestoreOther.status,
         mlRestored.status]).slice(0, 200));
 
+    /* ---- 8c. the public supplier intake carries a structured MOQ, and the
+       approved card of the showcase shows it (no supplier in it) ---- */
+    const moqFile = await ask46("/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Round 46 showcase saffron", country: "IR",
+        category: "Saffron & spices", moq: "MOQ 2 kg",
+        description: "Packed in tins with a lab report.", company: "Round 46 Showcase Co",
+        contact: "Sara", email: "round46.showcase@example.com" }) });
+    const moqQueue = await ask46("/api/intake", { headers: { cookie: owner.cookie } });
+    const moqRow = ((moqQueue.body && moqQueue.body.items) || []).filter(function (one) {
+      return one && one.code === moqFile.body.code;
+    })[0] || {};
+    const moqApproved = await ask46("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "intake-move", id: moqRow.id, status: "approved" }) });
+    const moqShow = await ask46("/api/public/showcase");
+    const moqCard = ((moqShow.body && moqShow.body.items) || []).filter(function (one) {
+      return one && one.product === "Round 46 showcase saffron";
+    })[0] || {};
+    ok("round 46: the public supplier file keeps the MOQ it declared and the approved showcase card carries it",
+      moqFile.status === 200 && Boolean(moqRow.id) && moqRow.moq === "MOQ 2 kg" &&
+      moqApproved.status === 200 && moqShow.status === 200 &&
+      moqCard.moq === "MOQ 2 kg" &&
+      moqShow.text.indexOf("round46.showcase@example.com") === -1 &&
+      moqShow.text.indexOf("Round 46 Showcase Co") === -1,
+      JSON.stringify([moqFile.status, moqRow && moqRow.moq, moqApproved.status,
+        moqCard && moqCard.moq]).slice(0, 200));
+
     /* ---- 9. the audit trail holds the listing's and the list's own lines ---- */
     const audit = await ask46("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
     const trail = (audit.body && audit.body.trail) || [];

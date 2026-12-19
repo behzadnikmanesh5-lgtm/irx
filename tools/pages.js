@@ -58,7 +58,11 @@ const T = {
     services: "Our services",
     regions: "Sourcing regions",
     regionsBlurb: "The origins named on our product pages.",
-    productOne: "product", productMany: "products"
+    productOne: "product", productMany: "products",
+    catalogueSearch: "Search", catalogueSearchPlace: "Product, grade or packing",
+    catalogueMarket: "Market", catalogueAllMarkets: "All markets",
+    catalogueCountry: "Origin", catalogueAllCountries: "All countries",
+    catalogueNoMatch: "No product matches the search."
   },
   fa: {
     home: "خانه", catalogue: "کاتالوگ", markets: "بازارها", countries: "کشورها",
@@ -85,7 +89,11 @@ const T = {
     services: "خدمات ما",
     regions: "خاستگاه‌های تأمین",
     regionsBlurb: "خاستگاه‌هایی که در صفحه‌های محصولات آمده است.",
-    productOne: "محصول", productMany: "محصول"
+    productOne: "محصول", productMany: "محصول",
+    catalogueSearch: "جست‌وجو", catalogueSearchPlace: "محصول، درجه یا بسته‌بندی",
+    catalogueMarket: "بازار", catalogueAllMarkets: "همه بازارها",
+    catalogueCountry: "خاستگاه", catalogueAllCountries: "همه کشورها",
+    catalogueNoMatch: "هیچ محصولی با این جست‌وجو پیدا نشد."
   }
 };
 
@@ -273,6 +281,15 @@ const CSS = `
   html[dir="rtl"] .brand { letter-spacing:.06em; }
   footer { margin-top:40px; padding:22px 20px 40px; border-top:1px solid var(--line);
     color:var(--muted); font-size:.8rem; }
+  .filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+    gap:10px; align-items:end; margin:18px 0 8px; }
+  .filters label { display:grid; gap:4px; font-size:.7rem; letter-spacing:.08em;
+    text-transform:uppercase; color:var(--muted); }
+  .filters input, .filters select { width:100%; padding:10px 11px; border:1px solid var(--line);
+    border-radius:9px; background:var(--navy-2); color:var(--text); font:inherit;
+    font-size:.86rem; }
+  .filters-count { color:var(--muted); font-size:.78rem; margin:0 0 12px; }
+  .card[hidden] { display:none; }
   @media (max-width:640px){ h1 { font-size:1.5rem; } }
 `;
 
@@ -432,15 +449,79 @@ function productPage(product, shared, lang) {
     canonical: url, alternates: alternates(paths), body: body, jsonld: jsonld });
 }
 
+/* One catalogue card carries the words a visitor may search it by and the two
+   keys its filters match — the market (its category) and the country of origin.
+   Nothing private is in the attribute: the name, the market, the MOQ and the
+   specifications already shown on the page. */
+function catalogueCards(list, lang) {
+  return list.map(function (product) {
+    const shown = show(product, lang);
+    const words = [shown.name, shown.cat, shown.moq,
+      (shown.specs || []).map(function (row) { return row[0] + " " + row[1]; }).join(" ")]
+      .join(" ").toLowerCase();
+    const origin = String(product.origin || "").toUpperCase();
+    return "<a class=\"card\" href=\"" + productPath(product, lang) +
+      "\" data-words=\"" + esc(words) + "\" data-cat=\"" + esc(marketKey(product)) +
+      "\" data-origin=\"" + esc(origin) + "\"><b>" + esc(shown.name) + "</b><small>" +
+      esc(shown.cat + " · " + shown.moq) + "</small></a>";
+  }).join("");
+}
+
+/* The catalogue's own filter: it hides a card the market or the origin or the
+   words do not match, and says how many are shown. It runs in the page, makes
+   no request and loads nothing from another host; every card is on the page from
+   the first load, so a visitor without scripts still reads the whole catalogue. */
+const CATALOGUE_FILTER = "(function(){" +
+  "var f=document.querySelector('[data-cat-filters]');if(!f)return;" +
+  "var q=f.querySelector('[data-cat-search]'),m=f.querySelector('[data-cat-market]')," +
+  "c=f.querySelector('[data-cat-country]');" +
+  "var cards=Array.prototype.slice.call(document.querySelectorAll('.grid .card[data-words]'));" +
+  "var count=document.querySelector('[data-cat-count]')," +
+  "empty=document.querySelector('[data-cat-empty]');" +
+  "var one=f.getAttribute('data-one')||'',many=f.getAttribute('data-many')||'';" +
+  "function apply(){var text=String(q&&q.value||'').trim().toLowerCase()," +
+  "market=String(m&&m.value||''),origin=String(c&&c.value||''),shown=0;" +
+  "cards.forEach(function(card){var ok=(!market||card.getAttribute('data-cat')===market)&&" +
+  "(!origin||card.getAttribute('data-origin')===origin)&&" +
+  "(!text||String(card.getAttribute('data-words')||'').indexOf(text)>=0);" +
+  "card.hidden=!ok;if(ok)shown+=1;});" +
+  "if(count)count.textContent=shown+' '+(shown===1?one:many);" +
+  "if(empty)empty.hidden=shown>0;}" +
+  "[q,m,c].forEach(function(el){if(!el)return;" +
+  "el.addEventListener('input',apply);el.addEventListener('change',apply);});" +
+  "f.addEventListener('submit',function(e){e.preventDefault();apply();});" +
+  "apply();})();";
+
 function cataloguePage(shared, lang) {
   const t = T[lang];
   const site = shared.site;
   const paths = { en: "/products/", fa: "/fa/products/" };
   const url = BASE + paths[lang];
   const pre = prefix(lang);
+  /* The filter's own choices: every market of the catalogue and the origins
+     the products really come from; nothing is listed that has no product. */
+  const marketOptions = (shared.markets || []).map(function (market) {
+    return "<option value=\"" + esc(market.key) + "\">" +
+      esc(market.name[lang] || market.name.en) + "</option>";
+  }).join("");
+  const countryOptions = (shared.countries || []).map(function (country) {
+    return "<option value=\"" + esc(String(country.code || "").toUpperCase()) + "\">" +
+      esc(country.name[lang] || country.name.en) + "</option>";
+  }).join("");
+  const filters = "<form class=\"filters\" data-cat-filters role=\"search\" data-one=\"" +
+    esc(t.productOne) + "\" data-many=\"" + esc(t.productMany) + "\">" +
+    "<label>" + t.catalogueSearch + " <input type=\"search\" data-cat-search placeholder=\"" +
+    esc(t.catalogueSearchPlace) + "\" /></label>" +
+    "<label>" + t.catalogueMarket + " <select data-cat-market><option value=\"\">" +
+    t.catalogueAllMarkets + "</option>" + marketOptions + "</select></label>" +
+    "<label>" + t.catalogueCountry + " <select data-cat-country><option value=\"\">" +
+    t.catalogueAllCountries + "</option>" + countryOptions + "</select></label></form>" +
+    "<p class=\"filters-count\" data-cat-count aria-live=\"polite\"></p>" +
+    "<p class=\"filters-count\" data-cat-empty hidden>" + esc(t.catalogueNoMatch) + "</p>";
   const body = head(site, lang, paths) +
     "<main><h1>" + t.catalogueH1 + "</h1><p class=\"blurb\">" + t.catalogueBlurb +
-    "</p><div class=\"grid\">" + productCards(shared.products, lang, false) + "</div>" +
+    "</p>" + filters + "<div class=\"grid\">" + catalogueCards(shared.products, lang) +
+    "</div><script>" + CATALOGUE_FILTER + "</script>" +
     "<p class=\"navline\"><a href=\"" + pre + "/markets/\">" + t.markets + "</a> · " +
     "<a href=\"" + pre + "/countries/\">" + t.countries + "</a></p></main>" +
     foot(site, lang);

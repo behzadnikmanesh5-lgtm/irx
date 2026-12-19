@@ -714,6 +714,60 @@ async function portalListingsScenario(page, viewport, data) {
   await cleanErrors(page, label + " other supplier");
 }
 
+/* The public catalogue's own filter in a real browser: the search box, the
+   market select and the origin select work inside the page with no request, in
+   English (LTR) and in Persian (RTL), at the phone and the desktop size. */
+async function catalogueScenario(page, viewport) {
+  const label = "catalogue/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/products/");
+  const ready = await page.waitFor("document.querySelector('[data-cat-filters]') !== null && " +
+    "document.querySelectorAll('.grid .card[data-words]').length >= 3", 10000);
+  ok(label + ": the catalogue loads with its filter and every card", opened && ready);
+  if (!ready) return;
+  const total = await page.ev("document.querySelectorAll('.grid .card[data-words]').length");
+  const counted = await page.waitFor("(function(){var c=document.querySelector('[data-cat-count]');" +
+    "return !!c && c.textContent.indexOf(" + JSON.stringify(String(total)) + ") === 0;})()", 5000);
+  ok(label + ": the catalogue says how many products are shown", counted === true, String(total));
+  await page.setValue("[data-cat-search]", "saffron");
+  const searched = await page.waitFor("(function(){var shown=[];" +
+    "document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden)shown.push(c.textContent.toLowerCase());});" +
+    "return shown.length===2 && shown.every(function(t){return t.indexOf('saffron')>=0;});})()", 5000);
+  ok(label + ": the search keeps only the matching products", searched === true);
+  await page.setValue("[data-cat-search]", "zzz-no-such-product");
+  const noMatch = await page.waitFor("(function(){var e=document.querySelector('[data-cat-empty]');" +
+    "var shown=0;document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden)shown+=1;});return shown===0 && !!e && e.hidden===false;})()", 5000);
+  ok(label + ": a search with no match shows the no-match text and hides every card", noMatch === true);
+  await page.setValue("[data-cat-search]", "");
+  await page.setValue("[data-cat-market]", "rugs");
+  const byMarket = await page.waitFor("(function(){var shown=0,good=true;" +
+    "document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden){shown+=1;if(c.getAttribute('data-cat')!=='rugs')good=false;}});" +
+    "return good && shown===2;})()", 5000);
+  ok(label + ": the market filter keeps only the cards of that market", byMarket === true);
+  await page.setValue("[data-cat-market]", "");
+  await page.setValue("[data-cat-country]", "IR");
+  const byCountry = await page.waitFor("(function(){var shown=0,good=true;" +
+    "document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden){shown+=1;if(c.getAttribute('data-origin')!=='IR')good=false;}});" +
+    "return good && shown===" + String(total) + ";})()", 5000);
+  ok(label + ": the origin filter keeps the cards of that origin", byCountry === true);
+  await layout(page, label + " filtered");
+  /* the Persian catalogue: the same filter with the Persian labels, in RTL */
+  await page.goto("/fa/products/");
+  const faReady = await page.waitFor("document.querySelector('[data-cat-filters]') !== null && " +
+    "document.documentElement.lang === 'fa' && document.documentElement.dir === 'rtl'", 10000);
+  await page.setValue("[data-cat-search]", "زعفران");
+  const faFound = await page.waitFor("(function(){var shown=0;" +
+    "document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
+    "if(!c.hidden)shown+=1;});return shown===2;})()", 5000);
+  ok(label + ": the Persian catalogue filters in RTL with its own words", faReady && faFound);
+  await layout(page, label + " Persian");
+  await cleanErrors(page, label);
+}
+
 async function commandScenario(page, viewport, contactData) {
   const label = "command/" + viewport.name;
   page.errors.length = 0;
@@ -1271,6 +1325,10 @@ async function main() {
       try {
         await portalListingsScenario(pageSix, viewport, portalListingData);
       } finally { await pageSix.dispose(); }
+      const pageSeven = await openPage(cdp, viewport);
+      try {
+        await catalogueScenario(pageSeven, viewport);
+      } finally { await pageSeven.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();
