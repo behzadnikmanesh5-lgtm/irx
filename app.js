@@ -193,14 +193,17 @@ async function sendInquiry(payload) {
     body: JSON.stringify(payload)
   });
   if (!response.ok) {
-    let detail = "";
+    let data = null;
     try {
-      const data = await response.json();
-      detail = (data && data.error) || "";
+      data = await response.json();
     } catch (err) {
-      detail = "";
+      data = null;
     }
-    throw new Error(detail || "the request desk is not reachable");
+    const failure = new Error((data && data.error) || "the request desk is not reachable");
+    /* The answer the server wrote stays beside the error, so the page can show
+       its request id as the reference the owner quotes; nothing else of it. */
+    failure.answer = data;
+    throw failure;
   }
   try {
     return await response.json();
@@ -303,7 +306,20 @@ function setupForm() {
           : "Thank you — your request is with us. We answer within two working days.";
       }
     } catch (err) {
+      const answer = err && err.answer;
       const mail = contactLinks().find((link) => link.href.startsWith("mailto:"));
+      const say = (line) => {
+        if (!status) return;
+        status.hidden = false;
+        /* The reference is shown only beside an error the server answered with
+           an id, and the plain line is used when there is none or the helper
+           is not loaded; the message never becomes markup. */
+        if (typeof IRX_ERROR !== "undefined" && IRX_ERROR.show) {
+          IRX_ERROR.show(status, answer, line);
+        } else {
+          status.textContent = line;
+        }
+      };
       if (mail) {
         const lines = [
           `Name: ${payload.name}`,
@@ -319,13 +335,9 @@ function setupForm() {
         const subject = `Quote request — ${payload.name}${payload.company ? ", " + payload.company : ""}`;
         window.location.href =
           `${mail.href}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
-        if (status) {
-          status.hidden = false;
-          status.textContent = "The request desk did not answer, so the same request is ready in your email app.";
-        }
-      } else if (status) {
-        status.hidden = false;
-        status.textContent = "The request could not be sent just now. Please try again in a moment.";
+        say("The request desk did not answer, so the same request is ready in your email app.");
+      } else {
+        say("The request could not be sent just now. Please try again in a moment.");
       }
     } finally {
       if (button) {

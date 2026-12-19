@@ -67,6 +67,7 @@
   <button class="btn" id="out" type="button" hidden>Sign out</button>
 </header>
 <main id="app"></main>
+<script src="/irx-error.js"></script>
 <script>
 /* IRX — meetings: the room of a case or a deal. Every read and change goes to
    /api/meetings; the server decides who may read or change a meeting (the
@@ -117,7 +118,7 @@
     }
   };
   var S = { lang: "en", me: null, meetings: [], error: "", note: "", slots: null,
-    tr: null, open: "" };
+    tr: null, open: "", errBody: null };
   try { S.lang = localStorage.getItem("irx.meetings.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
   function t(k) { return (T[S.lang] && T[S.lang][k]) || T.en[k] || k; }
@@ -151,11 +152,15 @@
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify(payload) }).then(function (out) {
       if (!out.body || !out.body.ok) {
+        /* The server's line stays as text, and its answer stays beside it so
+           the page can show the request id (`requestId`) to quote and copy. */
+        S.errBody = out.body && out.body.requestId ? out.body : null;
         S.error = String((out.body && (out.body.error || out.body.permission)) || t("noReach"));
         S.note = "";
         render();
         return null;
       }
+      S.errBody = null;
       S.error = "";
       S.note = t("done");
       if (out.body.slots) S.slots = out.body.slots;
@@ -270,7 +275,7 @@
       "<textarea id='mAgenda'></textarea></label>" +
       "<button class='btn gold wide' type='submit'>" + esc(t("save")) + "</button></form></section>" +
       "<section class='panel'><h2>" + esc(t("meetings")) + "</h2>" +
-      "<p class='err'>" + esc(S.error || "") + "</p><p class='mut'>" + esc(S.note || "") + "</p>" +
+      "<p class='err' id='errLine'>" + esc(S.error || "") + "</p><p class='mut'>" + esc(S.note || "") + "</p>" +
       cards + "</section>" +
       "<section class='panel'><h2>" + esc(t("propose")) + "</h2><form id='sl'>" +
       "<div class='row'><label class='field'><span>" + esc(t("zones")) + "</span>" +
@@ -301,6 +306,9 @@
       "<div class='row'><button class='btn' type='button' id='refine'>" + esc(t("refresh")) +
       "</button><button class='btn' type='button' id='askInv'>" + esc(t("invite")) +
       "</button></div><div id='extra'></div>";
+    if (S.errBody && window.IRX_ERROR) {
+      IRX_ERROR.show(node("errLine"), S.errBody, S.error || t("noReach"));
+    }
   }
   function wireSignIn() {
     var form = node("in");
@@ -364,6 +372,7 @@
         S.meetings = out.body.meetings;
       } else {
         S.meetings = [];
+        S.errBody = out.body && out.body.requestId ? out.body : null;
         if (out.body && out.body.error) S.error = String(out.body.error);
       }
       wireForms();

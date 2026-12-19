@@ -12,7 +12,7 @@ const COMMAND = "node tools/publish-site.js";
 
 /* The site's own files, named one by one. */
 const FILES = ["index.html", "irx.html", "irx-command.html", "irx-trade.html", "irx-data.js",
-  "app.js", "content.js", "styles.css"];
+  "irx-error.js", "app.js", "content.js", "styles.css"];
 
 /* The folders that hold what those files load. */
 const FOLDERS = ["images", "vendor", "shared"];

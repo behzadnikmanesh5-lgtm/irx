@@ -8,6 +8,7 @@
      definition, used by this page and by the server, so neither can show a stage
      the other does not have. -->
 <script src="/shared/p1.js"></script>
+<script src="/irx-error.js"></script>
 <style>
   :root{--bg:#070f1e;--panel:#0e1a2c;--line:rgba(255,255,255,.08);--text:#e9eff8;
     --muted:#8497ae;--gold:#d8b055;--gold2:#f0cf85;--green:#35c98a;--red:#e2566a;
@@ -199,7 +200,11 @@
       body: JSON.stringify(payload)
     }).then(function (out) {
       if (!out.body || !out.body.ok) {
-        say("note", (out.body && out.body.error) || ("failed (" + out.status + ")"));
+        /* The server's line, with the reference the owner can quote and copy;
+           the plain line is used when no reference came with the answer. */
+        var line = "failed (" + out.status + ")";
+        if (window.IRX_ERROR) IRX_ERROR.show(el("note"), out.body, line);
+        else say("note", (out.body && out.body.error) || line);
         return null;
       }
       say("note", "");
@@ -613,7 +618,8 @@
     return api("/api/quote-compare?request=" + encodeURIComponent("REQ-" + rfqId))
       .then(function (out) {
         if (out.status !== 200) {
-          say("note", (out.body && out.body.error) || ("failed (" + out.status + ")"));
+          if (window.IRX_ERROR) IRX_ERROR.show(el("note"), out.body, "failed (" + out.status + ")");
+          else say("note", (out.body && out.body.error) || ("failed (" + out.status + ")"));
           render();
           return null;
         }

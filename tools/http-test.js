@@ -551,6 +551,86 @@ async function traceableErrorTest() {
       log.indexOf("[irx] request id=" + signinHeader +
         " method=POST path=/api/auth/login status=401 ms=") >= 0,
       log.slice(-200));
+
+    /* ---- 400: an empty action by the owner is refused with a reference ---- */
+    const ownerLogin = await askTrace("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    ok("the owner signs in for the error-reference checks", ownerLogin.status === 200,
+      "status " + ownerLogin.status);
+    const ownerHead = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(ownerLogin.headers.get("set-cookie") || "").split(";")[0] };
+    const badAction = await askTrace("/api/action", { method: "POST", headers: ownerHead,
+      body: "{}" });
+    const badActionId = String(badAction.headers.get("x-irx-request-id") || "");
+    ok("a 400 answer carries its request id in the header and the body",
+      badAction.status === 400 && /^RQ-/.test(badActionId) && badAction.body &&
+      badAction.body.requestId === badActionId, "status " + badAction.status);
+    await wait(150);
+    ok("the 400 answer writes its structured line with its id",
+      log.indexOf("[irx] request id=" + badActionId +
+        " method=POST path=/api/action status=400 ms=") >= 0, log.slice(-200));
+
+    /* ---- 403: an auditor (reads every row, changes none) is refused a change ---- */
+    const auditorInvite = await askTrace("/api/accounts", { method: "POST", headers: ownerHead,
+      body: JSON.stringify({ action: "invite", name: "Trace Auditor",
+        email: "trace.auditor@example.com", role: "auditor" }) });
+    const auditorToken = String((auditorInvite.body && auditorInvite.body.token) || "");
+    const auditorAccept = await askTrace("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: auditorToken, password: "trace-auditor-pass-9" }) });
+    const auditorLogin = await askTrace("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "trace.auditor@example.com",
+        password: "trace-auditor-pass-9" }) });
+    const auditorCookie = String(auditorLogin.headers.get("set-cookie") || "").split(";")[0];
+    const refusedAction = await askTrace("/api/action", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: auditorCookie },
+      body: "{}" });
+    const refusedId = String(refusedAction.headers.get("x-irx-request-id") || "");
+    ok("a 403 answer carries its request id in the header and the body, and names the missing right",
+      auditorInvite.status === 200 && auditorToken.length >= 8 &&
+      auditorAccept.status === 200 &&
+      auditorLogin.status === 200 && auditorCookie.indexOf("irx_session=") === 0 &&
+      refusedAction.status === 403 && /^RQ-/.test(refusedId) && refusedAction.body &&
+      refusedAction.body.requestId === refusedId &&
+      refusedAction.body.permission === "records:write",
+      JSON.stringify([auditorInvite.status, auditorAccept.status, auditorLogin.status,
+        refusedAction.status, refusedAction.body && refusedAction.body.permission]).slice(0, 180));
+    await wait(150);
+    ok("the 403 answer writes its structured line with its id",
+      log.indexOf("[irx] request id=" + refusedId +
+        " method=POST path=/api/action status=403 ms=") >= 0, log.slice(-200));
+
+    /* ---- 429: wrong sign-in passwords are blocked with a reference ---- */
+    let blocked = null;
+    for (let i = 0; i < 6 && !blocked; i += 1) {
+      const trying = await askTrace("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: "trace.rate@example.com", password: "wrong-" + i }) });
+      if (trying.status === 429) blocked = trying;
+    }
+    const blockedId = blocked ? String(blocked.headers.get("x-irx-request-id") || "") : "";
+    ok("a 429 answer carries its request id in the header and the body",
+      Boolean(blocked) && /^RQ-/.test(blockedId) && blocked.body &&
+      blocked.body.requestId === blockedId, blocked ? "status " + blocked.status : "no 429");
+    await wait(150);
+    ok("the 429 answer writes its structured line with its id",
+      Boolean(blocked) && log.indexOf("[irx] request id=" + blockedId +
+        " method=POST path=/api/auth/login status=429 ms=") >= 0, log.slice(-200));
+
+    /* ---- the path in the log masks an e-mail and a long token ---- */
+    const masked = await askTrace("/api/not-a-route/private.user@example.com/" +
+      "0123456789abcdef0123456789abcd");
+    const maskedId = String(masked.headers.get("x-irx-request-id") || "");
+    await wait(150);
+    ok("an e-mail and a long token in the path stay out of the log line",
+      masked.status === 404 && /^RQ-/.test(maskedId) &&
+      log.indexOf("[irx] request id=" + maskedId +
+        " method=GET path=/api/not-a-route/[email]/[id] status=404 ms=") >= 0 &&
+      log.indexOf("private.user@example.com") === -1 &&
+      log.indexOf("0123456789abcdef0123456789abcd") === -1,
+      log.slice(-200));
   } catch (err) {
     ok("the traceable-error test completes", false, err.message);
   } finally {

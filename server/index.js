@@ -339,7 +339,19 @@ function nextRequestId() {
 }
 
 function logPath(url) {
-  return String(url || "").split("?")[0].slice(0, 120);
+  const cut = String(url || "").split("?")[0].split("#")[0];
+  /* A path segment that is an e-mail, or a long opaque id (a token, a hash, an
+     account key pasted into the path), is masked before it reaches the log:
+     what a segment is stays, the route is still found by its own name, and no
+     address, token or account id is written down. A short record id (REQ-…,
+     AUC-…) stays, so the line still names the record the answer was about. */
+  const masked = cut.split("/").map(function (part) {
+    if (!part) return part;
+    if (part.indexOf("@") !== -1) return "[email]";
+    if (/^[A-Za-z0-9_-]{24,}$/.test(part)) return "[id]";
+    return part;
+  }).join("/");
+  return masked.slice(0, 120);
 }
 
 function sendJSON(res, status, body) {

@@ -536,6 +536,18 @@ async function portalListingsScenario(page, viewport, data) {
   const opened = await page.goto("/irx-portal.html");
   ok(label + ": the portal loads for the supplier", opened &&
     await page.waitFor("document.getElementById('in') !== null", 8000));
+  /* A refused sign-in (401) shows the server's line with its request id as a
+     short reference the owner can copy; the plain error is kept when there is
+     no reference. */
+  await page.setValue("#email", data.supplierEmail);
+  await page.setValue("#password", "not-the-password-9");
+  await page.submit("#in");
+  const signRef = await page.waitFor("(function(){var e=document.getElementById('inErr');" +
+    "if(!e)return false;var b=e.querySelector('button[data-irxref]');" +
+    "return !!b && /^RQ-/.test(b.getAttribute('data-irxref')||'') && " +
+    "e.textContent.indexOf('ref ') >= 0 && e.textContent.indexOf('stack') === -1;})()", 8000);
+  ok(label + ": a refused sign-in shows the server's line and its request id", signRef);
+  page.errors.length = 0;
   await signIn(page, data.supplierEmail, PASS);
   const signedIn = await page.waitFor("document.getElementById('myLstForm') !== null", 10000);
   ok(label + ": the supplier signs in and its listing form is shown", signedIn);
@@ -548,6 +560,25 @@ async function portalListingsScenario(page, viewport, data) {
   const blankErr = await page.waitFor("(function(){var e=document.getElementById('myLstErr');" +
     "return !!e && e.textContent.indexOf('product') >= 0;})()", 8000);
   ok(label + ": an empty listing is refused by the server and the form shows its error", blankErr);
+  const listRef = await page.waitFor("(function(){var e=document.getElementById('myLstErr');" +
+    "if(!e)return false;var b=e.querySelector('button[data-irxref]');" +
+    "return !!b && /^RQ-/.test(b.getAttribute('data-irxref')||'') && " +
+    "e.textContent.indexOf('ref ') >= 0;})()", 5000);
+  ok(label + ": the refused listing shows its request id as a reference", listRef);
+  const copyResult = await page.ev("(function(){var e=document.getElementById('myLstErr');" +
+    "var b=e&&e.querySelector('button[data-irxref]');if(!b)return '';" +
+    "var fake={writeText:function(t){window.__irxCopied=String(t);return Promise.resolve();}};" +
+    "try{Object.defineProperty(navigator,'clipboard',{value:fake,configurable:true});}" +
+    "catch(err){try{navigator.clipboard.writeText=fake.writeText;}catch(err2){}}" +
+    "b.click();" +
+    "return new Promise(function(resolve){setTimeout(function(){resolve(" +
+    "String(b.getAttribute('data-irxref')||'')+'|'+String(window.__irxCopied||'')+'|'+" +
+    "String(b.getAttribute('data-copied')||''));},80);});})()");
+  const copyBits = String(copyResult || "").split("|");
+  ok(label + ": the reference copies the request id alone and says it was copied",
+    copyBits[0].indexOf("RQ-") === 0 && copyBits[0] === copyBits[1] &&
+    copyBits[2] === "1",
+    String(copyResult).slice(0, 80));
   await wait(250);
   page.errors.length = 0;
 
@@ -562,6 +593,9 @@ async function portalListingsScenario(page, viewport, data) {
   await page.setValue("#mySpecs", "Grade: Akbari\nPacking: 25 kg bags");
   await page.submit("#myLstForm");
   const created = await page.waitFor(rowHas("Draft"), 10000);
+  const cleanSuccess = await page.ev("(function(){var e=document.getElementById('myLstErr');" +
+    "return !e || (String(e.textContent||'') === '' && !e.querySelector('button[data-irxref]'));})()");
+  ok(label + ": a successful answer shows no error and no reference", cleanSuccess === true);
   /* The id is the row's own small element: the text of the cells is joined
      without a space, so a pattern over the row would run into the next cell. */
   const lstId = await page.ev("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +

@@ -70,6 +70,7 @@
   <button class="btn" id="out" type="button" hidden>Sign out</button>
 </header>
 <main id="app"></main>
+<script src="/irx-error.js"></script>
 <script>
 (function () {
   "use strict";
@@ -516,7 +517,8 @@
         loadAll();
         return;
       }
-      var why = String((out.body && out.body.error) || t("noReach"));
+      var why = window.IRX_ERROR ? IRX_ERROR.text(out.body, t("noReach"))
+        : String((out.body && out.body.error) || t("noReach"));
       if (where === "lst") { S.lstActErr = why; render(); }
       else { S.mlErr = why; render(); }
     }).catch(function () {
@@ -546,7 +548,9 @@
         body: JSON.stringify({ action: "inquire", id: S.ask, text: val("lstAskText"),
           requestId: "portal-" + Date.now() }) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
-          if (err) err.textContent = String(out.body.error || t("noReach"));
+          if (err) err.textContent = window.IRX_ERROR
+            ? IRX_ERROR.text(out.body, t("noReach"))
+            : String(out.body.error || t("noReach"));
           return;
         }
         S.ask = "";
@@ -575,7 +579,9 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify(body) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
-          S.lstErr = String((out.body && out.body.error) || t("noReach"));
+          S.lstErr = window.IRX_ERROR
+            ? IRX_ERROR.text(out.body, t("noReach"))
+            : String((out.body && out.body.error) || t("noReach"));
           render();
           return;
         }
@@ -616,7 +622,8 @@
         body: JSON.stringify({ action: "list-create", name: val("mlName") }) })
         .then(function (out) {
           if (out.status !== 200 || !out.body.ok) {
-            S.mlErr = String((out.body && out.body.error) || t("noReach"));
+            S.mlErr = window.IRX_ERROR ? IRX_ERROR.text(out.body, t("noReach"))
+            : String((out.body && out.body.error) || t("noReach"));
             render();
             return;
           }
@@ -638,7 +645,8 @@
         body: JSON.stringify({ action: "list-rename", id: S.renaming,
           name: val("mlRenameName") }) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
-          S.mlErr = String((out.body && out.body.error) || t("noReach"));
+          S.mlErr = window.IRX_ERROR ? IRX_ERROR.text(out.body, t("noReach"))
+            : String((out.body && out.body.error) || t("noReach"));
           render();
           return;
         }
@@ -725,7 +733,12 @@
         body: JSON.stringify({ email: val("email"), password: val("password"),
           code: val("code") || undefined }) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
-          if (err) err.textContent = t("wrong");
+          /* The server's line, with the reference the owner can copy; the
+             page's own line is used when the answer carries no reference. */
+          if (err) {
+            if (window.IRX_ERROR) IRX_ERROR.show(err, out.body, t("wrong"));
+            else err.textContent = t("wrong");
+          }
           return;
         }
         boot();
