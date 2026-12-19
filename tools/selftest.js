@@ -1842,7 +1842,14 @@ const actions = require("../server/actions.js");
 function tradeDoc() {
   return {
     seq: {},
+    /* Two buyers, and the buyer of this request is not the first row of the
+       book: a round that took the first buyer row would link the wrong company
+       (round 51). `BUY-AUCTION` is the buyer of RFQ-000001; `BUY-FIRST` sits
+       in front of it and is the buyer of another company the deal never named. */
+    buyers: [{ id: "BUY-FIRST", company: "First Buyer Co" },
+      { id: "BUY-AUCTION", company: "Auction Buyer Co", ownerId: "USR-OWNER" }],
     rfqs: [{ id: "RFQ-000001", product: "pistachio", qty: "20",
+      buyerId: "BUY-AUCTION", buyer: "Auction Buyer Co",
       dest: { fa: "Germany", en: "Germany" } }],
     suppliers: [{ id: "SP-01", name: "A" }, { id: "SP-02", name: "B" }],
     requests: [], offers: [], auctions: [], bids: [], log: []
@@ -1874,11 +1881,17 @@ ok("a revision is a new version of the same offer", revised.ok === true &&
 ok("a revision is written to the audit trail", Array.isArray(revised.audit) &&
   revised.audit[0].action === "offer.revise");
 
-const auction = actions.applyAction(trade, { type: "auction-create", rfqId: "RFQ-000001",
-  currency: "USD", minutes: "60" });
+const auction = actions.applyAction(trade, { type: "auction-create",
+  person: { id: "USR-OWNER", role: "owner" },
+  rfqId: "RFQ-000001", currency: "USD", minutes: "60" });
 ok("an auction is created on the request, as a draft", auction.ok === true &&
   trade.auctions.length === 1 && trade.auctions[0].status === "draft");
-const secondAuction = actions.applyAction(trade, { type: "auction-create", rfqId: "RFQ-000001" });
+ok("the auction takes the buyer of its own request, not the first buyer row of the book",
+  auction.ok === true && trade.auctions[0].buyerId === "BUY-AUCTION" &&
+  trade.auctions[0].buyerId !== "BUY-FIRST",
+  String(auction.error || "") + " " + String(trade.auctions[0] && trade.auctions[0].buyerId));
+const secondAuction = actions.applyAction(trade, { type: "auction-create",
+  person: { id: "USR-OWNER", role: "owner" }, rfqId: "RFQ-000001" });
 ok("a request keeps one auction", secondAuction.ok === false && trade.auctions.length === 1);
 
 /* The invitation is the owner's and the acceptance is the supplier's: without an
@@ -2041,6 +2054,130 @@ ok("a trade table is pruned only where the migration made it",
   dbText.indexOf("const prune = tradeReady ?") > 0);
 ok("the audit trail can be read, and only read",
   typeof store.auditTrail === "function");
+})();
+
+/* ---- Round 51: the buyer of a reverse auction is the buyer of its own deal,
+   read from the chain the document holds — the case the request opened and the
+   RFQ itself — and never the first buyer row of the book or a made-up word.
+   Every refusal comes before anything is written, so no case and no auction is
+   left behind. Rules only: no database, no restart, no PostgreSQL is claimed
+   here; the database and restart proof is tools/stage-b-pg-flow-test.js. ---- */
+(function () {
+  const actions = require("../server/actions.js");
+
+  function chainDoc() {
+    return {
+      seq: {},
+      buyers: [
+        { id: "BUY-FIRST", company: "First Buyer Co" },
+        { id: "BUY-DEAL", company: "Deal Buyer Co", ownerId: "USR-OWNER" },
+        { id: "BUY-WRONG", company: "Other Account Co", ownerId: "USR-OTHER" },
+        { id: "BUY-SAMPLE", company: "Sample Buyer Co" }
+      ],
+      suppliers: [{ id: "SP-01", name: "A" }],
+      rfqs: [{ id: "RFQ-000001", product: "pistachio", qty: "20",
+        buyerId: "BUY-DEAL", buyer: "Deal Buyer Co",
+        dest: { fa: "Germany", en: "Germany" } }],
+      requests: [], offers: [], auctions: [], bids: [], participants: [],
+      tasks: [], alerts: [], deals: [], messages: [], outbox: [], contacts: [],
+      trash: [], log: []
+    };
+  }
+  const owner = { id: "USR-OWNER", role: "owner" };
+  const seller = { id: "USR-SELLER", role: "sales" };
+
+  const doc = chainDoc();
+  const made = actions.applyAction(doc, { type: "auction-create", person: owner,
+    rfqId: "RFQ-000001", currency: "USD", minutes: "60" });
+  ok("round 51: the auction takes the buyer of its request's case, not the first buyer row of the book",
+    made.ok === true && doc.auctions.length === 1 &&
+    doc.auctions[0].buyerId === "BUY-DEAL" &&
+    doc.auctions[0].buyerId !== "BUY-FIRST",
+    String(made.error || "") + " " + String(doc.auctions[0] && doc.auctions[0].buyerId));
+  ok("round 51: the case the auction opened carries that same buyer",
+    doc.requests.length === 1 && doc.requests[0].id === "REQ-RFQ-000001" &&
+    doc.requests[0].buyerId === "BUY-DEAL");
+  ok("round 51: the audit line and the answer name the buyer of the chain",
+    Array.isArray(made.audit) && made.audit[0].after.buyer === "BUY-DEAL" &&
+    made.buyerId === "BUY-DEAL");
+
+  const named = chainDoc();
+  const wrongName = actions.applyAction(named, { type: "auction-create", person: owner,
+    rfqId: "RFQ-000001", buyerId: "BUY-FIRST", currency: "USD", minutes: "60" });
+  ok("round 51: a buyer named that is not the buyer of the request is refused and nothing is written",
+    wrongName.ok === false &&
+    String(wrongName.error || "").indexOf("buyer of this request") >= 0 &&
+    named.auctions.length === 0 && named.requests.length === 0,
+    String(wrongName.error || ""));
+
+  const noBuyer = chainDoc();
+  noBuyer.rfqs = [{ id: "RFQ-000002", product: "saffron", qty: "5" }];
+  const none = actions.applyAction(noBuyer, { type: "auction-create", person: owner,
+    rfqId: "RFQ-000002", currency: "USD", minutes: "60" });
+  ok("round 51: a request with no buyer in its chain is refused and leaves no case or auction",
+    none.ok === false && String(none.error || "").indexOf("no buyer") >= 0 &&
+    noBuyer.auctions.length === 0 && noBuyer.requests.length === 0 &&
+    noBuyer.log.length === 0,
+    String(none.error || ""));
+
+  const ghost = chainDoc();
+  ghost.rfqs = [{ id: "RFQ-000003", product: "dates", qty: "10", buyerId: "BUY-GHOST" }];
+  const gone = actions.applyAction(ghost, { type: "auction-create", person: owner,
+    rfqId: "RFQ-000003", currency: "USD", minutes: "60" });
+  ok("round 51: a buyer id that is not a buyer row is refused and leaves no case or auction",
+    gone.ok === false && String(gone.error || "").indexOf("not a buyer row") >= 0 &&
+    ghost.auctions.length === 0 && ghost.requests.length === 0,
+    String(gone.error || ""));
+
+  /* The case is the chain's first word: an open case names the buyer even when
+     the RFQ row names another one, because on PostgreSQL the RFQ row keeps no
+     buyer at all after a reload and only the case still says who the buyer is. */
+  const caseFirst = chainDoc();
+  caseFirst.buyers[0].ownerId = "USR-OWNER";
+  caseFirst.requests = [{ id: "REQ-RFQ-000001", code: "IRX-REQ-000001",
+    buyerId: "BUY-FIRST", product: "pistachio", qty: 20, status: "received",
+    owner: "owner", ownerRole: "owner" }];
+  const chainSaid = actions.applyAction(caseFirst, { type: "auction-create", person: owner,
+    rfqId: "RFQ-000001", currency: "USD", minutes: "60" });
+  ok("round 51: an open case names the buyer of the auction before the RFQ row does",
+    chainSaid.ok === true && caseFirst.auctions.length === 1 &&
+    caseFirst.auctions[0].buyerId === "BUY-FIRST" && caseFirst.requests.length === 1,
+    String(chainSaid.error || "") + " " + String(caseFirst.auctions[0] && caseFirst.auctions[0].buyerId));
+
+  /* Ownership isolation: a scoped account reaches only the buyer its own account
+     made; another account's buyer and a sample buyer with no owner are refused
+     with nothing written. */
+  const ownDoc = chainDoc();
+  ownDoc.rfqs = [{ id: "RFQ-000001", product: "pistachio", qty: "20",
+    buyerId: "BUY-OWN" }];
+  ownDoc.buyers.push({ id: "BUY-OWN", company: "Own Buyer Co", ownerId: "USR-SELLER" });
+  const ownSaid = actions.applyAction(ownDoc, { type: "auction-create", person: seller,
+    rfqId: "RFQ-000001", currency: "USD", minutes: "60" });
+  ok("round 51: a sales account opens the round on the buyer its own account made",
+    ownSaid.ok === true && ownDoc.auctions.length === 1 &&
+    ownDoc.auctions[0].buyerId === "BUY-OWN", String(ownSaid.error || ""));
+
+  const otherDoc = chainDoc();
+  otherDoc.rfqs = [{ id: "RFQ-000001", product: "pistachio", qty: "20",
+    buyerId: "BUY-WRONG" }];
+  const otherSaid = actions.applyAction(otherDoc, { type: "auction-create", person: seller,
+    rfqId: "RFQ-000001", currency: "USD", minutes: "60" });
+  ok("round 51: another account's buyer is refused to a sales account and leaves no case or auction",
+    otherSaid.ok === false &&
+    String(otherSaid.error || "").indexOf("another account") >= 0 &&
+    otherDoc.auctions.length === 0 && otherDoc.requests.length === 0,
+    String(otherSaid.error || ""));
+
+  const sampleDoc = chainDoc();
+  sampleDoc.rfqs = [{ id: "RFQ-000001", product: "pistachio", qty: "20",
+    buyerId: "BUY-SAMPLE" }];
+  const sampleSaid = actions.applyAction(sampleDoc, { type: "auction-create", person: seller,
+    rfqId: "RFQ-000001", currency: "USD", minutes: "60" });
+  ok("round 51: a buyer with no owner account is refused to a sales account and leaves no case or auction",
+    sampleSaid.ok === false &&
+    String(sampleSaid.error || "").indexOf("no owner account") >= 0 &&
+    sampleDoc.auctions.length === 0 && sampleDoc.requests.length === 0,
+    String(sampleSaid.error || ""));
 })();
 
 /* ---- Stage A: the buyer a case names, the trash item a restore puts back, the

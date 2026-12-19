@@ -1091,7 +1091,9 @@ function applyAction(doc, action) {
      The chain is the product's: the owner opens a round, the owner invites the
      suppliers, a supplier accepts the rules, and only then may it bid. A
      competitor's price is never shown to another supplier, and no winner is
-     chosen by the system: the owner chooses, and says why. ---- */
+     chosen by the system: the owner chooses, and says why. The buyer of the
+     round is not chosen here either: it is the buyer of the request's own case
+     (`auction-create` below reads it from the chain the document holds). ---- */
 
   if (type === "auction-create") {
     const rfq = findById(doc.rfqs, id || (action && action.rfqId));
@@ -1107,19 +1109,44 @@ function applyAction(doc, action) {
        watch is not a control, and an open-ended one is not a round. */
     const span = Math.min(Math.max(minutes, 5), 7 * 24 * 60);
     const at = Date.now();
+
+    /* ---- the buyer of the round is the buyer of its own deal, read from the
+       chain the document holds and from no other row. The chain is the case the
+       request opened (`REQ-<rfq id>`, server/request.js) and the RFQ itself:
+       the case is the file of the deal's owner, and its `buyerId` is the buyer
+       the case was opened with (`ensureCase` copies it from the RFQ, and
+       `request-create` and server/store.js `requestOpen` name a buyer row).
+       On PostgreSQL the case is the word of the chain that lasts: `rfqs` keeps
+       no `buyer_id` column, so once the row is reloaded or the server is
+       restarted only `requests.buyer_id` still says who the buyer is.
+       Round 50 took the first buyer row the book held when the chain named
+       none, and the literal word "owner" when the book was empty: that could
+       hand a round to a company the deal never named, and it wrote an id no
+       buyer row holds (refused by `auctions_buyer_id_fkey` on PostgreSQL).
+       Every rule is checked before anything is written: no buyer in the chain,
+       a buyer that is not a buyer row, a name that is not the chain's buyer,
+       and a buyer the signed-in account may not reach all refuse the round
+       whole. The change is made on the staged copy (server/store.js
+       `changeWith`), so a refusal leaves no case and no auction behind. ---- */
+    const dealCase = findById(doc.requests, "REQ-" + rfq.id);
+    const chainId = cleanText((dealCase && dealCase.buyerId) || rfq.buyerId, 80);
+    if (!chainId) {
+      return fail("this request has no buyer: an auction needs the buyer of its case");
+    }
+    const named = cleanText(action && action.buyerId, 80);
+    if (named && named !== chainId) {
+      return fail("the buyer named is not the buyer of this request");
+    }
+    const buyer = findById(doc.buyers, chainId);
+    if (!buyer) return fail("the buyer of this request is not a buyer row: " + chainId);
+    const buyerAccess = scope.buyerLink(action && action.person, buyer);
+    if (!buyerAccess.ok) return fail(buyerAccess.error);
+
     const request = ensureCase(doc, rfq);
     if (!request) return fail("the case for this request could not be opened");
     const made = auctionEngine.create({
       rfqId: rfq.id,
-      /* The buyer of the case, through its RFQ, never the literal word "owner":
-         `auctions.buyer_id` is a key into `buyers` (migration 002), so a made-up
-         id is refused by the foreign key on PostgreSQL (found by the round-50
-         flow test). A case with no buyer of its own takes the first buyer row
-         the book holds, so the row still points at a real one. */
-      buyerId: cleanText(action && action.buyerId, 80) || request.buyerId ||
-        rfq.buyerId ||
-        ((doc.buyers || []).filter(function (one) { return one && one.id; })[0] || {}).id ||
-        "owner",
+      buyerId: buyer.id,
       product: rfq.product,
       qty: numberOf(action && action.qty) || numberOf(String(rfq.qty || "").replace(/[^0-9.]/g, "")),
       unit: cleanText(action && action.unit, 20) || "MT",
@@ -1144,9 +1171,10 @@ function applyAction(doc, action) {
     logBoth(doc, "حراج معکوس " + record.code + " برای " + rfq.id + " ساخته شد",
       "Reverse auction " + record.code + " created for " + rfq.id);
     return { ok: true, id: record.id, code: record.code, status: record.status,
-      closesAt: record.closesAt, audit: [{
+      buyerId: record.buyerId, closesAt: record.closesAt, audit: [{
         action: "auction.create", recordTable: "auctions", recordId: record.id,
-        requestId: request.id, after: { rfq: rfq.id, type: record.type, status: record.status },
+        requestId: request.id, after: { rfq: rfq.id, buyer: buyer.id, type: record.type,
+          status: record.status },
         note: "auction " + record.code
       }] };
   }

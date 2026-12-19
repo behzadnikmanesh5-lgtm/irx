@@ -4773,6 +4773,44 @@ async function tradeCoreTest() {
       String(((state1.body && state1.body.data && state1.body.data.requests) || []).length));
     ok("there are suppliers to answer", supplied.length >= 2, String(supplied.length));
 
+    /* ---- round 51: the buyer of a reverse auction is the buyer of its own
+       deal, read from the request and the case it opened, never the first
+       buyer row of the book. These are the routes on a real server in memory
+       mode; the database and restart proof is the PostgreSQL flow test. ---- */
+    const tradeBuyers = (state1.body && state1.body.data && state1.body.data.buyers) || [];
+    const tradeCases = (state1.body && state1.body.data && state1.body.data.requests) || [];
+    const testBuyer = tradeBuyers.filter(function (row) {
+      return row && row.company === "Test Buyer";
+    })[0] || {};
+    ok("the public request's case names the buyer made with it",
+      Boolean(testBuyer.id) && tradeCases.length === 1 &&
+      tradeCases[0].id === "REQ-" + rfqId && tradeCases[0].buyerId === testBuyer.id,
+      JSON.stringify([testBuyer.id, tradeCases.length,
+        tradeCases[0] && tradeCases[0].buyerId]).slice(0, 160));
+
+    /* A second public request puts its own buyer in front of the book: the
+       first request's buyer is no longer the first row, so a round that took
+       the first buyer row would link the wrong company. */
+    const rfqSecond = await askTrade("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "saffron", message: "a second request from another buyer",
+        company: "Second Buyer", email: "second.buyer@example.com", country: "Netherlands",
+        quantity: "12 kg", unit: "kg", incoterm: "CIF" })
+    });
+    const rfqSecondId = (rfqSecond.body && rfqSecond.body.id) || "";
+    const stateTwo = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const buyersTwo = (stateTwo.body && stateTwo.body.data && stateTwo.body.data.buyers) || [];
+    const secondBuyer = buyersTwo.filter(function (row) {
+      return row && row.company === "Second Buyer";
+    })[0] || {};
+    ok("a second public request puts its own buyer row first in the book, not the first request's",
+      rfqSecond.status === 200 && Boolean(rfqSecondId) &&
+      Boolean(secondBuyer.id) && secondBuyer.id !== testBuyer.id &&
+      buyersTwo[0] && buyersTwo[0].id === secondBuyer.id,
+      JSON.stringify([rfqSecond.status, secondBuyer.id,
+        buyersTwo[0] && buyersTwo[0].id]).slice(0, 160));
+
     const one = await askTrade("/api/action", { method: "POST", headers: write,
       body: JSON.stringify({ type: "offer-create", rfqId: rfqId,
         supplierId: supplied[0].id, price: "1200", currency: "USD", unit: "kg",
@@ -4802,6 +4840,83 @@ async function tradeCoreTest() {
       made.body.answer.status === "draft",
       "status " + made.status + " " + made.text.slice(0, 120));
     const auctionId = made.body && made.body.id;
+    const auctionState = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const auctionMadeRow = ((auctionState.body && auctionState.body.data &&
+      auctionState.body.data.auctions) || []).filter(function (row) {
+      return row && row.id === auctionId;
+    })[0] || {};
+    ok("the auction is linked to its own request's buyer, not the newer buyer row in front of the book",
+      made.status === 200 && auctionMadeRow.buyerId === testBuyer.id &&
+      auctionMadeRow.buyerId !== secondBuyer.id &&
+      auctionMadeRow.buyerId !== "owner",
+      JSON.stringify([made.status, auctionMadeRow.buyerId, testBuyer.id,
+        secondBuyer.id]).slice(0, 200));
+
+    /* A buyer named that is not the buyer of the request is refused with no
+       case and no auction written; the request's own buyer is taken without a
+       name, and a request with no buyer in its chain is refused as a
+       validation error instead of being given someone else's buyer. */
+    const rfqThird = await askTrade("/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "dates", message: "a third request from another buyer",
+        company: "Third Buyer", email: "third.buyer@example.com", country: "Türkiye",
+        quantity: "40 kg", unit: "kg", incoterm: "CIF" })
+    });
+    const rfqThirdId = (rfqThird.body && rfqThird.body.id) || "";
+    const thirdState = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const thirdBuyer = ((thirdState.body && thirdState.body.data &&
+      thirdState.body.data.buyers) || []).filter(function (row) {
+      return row && row.company === "Third Buyer";
+    })[0] || {};
+    const wrongBuyer = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-create", rfqId: rfqThirdId,
+        buyerId: testBuyer.id, currency: "USD", qty: "40", minutes: "60" }) });
+    const afterWrong = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const wrongData = (afterWrong.body && afterWrong.body.data) || {};
+    const wrongAuctions = (wrongData.auctions || []).filter(function (row) {
+      return row && row.rfqId === rfqThirdId;
+    });
+    const wrongCase = (wrongData.requests || []).filter(function (row) {
+      return row && row.id === "REQ-" + rfqThirdId;
+    });
+    ok("an auction naming a buyer that is not the buyer of its request is refused and opens no case or auction",
+      rfqThird.status === 200 && Boolean(rfqThirdId) && Boolean(thirdBuyer.id) &&
+      thirdBuyer.id !== testBuyer.id &&
+      wrongBuyer.status === 400 &&
+      String((wrongBuyer.body && wrongBuyer.body.error) || "").indexOf("buyer of this request") >= 0 &&
+      wrongAuctions.length === 0 && wrongCase.length === 0,
+      JSON.stringify([rfqThird.status, wrongBuyer.status,
+        wrongBuyer.body && wrongBuyer.body.error, wrongAuctions.length,
+        wrongCase.length]).slice(0, 240));
+
+    const rightBuyer = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-create", rfqId: rfqThirdId, currency: "USD",
+        qty: "40", minutes: "60" }) });
+    const afterRight = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const rightRow = ((afterRight.body && afterRight.body.data &&
+      afterRight.body.data.auctions) || []).filter(function (row) {
+      return row && row.rfqId === rfqThirdId;
+    })[0] || {};
+    ok("the auction without a named buyer takes the buyer of its own request",
+      rightBuyer.status === 200 && rightRow.buyerId === thirdBuyer.id &&
+      rightRow.buyerId !== "owner",
+      JSON.stringify([rightBuyer.status, rightRow.buyerId, thirdBuyer.id]).slice(0, 200));
+
+    const seedAuction = await askTrade("/api/action", { method: "POST", headers: write,
+      body: JSON.stringify({ type: "auction-create", rfqId: "RFQ-000001", currency: "USD",
+        qty: "5", minutes: "60" }) });
+    const afterSeed = await askTrade("/api/state", { headers: { cookie: cookie } });
+    const seedAuctions = ((afterSeed.body && afterSeed.body.data &&
+      afterSeed.body.data.auctions) || []).filter(function (row) {
+      return row && row.rfqId === "RFQ-000001";
+    });
+    ok("a request with no buyer in its chain is refused as a validation error and writes no auction",
+      seedAuction.status === 400 &&
+      String((seedAuction.body && seedAuction.body.error) || "").indexOf("no buyer") >= 0 &&
+      seedAuctions.length === 0,
+      JSON.stringify([seedAuction.status, seedAuction.body && seedAuction.body.error,
+        seedAuctions.length]).slice(0, 220));
 
     const early = await askTrade("/api/action", { method: "POST", headers: write,
       body: JSON.stringify({ type: "auction-bid", auctionId: auctionId,
@@ -4930,11 +5045,22 @@ async function tradeCoreTest() {
 
     const final = await askTrade("/api/state", { headers: { cookie: cookie } });
     const data = (final.body && final.body.data) || {};
-    const row = (data.auctions || [])[0] || {};
+    const row = (data.auctions || []).filter(function (one) {
+      return one && one.id === auctionId;
+    })[0] || {};
     ok("the awarded auction is kept with its bid and its reason",
       row.chosenBidId === (bid.body && bid.body.id) && row.status === "awarded" &&
       row.chosenReason === "best total cost and transit",
       String(row.status) + " " + String(row.chosenBidId));
+    const thirdRow = (data.auctions || []).filter(function (one) {
+      return one && one.rfqId === rfqThirdId;
+    })[0] || {};
+    ok("both auctions are kept with the buyer of their own request and no made-up id",
+      (data.auctions || []).length === 2 &&
+      row.buyerId === testBuyer.id && thirdRow.buyerId === thirdBuyer.id &&
+      thirdRow.buyerId !== "owner",
+      JSON.stringify([(data.auctions || []).length, row.buyerId, thirdRow.buyerId,
+        testBuyer.id, thirdBuyer.id]).slice(0, 220));
     ok("the bid history keeps both versions",
       (data.bids || []).filter(function (one) { return one.supplierId === supplied[0].id; })
         .length === 2, String((data.bids || []).length));

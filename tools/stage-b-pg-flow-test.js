@@ -656,10 +656,73 @@ async function main() {
         company: "PG Flow Auction Co", email: "auction.flow@example.com",
         country: "Germany", quantity: "500 kg", unit: "kg", incoterm: "CIF" }) });
     const auctionRfqId = String((auctionRfq.body && auctionRfq.body.id) || "");
+    /* ---- round 51: the buyer of the round is the buyer of its request's own
+       case, read from the chain — the case the request opened and the RFQ — and
+       never the first buyer row of the book. A second public request puts its
+       own buyer row in front of the book, so the first request's buyer is no
+       longer the first row: a round that took the first buyer row would name
+       another company. `requests.buyer_id` is the chain's lasting word on
+       PostgreSQL: `rfqs` keeps no buyer column. ---- */
+    const auctionRfqTwo = await ask(port1, "/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "saffron", message: "PG flow second buyer",
+        company: "PG Flow Second Buyer", email: "auction.second@example.com",
+        country: "Netherlands", quantity: "12 kg", unit: "kg", incoterm: "CIF" }) });
+    const auctionRfqTwoId = String((auctionRfqTwo.body && auctionRfqTwo.body.id) || "");
+    const auctionStateBefore = await ask(port1, "/api/state",
+      { headers: { cookie: owner.cookie } });
+    const auctionDataBefore = (auctionStateBefore.body && auctionStateBefore.body.data) || {};
+    const buyersBefore = auctionDataBefore.buyers || [];
+    const auctionBuyer = buyersBefore.filter(function (one) {
+      return one && one.company === "PG Flow Auction Co";
+    })[0] || {};
+    const otherBuyer = buyersBefore.filter(function (one) {
+      return one && one.company === "PG Flow Second Buyer";
+    })[0] || {};
+    const auctionCaseRow = (auctionDataBefore.requests || []).filter(function (one) {
+      return one && one.id === "REQ-" + auctionRfqId;
+    })[0] || {};
+    /* The buyers are read from the table in their id order: the book's first
+       buyer row is a seed buyer, not either request's buyer, so a round that
+       took the first buyer row would link a company the deal never named. */
+    const firstBookBuyer = buyersBefore[0] || {};
+    ok("pg-flow: the request's case carries its own buyer and the first buyer row of the book is not that buyer",
+      auctionRfq.status === 200 && auctionRfqTwo.status === 200 &&
+      Boolean(auctionRfqTwoId) && Boolean(auctionBuyer.id) &&
+      Boolean(otherBuyer.id) && auctionBuyer.id !== otherBuyer.id &&
+      Boolean(firstBookBuyer.id) && firstBookBuyer.id !== auctionBuyer.id &&
+      firstBookBuyer.id !== otherBuyer.id &&
+      auctionCaseRow.id === "REQ-" + auctionRfqId &&
+      auctionCaseRow.buyerId === auctionBuyer.id,
+      JSON.stringify([auctionRfq.status, auctionRfqTwo.status, auctionBuyer.id,
+        otherBuyer.id, firstBookBuyer.id,
+        auctionCaseRow.buyerId]).slice(0, 260));
+
     const auctionMade = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
       body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqId, currency: "USD",
         qty: "500", unit: "kg", minutes: "60" }) });
     const auctionId = String((auctionMade.body && auctionMade.body.id) || "");
+    const auctionMadeState = await ask(port1, "/api/state",
+      { headers: { cookie: owner.cookie } });
+    const auctionMadeRow = ((auctionMadeState.body && auctionMadeState.body.data &&
+      auctionMadeState.body.data.auctions) || []).filter(function (one) {
+      return one && one.id === auctionId;
+    })[0] || {};
+    ok("pg-flow: the auction is linked to its own request's buyer, not the newer buyer row in front of the book",
+      auctionMade.status === 200 && auctionId.indexOf("AUC-") === 0 &&
+      auctionMadeRow.id === auctionId &&
+      auctionMadeRow.buyerId === auctionBuyer.id &&
+      auctionMadeRow.buyerId !== otherBuyer.id &&
+      auctionMadeRow.buyerId !== "owner" &&
+      auctionMade.body.answer && auctionMade.body.answer.buyerId === auctionBuyer.id,
+      JSON.stringify([auctionMade.status, auctionId, auctionMadeRow.buyerId,
+        auctionBuyer.id, otherBuyer.id]).slice(0, 240));
+    const auctionLinkPg = await pool.query(
+      "select buyer_id from auctions where id = $1", [auctionId]);
+    ok("pg-flow: the auction's buyer link is the buyer of its case in the auctions table itself",
+      auctionLinkPg.rows.length === 1 &&
+      auctionLinkPg.rows[0].buyer_id === auctionBuyer.id,
+      JSON.stringify(auctionLinkPg.rows[0] || null).slice(0, 160));
     const auctionInvite = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
       body: JSON.stringify({ type: "auction-invite", auctionId: auctionId,
         supplierId: "SUP-000002" }) });
@@ -695,6 +758,102 @@ async function main() {
         auctionInvite.status, auctionAccept.status, auctionOpen.status,
         auctionFirst.status, auctionNext.status, auctionAwarded.status,
         auctionAwarded.body && auctionAwarded.body.error]).slice(0, 280));
+
+    /* ---- 10d. The buyer named is the buyer of the request: a wrong name is
+       refused with no case and no auction written, the request's own buyer is
+       taken without a name, and a request with no buyer in its chain is
+       refused as a validation error with no row left behind. ---- */
+    const auctionRfqThree = await ask(port1, "/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "dates", message: "PG flow third buyer",
+        company: "PG Flow Third Buyer", email: "auction.third@example.com",
+        country: "Türkiye", quantity: "40 kg", unit: "kg", incoterm: "CIF" }) });
+    const auctionRfqThreeId = String((auctionRfqThree.body && auctionRfqThree.body.id) || "");
+    const stateThree = await ask(port1, "/api/state", { headers: { cookie: owner.cookie } });
+    const threeData = (stateThree.body && stateThree.body.data) || {};
+    const thirdBuyerRow = (threeData.buyers || []).filter(function (one) {
+      return one && one.company === "PG Flow Third Buyer";
+    })[0] || {};
+    const auctionsBeforeThree = (threeData.auctions || []).length;
+    const wrongAuction = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqThreeId,
+        buyerId: auctionBuyer.id, currency: "USD", qty: "40", minutes: "60" }) });
+    const stateWrong = await ask(port1, "/api/state", { headers: { cookie: owner.cookie } });
+    const wrongData = (stateWrong.body && stateWrong.body.data) || {};
+    const wrongAuctions = (wrongData.auctions || []).filter(function (one) {
+      return one && one.rfqId === auctionRfqThreeId;
+    });
+    const wrongCase = (wrongData.requests || []).filter(function (one) {
+      return one && one.id === "REQ-" + auctionRfqThreeId;
+    });
+    const wrongRows = await pool.query(
+      "select count(*)::int as n from requests where id = $1",
+      ["REQ-" + auctionRfqThreeId]);
+    ok("pg-flow: an auction naming a buyer that is not the buyer of its request is refused and leaves no case or auction row",
+      auctionRfqThree.status === 200 && Boolean(auctionRfqThreeId) &&
+      Boolean(thirdBuyerRow.id) && thirdBuyerRow.id !== auctionBuyer.id &&
+      wrongAuction.status === 400 &&
+      String((wrongAuction.body && wrongAuction.body.error) || "")
+        .indexOf("buyer of this request") >= 0 &&
+      wrongAuctions.length === 0 && wrongCase.length === 0 &&
+      wrongRows.rows[0].n === 0 &&
+      (wrongData.auctions || []).length === auctionsBeforeThree,
+      JSON.stringify([auctionRfqThree.status, wrongAuction.status,
+        wrongAuction.body && wrongAuction.body.error, wrongAuctions.length,
+        wrongCase.length, wrongRows.rows[0].n]).slice(0, 280));
+
+    const rightAuction = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqThreeId,
+        currency: "USD", qty: "40", minutes: "60" }) });
+    const rightLinkPg = await pool.query(
+      "select buyer_id from auctions where id = $1",
+      [String((rightAuction.body && rightAuction.body.id) || "")]);
+    ok("pg-flow: the auction without a named buyer takes the buyer of its own request and stores it",
+      rightAuction.status === 200 && rightLinkPg.rows.length === 1 &&
+      rightLinkPg.rows[0].buyer_id === thirdBuyerRow.id &&
+      rightLinkPg.rows[0].buyer_id !== "owner",
+      JSON.stringify([rightAuction.status, rightAuction.body && rightAuction.body.error,
+        rightLinkPg.rows[0] && rightLinkPg.rows[0].buyer_id]).slice(0, 220));
+
+    const seedAuction = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "auction-create", rfqId: "RFQ-000001", currency: "USD",
+        qty: "5", minutes: "60" }) });
+    const seedRows = await pool.query(
+      "select (select count(*)::int from auctions where rfq_id = $1) as a," +
+      " (select count(*)::int from requests where id = $2) as c",
+      ["RFQ-000001", "REQ-RFQ-000001"]);
+    ok("pg-flow: a request with no buyer in its chain is refused as a validation error and leaves no case or auction row",
+      seedAuction.status === 400 &&
+      String((seedAuction.body && seedAuction.body.error) || "").indexOf("no buyer") >= 0 &&
+      seedRows.rows[0].a === 0 && seedRows.rows[0].c === 0,
+      JSON.stringify([seedAuction.status, seedAuction.body && seedAuction.body.error,
+        seedRows.rows[0]]).slice(0, 240));
+
+    /* A public request is left with no auction until after the restart: its
+       RFQ row is read from a table that keeps no buyer column, so a round made
+       on it after the restart can only take its buyer from the case
+       (`requests.buyer_id`). */
+    const auctionRfqLater = await ask(port1, "/api/public/rfq", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "pistachio", message: "PG flow later buyer",
+        company: "PG Flow Later Buyer", email: "auction.later@example.com",
+        country: "Germany", quantity: "25 kg", unit: "kg", incoterm: "CIF" }) });
+    const auctionRfqLaterId = String((auctionRfqLater.body && auctionRfqLater.body.id) || "");
+    const stateLater = await ask(port1, "/api/state", { headers: { cookie: owner.cookie } });
+    const laterData = (stateLater.body && stateLater.body.data) || {};
+    const laterBuyer = (laterData.buyers || []).filter(function (one) {
+      return one && one.company === "PG Flow Later Buyer";
+    })[0] || {};
+    const laterCase = (laterData.requests || []).filter(function (one) {
+      return one && one.id === "REQ-" + auctionRfqLaterId;
+    })[0] || {};
+    ok("pg-flow: a request left for after the restart opens its case with its buyer",
+      auctionRfqLater.status === 200 && Boolean(auctionRfqLaterId) &&
+      Boolean(laterBuyer.id) &&
+      laterCase.id === "REQ-" + auctionRfqLaterId &&
+      laterCase.buyerId === laterBuyer.id,
+      JSON.stringify([auctionRfqLater.status, laterBuyer.id,
+        laterCase.buyerId]).slice(0, 200));
 
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
@@ -748,6 +907,7 @@ async function main() {
     ok("pg-flow: the awarded auction, its two bid versions and the supplier's acceptance read back after the restart",
       auctionAfter.status === 200 && auctionRow.id === auctionId &&
       auctionRow.status === "awarded" &&
+      auctionRow.buyerId === auctionBuyer.id &&
       auctionRow.chosenBidId === (auctionFirst.body && auctionFirst.body.id) &&
       auctionRow.chosenReason === "best total cost and transit" &&
       auctionBids.length === 2 &&
@@ -757,8 +917,57 @@ async function main() {
       auctionParts.length === 1 && auctionParts[0].supplierId === "SUP-000002" &&
       auctionParts[0].status === "accepted",
       JSON.stringify([auctionAfter.status, auctionRow.id, auctionRow.status,
-        String(auctionRow.chosenBidId || ""), auctionBids.length, auctionParts.length,
+        String(auctionRow.buyerId || ""), String(auctionRow.chosenBidId || ""),
+        auctionBids.length, auctionParts.length,
         auctionParts[0] && auctionParts[0].status]).slice(0, 280));
+    const auctionLinkAfter = await pool.query(
+      "select buyer_id from auctions where id = $1", [auctionId]);
+    ok("pg-flow: the auction's buyer link is still the buyer of its case in the auctions table after the restart",
+      auctionLinkAfter.rows.length === 1 &&
+      auctionLinkAfter.rows[0].buyer_id === auctionBuyer.id,
+      JSON.stringify(auctionLinkAfter.rows[0] || null).slice(0, 160));
+
+    /* ---- 11d. A round made after the restart resolves its buyer from the
+       case: `rfqs` keeps no buyer column, so the RFQ row of the request left
+       before the restart has no buyer once it is read back from the database,
+       while `requests.buyer_id` still names the buyer the case was opened for.
+       The auction therefore takes the buyer of the case, not a first buyer
+       row of the book. ---- */
+    const restartState = await ask(port2, "/api/state",
+      { headers: { cookie: owner2.cookie } });
+    const restartData = (restartState.body && restartState.body.data) || {};
+    const restartRfqRow = (restartData.rfqs || []).filter(function (one) {
+      return one && one.id === auctionRfqLaterId;
+    })[0] || {};
+    const restartCaseRow = (restartData.requests || []).filter(function (one) {
+      return one && one.id === "REQ-" + auctionRfqLaterId;
+    })[0] || {};
+    const restartAuction = await ask(port2, "/api/action", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqLaterId,
+        currency: "USD", qty: "25", minutes: "60" }) });
+    const restartAuctionId = String((restartAuction.body && restartAuction.body.id) || "");
+    const restartAuctionPg = restartAuctionId
+      ? await pool.query("select buyer_id from auctions where id = $1", [restartAuctionId])
+      : { rows: [] };
+    const restartCasePg = await pool.query(
+      "select buyer_id from requests where id = $1", ["REQ-" + auctionRfqLaterId]);
+    ok("pg-flow: a round made after the restart resolves its buyer from the case and stores it in the auctions table",
+      restartState.status === 200 &&
+      restartRfqRow.id === auctionRfqLaterId && !restartRfqRow.buyerId &&
+      restartCaseRow.id === "REQ-" + auctionRfqLaterId &&
+      restartCaseRow.buyerId === laterBuyer.id &&
+      restartAuction.status === 200 && restartAuctionId.indexOf("AUC-") === 0 &&
+      restartAuction.body.answer &&
+      restartAuction.body.answer.buyerId === laterBuyer.id &&
+      restartAuctionPg.rows.length === 1 &&
+      restartAuctionPg.rows[0].buyer_id === laterBuyer.id &&
+      restartCasePg.rows.length === 1 &&
+      restartCasePg.rows[0].buyer_id === laterBuyer.id,
+      JSON.stringify([restartState.status, restartRfqRow.id, restartRfqRow.buyerId,
+        restartCaseRow.buyerId, laterBuyer.id, restartAuction.status,
+        restartAuction.body && restartAuction.body.error,
+        restartAuctionPg.rows[0] && restartAuctionPg.rows[0].buyer_id]).slice(0, 280));
 
     const requestsAfter = await ask(port2, "/api/requests",
       { headers: { cookie: owner2.cookie } });
@@ -1124,6 +1333,25 @@ async function main() {
     ok("pg-flow: another account cannot archive a contract that is not its own",
       crossArchive.status === 403 || crossArchive.status === 404,
       "status " + crossArchive.status);
+
+    /* A scoped account does not open a reverse auction on another account's
+       request and buyer: the action is refused before anything is written, and
+       the one auction of that request is still its own row in the table. */
+    const salesAuction = await ask(port2, "/api/action", { method: "POST",
+      headers: headers(sales.cookie),
+      body: JSON.stringify({ type: "auction-create", rfqId: auctionRfqId,
+        buyerId: auctionBuyer.id, currency: "USD", qty: "500", unit: "kg",
+        minutes: "60" }) });
+    const salesAuctionRows = await pool.query(
+      "select count(*)::int as n from auctions where rfq_id = $1", [auctionRfqId]);
+    ok("pg-flow: a sales account cannot open an auction on another account's request and no auction is written",
+      salesAuction.status === 403 &&
+      String((salesAuction.body && salesAuction.body.error) || "")
+        .indexOf("auction-create") >= 0 &&
+      salesAuctionRows.rows[0].n === 1,
+      JSON.stringify([salesAuction.status,
+        salesAuction.body && salesAuction.body.error,
+        salesAuctionRows.rows[0].n]).slice(0, 220));
 
     const anon = await ask(port2, "/api/requests");
     const anonReadiness = await ask(port2, "/api/pilot-readiness");
