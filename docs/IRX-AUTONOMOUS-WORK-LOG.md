@@ -856,3 +856,40 @@ run `50430995620`، job `155604152252` — **success** (1m16s)، Node `v22.24.0`
 `migration-check` 20؛ `matrix-count` ۱۱۰ ردیف (۲۳ آزمون نام‌برده)؛ `env-check` ۳۲ نام / ۲۳ خوانده‌شده.
 
 نکتهٔ فنی این گام: `server/readiness.js` پیوند `store`/`auth`/`backup` را در زمان خواندن می‌گیرد نه در زمان بارگذاری، چون خود `store.js` این فایل را بارگذاری می‌کند و پیوند چرخه‌ای در سطح ماژول به هر دو نیمه‌ساخته می‌داد.
+
+
+
+## 38. Round 43 — remaining gaps and operational pilot validation
+
+All changes below are committed on `stage-b/verify` (code commits `ceae14d`, `6a82b0d`,
+`b416306` and `aa479cb`; the documentation commit is the one under this section) and run
+in CI; the real run numbers are in the green-run record beneath the table. No Merge,
+Deploy, Preview publish, real migration, Secret change, cost or real message/payment;
+Acquisition stayed paused. The 321-item reconciliation is in
+`docs/IRX-ROUND-43-RECONCILIATION-321.md`; the single report of this round is
+`docs/IRX-ROUND-43-PILOT-VALIDATION-REPORT.md`.
+
+| # | Area | Change | File |
+|---|---|---|---|
+| 167 | Database stability — the real backup and restore on a disposable PostgreSQL | New suite: two databases of its own (`irx_bk_live`, `irx_bk_dev`) beside the test database, dropped with the job; a signed dump and validate; a row added without a new signature, a row added and re-checksummed with the old signature, a changed checksum field and a file signed with another key each refused with the reason that names them; without the key no dump; a restore removes an extra row and puts back the deleted row and the meta JSON; a new connection reads the restored row and the meta JSON and no extra row; the live database counted before and after and its sentinel row the same. Every connection gets an `error` listener, the databases drop `WITH (FORCE)`, and any uncaught error or rejection is one concise line (the uncaught pool-client crash of job `155619088740` is closed this way). | `tools/backup-pg-test.js` (new), `.github/workflows/ci.yml` (new step) |
+| 168 | Workflows — accounts, services and security views | `users`: read `/api/accounts` (accounts, roles), invite, change role, suspend/activate, remove, read `/api/accounts/sessions`, end one session and end every session of an account; `services`: read `/api/services`, open a request, step it with its answer fields, compare (rank, total, reason shown; no choice made), approve, award with its reason; `security`: read `/api/pilot-readiness` and show the security/recovery checks plus the way to `#/users` and `#/audit`; `freight` and `shipments` placeholders replaced by `services` and the existing `logistics` view; Persian and English labels; each write reloads its list. | `irx-command.html` |
+| 169 | UI — browser checks of the new views | `roomsScenario` adds `users`, `services`, `security` to the rooms loop (both viewports, no overflow), loads the accounts roster from the server (the seeded owner account shown, no error), loads the service request list and the security checks from the server (no error). | `tools/browser-test.js` |
+| 170 | Tests — the whole pilot trade over HTTP | New `round43Test` (memory server, port 8144): public supplier file → owner's queue names it → owner asks for more information → supplier account invited for the file (with its supplier id) and signs in → supplier answers → owner approves → supplier/sales 403 checks → case with destination, delivery place and a structured cheque payment → supplier and a trade-core offer with a letter of credit → deal on case and offer → manager account with an authenticator opens a service request, owner approves, queues, sends, two answers, compare, award with its reason → negotiation with an email message held and released once → contract frozen, accepted by the owner (buyer) and the supplier's own account, agreed and archived → document kept, read raw, verified and listed → shipment booked simulated and delivered through the chain (three recorded events) → commission due and a collection with its receipt → invoice drafted, issued and paid from the event, commission truth read → periodic finance summary (received 30000, tax 3000, pass-through 1000, net 26000, outstanding 30000, invoiced 10000) → ticket opened, answered and closed → audit trail holds `deal.create` for the deal → readiness not ready in memory with the sign-in gate passed. 21 checks. | `tools/http-test.js` |
+| 171 | Tests — the same road in memory | `store-test`: the invited account accepted, the roster names it with its role and active state and no salt/hash/TOTP secret, a role outside the table refused; the service request opened by a representative, the opener's own approval refused, another person's approval taken, queued, sent, answered, compared with one answer and no choice, an award without a reason refused and with its reason recorded; another representative reads none of it. | `tools/store-test.js` |
+| 172 | Reconciliation of the 321 items | One status per item (complete, partial, not done, owner decision), counted from the 321-row table itself: **190 complete (59.2%), 106 partial (33.0%), 22 not done (6.9%), 3 owner (0.9%)**, sum 321. Five items changed against the round-40 recount: 34 and 256 (not done → complete), 129 and 184 (partial → complete), 130 (not done → partial). Evidence of every row is in the file. | `docs/IRX-ROUND-43-RECONCILIATION-321.md` (new) |
+| 173 | Report and status | The single comprehensive report of this round (what is complete and tested, what remains, which tests were not run, which owner decisions and permissions are needed) and the status rows. | `docs/IRX-ROUND-43-PILOT-VALIDATION-REPORT.md` (new), `docs/MASTER-REMAINING-WORK.md` |
+
+### نتیجهٔ CI این گام (commit `aa479cb`)
+
+run `50437086024`، job `155624207804` — **success** (1m19s)، Node `v22.24.0`. خروجی واقعی job:
+`selftest` **952**؛ `store-test` exit 0؛ `http-test` **799**؛ `stage-a-gap` **15**؛
+`outbox` **15**؛ `offline` **13**؛ `stage-b-pg` **153** روی PostgreSQL 16.16 یک‌بارمصرف (001–005، ۳۰ جدول ۰۰۱–۰۰۳، ستون‌های ۰۰۴/۰۰۵، ۴۶ جدول در schema)؛
+`backup-pg` **15** روی PostgreSQL یک‌بارمصرف (`irx_bk_live` و `irx_bk_dev` ساخته و در همان job پاک شدند؛ dump امضاشده، ردّ امضا/checksum/کلید، restore با meta JSON، اتصال تازه، live دست‌نخورده)؛
+`browser-test` **181** با `Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800)؛ Artifact `browser-shots`: ۱۴ فایل (2,085,220 بایت، ID `17287883521`، SHA256 `707a39043adf0cdf0567dba9355bf49bdc6e2a610f61cef98dcbe22f2f750938`).
+`migration-check` 20؛ `matrix-count` ۱۱۰ ردیف (۲۳ آزمون نام‌برده)؛ `env-check` ۳۲ نام / ۲۳ خوانده‌شده.
+
+نقص‌های پیدا و رفع‌شده در همین گام (چرخه‌های اول تا سوم CI):
+- `offer-create` روی پرونده به supplier واقعی نیاز دارد؛ `SUP-1` در seed نیست (`SUP-000002` است) و `request-offer-add` پیشنهاد را در `doc.offers` نمی‌گذارد؛ آزمون اکنون با `SUP-000002` و `offer-create` معامله را می‌سازد (commit `b416306`).
+- `deal-create` مرحله را زیر `answer.stage` برمی‌گرداند و `collections` جمع‌ها را زیر `ledger.totals`؛ آزمون از همان مسیر می‌خواند (commit `b416306` و `aa479cb`).
+- پاسخ دوم سرویس `responses.length` را ۲ می‌کند، نه ۱؛ ادعای آزمون اصلاح شد (commit `b416306`).
+- اجرای `backup-pg` در یک بار پس از آخرین بررسی با خطای مدیریت‌نشدهٔ یک pool client (بسته‌شدن اتصال در پاک‌سازی) سقوط کرد؛ اکنون هر اتصال شنوندهٔ `error` دارد، دیتابیس‌ها با `WITH (FORCE)` پاک می‌شوند و هر خطای مدیریت‌نشده یک خط کوتاه است (commit `b416306`).
