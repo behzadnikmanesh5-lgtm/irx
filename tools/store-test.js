@@ -536,6 +536,78 @@ async function main() {
   assert.strictEqual(JSON.stringify(readyMemory).indexOf("postgresql://"), -1,
     "no connection string is in the reading");
 
+  /* ---- round 43: the accounts roster and the service request road in memory ---- */
+  const rosterInvite = await store.accountInvite({ name: "Round 43 Roster",
+    email: "round43.roster@example.com", role: "sales" });
+  assert.strictEqual(rosterInvite.ok, true, "an account is invited in memory");
+  const rosterAccept = await store.accountAccept({ token: rosterInvite.token,
+    password: "round43-store-pass-9" });
+  assert.strictEqual(rosterAccept.ok, true, "the invited account is accepted in memory");
+  const roster = await store.accountList();
+  assert.ok(Array.isArray(roster) && roster.some(function (one) {
+    return one.email === "round43.roster@example.com" && one.role === "sales" &&
+      one.active === true;
+  }), "the roster names the invited account, its role and its active state");
+  const rosterText = JSON.stringify(roster);
+  assert.strictEqual(rosterText.indexOf("salt"), -1, "the roster carries no salt");
+  assert.strictEqual(rosterText.indexOf("hash"), -1, "the roster carries no hash");
+  assert.strictEqual(rosterText.indexOf("mfaSecret"), -1, "the roster carries no TOTP secret");
+  const badRole = await store.accountRole({ id: rosterInvite.account.id,
+    role: "buyer_research" });
+  assert.strictEqual(badRole.ok, false, "a role outside the table is refused");
+
+  const svcOpener = { id: "USR-STORE-R43", role: "sales", repId: "REP-STORE-43",
+    accountName: "Store Rep" };
+  const svcOwner = { id: "USR-STORE-R43-OWNER", role: "owner",
+    accountName: "Store Owner" };
+  const svcMade = await store.serviceCreate({ kind: "freight_sea",
+    title: "Store sea freight", requestId: "REQ-STORE-43", origin: "Bandar Abbas",
+    destination: "Hamburg", quantity: "20", unit: "t", incoterm: "CIF",
+    deadline: "2026-12-01", currency: "USD", channel: "email",
+    providers: ["Store Forwarder"], person: svcOpener,
+    accountName: "Store Rep" });
+  assert.strictEqual(svcMade.ok, true, "a service request is opened in memory");
+  const svcId = svcMade.request.id;
+  const svcPending = await store.serviceStep({ id: svcId, status: "pending_approval",
+    person: svcOpener, accountName: "Store Rep" });
+  assert.strictEqual(svcPending.ok, true, "the request asks for approval");
+  const svcSelf = await store.serviceStep({ id: svcId, status: "approved",
+    note: "the opener approves itself", person: svcOpener });
+  assert.strictEqual(svcSelf.ok, false, "the opener does not approve its own request");
+  const svcApproved = await store.serviceStep({ id: svcId, status: "approved",
+    note: "checked against the case", person: svcOwner });
+  assert.strictEqual(svcApproved.ok, true, "a person approves the request");
+  const svcQueued = await store.serviceStep({ id: svcId, status: "queued",
+    person: svcOwner });
+  assert.strictEqual(svcQueued.ok, true, "the approved request is queued");
+  const svcSent = await store.serviceStep({ id: svcId, status: "sent",
+    person: svcOwner });
+  assert.strictEqual(svcSent.ok, true, "the queued request is marked sent");
+  const svcAnswer = await store.serviceStep({ id: svcId, status: "answered",
+    provider: "Store Forwarder", price: "1800", currency: "USD", unit: "t", days: "22",
+    person: svcOwner });
+  assert.strictEqual(svcAnswer.ok, true, "the provider's answer is recorded");
+  const svcCompare = await store.serviceCompare({ id: svcId, person: svcOwner });
+  assert.strictEqual(svcCompare.ok, true, "the answer is compared on the request's basis");
+  assert.strictEqual(svcCompare.offers.length, 1, "the comparison names the answer");
+  assert.strictEqual(svcCompare.choice, null, "the comparison chooses nobody");
+  const svcNoReason = await store.serviceStep({ id: svcId, status: "awarded",
+    responseId: svcAnswer.request.responses[0].id, person: svcOwner });
+  assert.strictEqual(svcNoReason.ok, false, "an award without its reason is refused");
+  const svcAwarded = await store.serviceStep({ id: svcId, status: "awarded",
+    responseId: svcAnswer.request.responses[0].id, note: "the best transit and price",
+    person: svcOwner });
+  assert.strictEqual(svcAwarded.ok, true, "the award with its reason is recorded");
+  assert.strictEqual(svcAwarded.request.status, "awarded", "the request is awarded");
+  const svcRead = await store.serviceList({ id: svcOwner.id, role: "owner" });
+  assert.strictEqual(svcRead.ok, true, "the owner reads the service requests");
+  assert.ok(svcRead.requests.some(function (one) { return one.id === svcId; }),
+    "the awarded request is in the list");
+  const svcScoped = await store.serviceList({ id: "USR-OTHER-R43", role: "sales",
+    repId: "REP-OTHER-43" });
+  assert.strictEqual(svcScoped.ok, true, "another sales account reads its own list");
+  assert.strictEqual(svcScoped.requests.length, 0, "another representative reads none of it");
+
   process.env.DATABASE_URL_DEV = DEV;
   assert.ok(store.targetUrl().indexOf("ep-dev-host") >= 0, "a preview targets its own database");
   assert.strictEqual(store.targetUrl().indexOf("ep-live-host"), -1,

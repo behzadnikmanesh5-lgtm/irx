@@ -2525,6 +2525,387 @@ async function round42Test() {
   }
 }
 
+/* Round 43: one whole pilot trade over HTTP, end to end, on a real server with
+   no database (memory mode): the supplier's public file, the owner's question
+   and the supplier's answer, the owner's approval, the supplier and sales
+   accounts, the case with its structured payment, the supplier and the offer,
+   the deal, the negotiation with a held message and its release, the contract
+   with its frozen digest, both acceptances and its archive, the document of the
+   deal with its raw read and its verification, the shipment and its recorded
+   events, the collection ledger, the invoice and its payment, the periodic
+   finance summary, the support ticket, the audit trail and the pilot readiness
+   reading. It also checks that an account is refused what is not its own.
+   This is not a database test: the same records on PostgreSQL are in the
+   Stage B suite; nothing here is claimed as a database test. */
+async function round43Test() {
+  const port = 8144;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", DATABASE_URL: "",
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function ask43(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = {};
+    try { body = JSON.parse(text); } catch (err) { body = {}; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try { if ((await ask43("/api/health")).status === 200) { up = true; break; } } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the round 43 server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const login = await ask43("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    const act = function (type, extra) {
+      return ask43("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify(Object.assign({ type: type }, extra || {})) });
+    };
+    async function account(name, email, role, extra) {
+      const invited = await ask43("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify(Object.assign({ action: "invite", name: name, email: email,
+          role: role }, extra || {})) });
+      const accepted = await ask43("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: invited.body.token, password: "round43-pass-9" }) });
+      const signed = await ask43("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: email, password: "round43-pass-9" }) });
+      const cookie = String(signed.headers.get("set-cookie") || "").split(";")[0];
+      return { invited: invited, accepted: accepted, signed: signed, cookie: cookie,
+        headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie } };
+    }
+
+    /* ---- 1. the supplier's public file, the owner's question, the supplier's answer ---- */
+    const pubFile = await ask43("/api/public/supplier", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product: "Pistachio kernels", country: "IR", category: "Nuts",
+        description: "Round 43 pilot supplier file", company: "Round 43 Pilot Co",
+        contact: "Sara Pilot", email: "round43.supplier@example.com", levels: ["CIF"] }) });
+    const fileCode = String((pubFile.body && pubFile.body.code) || "");
+    const intake = await ask43("/api/intake", { headers: { cookie: owner.cookie } });
+    const fileRow = ((intake.body && intake.body.items) || []).filter(function (one) {
+      return one && one.code === fileCode;
+    })[0] || {};
+    ok("the public supplier file is registered and the owner's queue names it",
+      pubFile.status === 200 && fileCode.indexOf("IRX-SUP-") === 0 && Boolean(fileRow.id),
+      JSON.stringify([pubFile.status, fileCode, fileRow.id]).slice(0, 160));
+    const fileQuestion = await act("intake-move", { id: fileRow.id, status: "needs_info",
+      requestId: "round43-intake-question" });
+    const supplier = await account("Round 43 Supplier", "round43.supplier@example.com",
+      "supplier", { supplierId: "SUP-1", intakeId: fileRow.id });
+    ok("the supplier account is invited for the file and signs in linked to it",
+      fileQuestion.status === 200 && supplier.invited.status === 200 &&
+      supplier.accepted.status === 200 && supplier.signed.status === 200 &&
+      supplier.signed.body.role === "supplier" &&
+      supplier.signed.body.account.intakeId === fileRow.id &&
+      supplier.signed.body.account.supplierId === "SUP-1",
+      JSON.stringify([fileQuestion.status, supplier.invited.status,
+        supplier.accepted.status, supplier.signed.status]).slice(0, 160));
+    const ownFile = await ask43("/api/supplier-file", { headers: { cookie: supplier.cookie } });
+    const answered = await ask43("/api/supplier-file", { method: "POST",
+      headers: supplier.headers, body: JSON.stringify({ answer: "The certificate is attached" }) });
+    ok("the supplier reads its own file, answers the question and the file goes to review",
+      ownFile.status === 200 && ownFile.body.file.id === fileRow.id &&
+      ownFile.body.file.status === "needs_info" &&
+      answered.status === 200 && answered.body.ok === true &&
+      answered.body.file.status === "under_review" &&
+      answered.body.file.answers.length === 1,
+      JSON.stringify([ownFile.status, answered.status,
+        answered.body && answered.body.file && answered.body.file.status]).slice(0, 160));
+    const fileApproved = await act("intake-move", { id: fileRow.id, status: "approved",
+      requestId: "round43-intake-approve" });
+    ok("the owner approves the answered file", fileApproved.status === 200,
+      fileApproved.text.slice(0, 120));
+
+    /* ---- 2. another account is refused what is not its own ---- */
+    const buyer = await account("Round 43 Sales", "round43.sales@example.com", "sales");
+    const supAccounts = await ask43("/api/accounts", { headers: { cookie: supplier.cookie } });
+    const supLedger = await ask43("/api/collections?deal=DEAL-000005",
+      { headers: { cookie: supplier.cookie } });
+    const supCase = await ask43("/api/requests", { method: "POST", headers: supplier.headers,
+      body: JSON.stringify({ product: "Walnuts", qty: 1 }) });
+    const supServices = await ask43("/api/services", { headers: { cookie: supplier.cookie } });
+    const supReady = await ask43("/api/pilot-readiness", { headers: { cookie: supplier.cookie } });
+    const salesAccounts = await ask43("/api/accounts", { headers: { cookie: buyer.cookie } });
+    const salesServices = await ask43("/api/services", { headers: { cookie: buyer.cookie } });
+    ok("a supplier and a sales account are refused the accounts they may not read, and the supplier is refused the money, the services and the readiness",
+      supplier.signed.status === 200 && buyer.signed.status === 200 &&
+      supAccounts.status === 403 && supLedger.status === 403 && supCase.status === 403 &&
+      supServices.status === 403 && supReady.status === 403 &&
+      salesAccounts.status === 403 && salesServices.status === 200,
+      JSON.stringify([supAccounts.status, supLedger.status, supCase.status,
+        supServices.status, supReady.status, salesAccounts.status,
+        salesServices.status]).slice(0, 180));
+
+    /* ---- 3. the case with its structured payment, the supplier and its offer ---- */
+    const payCase = await ask43("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 20, unit: "t",
+        path: "export", destCountry: "DE", port: "Hamburg",
+        deliveryPlace: "Hamburg warehouse", buyerMessage: "round 43 pilot case",
+        payment: { method: "cheque", dueDate: "2026-09-01", chequeNo: "CH-R43-1",
+          bank: "Bank Melli" } }) });
+    const caseId = String((payCase.body && payCase.body.id) || "");
+    ok("the case is opened with its destination, its delivery place and a structured cheque payment",
+      payCase.status === 200 && Boolean(caseId) &&
+      payCase.body.request.destCountry === "DE" &&
+      payCase.body.request.paymentTerms.indexOf("CH-R43-1") >= 0 &&
+      payCase.body.request.payment.chequeNo === "CH-R43-1",
+      JSON.stringify([payCase.status, caseId]).slice(0, 120));
+    const addSup = await ask43("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "supplier-add", id: caseId, supplierId: "SUP-1" }) });
+    const offer = await ask43("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "offer-add", id: caseId, supplierId: "SUP-1",
+        price: 42000, currency: "USD",
+        payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" } }) });
+    const offerId = String((offer.body && offer.body.answer && offer.body.answer.offer &&
+      offer.body.answer.offer.id) || "");
+    ok("the supplier and its offer are recorded on the case with a letter of credit",
+      addSup.status === 200 && offer.status === 200 && offerId.indexOf("OFF-") === 0 &&
+      offer.body.answer.offer.payment.method === "lc" &&
+      offer.body.answer.offer.payment.bank === "Bank Saderat",
+      JSON.stringify([addSup.status, offer.status, offerId]).slice(0, 140));
+    const deal = await act("deal-create", { caseId: caseId, offerId: offerId,
+      requestId: "round43-deal" });
+    const dealId = String((deal.body && deal.body.id) || "");
+    ok("the deal is made on the case and its chosen offer",
+      deal.status === 200 && dealId.indexOf("DEAL-") === 0 &&
+      deal.body.stage === "offer_evaluation",
+      JSON.stringify([deal.status, dealId, deal.body && deal.body.stage]).slice(0, 140));
+
+    /* ---- 4. the negotiation: a held message and its release ---- */
+    const negOpen = await ask43("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "open", requestId: caseId, supplierId: "SUP-1" }) });
+    const negId = String((negOpen.body && negOpen.body.negotiation &&
+      negOpen.body.negotiation.id) || "");
+    const negPlain = await ask43("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@round43_owner", channel: "telegram",
+        text: "we can ship in three weeks", requestId: "r43-neg-1" }) });
+    const negHeld = await ask43("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@round43_owner", channel: "telegram",
+        text: "write to round43.owner@example.com", requestId: "r43-neg-2" }) });
+    const negReview = await ask43("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: negId,
+        eventId: negHeld.body.event.id, decision: "release" }) });
+    ok("the negotiation opens and a message with an email is held until the owner releases it once",
+      negOpen.status === 200 && negPlain.status === 200 && negPlain.body.held === false &&
+      negHeld.status === 200 && negHeld.body.held === true &&
+      negHeld.body.flags.email === true &&
+      negReview.status === 200 && negReview.body.event.held === false &&
+      negReview.body.event.decision === "release",
+      JSON.stringify([negOpen.status, negPlain.body && negPlain.body.held,
+        negHeld.body && negHeld.body.held, negReview.status]).slice(0, 160));
+
+    /* ---- 5. the contract: frozen, accepted by both sides, agreed and archived ---- */
+    const contract = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-1",
+        kind: "contract", title: "Round 43 pilot contract", amount: 42000,
+        currency: "USD", terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
+        text: "Goods: 20 t pistachio kernels. Delivery to Hamburg." }) });
+    const contractId = String((contract.body && contract.body.contract &&
+      contract.body.contract.id) || "");
+    const contractFinal = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "finalize", id: contractId }) });
+    const digest = String((contractFinal.body && contractFinal.body.contract &&
+      contractFinal.body.contract.sha256) || "");
+    const acceptBuyer = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "accept", id: contractId, side: "buyer",
+        note: "buyer accepts" }) });
+    const acceptSupplier = await ask43("/api/contracts", { method: "POST",
+      headers: supplier.headers,
+      body: JSON.stringify({ action: "accept", id: contractId, side: "supplier",
+        note: "supplier accepts" }) });
+    const archiveNo = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "archive", id: contractId }) });
+    const archive = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "archive", id: contractId, reason: "pilot flow done" }) });
+    const contractRead = await ask43("/api/contracts?id=" + encodeURIComponent(contractId),
+      { headers: { cookie: owner.cookie } });
+    ok("the contract is frozen with its digest, accepted by both sides, agreed and archived",
+      contract.status === 200 && contractId.indexOf("CTR-") === 0 &&
+      contractFinal.status === 200 && digest.length === 64 &&
+      acceptBuyer.status === 200 && acceptBuyer.body.agreed === false &&
+      acceptSupplier.status === 200 && acceptSupplier.body.agreed === true &&
+      acceptSupplier.body.contract.status === "agreed" &&
+      archiveNo.status === 400 && archive.status === 200 &&
+      archive.body.contract.status === "archived" &&
+      contractRead.status === 200 &&
+      contractRead.body.contract.sha256 === digest &&
+      contractRead.body.contract.accepted.buyer === true &&
+      contractRead.body.contract.accepted.supplier === true,
+      JSON.stringify([contract.status, contractFinal.status, acceptBuyer.status,
+        acceptSupplier.status, archive.status]).slice(0, 180));
+
+    /* ---- 6. the document of the deal: kept, read raw, verified ---- */
+    const textDoc = "Round 43 terms: FOB Bandar Abbas; 20 t pistachio kernels; Hamburg.";
+    const docMade = await ask43("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 43 terms", kind: "contract",
+        dealId: dealId, fileName: "terms-r43.txt", mime: "text/plain",
+        data: Buffer.from(textDoc, "utf8").toString("base64") }) });
+    const docId = String((docMade.body && docMade.body.document &&
+      docMade.body.document.id) || "");
+    const docRaw = await ask43("/api/documents?raw=" + encodeURIComponent(docId),
+      { headers: { cookie: owner.cookie } });
+    const docVerified = await ask43("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "verify", id: docId, status: "verified" }) });
+    const docList = await ask43("/api/documents?deal=" + encodeURIComponent(dealId),
+      { headers: { cookie: owner.cookie } });
+    ok("the document of the deal is kept, read raw, verified and listed",
+      docMade.status === 200 && docId.indexOf("DOC-") === 0 &&
+      docMade.body.document.status === "pending" &&
+      docRaw.status === 200 && docRaw.text.indexOf("FOB Bandar Abbas") >= 0 &&
+      docVerified.status === 200 && docVerified.body.document.status === "verified" &&
+      docList.status === 200 && (docList.body.documents || []).some(function (one) {
+        return one.id === docId && one.status === "verified";
+      }),
+      JSON.stringify([docMade.status, docRaw.status, docVerified.status]).slice(0, 160));
+
+    /* ---- 7. the shipment: booked simulated, then the forward chain ---- */
+    const ship = await ask43("/api/logistics", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: dealId, mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", carrier: "IRX Pilot Line",
+        trackingRef: "R43-TRK-1", simulated: true }) });
+    const shipId = String((ship.body && ship.body.shipment &&
+      ship.body.shipment.id) || "");
+    const shipMoved = await ask43("/api/logistics", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit",
+        place: "Hormuz", simulated: false }) });
+    const shipCustoms = await ask43("/api/logistics", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "event", id: shipId, code: "customs",
+        place: "Hamburg", simulated: false }) });
+    const shipDelivered = await ask43("/api/logistics", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "event", id: shipId, code: "delivered",
+        place: "Hamburg", simulated: false }) });
+    ok("the shipment is booked simulated, moves through the chain once and is delivered",
+      ship.status === 200 && shipId.indexOf("SHP-") === 0 &&
+      ship.body.shipment.onlySimulated === true &&
+      shipMoved.status === 200 && shipMoved.body.shipment.status === "in_transit" &&
+      shipCustoms.status === 200 && shipCustoms.body.shipment.status === "customs" &&
+      shipDelivered.status === 200 && shipDelivered.body.shipment.status === "delivered" &&
+      shipDelivered.body.shipment.recordedEvents === 3,
+      JSON.stringify([ship.status, shipMoved.status, shipCustoms.status,
+        shipDelivered.status]).slice(0, 160));
+
+    /* ---- 8. the collection ledger, the invoice and the periodic summary ---- */
+    const due = await ask43("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "due", dealId: dealId, currency: "USD", due: 60000 }) });
+    const collect = await ask43("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: dealId, id: "R43-C1",
+        amount: 30000, tax: 3000, passThrough: 1000, ref: "R43-RCPT-1" }) });
+    ok("the commission due is a term and the collection is recorded with its receipt",
+      due.status === 200 && due.body.ledger && due.body.ledger.collected === 0 &&
+      collect.status === 200 && collect.body.ledger &&
+      collect.body.ledger.collected === 30000,
+      JSON.stringify([due.status, collect.status]).slice(0, 140));
+    const invoice = await ask43("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD",
+        amount: 10000, dueDate: "2026-10-01" }) });
+    const invoiceId = String((invoice.body && invoice.body.invoice &&
+      invoice.body.invoice.id) || "");
+    const invoiceIssued = await ask43("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invoiceId }) });
+    const invoicePaid = await ask43("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invoiceId, paymentId: "R43-PAY-1",
+        amount: 10000, ref: "R43-RCPT-1", eventId: "R43-C1" }) });
+    const commission = await ask43("/api/commission?deal=" + encodeURIComponent(dealId),
+      { headers: { cookie: owner.cookie } });
+    ok("the invoice of the deal is drafted, issued and paid from the collection event, and the commission truth reads the deal",
+      invoice.status === 200 && invoiceId.indexOf("INV-") === 0 &&
+      invoice.body.invoice.status === "draft" &&
+      invoiceIssued.status === 200 && invoiceIssued.body.invoice.status === "issued" &&
+      invoicePaid.status === 200 && invoicePaid.body.invoice.status === "paid" &&
+      commission.status === 200 && commission.body.dealId === dealId,
+      JSON.stringify([invoice.status, invoiceIssued.status, invoicePaid.status,
+        commission.status]).slice(0, 160));
+    const today = new Date().toISOString().slice(0, 10);
+    const finSum = await ask43("/api/finance-summary?from=" + encodeURIComponent(today) +
+      "&to=" + encodeURIComponent(today), { headers: { cookie: owner.cookie } });
+    const usd = ((finSum.body && finSum.body.currencies) || []).filter(function (one) {
+      return one.currency === "USD";
+    })[0] || {};
+    ok("the periodic finance summary reads the period's received, net, outstanding and invoiced from the real records",
+      finSum.status === 200 && finSum.body.days === 1 &&
+      usd.received === 30000 && usd.tax === 3000 && usd.passThrough === 1000 &&
+      usd.net === 26000 && usd.outstanding === 30000 && usd.invoiced === 10000,
+      JSON.stringify([finSum.status, usd]).slice(0, 220));
+
+    /* ---- 9. the support ticket: opened, answered and closed ---- */
+    const ticket = await ask43("/api/tickets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", subject: "Round 43 pilot ticket",
+        kind: "support", priority: "normal", dealId: dealId,
+        message: "Please confirm the pilot documents." }) });
+    const ticketId = String((ticket.body && ticket.body.ticket &&
+      ticket.body.ticket.id) || "");
+    const ticketReply = await ask43("/api/tickets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reply", id: ticketId,
+        message: "The documents are in the Document Center." }) });
+    const ticketClose = await ask43("/api/tickets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "close", id: ticketId,
+        reason: "answered and closed" }) });
+    const ticketList = await ask43("/api/tickets", { headers: { cookie: owner.cookie } });
+    ok("the support ticket is opened, answered and closed, and the register reads it closed",
+      ticket.status === 200 && ticketId.indexOf("TCK-") === 0 &&
+      ticket.body.ticket.status === "open" &&
+      ticketReply.status === 200 && ticketReply.body.ticket.status === "answered" &&
+      ticketClose.status === 200 && ticketClose.body.ticket.status === "closed" &&
+      ticketList.status === 200 && (ticketList.body.tickets || []).some(function (one) {
+        return one.id === ticketId && one.status === "closed";
+      }),
+      JSON.stringify([ticket.status, ticketReply.status, ticketClose.status]).slice(0, 160));
+
+    /* ---- 10. the audit trail and the pilot readiness reading ---- */
+    const audit = await ask43("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
+    const trail = (audit.body && audit.body.trail) || [];
+    ok("the audit trail holds the pilot's own change and the owner reads it",
+      audit.status === 200 && audit.body.ok === true &&
+      trail.some(function (one) {
+        return one.action === "deal.create" && one.recordId === dealId;
+      }),
+      JSON.stringify([audit.status, trail.length]).slice(0, 120));
+    const readiness = await ask43("/api/pilot-readiness", { headers: { cookie: owner.cookie } });
+    const checks = {};
+    ((readiness.body && readiness.body.checks) || []).forEach(function (one) {
+      checks[one.key] = one;
+    });
+    ok("the pilot readiness reading names the memory storage as failing, the sign-in gate as passed and the security keys as open",
+      readiness.status === 200 && readiness.body.ready === false &&
+      readiness.body.storage === "memory" &&
+      checks.storage && checks.storage.ok === false &&
+      checks.signIn && checks.signIn.ok === true &&
+      checks.secondFactor && checks.secondFactor.ok === false &&
+      checks.backupSigning && checks.backupSigning.ok === false &&
+      checks.auditTrail && checks.auditTrail.ok === false &&
+      readiness.body.counts.deals >= 1 &&
+      readiness.text.indexOf("postgresql://") === -1,
+      JSON.stringify([readiness.status, readiness.body && readiness.body.ready,
+        checks.signIn, checks.storage]).slice(0, 200));
+  } catch (err) {
+    ok("the round 43 HTTP test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 async function main() {
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: Object.assign({}, process.env, {
@@ -3789,6 +4170,7 @@ async function main() {
   await round40Test();
   await round41Test();
   await round42Test();
+  await round43Test();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));

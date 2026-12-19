@@ -710,6 +710,9 @@ async function roomsScenario(page, viewport) {
     ["documents", "#docUploadForm", "documents"],
     ["tickets", "#ticketCreateForm", "tickets"],
     ["logistics", "#shipCreateForm", "logistics"],
+    ["users", "#usrInviteForm", "users"],
+    ["services", "#svcCreateForm", "services"],
+    ["security", "[data-room-act=sec-load]", "security"],
     ["readiness", "[data-room-act=ready-load]", "readiness"]
   ];
   for (const room of rooms) {
@@ -725,7 +728,8 @@ async function roomsScenario(page, viewport) {
       "lang:document.documentElement.lang,dir:document.documentElement.dir};})()");
     ok(label + ": the " + room[2] + " room renders its forms with no horizontal overflow",
       shown && shape && shape.buttons >= 1 &&
-      (room[2] === "readiness" || (shape.forms >= 1 && shape.fields >= 1)) &&
+      (room[2] === "readiness" || room[2] === "security" ||
+        (shape.forms >= 1 && shape.fields >= 1)) &&
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }
@@ -743,6 +747,44 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the pilot readiness reading is shown from the server with its checks and no error",
     readyShown && readyShape && readyShape.rows >= 6 && readyShape.err === "" &&
     readyShape.width <= readyShape.inner + 1, JSON.stringify(readyShape));
+  /* the accounts page reads the owner's roster from the server: the seeded
+     owner account is shown and no error is written */
+  await page.ev("location.hash = '#/users'");
+  await page.waitFor("document.querySelector(\"[data-room-act='usr-load']\") !== null", 8000);
+  await page.click("[data-room-act='usr-load']");
+  const usersShown = await page.waitFor("document.getElementById('view').textContent.indexOf('owner@example.com') >= 0", 8000);
+  const usersOut = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the accounts page reads the owner's roster from the server with no error",
+    usersShown && usersOut && usersOut.rows >= 1 && usersOut.err === "" &&
+    usersOut.width <= usersOut.inner + 1, JSON.stringify(usersOut));
+  /* the service requests page reads its list from the server with no error */
+  await page.ev("location.hash = '#/services'");
+  await page.waitFor("document.querySelector(\"[data-room-act='svc-load']\") !== null", 8000);
+  await page.click("[data-room-act='svc-load']");
+  const svcShown = await page.waitFor("document.getElementById('svcCreateForm') !== null && " +
+    "document.getElementById('view').textContent.indexOf('Service requests') >= 0", 8000);
+  const svcOut = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the service requests page reads the list from the server with no error",
+    svcShown && svcOut && svcOut.err === "" && svcOut.width <= svcOut.inner + 1,
+    JSON.stringify(svcOut));
+  /* the security page reads the security checks of the pilot readiness reading */
+  await page.ev("location.hash = '#/security'");
+  await page.waitFor("document.querySelector(\"[data-room-act='sec-load']\") !== null", 8000);
+  await page.click("[data-room-act='sec-load']");
+  const secShown = await page.waitFor("document.getElementById('view').textContent.indexOf('signIn') >= 0 && " +
+    "document.getElementById('view').textContent.indexOf('secondFactor') >= 0", 8000);
+  const secOut = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the security page reads the security checks from the server with no error",
+    secShown && secOut && secOut.rows >= 4 && secOut.err === "" &&
+    secOut.width <= secOut.inner + 1, JSON.stringify(secOut));
   /* the sanctions register reads the server's answer: the load button fetches
      the list and the page shows it (empty or with entries), never an error */
   await page.ev("location.hash = '#/sanctions'");

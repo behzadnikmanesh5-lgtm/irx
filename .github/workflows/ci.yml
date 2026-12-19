@@ -87,6 +87,17 @@ jobs:
         env:
           IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
         run: node tools/stage-b-pg-test.js
+      # The real backup and restore: two disposable databases beside the test
+      # one (irx_bk_live and irx_bk_dev, dropped with the job), the signed
+      # dump, the signature and checksum refusals, a restore that removes an
+      # extra row and puts back the meta JSON, read on a new connection, and
+      # the live database counted before and after. The live string is only the
+      # test's own database, never a real one.
+      - name: Stage B backup and restore suite (disposable test databases)
+        if: ${{ !cancelled() }}
+        env:
+          IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
+        run: node tools/backup-pg-test.js
       # The Stage B browser suite: the Chrome already on the runner, driven over
       # the DevTools protocol, at the phone (430x932) and desktop (1280x800)
       # sizes. No page is published and no preview changes; the screenshots are
