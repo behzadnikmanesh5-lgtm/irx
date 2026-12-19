@@ -323,6 +323,7 @@ function adminView(record, now) {
     created: Number(record.created || 0),
     updated: Number(record.updated || 0),
     archivedAt: Number(record.archivedAt || 0),
+    deletedAt: Number(record.deletedAt || 0),
     flags: record.flags || null,
     history: (record.history || []).slice(0, 30),
     inquiriesLog: (record.inquiriesLog || []).slice(0, 20),
@@ -335,7 +336,7 @@ function viewList(record, viewer, byId, now) {
   if (!record) return null;
   const items = (record.items || []).map(function (one) {
     const listing = byId.get(String(one.listingId || "")) || null;
-    const visible = Boolean(listing) &&
+    const visible = Boolean(listing) && listing.status !== "deleted" &&
       (listing.status === "published" || mayManage(listing, viewer));
     return {
       listingId: one.listingId,
@@ -350,6 +351,7 @@ function viewList(record, viewer, byId, now) {
   });
   return { id: record.id, name: record.name, ownerId: record.ownerId || "",
     created: Number(record.created || 0), updated: Number(record.updated || 0),
+    deleted: Boolean(record.deleted), deletedAt: Number(record.deletedAt || 0),
     items: items, count: items.length };
 }
 
@@ -392,6 +394,10 @@ async function update(input, who) {
   const record = await loadListing(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown listing" };
   if (!mayManage(record, actor)) return denied("this listing belongs to another account");
+  if (record.status === "deleted") {
+    return { ok: false, status: 409, conflict: true,
+      error: "this listing is deleted: restore it to draft first" };
+  }
   if (record.status === "archived") {
     return { ok: false, status: 409, conflict: true,
       error: "this listing is archived: take it back to draft first" };
@@ -414,13 +420,17 @@ async function update(input, who) {
    catalogue for good until it is taken back to draft (`archive`), and back to
    the draft a person edits (`draft`). Each move names its account and its
    time; a move to the status the listing already has is a conflict, not a
-   silent second publish. */
+   silent second publish. A deleted listing is restored to draft first. */
 async function move(input, who, to) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
   const record = await loadListing(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown listing" };
   if (!mayManage(record, actor)) return denied("this listing belongs to another account");
+  if (record.status === "deleted") {
+    return { ok: false, status: 409, conflict: true,
+      error: "this listing is deleted: restore it to draft first" };
+  }
   if (record.status === to) {
     return { ok: false, status: 409, conflict: true,
       error: "this listing is already " + to };
@@ -451,6 +461,58 @@ async function move(input, who, to) {
 async function publish(input, who) { return move(input, who, "published"); }
 async function archive(input, who) { return move(input, who, "archived"); }
 async function draft(input, who) { return move(input, who, "draft"); }
+
+/* Deleting a listing takes it out of the catalogue and out of every other
+   account's view, and keeps the record so it can be restored: it is not
+   dropped. Its own account (and the company roles) still read it. */
+async function removeListing(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  const record = await loadListing(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown listing" };
+  if (!mayManage(record, actor)) return denied("this listing belongs to another account");
+  if (record.status === "deleted") {
+    return { ok: false, status: 409, conflict: true, error: "this listing is already deleted" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const reason = text(body.reason || body.why, 200);
+  record.status = "deleted";
+  record.deletedAt = at;
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "deleted", note: reason || record.product });
+  record.history = record.history.slice(0, 30);
+  const audit = [entry("listing.delete", record, { note: reason || record.product })];
+  await saveListing(record, audit);
+  return { ok: true, listing: adminView(record, at), rank: 0,
+    storage: mode(), rankNote: RANK_NOTE, audit: audit };
+}
+
+/* Restoring a deleted listing puts it back in draft: it is published again to
+   reach the catalogue, and the rank is computed again from that publish. */
+async function restoreListing(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  const record = await loadListing(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown listing" };
+  if (!mayManage(record, actor)) return denied("this listing belongs to another account");
+  if (record.status !== "deleted") {
+    return { ok: false, status: 409, conflict: true, error: "this listing is not deleted" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  record.status = "draft";
+  record.deletedAt = 0;
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "restored", note: record.product });
+  record.history = record.history.slice(0, 30);
+  const audit = [entry("listing.restore", record, { note: record.product })];
+  await saveListing(record, audit);
+  return { ok: true, listing: adminView(record, at), rank: 0,
+    storage: mode(), rankNote: RANK_NOTE, audit: audit };
+}
 
 /* An inquiry from a customer: one message kept on the listing, counted, and
    written down. Only a published listing takes one, the listing's own account
@@ -574,7 +636,8 @@ async function listCreate(input, who) {
   if (name.length < 2) return { ok: false, status: 400, error: "a saved list needs its name" };
   const all = await everyList();
   const twin = all.filter(function (one) {
-    return ownsList(one, actor) && String(one.name || "").toLowerCase() === name.toLowerCase();
+    return !one.deleted && ownsList(one, actor) &&
+      String(one.name || "").toLowerCase() === name.toLowerCase();
   })[0];
   if (twin) {
     return { ok: false, status: 409, conflict: true,
@@ -593,7 +656,7 @@ async function listRename(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
   const record = await loadList(body.id);
-  if (!record) return { ok: false, status: 404, error: "unknown saved list" };
+  if (!record || record.deleted) return { ok: false, status: 404, error: "unknown saved list" };
   if (!ownsList(record, actor)) return denied("this saved list belongs to another account");
   const name = text(body.name, 80);
   if (name.length < 2) return { ok: false, status: 400, error: "a saved list needs its name" };
@@ -609,7 +672,7 @@ async function listAdd(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
   const record = await loadList(body.id);
-  if (!record) return { ok: false, status: 404, error: "unknown saved list" };
+  if (!record || record.deleted) return { ok: false, status: 404, error: "unknown saved list" };
   if (!ownsList(record, actor)) return denied("this saved list belongs to another account");
   const listingId = text(body.listingId, 80);
   if (!listingId) return { ok: false, status: 400, error: "an item names its listing: listingId" };
@@ -641,7 +704,7 @@ async function listRemove(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
   const record = await loadList(body.id);
-  if (!record) return { ok: false, status: 404, error: "unknown saved list" };
+  if (!record || record.deleted) return { ok: false, status: 404, error: "unknown saved list" };
   if (!ownsList(record, actor)) return denied("this saved list belongs to another account");
   const listingId = text(body.listingId, 80);
   if (!listingId) return { ok: false, status: 400, error: "an item names its listing: listingId" };
@@ -659,21 +722,45 @@ async function listRemove(input, who) {
     storage: mode(), audit: audit };
 }
 
+/* Deleting a saved list keeps the record and marks it deleted: it leaves the
+   account's lists and a direct read answers 404, and `list-restore` brings it
+   back with its items. A deleted list's name is free for a new list. */
 async function listDelete(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  const record = await loadList(body.id);
+  if (!record || record.deleted) return { ok: false, status: 404, error: "unknown saved list" };
+  if (!ownsList(record, actor)) return denied("this saved list belongs to another account");
+  const at = nowMs();
+  record.deleted = true;
+  record.deletedAt = at;
+  record.updated = at;
+  const audit = [listEntry("mylist.delete", record, { note: record.name,
+    before: { name: record.name, items: (record.items || []).length }, at: at })];
+  await saveList(record, audit);
+  return { ok: true, deleted: record.id, deletedAt: at, storage: mode(), audit: audit };
+}
+
+/* Restoring a deleted saved list brings it back with its items as they were;
+   only the account that made it restores it, and a list that is not deleted
+   takes no restore. */
+async function listRestore(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
   const record = await loadList(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown saved list" };
   if (!ownsList(record, actor)) return denied("this saved list belongs to another account");
-  const at = nowMs();
-  lists.delete(record.id);
-  const audit = [listEntry("mylist.delete", record, { note: record.name,
-    before: { name: record.name, items: (record.items || []).length }, at: at })];
-  if (pool) {
-    await db.deleteMeta(pool, LIST_PREFIX + record.id);
-    await db.appendAudit(pool, audit);
+  if (!record.deleted) {
+    return { ok: false, status: 409, conflict: true, error: "this saved list is not deleted" };
   }
-  return { ok: true, deleted: record.id, storage: mode(), audit: audit };
+  const at = nowMs();
+  record.deleted = false;
+  record.deletedAt = 0;
+  record.updated = at;
+  const audit = [listEntry("mylist.restore", record, { note: record.name })];
+  await saveList(record, audit);
+  return { ok: true, myList: await viewListFull(record, actor),
+    storage: mode(), audit: audit };
 }
 
 /* The full view of one saved list: its items resolved against the listings the
@@ -696,17 +783,21 @@ async function readLists(input, who) {
   const at = nowMs();
   if (body.id) {
     const record = await loadList(body.id);
-    if (!record) return { ok: false, status: 404, error: "unknown saved list" };
+    if (!record || record.deleted) return { ok: false, status: 404, error: "unknown saved list" };
     if (!mayReadList(record, actor)) return denied("this saved list belongs to another account");
     return { ok: true, myList: await viewListFull(record, actor), storage: mode() };
   }
+  const onlyDeleted = body.deleted === true || body.deleted === "1" || body.deleted === 1;
   const all = await everyList();
-  const rows = all.filter(function (one) { return mayReadList(one, actor); })
+  const rows = all.filter(function (one) {
+    if (one.deleted ? !onlyDeleted : onlyDeleted) return false;
+    return mayReadList(one, actor);
+  })
     .sort(function (left, right) { return Number(right.updated || 0) - Number(left.updated || 0); })
     .slice(0, KEEP);
   const byId = new Map();
   (await everyListing()).forEach(function (listing) { byId.set(listing.id, listing); });
-  return { ok: true, storage: mode(), count: rows.length,
+  return { ok: true, storage: mode(), count: rows.length, deleted: onlyDeleted,
     myLists: rows.map(function (one) { return viewList(one, actor, byId, at); }) };
 }
 
@@ -721,14 +812,18 @@ async function act(input, who) {
   if (action === "publish") return publish(body, actor);
   if (action === "archive") return archive(body, actor);
   if (action === "draft") return draft(body, actor);
+  if (action === "delete") return removeListing(body, actor);
+  if (action === "restore") return restoreListing(body, actor);
   if (action === "inquire") return inquire(body, actor);
   if (action === "list-create") return listCreate(body, actor);
   if (action === "list-rename") return listRename(body, actor);
   if (action === "list-add") return listAdd(body, actor);
   if (action === "list-remove") return listRemove(body, actor);
   if (action === "list-delete") return listDelete(body, actor);
+  if (action === "list-restore") return listRestore(body, actor);
   return { ok: false, status: 400, error: "action must be create, update, publish, " +
-    "archive, draft, inquire, list-create, list-rename, list-add, list-remove or list-delete" };
+    "archive, draft, delete, restore, inquire, list-create, list-rename, list-add, " +
+    "list-remove, list-delete or list-restore" };
 }
 
 function forget() {
@@ -761,6 +856,8 @@ module.exports = {
   publish: publish,
   archive: archive,
   draft: draft,
+  removeListing: removeListing,
+  restoreListing: restoreListing,
   inquire: inquire,
   read: read,
   readLists: readLists,

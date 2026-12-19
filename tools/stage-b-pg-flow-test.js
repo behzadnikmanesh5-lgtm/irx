@@ -551,6 +551,34 @@ async function main() {
       mlAdd.status === 200 && mlAdd.body.myList.items.length === 1,
       JSON.stringify([lstCreate.status, lstPublish.status, mlCreate.status,
         mlAdd.status]).slice(0, 200));
+    /* A deleted listing and a deleted saved list: both are kept as rows, so the
+       restart reads them back and a restore brings them back. */
+    const goneLst = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "create", product: "PG flow deleted listing",
+        country: "IR", path: "domestic" }) });
+    const goneLstId = String((goneLst.body && goneLst.body.listing &&
+      goneLst.body.listing.id) || "");
+    await ask(port1, "/api/listings", { method: "POST", headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "publish", id: goneLstId }) });
+    const goneLstDeleted = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "delete", id: goneLstId, reason: "pilot delete" }) });
+    const goneMl = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "list-create", name: "PG flow deleted list" }) });
+    const goneMlId = String((goneMl.body && goneMl.body.myList &&
+      goneMl.body.myList.id) || "");
+    await ask(port1, "/api/listings", { method: "POST", headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "list-add", id: goneMlId, listingId: lstId }) });
+    const goneMlDeleted = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "list-delete", id: goneMlId }) });
+    ok("pg-flow: a listing and a saved list are deleted before the restart and kept as rows",
+      goneLst.status === 200 && goneLstDeleted.status === 200 &&
+      goneLstDeleted.body.listing.status === "deleted" &&
+      goneMlDeleted.status === 200 && goneMlDeleted.body.deleted === goneMlId,
+      JSON.stringify([goneLstDeleted.status, goneMlDeleted.status]).slice(0, 160));
     const outboxQueued = await ask(port1, "/api/outbox", { method: "POST",
       headers: headers(owner.cookie),
       body: JSON.stringify({ action: "test" }) });
@@ -845,6 +873,39 @@ async function main() {
         lstAfter.body.listing.status, mlAfter.status,
         mlAfter.body && mlAfter.body.myList && mlAfter.body.myList.items &&
         mlAfter.body.myList.items.length, lstMeta.rows.length]).slice(0, 260));
+    const goneLstAfter = await ask(port2, "/api/listings?id=" + encodeURIComponent(goneLstId),
+      { headers: { cookie: supplierAgain.cookie } });
+    const goneMlAfter = await ask(port2, "/api/listings?kind=mylists&deleted=1",
+      { headers: { cookie: supplierAgain.cookie } });
+    const goneMlRead = await ask(port2, "/api/listings?kind=mylists&id=" +
+      encodeURIComponent(goneMlId), { headers: { cookie: supplierAgain.cookie } });
+    ok("pg-flow: the deleted listing and the deleted saved list read back after the restart and the deleted list is not read directly",
+      goneLstAfter.status === 200 && goneLstAfter.body.listing.id === goneLstId &&
+      goneLstAfter.body.listing.status === "deleted" &&
+      goneMlAfter.status === 200 && goneMlAfter.body.deleted === true &&
+      goneMlAfter.body.myLists.some(function (one) {
+        return one && one.id === goneMlId && one.deleted === true && one.count === 1;
+      }) &&
+      goneMlRead.status === 404,
+      JSON.stringify([goneLstAfter.status, goneLstAfter.body && goneLstAfter.body.listing &&
+        goneLstAfter.body.listing.status, goneMlAfter.status,
+        goneMlRead.status]).slice(0, 240));
+    const goneRestore = await ask(port2, "/api/listings", { method: "POST",
+      headers: headers(supplierAgain.cookie),
+      body: JSON.stringify({ action: "restore", id: goneLstId }) });
+    const goneMlRestore = await ask(port2, "/api/listings", { method: "POST",
+      headers: headers(supplierAgain.cookie),
+      body: JSON.stringify({ action: "list-restore", id: goneMlId }) });
+    const goneMlBack = await ask(port2, "/api/listings?kind=mylists&id=" +
+      encodeURIComponent(goneMlId), { headers: { cookie: supplierAgain.cookie } });
+    ok("pg-flow: the deleted listing and the deleted saved list restore after the restart",
+      goneRestore.status === 200 && goneRestore.body.listing.status === "draft" &&
+      goneMlRestore.status === 200 && goneMlRestore.body.myList.deleted === false &&
+      goneMlBack.status === 200 && goneMlBack.body.myList.items.length === 1,
+      JSON.stringify([goneRestore.status, goneRestore.body && goneRestore.body.listing &&
+        goneRestore.body.listing.status, goneMlRestore.status,
+        goneMlBack.body && goneMlBack.body.myList &&
+        goneMlBack.body.myList.items.length]).slice(0, 200));
     const lstAudit = await ask(port2, "/api/audit?limit=400",
       { headers: { cookie: owner2.cookie } });
     const lstTrail = (lstAudit.body && lstAudit.body.trail) || [];

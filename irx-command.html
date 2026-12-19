@@ -1284,9 +1284,12 @@
     lstAct: "Move", lstReason: "Reason or note",
     lstInquire: "Send an inquiry", lstInquireText: "Inquiry message",
     lstActPublish: "Publish", lstActArchive: "Archive", lstActDraft: "Back to draft",
+    lstActDelete: "Delete", lstActRestore: "Restore to draft",
     lstLoaded: "loaded",
     mlTitle: "My Lists", mlHint: "A customer's own saved lists: only the account that made a list changes or deletes it, the same listing twice is one item, and an item whose listing left the catalogue is shown as unavailable, not silently dropped.",
-    mlLoad: "Read My Lists",
+    mlLoad: "Read My Lists", mlDeleted: "Deleted lists",
+    mlDeletedHint: "A deleted list is kept, not dropped: a direct read answers 404 and its items come back with it on restore.",
+    mlDeletedLoad: "Read the deleted lists", mlRestore: "Restore",
     mlCreate: "Create a list", mlName: "List name", mlList: "Saved lists",
     mlNoList: "No saved list is loaded yet.", mlItems: "items",
     mlAdd: "Add to a list", mlAddId: "List id", mlAddListing: "Listing id",
@@ -1310,9 +1313,12 @@
     lstAct: "حرکت", lstReason: "دلیل یا یادداشت",
     lstInquire: "ارسال استعلام", lstInquireText: "متن استعلام",
     lstActPublish: "انتشار", lstActArchive: "بایگانی", lstActDraft: "بازگشت به پیش‌نویس",
+    lstActDelete: "حذف", lstActRestore: "بازیابی به پیش‌نویس",
     lstLoaded: "خوانده‌شده",
     mlTitle: "فهرست‌های من", mlHint: "فهرست‌های ذخیره‌شدهٔ خود مشتری: فقط حسابی که فهرست را ساخته آن را تغییر می‌دهد یا حذف می‌کند، یک کالا دو بار یک قلم است و قلمی که کالایش از کاتالوگ بیرون رفته ناموجود نشان داده می‌شود، نه پنهان.",
-    mlLoad: "خواندن فهرست‌های من",
+    mlLoad: "خواندن فهرست‌های من", mlDeleted: "فهرست‌های حذف‌شده",
+    mlDeletedHint: "فهرست حذف‌شده نگه داشته می‌شود، نه دور ریخته: خواندن مستقیم ۴۰۴ می‌دهد و با بازیابی، اقلامش برمی‌گردند.",
+    mlDeletedLoad: "خواندن فهرست‌های حذف‌شده", mlRestore: "بازیابی",
     mlCreate: "ایجاد فهرست", mlName: "نام فهرست", mlList: "فهرست‌های ذخیره‌شده",
     mlNoList: "هنوز فهرستی خوانده نشده.", mlItems: "قلم",
     mlAdd: "افزودن به فهرست", mlAddId: "شناسهٔ فهرست", mlAddListing: "شناسهٔ کالا",
@@ -6547,6 +6553,8 @@
       "<option value='publish'>" + esc(t("lstActPublish")) + "</option>" +
       "<option value='archive'>" + esc(t("lstActArchive")) + "</option>" +
       "<option value='draft'>" + esc(t("lstActDraft")) + "</option>" +
+      "<option value='delete'>" + esc(t("lstActDelete")) + "</option>" +
+      "<option value='restore'>" + esc(t("lstActRestore")) + "</option>" +
       "</select></label>" + roomField("lstReasonIn", "lstReason") +
       "<div class='actions'><button class='btn' type='submit'>" +
       esc(t("lstAct")) + "</button></div></form>" +
@@ -6565,12 +6573,39 @@
       "<form id='mlAddForm' class='calcgrid'>" +
       roomField("mlAddIdIn", "mlAddId") + roomField("mlAddListingIn", "mlAddListing") +
       "<div class='actions'><button class='btn' type='submit'>" +
-      esc(t("mlAdd")) + "</button></div></form></section>";
+      esc(t("mlAdd")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mlDeleted")) + "</h2>" +
+      roomLoadButton("ml-deleted", "mlDeletedLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("mlDeletedHint")) + "</p>" +
+      (function () {
+        var gone = ROOM.data.deletedLists;
+        if (!gone || !gone.ok || !Array.isArray(gone.myLists)) return "";
+        if (!gone.myLists.length) {
+          return "<div class='empty'>" + esc(t("mlNoList")) + "</div>";
+        }
+        return gone.myLists.map(function (one) {
+          return "<div class='panel'><div class='head'><h2>" + esc(one.name) + "</h2>" +
+            "<small>" + esc(one.id) + " · " + num(one.count) + " " + esc(t("mlItems")) +
+            "</small></div><div class='actions'><button class='btn mini' type='button' " +
+            "data-room-act='ml-restore|" + esc(one.id) + "'>" + esc(t("mlRestore")) +
+            "</button></div></div>";
+        }).join("");
+      })() + "</section>";
   };
 
   function roomClick(act) {
     if (act === "lst-load") { roomLoad("listings", "/api/listings"); return; }
     if (act === "ml-load") { roomLoad("myLists", "/api/listings?kind=mylists"); return; }
+    if (act === "ml-deleted") {
+      roomLoad("deletedLists", "/api/listings?kind=mylists&deleted=1");
+      return;
+    }
+    if (String(act || "").indexOf("ml-restore|") === 0) {
+      var rsBits = String(act || "").split("|");
+      roomSend("myLists", "/api/listings", { action: "list-restore", id: rsBits[1] },
+        "/api/listings?kind=mylists");
+      return;
+    }
     if (String(act || "").indexOf("ml-remove|") === 0) {
       var rmBits = String(act || "").split("|");
       roomSend("myLists", "/api/listings", { action: "list-remove", id: rmBits[1],

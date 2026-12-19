@@ -7802,6 +7802,52 @@ ok("the audit trail can be read, and only read",
         mlRemove.ok === true && mlRemove.myList.items.length === 0 &&
         mlDelete.ok === true && mlGone.status === 404,
         JSON.stringify([mlRename.ok, mlRemove.ok, mlDelete.ok, mlGone.status]));
+      /* deleting a listing keeps it out of the catalogue and out of every other
+         account's view, and restoring puts it back in draft to publish again */
+      const lstDeleted = await listingsRules.act({ action: "delete", id: lstId,
+        reason: "out of season" }, lstSupplier);
+      const buyerDeleted = await listingsRules.read({ id: lstId }, lstBuyer);
+      const ownDeleted = await listingsRules.read({ id: lstId }, lstSupplier);
+      const deletedSearch = await listingsRules.read({ q: "kernels" }, lstBuyer);
+      const updateDeleted = await listingsRules.act({ action: "update", id: lstId,
+        moq: "5 t" }, lstSupplier);
+      const publishDeleted = await listingsRules.act({ action: "publish", id: lstId }, lstSupplier);
+      const restoreByOther = await listingsRules.act({ action: "restore", id: lstId }, lstOther);
+      const restored = await listingsRules.act({ action: "restore", id: lstId }, lstSupplier);
+      const restoredTwice = await listingsRules.act({ action: "restore", id: lstId }, lstSupplier);
+      ok("deleting a listing hides it from the catalogue and other accounts; restoring puts it back in draft to publish again",
+        lstDeleted.ok === true && lstDeleted.listing.status === "deleted" &&
+        lstDeleted.listing.deletedAt > 0 && buyerDeleted.status === 403 &&
+        ownDeleted.ok === true && ownDeleted.listing.status === "deleted" &&
+        deletedSearch.count === 0 && updateDeleted.conflict === true &&
+        publishDeleted.conflict === true && restoreByOther.status === 403 &&
+        restored.ok === true && restored.listing.status === "draft" &&
+        restoredTwice.conflict === true,
+        JSON.stringify([lstDeleted.ok, buyerDeleted.status, deletedSearch.count,
+          updateDeleted.status, restored.listing && restored.listing.status]));
+      await listingsRules.act({ action: "publish", id: lstId }, lstSupplier);
+      /* a deleted saved list is kept where the deleted reading finds it, its
+         name is free again, and restoring brings it back with its items */
+      const mlDeletedRead = await listingsRules.readLists({ deleted: true }, lstBuyer);
+      const mlActiveAfter = await listingsRules.readLists({}, lstBuyer);
+      const mlRenameDeleted = await listingsRules.act({ action: "list-rename", id: mlId,
+        name: "Nope" }, lstBuyer);
+      const mlRestoreByOther = await listingsRules.act({ action: "list-restore", id: mlId }, lstOther);
+      const mlRestored = await listingsRules.act({ action: "list-restore", id: mlId }, lstBuyer);
+      const mlBack = await listingsRules.readLists({ id: mlId }, lstBuyer);
+      const mlAddBack = await listingsRules.act({ action: "list-add", id: mlId,
+        listingId: lstId }, lstBuyer);
+      ok("a deleted saved list is kept for the deleted reading, its name is free, and restoring brings it back with its items",
+        mlDeletedRead.ok === true && mlDeletedRead.count === 1 &&
+        mlDeletedRead.myLists[0].id === mlId && mlDeletedRead.myLists[0].deleted === true &&
+        mlActiveAfter.count === 0 && mlRenameDeleted.status === 404 &&
+        mlRestoreByOther.status === 403 && mlRestored.ok === true &&
+        mlBack.ok === true && mlBack.myList.id === mlId &&
+        mlBack.myList.deleted === false &&
+        mlAddBack.ok === true && mlAddBack.myList.items.length === 1,
+        JSON.stringify([mlDeletedRead.count, mlActiveAfter.count,
+          mlRenameDeleted.status, mlRestoreByOther.status, mlRestored.ok,
+          mlBack.myList && mlBack.myList.deleted]));
       const readPage = function (file) {
         return require("fs").readFileSync(
           require("path").join(__dirname, "..", file), "utf8");
@@ -7812,10 +7858,15 @@ ok("the audit trail can be read, and only read",
         commandPage.indexOf('"/api/listings"') > 0 &&
         commandPage.indexOf("listingCreateForm") > 0 &&
         commandPage.indexOf("mlCreateForm") > 0 &&
+        commandPage.indexOf("lstActDelete") > 0 && commandPage.indexOf("mlDeleted") > 0 &&
         commandPage.indexOf("VIEWS.listings") > 0 &&
         portalPage.indexOf('"/api/listings"') > 0 &&
         portalPage.indexOf("listingsBlock") > 0 &&
-        portalPage.indexOf("myListsBlock") > 0);
+        portalPage.indexOf("myListingsBlock") > 0 &&
+        portalPage.indexOf("myListsBlock") > 0 &&
+        portalPage.indexOf("data-lstpub") > 0 && portalPage.indexOf("data-lstdel") > 0 &&
+        portalPage.indexOf("data-lstrest") > 0 && portalPage.indexOf("data-mlrestore") > 0 &&
+        portalPage.indexOf("data-mlrename") > 0 && portalPage.indexOf("mlRenameForm") > 0);
       ok("the listings route is in the permission table and the store hands it the caller",
         require("../server/rbac.js").permissionFor("POST", "/api/listings") === "records:own" &&
         readPage("server/index.js").indexOf('pathname === "/api/listings"') > 0 &&

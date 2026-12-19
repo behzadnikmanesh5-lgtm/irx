@@ -3277,6 +3277,63 @@ async function round46Test() {
       JSON.stringify([mlRename.status, mlRemove.status, mlDelete.status,
         mlGone.status]).slice(0, 160));
 
+    /* ---- 8b. deleting and restoring: the listing leaves the catalogue and
+       comes back in draft; the saved list is kept for the deleted reading ---- */
+    const lstDeleted = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "delete", id: lstId, reason: "out of season" }) });
+    const buyerDeleted = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: buyerA.cookie } });
+    const ownDeleted = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: supplierA.cookie } });
+    const searchDeleted = await ask46("/api/listings?q=pistachio",
+      { headers: { cookie: buyerA.cookie } });
+    const editDeleted = await ask46("/api/listings", { method: "POST",
+      headers: supplierA.headers,
+      body: JSON.stringify({ action: "update", id: lstId, moq: "5 t" }) });
+    const restoreOther = await ask46("/api/listings", { method: "POST", headers: supplierB.headers,
+      body: JSON.stringify({ action: "restore", id: lstId }) });
+    const restored = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "restore", id: lstId }) });
+    const restoredAgain = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "restore", id: lstId }) });
+    ok("round 46: deleting a listing hides it from the catalogue and other accounts; restoring puts it back in draft",
+      lstDeleted.status === 200 && lstDeleted.body.listing.status === "deleted" &&
+      lstDeleted.body.listing.deletedAt > 0 && buyerDeleted.status === 403 &&
+      ownDeleted.status === 200 && ownDeleted.body.listing.status === "deleted" &&
+      searchDeleted.body.count === 0 && editDeleted.status === 409 &&
+      restoreOther.status === 403 && restored.status === 200 &&
+      restored.body.listing.status === "draft" && restoredAgain.status === 409,
+      JSON.stringify([lstDeleted.status, buyerDeleted.status,
+        searchDeleted.body && searchDeleted.body.count, editDeleted.status,
+        restored.status]).slice(0, 200));
+    const republished = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "publish", id: lstId }) });
+    const mlDeletedList = await ask46("/api/listings?kind=mylists&deleted=1",
+      { headers: { cookie: buyerA.cookie } });
+    const mlActiveList = await ask46("/api/listings?kind=mylists",
+      { headers: { cookie: buyerA.cookie } });
+    const mlRestoreOther = await ask46("/api/listings", { method: "POST", headers: buyerB.headers,
+      body: JSON.stringify({ action: "list-restore", id: mlId }) });
+    const mlRestored = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-restore", id: mlId }) });
+    const mlRestoredRead = await ask46("/api/listings?kind=mylists&id=" + encodeURIComponent(mlId),
+      { headers: { cookie: buyerA.cookie } });
+    const mlRestoredAgain = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-restore", id: mlId }) });
+    ok("round 46: a deleted saved list is kept for its deleted reading and restored; another customer cannot restore it",
+      republished.status === 200 && mlDeletedList.status === 200 &&
+      mlDeletedList.body.count === 1 && mlDeletedList.body.deleted === true &&
+      mlDeletedList.body.myLists[0].id === mlId &&
+      mlDeletedList.body.myLists[0].deleted === true &&
+      mlActiveList.body.count === 0 && mlRestoreOther.status === 403 &&
+      mlRestored.status === 200 && mlRestored.body.myList.deleted === false &&
+      mlRestoredRead.status === 200 && mlRestoredRead.body.myList.id === mlId &&
+      mlRestoredRead.body.myList.deleted === false &&
+      mlRestoredAgain.status === 409,
+      JSON.stringify([republished.status, mlDeletedList.body && mlDeletedList.body.count,
+        mlActiveList.body && mlActiveList.body.count, mlRestoreOther.status,
+        mlRestored.status]).slice(0, 200));
+
     /* ---- 9. the audit trail holds the listing's and the list's own lines ---- */
     const audit = await ask46("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
     const trail = (audit.body && audit.body.trail) || [];
@@ -3284,10 +3341,13 @@ async function round46Test() {
       audit.status === 200 && trail.length > 0 &&
       trail.some(function (one) { return one.action === "listing.create" && one.recordId === lstId; }) &&
       trail.some(function (one) { return one.action === "listing.publish" && one.recordId === lstId; }) &&
+      trail.some(function (one) { return one.action === "listing.delete" && one.recordId === lstId; }) &&
+      trail.some(function (one) { return one.action === "listing.restore" && one.recordId === lstId; }) &&
       trail.some(function (one) { return one.action === "listing.inquire" && one.recordId === lstId; }) &&
       trail.some(function (one) { return one.action === "mylist.create" && one.recordId === mlId; }) &&
       trail.some(function (one) { return one.action === "mylist.add" && one.recordId === mlId; }) &&
-      trail.some(function (one) { return one.action === "mylist.delete" && one.recordId === mlId; }),
+      trail.some(function (one) { return one.action === "mylist.delete" && one.recordId === mlId; }) &&
+      trail.some(function (one) { return one.action === "mylist.restore" && one.recordId === mlId; }),
       JSON.stringify([audit.status, trail.length]).slice(0, 120));
   } catch (err) {
     ok("the round 46 HTTP test completes", false, err && err.message);

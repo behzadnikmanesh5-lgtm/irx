@@ -1847,6 +1847,7 @@ async function handler(req, res) {
           path: String(url.searchParams.get("path") || "").trim(),
           status: String(url.searchParams.get("status") || "").trim(),
           mine: url.searchParams.get("mine") === "1",
+          deleted: url.searchParams.get("deleted") === "1",
           who: lstWho
         };
         const listed = kind === "mylists" ? await store.myListRead(filters)

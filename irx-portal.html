@@ -30,7 +30,7 @@
   .kpi span { font-size:.72rem; color:var(--muted); }
   .field { display:grid; gap:4px; margin-bottom:9px; }
   .field span { font-size:.7rem; color:var(--muted); }
-  input, select { width:100%; padding:10px 11px; border:1px solid var(--line); border-radius:9px;
+  input, select, textarea { width:100%; padding:10px 11px; border:1px solid var(--line); border-radius:9px;
     background:rgba(255,255,255,.05); color:var(--text); font:inherit; font-size:.86rem; }
   .row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .btn { display:inline-flex; align-items:center; justify-content:center; min-height:42px;
@@ -102,7 +102,19 @@
       mlCreate: "Create a list", mlName: "List name", mlNone: "No saved list yet.",
       mlEmpty: "Nothing is saved in this list yet.", mlRemove: "Remove",
       mlDelete: "Delete the list", mlUnavailable: "not in the catalogue",
-      mlItem: "item", mlAdd: "Add to a list"
+      mlItem: "item", mlAdd: "Add to a list",
+      edit: "Edit", delete: "Delete", restore: "Restore", save: "Save", cancel: "Cancel",
+      myListings: "My listings",
+      myListingsHint: "A supplier's own product listings: register, edit, publish, archive, delete and restore them here. Publishing puts the listing in the catalogue above; a deleted listing is kept and comes back in draft on restore.",
+      lstEdit: "Edit the listing", lstCreate: "Register a listing",
+      lstPublishBtn: "Publish", lstArchiveBtn: "Archive", lstDraftBtn: "Back to draft",
+      stDraft: "Draft", stPublished: "Published", stArchived: "Archived",
+      stDeleted: "Deleted", lstCategory: "Category", lstMoq: "MOQ",
+      lstDesc: "Description", lstSpecs: "Specifications (one per line: label: value)",
+      mlRename: "Rename", mlRenameTitle: "Rename the list",
+      mlDeleted: "Deleted lists",
+      mlDeletedHint: "A deleted list is kept, not dropped: restore brings it back with its items.",
+      mlRestoreBtn: "Restore the list", saved: "Saved."
     },
     fa: {
       title: "درگاه خریدار و تأمین‌کننده", signIn: "ورود", email: "ایمیل", password: "رمز عبور",
@@ -132,11 +144,25 @@
       mlCreate: "ایجاد فهرست", mlName: "نام فهرست", mlNone: "هنوز فهرستی نیست.",
       mlEmpty: "هنوز چیزی در این فهرست ذخیره نشده.", mlRemove: "برداشتن",
       mlDelete: "حذف فهرست", mlUnavailable: "در کاتالوگ نیست",
-      mlItem: "قلم", mlAdd: "افزودن به فهرست"
+      mlItem: "قلم", mlAdd: "افزودن به فهرست",
+      edit: "ویرایش", delete: "حذف", restore: "بازیابی", save: "ذخیره", cancel: "انصراف",
+      myListings: "فهرست‌های من (کالا)",
+      myListingsHint: "فهرست کالاهای خود تأمین‌کننده: اینجا ثبت، ویرایش، منتشر، بایگانی، حذف و بازیابی کنید. انتشار، فهرست را به کاتالوگ بالا می‌آورد؛ فهرست حذف‌شده نگه داشته می‌شود و با بازیابی به پیش‌نویس برمی‌گردد.",
+      lstEdit: "ویرایش فهرست", lstCreate: "ثبت فهرست کالا",
+      lstPublishBtn: "انتشار", lstArchiveBtn: "بایگانی", lstDraftBtn: "بازگشت به پیش‌نویس",
+      stDraft: "پیش‌نویس", stPublished: "منتشرشده", stArchived: "بایگانی‌شده",
+      stDeleted: "حذف‌شده", lstCategory: "دسته", lstMoq: "حداقل سفارش",
+      lstDesc: "توضیح", lstSpecs: "مشخصات (هر خط: برچسب: مقدار)",
+      mlRename: "تغییر نام", mlRenameTitle: "تغییر نام فهرست",
+      mlDeleted: "فهرست‌های حذف‌شده",
+      mlDeletedHint: "فهرست حذف‌شده نگه داشته می‌شود، نه دور ریخته: بازیابی آن را با اقلامش برمی‌گرداند.",
+      mlRestoreBtn: "بازیابی فهرست", saved: "ذخیره شد."
     }
   };
   var S = { lang: "en", me: null, requests: null, data: null, tickets: null,
-    listings: null, myLists: null, ask: "",
+    listings: null, myLists: null, ownListings: null, deletedLists: null,
+    ask: "", editing: "", renaming: "",
+    lstErr: "", lstNote: "", lstActErr: "", mlErr: "",
     ticket: "", pathFilter: "", error: "", note: "" };
   try { S.lang = localStorage.getItem("irx.portal.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
@@ -288,7 +314,9 @@
   function listingsBlock() {
     var rights = (S.me && S.me.rights) || [];
     if (rights.indexOf("records:own") === -1 && rights.indexOf("records:all") === -1) return "";
-    var rows = (S.listings || []).map(function (one) {
+    var rows = (S.listings || []).filter(function (one) {
+      return one && one.status === "published";
+    }).map(function (one) {
       return "<tr><td><b>" + esc(one.product || "") + "</b><br><small>" + esc(one.id || "") +
         "</small></td><td>" + esc(one.country || "") + "<br><small>" + esc(one.category || "") +
         "</small></td><td>" + esc(pathLabel(one.path)) + "</td><td>" + esc(one.moq || "—") +
@@ -324,8 +352,101 @@
       "<p class='mut'>" + esc(S.note || "") + "</p></section>";
   }
 
+  /* The status of a listing in the portal's own words; an unknown word is shown
+     as the server sent it, never hidden. */
+  function statusName(value) {
+    var key = { draft: "stDraft", published: "stPublished", archived: "stArchived",
+      deleted: "stDeleted" }[String(value || "")];
+    return key ? t(key) : String(value || "");
+  }
+
+  /* My listings: a supplier's own product listings (server/listings.js, `mine=1`):
+     register, edit, publish, archive, back to draft, delete and restore. The
+     server decides every rule and the error it answers is shown in the form. */
+  function myListingsBlock() {
+    var rights = (S.me && S.me.rights) || [];
+    if (rights.indexOf("records:own") === -1 && rights.indexOf("records:write") === -1) return "";
+    var own = S.ownListings || [];
+    var editing = own.filter(function (one) { return one.id === S.editing; })[0] || null;
+    var field = function (id, label, value, textarea) {
+      return "<label class='field'><span>" + esc(t(label)) + "</span>" +
+        (textarea
+          ? "<textarea id='" + id + "' rows='3'>" + esc(value || "") + "</textarea>"
+          : "<input id='" + id + "' value='" + esc(value || "") + "' /></label>");
+    };
+    var specsText = editing ? (editing.specs || []).map(function (row) {
+      return row[0] + ": " + row[1];
+    }).join("\n") : "";
+    var rows = own.map(function (one) {
+      var actions = "<button class='btn' type='button' data-lstedit='" + esc(one.id) + "'>" +
+        esc(t("edit")) + "</button> ";
+      if (one.status === "draft" || one.status === "archived") {
+        actions += "<button class='btn' type='button' data-lstpub='" + esc(one.id) + "'>" +
+          esc(t("lstPublishBtn")) + "</button> ";
+      }
+      if (one.status === "draft" || one.status === "published") {
+        actions += "<button class='btn' type='button' data-lstarch='" + esc(one.id) + "'>" +
+          esc(t("lstArchiveBtn")) + "</button> ";
+      }
+      if (one.status === "published" || one.status === "archived") {
+        actions += "<button class='btn' type='button' data-lstdraft='" + esc(one.id) + "'>" +
+          esc(t("lstDraftBtn")) + "</button> ";
+      }
+      if (one.status === "deleted") {
+        actions += "<button class='btn' type='button' data-lstrest='" + esc(one.id) + "'>" +
+          esc(t("restore")) + "</button>";
+      } else {
+        actions += "<button class='btn' type='button' data-lstdel='" + esc(one.id) + "'>" +
+          esc(t("delete")) + "</button>";
+      }
+      return "<tr><td><b>" + esc(one.product || "") + "</b><br><small>" + esc(one.id || "") +
+        "</small></td><td>" + esc(one.country || "") + "<br><small>" +
+        esc(one.category || "—") + "</small></td><td>" + esc(pathLabel(one.path)) +
+        "</td><td>" + esc(one.moq || "—") + (one.unit ? " " + esc(one.unit) : "") +
+        "</td><td><span class='tag'>" + esc(statusName(one.status)) + "</span></td><td>" +
+        actions + "</td></tr>";
+    }).join("");
+    return "<section class='panel'><h2>" + esc(t("myListings")) + "</h2>" +
+      "<p class='mut'>" + esc(t("myListingsHint")) + "</p>" +
+      "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("product")) +
+      "</th><th scope='col'>" + esc(t("dest")) + "</th><th scope='col'>" + esc(t("path")) +
+      "</th><th scope='col'>" + esc(t("qty")) + "</th><th scope='col'>" + esc(t("status")) +
+      "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='6'><div class='empty'>" + esc(t("lstNone")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      "<p class='err'>" + esc(S.lstActErr || "") + "</p>" +
+      "<form id='myLstForm'>" +
+      "<h3>" + esc(editing ? t("lstEdit") : t("lstCreate")) + "</h3>" +
+      "<label class='field'><span>" + esc(t("product")) + "</span>" +
+      "<input id='myProd' value='" + esc(editing ? editing.product : "") + "' /></label>" +
+      "<label class='field'><span>" + esc(t("dest")) + "</span>" +
+      "<input id='myCountry' value='" + esc(editing ? editing.country : "") + "' /></label>" +
+      "<label class='field'><span>" + esc(t("lstCategory")) + "</span>" +
+      "<input id='myCat' value='" + esc(editing ? editing.category : "") + "' /></label>" +
+      "<label class='field'><span>" + esc(t("path")) + "</span><select id='myPath'>" +
+      ["domestic", "export", "import", "service"].map(function (key) {
+        return "<option value='" + key + "'" +
+          (editing && editing.path === key ? " selected" : "") + ">" + esc(pathLabel(key)) +
+          "</option>";
+      }).join("") + "</select></label>" +
+      "<label class='field'><span>" + esc(t("lstMoq")) + "</span>" +
+      "<input id='myMoq' value='" + esc(editing ? editing.moq : "") + "' /></label>" +
+      "<label class='field'><span>" + esc(t("unit")) + "</span>" +
+      "<input id='myUnit' value='" + esc(editing ? editing.unit : "") + "' /></label>" +
+      field("myDesc", "lstDesc", editing ? editing.description : "", true) +
+      field("mySpecs", "lstSpecs", specsText, true) +
+      "<p class='err' id='myLstErr' role='alert'>" + esc(S.lstErr || "") + "</p>" +
+      "<p class='mut'>" + esc(S.lstNote || "") + "</p>" +
+      "<button class='btn gold wide' type='submit'>" +
+      esc(editing ? t("save") : t("lstCreate")) + "</button>" +
+      (editing ? " <button class='btn wide' type='button' id='myLstCancel'>" +
+        esc(t("cancel")) + "</button>" : "") +
+      "</form></section>";
+  }
+
   /* My Lists: the customer's own saved lists, read and changed through the same
-     route; only the account that made a list changes or deletes it. */
+     route; only the account that made a list changes or deletes it. A deleted
+     list is kept and restored with its items. */
   function myListsBlock() {
     var rights = (S.me && S.me.rights) || [];
     if (rights.indexOf("records:own") === -1 && rights.indexOf("records:all") === -1) return "";
@@ -341,27 +462,67 @@
       return "<div class='panel'><h2>" + esc(one.name) + " <span class='tag'>" +
         esc(one.count) + " " + esc(t("mlItem")) + "</span></h2>" +
         (items ? "<ul>" + items + "</ul>" : "<div class='empty'>" + esc(t("mlEmpty")) + "</div>") +
+        "<button class='btn' type='button' data-mlrename='" + esc(one.id) + "'>" +
+        esc(t("mlRename")) + "</button> " +
         "<button class='btn' type='button' data-mldel='" + esc(one.id) + "'>" +
-        esc(t("mlDelete")) + "</button></div>";
+        esc(t("mlDelete")) + "</button>" +
+        (S.renaming === one.id ? "<form id='mlRenameForm'>" +
+          "<p class='mut'>" + esc(t("mlRenameTitle")) + ": " + esc(one.id) + "</p>" +
+          "<label class='field'><span>" + esc(t("mlName")) + "</span>" +
+          "<input id='mlRenameName' value='" + esc(one.name) + "' /></label>" +
+          "<button class='btn gold wide' type='submit'>" + esc(t("save")) + "</button></form>"
+          : "") + "</div>";
     }).join("");
+    var gone = (S.deletedLists || []).map(function (one) {
+      return "<div class='panel'><h2>" + esc(one.name) + " <span class='tag'>" +
+        esc(one.count) + " " + esc(t("mlItem")) + "</span></h2>" +
+        "<p class='mut'>" + esc(one.id) + "</p>" +
+        "<button class='btn' type='button' data-mlrestore='" + esc(one.id) + "'>" +
+        esc(t("mlRestoreBtn")) + "</button></div>";
+    }).join("");
+    var published = (S.listings || []).filter(function (one) {
+      return one && one.status === "published";
+    });
     return "<section class='panel'><h2>" + esc(t("myLists")) + "</h2>" +
       "<p class='mut'>" + esc(t("mlHint")) + "</p>" +
       (body || "<div class='empty'>" + esc(t("mlNone")) + "</div>") +
+      "<p class='err' role='alert'>" + esc(S.mlErr || "") + "</p>" +
       "<form id='mlForm'>" +
       "<label class='field'><span>" + esc(t("mlName")) + "</span>" +
-      "<input id='mlName' required /></label>" +
+      "<input id='mlName' /></label>" +
       "<button class='btn gold wide' type='submit'>" + esc(t("mlCreate")) + "</button></form>" +
-      (lists.length && (S.listings || []).length ? "<form id='mlAddForm'>" +
+      (lists.length && published.length ? "<form id='mlAddForm'>" +
         "<label class='field'><span>" + esc(t("myLists")) + "</span><select id='mlPick'>" +
         lists.map(function (one) {
           return "<option value='" + esc(one.id) + "'>" + esc(one.name) + "</option>";
         }).join("") + "</select></label>" +
         "<label class='field'><span>" + esc(t("lstAdd")) + "</span><select id='mlListing'>" +
-        (S.listings || []).map(function (one) {
+        published.map(function (one) {
           return "<option value='" + esc(one.id) + "'>" + esc(one.product) + "</option>";
         }).join("") + "</select></label>" +
         "<button class='btn wide' type='submit'>" + esc(t("mlAdd")) + "</button></form>" : "") +
+      (gone ? "<h3>" + esc(t("mlDeleted")) + "</h3>" +
+        "<p class='mut'>" + esc(t("mlDeletedHint")) + "</p>" + gone : "") +
       "<p class='mut'>" + esc(S.note || "") + "</p></section>";
+  }
+
+  function listingAction(body, where) {
+    return api("/api/listings", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify(body) }).then(function (out) {
+      if (out.status === 200 && out.body.ok) {
+        if (where === "lst") { S.lstActErr = ""; S.lstErr = ""; }
+        else { S.mlErr = ""; }
+        loadAll();
+        return;
+      }
+      var why = String((out.body && out.body.error) || t("noReach"));
+      if (where === "lst") { S.lstActErr = why; render(); }
+      else { S.mlErr = why; render(); }
+    }).catch(function () {
+      if (where === "lst") { S.lstActErr = t("noReach"); render(); }
+      else { S.mlErr = t("noReach"); render(); }
+    });
   }
 
   function wireListings() {
@@ -393,22 +554,114 @@
         loadAll();
       }).catch(function () { if (err) err.textContent = t("noReach"); });
     });
+    var myForm = node("myLstForm");
+    if (myForm) myForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var specs = val("mySpecs").split("\n").map(function (line) {
+        var at = line.indexOf(":");
+        if (at < 1) return null;
+        return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+      }).filter(function (one) { return Boolean(one) && Boolean(one[0]) && Boolean(one[1]); });
+      var body = { product: val("myProd"), country: val("myCountry"),
+        category: val("myCat"), path: val("myPath"), moq: val("myMoq"),
+        unit: val("myUnit"), description: val("myDesc"), specs: specs };
+      if (S.editing) {
+        body.action = "update";
+        body.id = S.editing;
+      } else {
+        body.action = "create";
+      }
+      api("/api/listings", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify(body) }).then(function (out) {
+        if (out.status !== 200 || !out.body.ok) {
+          S.lstErr = String((out.body && out.body.error) || t("noReach"));
+          render();
+          return;
+        }
+        S.editing = "";
+        S.lstErr = "";
+        S.lstNote = t("saved");
+        loadAll();
+      }).catch(function () { S.lstErr = t("noReach"); render(); });
+    });
+    var cancel = node("myLstCancel");
+    if (cancel) cancel.addEventListener("click", function () {
+      S.editing = ""; S.lstErr = ""; render();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-lstedit]"),
+      function (b) {
+        b.addEventListener("click", function () {
+          S.editing = String(b.getAttribute("data-lstedit") || "");
+          S.lstErr = ""; S.lstActErr = ""; S.lstNote = "";
+          render();
+        });
+      });
+    ["lstpub", "lstarch", "lstdraft", "lstdel", "lstrest"].forEach(function (attr) {
+      Array.prototype.forEach.call(document.querySelectorAll("[data-" + attr + "]"),
+        function (b) {
+          b.addEventListener("click", function () {
+            var id = String(b.getAttribute("data-" + attr) || "");
+            var action = { lstpub: "publish", lstarch: "archive", lstdraft: "draft",
+              lstdel: "delete", lstrest: "restore" }[attr];
+            listingAction({ action: action, id: id }, "lst");
+          });
+        });
+    });
     var mlForm = node("mlForm");
     if (mlForm) mlForm.addEventListener("submit", function (event) {
       event.preventDefault();
       api("/api/listings", { method: "POST",
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify({ action: "list-create", name: val("mlName") }) })
-        .then(function () { loadAll(); });
+        .then(function (out) {
+          if (out.status !== 200 || !out.body.ok) {
+            S.mlErr = String((out.body && out.body.error) || t("noReach"));
+            render();
+            return;
+          }
+          S.mlErr = "";
+          loadAll();
+        }).catch(function () { S.mlErr = t("noReach"); render(); });
     });
     var addForm = node("mlAddForm");
     if (addForm) addForm.addEventListener("submit", function (event) {
       event.preventDefault();
+      listingAction({ action: "list-add", id: val("mlPick"),
+        listingId: val("mlListing") }, "ml");
+    });
+    var renameForm = node("mlRenameForm");
+    if (renameForm) renameForm.addEventListener("submit", function (event) {
+      event.preventDefault();
       api("/api/listings", { method: "POST",
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-        body: JSON.stringify({ action: "list-add", id: val("mlPick"),
-          listingId: val("mlListing") }) }).then(function () { loadAll(); });
+        body: JSON.stringify({ action: "list-rename", id: S.renaming,
+          name: val("mlRenameName") }) }).then(function (out) {
+        if (out.status !== 200 || !out.body.ok) {
+          S.mlErr = String((out.body && out.body.error) || t("noReach"));
+          render();
+          return;
+        }
+        S.renaming = "";
+        S.mlErr = "";
+        loadAll();
+      }).catch(function () { S.mlErr = t("noReach"); render(); });
     });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mlrename]"),
+      function (b) {
+        b.addEventListener("click", function () {
+          S.renaming = String(b.getAttribute("data-mlrename") || "");
+          S.mlErr = "";
+          render();
+        });
+      });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-mlrestore]"),
+      function (b) {
+        b.addEventListener("click", function () {
+          listingAction({ action: "list-restore",
+            id: String(b.getAttribute("data-mlrestore") || "") }, "ml");
+        });
+      });
   }
 
   function render() {
@@ -440,7 +693,7 @@
       (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>"
         : pathPicker() + requestRows()) +
       "</section>" + offerRows() + openForm() + ticketsBlock() +
-      listingsBlock() + myListsBlock();
+      listingsBlock() + myListingsBlock() + myListsBlock();
     var refine = node("refine");
     if (refine) refine.addEventListener("click", loadAll);
     var pathPick = node("pathPick");
@@ -585,7 +838,13 @@
       var p5 = api("/api/listings?kind=mylists").then(function (r) {
         S.myLists = r.status === 200 && Array.isArray(r.body.myLists) ? r.body.myLists : [];
       }).catch(function () { S.myLists = []; });
-      return Promise.all([p1, p2, p3, p4, p5]).then(function () { render(); });
+      var p6 = api("/api/listings?mine=1").then(function (r) {
+        S.ownListings = r.status === 200 && Array.isArray(r.body.listings) ? r.body.listings : [];
+      }).catch(function () { S.ownListings = []; });
+      var p7 = api("/api/listings?kind=mylists&deleted=1").then(function (r) {
+        S.deletedLists = r.status === 200 && Array.isArray(r.body.myLists) ? r.body.myLists : [];
+      }).catch(function () { S.deletedLists = []; });
+      return Promise.all([p1, p2, p3, p4, p5, p6, p7]).then(function () { render(); });
     });
   }
 
@@ -611,7 +870,9 @@
     if (out) {
       api("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
         .then(function () { S.me = null; S.requests = null; S.data = null;
-          S.listings = null; S.myLists = null; S.ask = "";
+          S.listings = null; S.myLists = null; S.ownListings = null;
+          S.deletedLists = null; S.ask = ""; S.editing = ""; S.renaming = "";
+          S.lstErr = ""; S.lstNote = ""; S.lstActErr = ""; S.mlErr = "";
           S.pathFilter = ""; S.ticket = ""; boot(); });
       return;
     }
@@ -627,7 +888,15 @@
       api("/api/listings", { method: "POST",
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify({ action: "list-remove", id: bits[0], listingId: bits[1] }) })
-        .then(function () { loadAll(); });
+        .then(function (out2) {
+          if (out2.status !== 200 || !out2.body.ok) {
+            S.mlErr = String((out2.body && out2.body.error) || t("noReach"));
+            render();
+            return;
+          }
+          S.mlErr = "";
+          loadAll();
+        });
       return;
     }
     var del = event.target && event.target.closest ? event.target.closest("[data-mldel]") : null;
@@ -636,7 +905,15 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify({ action: "list-delete",
           id: String(del.getAttribute("data-mldel") || "") }) })
-        .then(function () { loadAll(); });
+        .then(function (out3) {
+          if (out3.status !== 200 || !out3.body.ok) {
+            S.mlErr = String((out3.body && out3.body.error) || t("noReach"));
+            render();
+            return;
+          }
+          S.mlErr = "";
+          loadAll();
+        });
     }
   });
 

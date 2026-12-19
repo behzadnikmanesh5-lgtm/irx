@@ -491,6 +491,224 @@ async function portalScenario(page, viewport, data) {
   await cleanErrors(page, label);
 }
 
+/* The listings and My Lists driven as a person drives them in the portal: the
+   supplier registers a listing, edits it, publishes it, archives it, takes it
+   back to draft, publishes it again, deletes it and restores it; the buyer
+   searches for it, filters by the trade path, sends an inquiry, saves it in a
+   list, renames the list, removes the item, gets the duplicate name's error
+   from the server, deletes the list and restores it; another supplier sees
+   none of the first supplier's own listings and none of the buyer's lists.
+   Every click is the page's own button, every submit its own form; the rules
+   are the server's. The two expected 4xx answers (an empty listing, a
+   duplicate list name) are the browser's resource log, not an exception:
+   page.errors is cleared after each, as the command gate's 401 is above. */
+async function portalListingsScenario(page, viewport, data) {
+  const label = "portal-listings/" + viewport.name;
+  const tag = "E2E listing " + viewport.name;
+  const listName = "E2E list " + viewport.name;
+  const renamed = "E2E list renamed " + viewport.name;
+  const rowHas = function (extra) {
+    return "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+      "for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
+      "if(t.indexOf(" + JSON.stringify(tag) + ")>=0" +
+      (extra ? " && t.indexOf(" + JSON.stringify(extra) + ")>=0" : "") +
+      ")return true;}return false;})()";
+  };
+  const rowButton = function (selector) {
+    return "(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+      "for(var i=0;i<rows.length;i++){if(rows[i].textContent.indexOf(" +
+      JSON.stringify(tag) + ")>=0){var b=rows[i].querySelector(" +
+      JSON.stringify(selector) + ");if(b){b.click();return true;}}}return false;})()";
+  };
+  const listPanel = function (name, selector) {
+    return "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+      "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" +
+      JSON.stringify(name) + ")>=0){var b=hs[i].parentElement.querySelector(" +
+      JSON.stringify(selector) + ");if(b){b.click();return true;}}}return false;})()";
+  };
+  const listHas = function (name, selector) {
+    return "(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+      "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" +
+      JSON.stringify(name) + ")>=0){return Boolean(hs[i].parentElement.querySelector(" +
+      JSON.stringify(selector) + "));}}return false;})()";
+  };
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-portal.html");
+  ok(label + ": the portal loads for the supplier", opened &&
+    await page.waitFor("document.getElementById('in') !== null", 8000));
+  await signIn(page, data.supplierEmail, PASS);
+  const signedIn = await page.waitFor("document.getElementById('myLstForm') !== null", 10000);
+  ok(label + ": the supplier signs in and its listing form is shown", signedIn);
+  if (!signedIn) return;
+
+  /* ---- 1. an empty listing is refused by the server and the form shows it ---- */
+  await page.setValue("#myProd", "");
+  await page.setValue("#myCountry", "");
+  await page.submit("#myLstForm");
+  const blankErr = await page.waitFor("(function(){var e=document.getElementById('myLstErr');" +
+    "return !!e && e.textContent.indexOf('product') >= 0;})()", 8000);
+  ok(label + ": an empty listing is refused by the server and the form shows its error", blankErr);
+  await wait(250);
+  page.errors.length = 0;
+
+  /* ---- 2. register a listing through the page ---- */
+  await page.setValue("#myProd", tag);
+  await page.setValue("#myCountry", "IR");
+  await page.setValue("#myCat", "Nuts");
+  await page.setValue("#myPath", "export");
+  await page.setValue("#myMoq", "5 t");
+  await page.setValue("#myUnit", "t");
+  await page.setValue("#myDesc", "Registered from the portal: 25 kg bags.");
+  await page.setValue("#mySpecs", "Grade: Akbari\nPacking: 25 kg bags");
+  await page.submit("#myLstForm");
+  const created = await page.waitFor(rowHas("Draft"), 10000);
+  const lstId = await page.ev("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){var m=/LST-[A-Z0-9-]+/.exec(rows[i].textContent);" +
+    "if(m && rows[i].textContent.indexOf(" + JSON.stringify(tag) + ")>=0)return m[0];}return '';})()");
+  ok(label + ": the supplier registers a listing in the portal and it shows as a draft",
+    created && String(lstId).indexOf("LST-") === 0, String(lstId));
+
+  /* ---- 3. edit it: the form is filled from the listing and the new MOQ saves ---- */
+  const editClicked = await page.ev(rowButton("[data-lstedit]"));
+  const editing = await page.waitFor("document.getElementById('myLstCancel') !== null && " +
+    "(function(){var el=document.getElementById('myProd');return !!el && " +
+    "el.value.indexOf(" + JSON.stringify(tag) + ") === 0;})()", 8000);
+  ok(label + ": the edit button opens the form filled from the listing",
+    editClicked === true && editing === true);
+  await page.setValue("#myMoq", "7 t");
+  await page.submit("#myLstForm");
+  const edited = await page.waitFor(rowHas("7 t"), 10000);
+  ok(label + ": the edited MOQ is saved and shown in the supplier's own row", edited);
+  await layout(page, label + " supplier with a listing");
+
+  /* ---- 4. publish, archive, back to draft and publish again through the buttons ---- */
+  await page.ev(rowButton("[data-lstpub]"));
+  const published = await page.waitFor(rowHas("Published"), 10000);
+  ok(label + ": the publish button puts the listing in the catalogue", published);
+  await page.ev(rowButton("[data-lstarch]"));
+  const archived = await page.waitFor(rowHas("Archived"), 10000);
+  ok(label + ": the archive button takes the listing out of the catalogue", archived);
+  await page.ev(rowButton("[data-lstdraft]"));
+  const backDraft = await page.waitFor(rowHas("Draft"), 10000);
+  ok(label + ": the back-to-draft button returns the listing to the draft", backDraft);
+  await page.ev(rowButton("[data-lstpub]"));
+  const publishedAgain = await page.waitFor(rowHas("Published"), 10000);
+  ok(label + ": the listing is published again from the draft", publishedAgain);
+
+  /* ---- 5. the buyer: search, path filter, inquiry, My Lists ---- */
+  await page.click("#out");
+  await page.waitFor("document.getElementById('in') !== null", 8000);
+  await signIn(page, data.buyerEmail, PASS);
+  const buyerIn = await page.waitFor("document.getElementById('lstSearch') !== null && " +
+    "document.getElementById('mlForm') !== null", 10000);
+  ok(label + ": the buyer signs in and the catalogue and My Lists are shown", buyerIn);
+  if (!buyerIn) return;
+  await page.setValue("#lstQ", tag);
+  await page.setValue("#lstPath", "export");
+  await page.submit("#lstSearch");
+  const found = await page.waitFor(rowHas("Export"), 10000);
+  ok(label + ": the buyer's search finds the published listing with its path label", found);
+  await page.setValue("#lstQ", tag);
+  await page.setValue("#lstPath", "domestic");
+  await page.submit("#lstSearch");
+  const filteredOut = await page.waitFor("document.getElementById('lstSearch') !== null && " +
+    "document.getElementById('app').textContent.indexOf(" + JSON.stringify(tag) + ") === -1", 8000);
+  ok(label + ": the trade path filter hides the listing when the path does not match", filteredOut);
+  await page.setValue("#lstQ", tag);
+  await page.setValue("#lstPath", "export");
+  await page.submit("#lstSearch");
+  const foundAgain = await page.waitFor(rowHas("Export"), 10000);
+  ok(label + ": clearing the filter finds the listing again", foundAgain);
+  await page.ev(rowButton("[data-ask]"));
+  const asking = await page.waitFor("document.getElementById('lstAskForm') !== null", 8000);
+  ok(label + ": the inquiry button opens the inquiry form for that listing", asking);
+  await page.setValue("#lstAskText", "Please quote 5 t CIF Hamburg from the portal");
+  await page.submit("#lstAskForm");
+  const asked = await page.waitFor("document.getElementById('app').textContent.indexOf('The inquiry was sent.') >= 0", 10000);
+  ok(label + ": the inquiry is sent from the form and the page says so", asked);
+  await page.setValue("#mlName", listName);
+  await page.submit("#mlForm");
+  const listMade = await page.waitFor("document.getElementById('mlAddForm') !== null && " +
+    "(function(){var hs=document.querySelectorAll('#app .panel h2');for(var i=0;i<hs.length;i++){" +
+    "if(hs[i].textContent.indexOf(" + JSON.stringify(listName) + ")>=0)return true;}return false;})()", 10000);
+  ok(label + ": the buyer creates a list and it is shown with the add form", listMade);
+  await page.setValue("#mlPick", String(lstId));
+  await page.setValue("#mlListing", String(lstId));
+  await page.submit("#mlAddForm");
+  const added = await page.waitFor("(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(listName) +
+    ")>=0){var p=hs[i].parentElement;return Boolean(p.querySelector('[data-mlremove]')) && " +
+    "p.textContent.indexOf(" + JSON.stringify(tag) + ")>=0;}}return false;})()", 10000);
+  ok(label + ": the published listing is added to the list and shown with its product", added);
+  await layout(page, label + " buyer with My Lists");
+  await page.ev(listPanel(listName, "[data-mlrename]"));
+  const renaming = await page.waitFor("document.getElementById('mlRenameForm') !== null", 8000);
+  ok(label + ": the rename button opens the rename form", renaming);
+  await page.setValue("#mlRenameName", renamed);
+  await page.submit("#mlRenameForm");
+  const renamedOk = await page.waitFor(listHas(renamed, "[data-mlrename]"), 10000);
+  ok(label + ": the list is renamed and shown under its new name", renamedOk);
+  await page.ev(listPanel(renamed, "[data-mlremove]"));
+  const removed = await page.waitFor("(function(){var hs=document.querySelectorAll('#app .panel h2');" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(renamed) +
+    ")>=0){var p=hs[i].parentElement;return Boolean(p.querySelector('[data-mlrename]')) && " +
+    "!p.querySelector('[data-mlremove]');}}return false;})()", 10000);
+  ok(label + ": the item is removed from the list", removed);
+  await page.setValue("#mlName", renamed);
+  await page.submit("#mlForm");
+  const duplicateErr = await page.waitFor(
+    "document.getElementById('app').textContent.indexOf('you already have a list with this name') >= 0", 10000);
+  ok(label + ": a second list with the same name is refused and the server's error is shown", duplicateErr);
+  await wait(250);
+  page.errors.length = 0;
+  await page.ev(listPanel(renamed, "[data-mldel]"));
+  const deleted = await page.waitFor("document.getElementById('app').textContent.indexOf('Deleted lists') >= 0 && " +
+    "(function(){var hs=document.querySelectorAll('#app .panel h2');var hasDel=false;var hasAct=false;" +
+    "for(var i=0;i<hs.length;i++){if(hs[i].textContent.indexOf(" + JSON.stringify(renamed) + ")>=0){" +
+    "if(hs[i].parentElement.querySelector('[data-mlrestore]'))hasDel=true;" +
+    "if(hs[i].parentElement.querySelector('[data-mlrename]'))hasAct=true;}}return hasDel && !hasAct;})()", 10000);
+  ok(label + ": the deleted list moves to the deleted lists with its restore button", deleted);
+  await page.ev(listPanel(renamed, "[data-mlrestore]"));
+  const restoredList = await page.waitFor(listHas(renamed, "[data-mlrename]"), 10000);
+  ok(label + ": the deleted list is restored and shown with its items again", restoredList);
+  await page.click("#out");
+  await page.waitFor("document.getElementById('in') !== null", 8000);
+  await cleanErrors(page, label + " buyer");
+
+  /* ---- 6. back as the supplier: delete and restore the listing ---- */
+  await signIn(page, data.supplierEmail, PASS);
+  const supplierBack = await page.waitFor("document.getElementById('myLstForm') !== null && " +
+    rowHas("Published"), 10000);
+  ok(label + ": the supplier signs in again and reads its published listing", supplierBack);
+  if (!supplierBack) return;
+  await page.ev(rowButton("[data-lstdel]"));
+  const deletedListing = await page.waitFor(rowHas("Deleted"), 10000);
+  ok(label + ": the delete button marks the listing deleted", deletedListing);
+  await page.ev(rowButton("[data-lstrest]"));
+  const restoredListing = await page.waitFor(rowHas("Draft"), 10000);
+  ok(label + ": the restore button brings the listing back in draft", restoredListing);
+  await page.ev(rowButton("[data-lstpub]"));
+  const finalPublish = await page.waitFor(rowHas("Published"), 10000);
+  ok(label + ": the restored listing is published again", finalPublish);
+  await page.click("#out");
+  await page.waitFor("document.getElementById('in') !== null", 8000);
+
+  /* ---- 7. another supplier sees none of the first supplier's own listings and none of the buyer's lists ---- */
+  await signIn(page, data.otherSupplierEmail, PASS);
+  const otherIn = await page.waitFor("document.getElementById('myLstForm') !== null && " +
+    "document.getElementById('app').textContent.indexOf(" + JSON.stringify(renamed) + ") === -1", 10000);
+  const otherOwn = await page.ev("(function(){var secs=document.querySelectorAll('#app section.panel');" +
+    "for(var i=0;i<secs.length;i++){var h=secs[i].querySelector('h2');" +
+    "if(h && h.textContent.indexOf('My listings')>=0){var rows=secs[i].querySelectorAll('table tbody tr');" +
+    "for(var j=0;j<rows.length;j++){if(rows[j].textContent.indexOf(" + JSON.stringify(tag) + ")>=0)return false;}" +
+    "return true;}}return false;})()");
+  ok(label + ": another supplier sees none of the first supplier's own listings and none of the buyer's lists",
+    otherIn === true && otherOwn === true);
+  await page.click("#out");
+  await page.waitFor("document.getElementById('in') !== null", 8000);
+  await cleanErrors(page, label + " other supplier");
+}
+
 async function commandScenario(page, viewport, contactData) {
   const label = "command/" + viewport.name;
   page.errors.length = 0;
@@ -976,6 +1194,9 @@ async function main() {
       Boolean(companyId) && companyBuyer.status === 200 && companyCase.status === 200,
       companyCase.text.slice(0, 120));
     const portalData = { email: "browser.buyer@example.com" };
+    const portalListingData = { supplierEmail: "browser.s1@example.com",
+      otherSupplierEmail: "browser.s2@example.com",
+      buyerEmail: "browser.buyer@example.com" };
     const browserContact = await ask("/api/action", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ type: "contact-create", name: "Browser Card Contact",
@@ -1041,6 +1262,10 @@ async function main() {
       try {
         await roomsScenario(pageFive, viewport);
       } finally { await pageFive.dispose(); }
+      const pageSix = await openPage(cdp, viewport);
+      try {
+        await portalListingsScenario(pageSix, viewport, portalListingData);
+      } finally { await pageSix.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();
