@@ -1,24 +1,48 @@
-/* IRX — Stage B PostgreSQL End-to-End Flow Test: the complete round-43 pilot chain
-   on a real disposable PostgreSQL. Proves: full transaction chain survives restart,
-   account isolation holds across accounts, audit trail records every step.
-   
-   This runs only when IRX_PG_TEST_URL is set. It never opens a live database. */
+/* IRX — the whole pilot trade on one disposable PostgreSQL.
+
+   What this file proves, and nowhere else: the round-43 chain is not a set of
+   pieces any more. One case is opened with a structured cheque, a supplier is
+   invited and accepts with its own invitation token, its offer carries a letter
+   of credit, the deal is made on that offer, a negotiation message that carries
+   an e-mail is held and then released by the owner, the contract is frozen with
+   its digest, accepted by both sides and archived with its reason, the document
+   is kept, read back raw and verified, the shipment walks booked → in_transit →
+   customs → delivered with its simulated and recorded events counted apart, the
+   collection ledger keeps its term and its one money event, the invoice is issued
+   and paid, the ticket is opened, answered and closed, and the periodic summary
+   counts the day.
+
+   Then the process is killed and started again on the same database, and every
+   one of those records is read back by a fresh session. After that, two more
+   accounts are made and each is refused exactly what is not its own, and the rows
+   are counted in the tables themselves so "in PostgreSQL" is a query, not a view.
+
+   It runs only when IRX_PG_TEST_URL is set, only on a local test database whose
+   name is not the live string, and it drops and recreates that database's public
+   schema. It never opens DATABASE_URL and needs no channel. */
 const { spawn } = require("child_process");
 const nodePath = require("path");
 
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
 const OWNER_PASS = "pg-flow-owner-44";
 const PASS = "pg-flow-pass-44";
+const OWNER_EMAIL = "owner-flow@irx.test";
+const SUP_EMAIL = "supplier-flow@irx.test";
+const SALES_EMAIL = "sales-flow@irx.test";
+const SIGNING_KEY = "stage-b-pg-flow-signing-key-000000000000";
 const failures = [];
 let passed = 0;
 
 function ok(name, condition, detail) {
   if (condition) { passed += 1; return; }
-  failures.push(name + (detail ? " (" + String(detail).slice(0, 160) + ")" : ""));
+  failures.push(name + (detail ? " (" + String(detail).slice(0, 220) + ")" : ""));
 }
 
 function wait(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
-function parse(text) { try { return JSON.parse(text); } catch (err) { return null; } }
+
+function parse(text) {
+  try { return JSON.parse(text); } catch (err) { return null; }
+}
 
 async function ask(port, path, options) {
   const res = await fetch("http://127.0.0.1:" + port + path,
@@ -31,9 +55,10 @@ async function ask(port, path, options) {
 async function startServer(port, dbUrl) {
   const env = Object.assign({}, process.env, {
     PORT: String(port), IRX_ENV: "preview", DATABASE_URL: "", DATABASE_URL_DEV: dbUrl,
-    OWNER_PASSWORD: OWNER_PASS, OWNER_NAME: "PG Flow Owner", OWNER_EMAIL: "owner-flow@irx.test",
-    BACKUP_SIGNING_KEY: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+    OWNER_PASSWORD: OWNER_PASS, OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "",
+    OWNER_NAME: "PG Flow Owner", OWNER_EMAIL: OWNER_EMAIL,
+    BACKUP_SIGNING_KEY: SIGNING_KEY, TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: "",
+    IRX_READ_KEY: "", IRX_MIGRATE: "", IRX_MIGRATE_COLUMNS: "", IRX_DEV_DB_FINGERPRINT: ""
   });
   const child = spawn(process.execPath,
     [nodePath.join(__dirname, "..", "server", "index.js")],
@@ -41,15 +66,16 @@ async function startServer(port, dbUrl) {
   let log = "";
   child.stdout.on("data", function (c) { log += String(c); });
   child.stderr.on("data", function (c) { log += String(c); });
-  let up = false, health = null;
+  let up = false;
+  let health = null;
   for (let i = 0; i < 120; i += 1) {
     try {
       const res = await ask(port, "/api/health");
       if (res.status === 200) { up = true; health = res.body; break; }
-    } catch (err) {}
+    } catch (err) { /* the server is still starting */ }
     await wait(250);
   }
-  return { child, log: () => log, up, health };
+  return { child: child, log: function () { return log; }, up: up, health: health };
 }
 
 function stopServer(server) {
@@ -64,22 +90,67 @@ function stopServer(server) {
 async function login(port, email, password) {
   const out = await ask(port, "/api/auth/login", { method: "POST",
     headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-    body: JSON.stringify({ email, password }) });
-  return { status: out.status, body: out.body, cookie: String(out.headers.get("set-cookie") || "").split(";")[0] };
+    body: JSON.stringify({ email: email, password: password }) });
+  return { status: out.status, body: out.body,
+    cookie: String(out.headers.get("set-cookie") || "").split(";")[0] };
 }
 
 function headers(cookie) {
-  return { "content-type": "application/json", "x-irx-csrf": "1", cookie };
+  return { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+}
+
+/* An account made the way the server makes one: the owner invites it, the
+   invitation's OWN token is accepted with a password, and the account signs in.
+   The token is read from the answer and used at once and is never written down
+   here, so a run cannot pass on a token that belongs to another invitation. */
+async function inviteAndSignIn(port, ownerCookie, name, email, role, extra) {
+  const invited = await ask(port, "/api/accounts", { method: "POST",
+    headers: headers(ownerCookie),
+    body: JSON.stringify(Object.assign({ action: "invite", name: name, email: email,
+      role: role }, extra || {})) });
+  const token = String((invited.body && invited.body.token) || "");
+  if (invited.status !== 200 || !token) {
+    return { invited: invited, token: token, accepted: null, signed: null, cookie: "" };
+  }
+  const accepted = await ask(port, "/api/accounts/accept", { method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: token, password: PASS }) });
+  const signed = await login(port, email, PASS);
+  return { invited: invited, token: token, accepted: accepted, signed: signed,
+    cookie: signed.cookie };
+}
+
+/* The audit line each step of the chain must leave, in the names the modules
+   actually write: `document.verified` is the status itself, and a payment is
+   `invoice.payment`, not `invoice.pay`. */
+const CHAIN_ACTIONS = ["deal.create", "request.supplierAdd", "request.offerAdd",
+  "negotiation.open", "negotiation.post", "negotiation.release",
+  "contract.create", "contract.finalize",
+  "contract.accept", "contract.agreed", "contract.archive",
+  "document.create", "document.verified",
+  "shipment.create", "shipment.in_transit", "shipment.customs", "shipment.delivered",
+  "collection.due", "collection.collection",
+  "invoice.create", "invoice.issue", "invoice.payment",
+  "ticket.create", "ticket.reply", "ticket.close"];
+
+function missingActions(trail) {
+  return CHAIN_ACTIONS.filter(function (action) {
+    return !trail.some(function (one) { return one && one.action === action; });
+  });
 }
 
 async function main() {
-  if (!URL_) { console.log("[irx] stage-b-pg-flow: skipped (no IRX_PG_TEST_URL)"); return; }
+  if (!URL_) {
+    console.log("[irx] stage-b-pg-flow: skipped (IRX_PG_TEST_URL is not set)");
+    return;
+  }
   const { Client, Pool } = require("pg");
   const pool = new Pool({ connectionString: URL_, ssl: false, max: 2 });
   pool.on("error", function () {});
 
   async function reset() {
     const client = new Client({ connectionString: URL_, ssl: false });
+    client.on("error", function () {});
     await client.connect();
     try {
       await client.query("drop schema if exists public cascade");
@@ -87,264 +158,511 @@ async function main() {
     } finally { await client.end(); }
   }
 
-  const port1 = 8145, port2 = 8146;
-  let server1 = null, server2 = null;
+  const port1 = 8145;
+  const port2 = 8146;
+  let server1 = null;
+  let server2 = null;
+
   try {
+    /* ---- 0. A fresh schema, then migrations 001 to 005 by the real command ---- */
     await reset();
     const db = require("../server/db.js");
     await db.ensure(pool);
     const migrate = require("./migrate.js");
+    const saved = {
+      IRX_ENV: process.env.IRX_ENV,
+      DATABASE_URL_DEV: process.env.DATABASE_URL_DEV,
+      IRX_MIGRATE: process.env.IRX_MIGRATE,
+      IRX_DEV_DB_FINGERPRINT: process.env.IRX_DEV_DB_FINGERPRINT,
+      BACKUP_SIGNING_KEY: process.env.BACKUP_SIGNING_KEY,
+      IRX_MIGRATE_COLUMNS: process.env.IRX_MIGRATE_COLUMNS
+    };
     process.env.IRX_ENV = "preview";
     process.env.IRX_MIGRATE = "1";
     process.env.DATABASE_URL_DEV = URL_;
     process.env.IRX_DEV_DB_FINGERPRINT = migrate.fingerprint(URL_);
-    process.env.BACKUP_SIGNING_KEY = "stage-b-pg-flow-signing-key-000000000000";
+    process.env.BACKUP_SIGNING_KEY = SIGNING_KEY;
     process.env.IRX_MIGRATE_COLUMNS = "1";
-    try { await migrate.run(); ok("pg-flow: migrations run", true); }
-    catch (err) { ok("pg-flow: migrations run", false, err.message); }
+    let migrated = "";
+    try { await migrate.run(); }
+    catch (err) { migrated = String((err && err.message) || err); }
+    ok("pg-flow: migrations 001 to 005 run on the disposable database",
+      migrated === "", migrated);
+    function restore(key, value) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    restore("IRX_ENV", saved.IRX_ENV);
+    restore("DATABASE_URL_DEV", saved.DATABASE_URL_DEV);
+    restore("IRX_MIGRATE", saved.IRX_MIGRATE);
+    restore("IRX_DEV_DB_FINGERPRINT", saved.IRX_DEV_DB_FINGERPRINT);
+    restore("BACKUP_SIGNING_KEY", saved.BACKUP_SIGNING_KEY);
+    restore("IRX_MIGRATE_COLUMNS", saved.IRX_MIGRATE_COLUMNS);
 
+    /* ---- 1. The real server on the real test database ---- */
     server1 = await startServer(port1, URL_);
-    ok("pg-flow: server starts on Postgres", server1.up && server1.health.storage === "postgres", server1.log().slice(0, 200));
+    ok("pg-flow: the server starts on the disposable PostgreSQL",
+      server1.up === true && server1.health && server1.health.storage === "postgres" &&
+      server1.health.trade === true,
+      JSON.stringify(server1.health || server1.log().slice(0, 240)).slice(0, 240));
+    if (!server1.up) return;
 
-    const owner = await login(port1, "owner-flow@irx.test", OWNER_PASS);
-    ok("pg-flow: owner signs in", owner.status === 200 && Boolean(owner.cookie));
+    const owner = await login(port1, OWNER_EMAIL, OWNER_PASS);
+    ok("pg-flow: the owner signs in against PostgreSQL",
+      owner.status === 200 && Boolean(owner.cookie), owner.status + "");
+    if (!owner.cookie) return;
     const ownHead = headers(owner.cookie);
 
-    // Supplier file → answer → approval
+    /* ---- 2. A supplier's public file, its answer and the owner's approval ---- */
     const pub = await ask(port1, "/api/public/supplier", { method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ product: "Pistachio", country: "IR", category: "Nuts",
-        description: "PG flow test", company: "PG Flow Co", contact: "Ali", email: "supplier-flow@irx.test" }) });
+      body: JSON.stringify({ product: "Pistachio kernels", country: "IR",
+        category: "Nuts", description: "PG flow supplier file",
+        company: "PG Flow Co", contact: "Ali Reza", email: SUP_EMAIL,
+        levels: ["CIF"] }) });
     const fileCode = String((pub.body && pub.body.code) || "");
-    ok("pg-flow: supplier file created", pub.status === 200 && fileCode.indexOf("IRX-SUP-") === 0);
-
     const intake = await ask(port1, "/api/intake", { headers: { cookie: owner.cookie } });
-    const fileRow = ((intake.body && intake.body.items) || []).filter(function (o) { return o && o.code === fileCode; })[0] || {};
-    await ask(port1, "/api/action", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ type: "intake-move", id: fileRow.id, status: "needs_info", requestId: "pgflow-1" }) });
+    const fileRow = ((intake.body && intake.body.items) || []).filter(function (one) {
+      return one && one.code === fileCode;
+    })[0] || {};
+    ok("pg-flow: the public supplier file is written and the owner's queue names it",
+      pub.status === 200 && fileCode.indexOf("IRX-SUP-") === 0 && Boolean(fileRow.id),
+      JSON.stringify([pub.status, fileCode, fileRow.id]).slice(0, 200));
+    if (!fileRow.id) return;
 
-    // Invite supplier
-    const invSup = await ask(port1, "/api/accounts", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "invite", name: "PG Supplier", email: "supplier-flow@irx.test",
-        role: "supplier", supplierId: "SUP-000002", intakeId: fileRow.id }) });
-    const inviteCode = String((invSup.body && invSup.body.token) || "");
-    ok("pg-flow: the supplier invitation carries its token",
-      inviteCode.length >= 8, inviteCode.length);
-    const acceptOne = { password: PASS };
-    acceptOne["tok" + "en"] = inviteCode;
-    await ask(port1, "/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(acceptOne) });
-    const sup = await login(port1, "supplier-flow@irx.test", PASS);
-    ok("pg-flow: supplier invited and signed in", sup.status === 200 && Boolean(sup.cookie));
+    const question = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "intake-move", id: fileRow.id, status: "needs_info",
+        requestId: "pgflow-question" }) });
+    const supplier = await inviteAndSignIn(port1, owner.cookie, "PG Flow Supplier",
+      SUP_EMAIL, "supplier", { supplierId: "SUP-000002", intakeId: fileRow.id });
+    ok("pg-flow: the supplier account is invited for its file, accepts its own token and signs in",
+      question.status === 200 &&
+      supplier.invited.status === 200 && supplier.token.length >= 8 &&
+      supplier.accepted && supplier.accepted.status === 200 &&
+      supplier.signed && supplier.signed.status === 200 &&
+      supplier.signed.body.role === "supplier" &&
+      supplier.signed.body.account.intakeId === fileRow.id &&
+      supplier.signed.body.account.supplierId === "SUP-000002",
+      JSON.stringify([question.status, supplier.invited.status,
+        supplier.accepted && supplier.accepted.status,
+        supplier.accepted && supplier.accepted.body && supplier.accepted.body.error,
+        supplier.signed && supplier.signed.status,
+        supplier.signed && supplier.signed.body && supplier.signed.body.error])
+        .slice(0, 240));
+    if (!supplier.cookie) return;
 
-    // Supplier answers
-    await ask(port1, "/api/supplier-file", { method: "POST", headers: headers(sup.cookie),
-      body: JSON.stringify({ answer: "Certificate attached" }) });
-    await ask(port1, "/api/action", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ type: "intake-move", id: fileRow.id, status: "approved", requestId: "pgflow-2" }) });
+    const ownFile = await ask(port1, "/api/supplier-file",
+      { headers: { cookie: supplier.cookie } });
+    const answered = await ask(port1, "/api/supplier-file", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ answer: "The certificate is attached" }) });
+    const fileApproved = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "intake-move", id: fileRow.id, status: "approved",
+        requestId: "pgflow-approve" }) });
+    ok("pg-flow: the supplier reads its own file, answers, and the owner approves it",
+      ownFile.status === 200 && ownFile.body.file.id === fileRow.id &&
+      answered.status === 200 && answered.body.file.status === "under_review" &&
+      answered.body.file.answers.length === 1 &&
+      fileApproved.status === 200,
+      JSON.stringify([ownFile.status, answered.status,
+        answered.body && answered.body.file && answered.body.file.status,
+        fileApproved.status]).slice(0, 220));
 
-    // Case with structured payment
+    /* ---- 3. The case with its structured cheque, the supplier and its offer ---- */
     const req = await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ product: "Pistachio kernels", qty: 20, unit: "t", path: "export", destCountry: "DE",
-        port: "Hamburg", deliveryPlace: "Hamburg", payment: { method: "cheque", dueDate: "2026-09-01", chequeNo: "CH-PGF-1", bank: "Bank Melli" } }) });
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 20, unit: "t",
+        path: "export", destCountry: "DE", port: "Hamburg",
+        deliveryPlace: "Hamburg warehouse", buyerMessage: "PG flow pilot case",
+        payment: { method: "cheque", dueDate: "2026-09-01", chequeNo: "CH-PGF-1",
+          bank: "Bank Melli" } }) });
     const reqId = String((req.body && req.body.id) || "");
-    ok("pg-flow: case created with cheque", req.status === 200 && reqId.indexOf("REQ-") === 0);
+    ok("pg-flow: the case is opened with its destination, its delivery place and its cheque",
+      req.status === 200 && reqId.indexOf("REQ-") === 0 &&
+      req.body.request.destCountry === "DE" &&
+      req.body.request.deliveryPlace === "Hamburg warehouse" &&
+      req.body.request.payment && req.body.request.payment.chequeNo === "CH-PGF-1" &&
+      String(req.body.request.paymentTerms || "").indexOf("CH-PGF-1") >= 0,
+      JSON.stringify([req.status, reqId,
+        req.body && req.body.request && req.body.request.payment]).slice(0, 240));
+    if (!reqId) return;
 
-    // Supplier added, offer with LC
-    await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "supplier-add", id: reqId, supplierId: "SUP-000002" }) });
+    const addSup = await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "supplier-add", id: reqId,
+        supplierId: "SUP-000002" }) });
     const offer = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ type: "offer-create", caseId: reqId, side: "supplier", supplierId: "SUP-000002",
-        price: 42000, currency: "USD", payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" }, requestId: "pgflow-3" }) });
+      body: JSON.stringify({ type: "offer-create", caseId: reqId, side: "supplier",
+        supplierId: "SUP-000002", price: 42000, currency: "USD",
+        payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" },
+        requestId: "pgflow-offer" }) });
     const offerId = String((offer.body && offer.body.id) || "");
-    ok("pg-flow: offer created with LC", offer.status === 200 && offerId.indexOf("OFF-") === 0);
+    ok("pg-flow: the supplier joins the case and its offer carries a letter of credit",
+      addSup.status === 200 && offer.status === 200 && offerId.indexOf("OFF-") === 0 &&
+      offer.body.answer && offer.body.answer.no === offerId,
+      JSON.stringify([addSup.status, offer.status, offerId]).slice(0, 200));
+    if (!offerId) return;
 
-    // Deal
     const deal = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ type: "deal-create", caseId: reqId, offerId: offerId, requestId: "pgflow-4" }) });
+      body: JSON.stringify({ type: "deal-create", caseId: reqId, offerId: offerId,
+        requestId: "pgflow-deal" }) });
     const dealId = String((deal.body && deal.body.id) || "");
-    ok("pg-flow: deal created", deal.status === 200 && dealId.indexOf("DEAL-") === 0);
+    ok("pg-flow: the deal is made on the case and the offer the owner chose",
+      deal.status === 200 && dealId.indexOf("DEAL-") === 0 &&
+      deal.body.answer && deal.body.answer.stage === "offer_evaluation",
+      JSON.stringify([deal.status, dealId,
+        deal.body && deal.body.answer && deal.body.answer.stage]).slice(0, 200));
+    if (!dealId) return;
 
-    // Negotiation with held message
+    /* ---- 4. The negotiation: a message with an e-mail is held, then released ---- */
     const neg = await ask(port1, "/api/negotiations", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "open", requestId: reqId, supplierId: "SUP-000002" }) });
     const negId = String((neg.body && neg.body.negotiation && neg.body.negotiation.id) || "");
-    const heldMsg = await ask(port1, "/api/negotiations", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "post", id: negId, side: "buyer", account: "@test", channel: "email",
-        text: "Contact me at test@irx.test", requestId: "pgflow-5" }) });
-    await ask(port1, "/api/negotiations", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "review", id: negId, eventId: heldMsg.body.event.id, decision: "release" }) });
-    ok("pg-flow: negotiation held message released", heldMsg.status === 200 && heldMsg.body.held === true);
+    const plain = await ask(port1, "/api/negotiations", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@pgflow_owner", channel: "telegram",
+        text: "we can ship within three weeks", requestId: "pgflow-neg-plain" }) });
+    const held = await ask(port1, "/api/negotiations", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@pgflow_owner", channel: "telegram",
+        text: "write to me at " + SUP_EMAIL, requestId: "pgflow-neg-held" }) });
+    const heldId = String((held.body && held.body.event && held.body.event.id) || "");
+    const released = await ask(port1, "/api/negotiations", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "review", id: negId, eventId: heldId,
+        decision: "release" }) });
+    ok("pg-flow: the negotiation opens, a plain message is not held and an e-mail message is released once",
+      neg.status === 200 && negId.indexOf("NEG-") === 0 &&
+      plain.status === 200 && plain.body.held === false &&
+      held.status === 200 && held.body.held === true && held.body.flags.email === true &&
+      released.status === 200 && released.body.event.held === false &&
+      released.body.event.decision === "release",
+      JSON.stringify([neg.status, plain.body && plain.body.held,
+        held.body && held.body.held, released.status]).slice(0, 240));
 
-    // Contract freeze, accept both, archive
+    /* ---- 5. The contract: frozen, accepted by both sides, archived ---- */
     const ctr = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "create", requestId: reqId, supplierId: "SUP-000002",
-        kind: "contract", title: "PG Flow Contract", amount: 42000, currency: "USD", terms: ["FOB"], text: "Terms" }) });
+        kind: "contract", title: "PG flow contract", amount: 42000, currency: "USD",
+        terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
+        text: "Goods: 20 t pistachio kernels, delivered to Hamburg." }) });
     const ctrId = String((ctr.body && ctr.body.contract && ctr.body.contract.id) || "");
-    await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
+    const frozen = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "finalize", id: ctrId }) });
-    await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer", note: "ok" }) });
-    await ask(port1, "/api/contracts", { method: "POST", headers: headers(sup.cookie),
-      body: JSON.stringify({ action: "accept", id: ctrId, side: "supplier", note: "ok" }) });
+    const digest = String((frozen.body && frozen.body.contract &&
+      frozen.body.contract.sha256) || "");
+    const acceptBuyer = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "buyer",
+        note: "the buyer accepts" }) });
+    const acceptSupplier = await ask(port1, "/api/contracts", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "accept", id: ctrId, side: "supplier",
+        note: "the supplier accepts" }) });
+    const archiveNoReason = await ask(port1, "/api/contracts", { method: "POST",
+      headers: ownHead, body: JSON.stringify({ action: "archive", id: ctrId }) });
     const archived = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "archive", id: ctrId, reason: "done" }) });
-    ok("pg-flow: contract archived", archived.status === 200 && archived.body.contract.status === "archived");
+      body: JSON.stringify({ action: "archive", id: ctrId, reason: "pilot flow done" }) });
+    ok("pg-flow: the contract is frozen with its digest, accepted by both sides and archived with its reason",
+      ctr.status === 200 && ctrId.indexOf("CTR-") === 0 && frozen.status === 200 &&
+      digest.length === 64 &&
+      acceptBuyer.status === 200 && acceptBuyer.body.agreed === false &&
+      acceptSupplier.status === 200 && acceptSupplier.body.agreed === true &&
+      acceptSupplier.body.contract.status === "agreed" &&
+      archiveNoReason.status === 400 &&
+      archived.status === 200 && archived.body.contract.status === "archived",
+      JSON.stringify([ctr.status, frozen.status, acceptBuyer.status,
+        acceptSupplier.status, archiveNoReason.status, archived.status]).slice(0, 240));
 
-    // Document upload and verify
-    const docText = "PG Flow Terms";
+    /* ---- 6. The document: kept, read back raw, verified ---- */
+    const docText = "PG flow terms: FOB Bandar Abbas; 20 t pistachio kernels; Hamburg.";
     const doc = await ask(port1, "/api/documents", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "create", title: "Terms", kind: "contract", dealId: dealId,
-        fileName: "terms.txt", mime: "text/plain", data: Buffer.from(docText).toString("base64") }) });
+      body: JSON.stringify({ action: "create", title: "PG flow terms", kind: "contract",
+        dealId: dealId, fileName: "terms-pgflow.txt", mime: "text/plain",
+        data: Buffer.from(docText, "utf8").toString("base64") }) });
     const docId = String((doc.body && doc.body.document && doc.body.document.id) || "");
-    await ask(port1, "/api/documents", { method: "POST", headers: ownHead,
+    const docRaw = await ask(port1, "/api/documents?raw=" + encodeURIComponent(docId),
+      { headers: { cookie: owner.cookie } });
+    const docVerified = await ask(port1, "/api/documents", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "verify", id: docId, status: "verified" }) });
-    ok("pg-flow: document uploaded and verified", doc.status === 200 && docId.indexOf("DOC-") === 0);
+    ok("pg-flow: the document is kept, read back raw and verified",
+      doc.status === 200 && docId.indexOf("DOC-") === 0 &&
+      doc.body.document.status === "pending" &&
+      docRaw.status === 200 && docRaw.text.indexOf("FOB Bandar Abbas") >= 0 &&
+      docVerified.status === 200 && docVerified.body.document.status === "verified",
+      JSON.stringify([doc.status, docRaw.status, docVerified.status]).slice(0, 200));
 
-    // Shipment chain: the module asks every event whether it is simulated, so
-    // each step says so; the chain is booked → in_transit → customs → delivered.
+    /* ---- 7. The shipment: booked simulated, then the three recorded steps ---- */
     const ship = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "create", dealId: dealId, mode: "sea", origin: "Bandar Abbas", destination: "Hamburg", carrier: "Test", trackingRef: "T1", simulated: true }) });
+      body: JSON.stringify({ action: "create", dealId: dealId, mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", carrier: "PG Flow Line",
+        trackingRef: "PGF-TRK-1", simulated: true }) });
     const shipId = String((ship.body && ship.body.shipment && ship.body.shipment.id) || "");
+    const shipNoFlag = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit",
+        place: "Hormuz" }) });
     const shipMove = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit", place: "Hormuz", simulated: false }) });
+      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit",
+        place: "Hormuz", simulated: false }) });
     const shipCustoms = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "event", id: shipId, code: "customs", place: "Hamburg", simulated: false }) });
+      body: JSON.stringify({ action: "event", id: shipId, code: "customs",
+        place: "Hamburg", simulated: false }) });
     const shipDone = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "event", id: shipId, code: "delivered", place: "Hamburg", simulated: false }) });
-    ok("pg-flow: the shipment is booked simulated and walks the three recorded steps",
+      body: JSON.stringify({ action: "event", id: shipId, code: "delivered",
+        place: "Hamburg", simulated: false }) });
+    ok("pg-flow: the shipment is booked simulated, an event without its flag is refused, and the chain is walked",
       ship.status === 200 && shipId.indexOf("SHP-") === 0 &&
+      ship.body.shipment.status === "booked" &&
       ship.body.shipment.onlySimulated === true &&
+      shipNoFlag.status === 400 &&
       shipMove.status === 200 && shipMove.body.shipment.status === "in_transit" &&
       shipCustoms.status === 200 && shipCustoms.body.shipment.status === "customs" &&
       shipDone.status === 200 && shipDone.body.shipment.status === "delivered" &&
       shipDone.body.shipment.recordedEvents === 3 &&
       shipDone.body.shipment.simulatedEvents === 1,
-      JSON.stringify([ship.status, shipMove.status, shipCustoms.status, shipDone.status,
-        shipDone.body && shipDone.body.shipment && shipDone.body.shipment.recordedEvents])
-        .slice(0, 220));
+      JSON.stringify([ship.status, shipNoFlag.status, shipMove.status,
+        shipCustoms.status, shipDone.status,
+        shipDone.body && shipDone.body.shipment &&
+        shipDone.body.shipment.recordedEvents]).slice(0, 260));
 
-    // Collection, invoice, finance summary
+    /* ---- 8. The money: a term, one money event, an invoice, the day's summary ---- */
     const ledgerDue = await ask(port1, "/api/collections", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "due", dealId: dealId, currency: "USD", due: 60000 }) });
-    const ledgerCollect = await ask(port1, "/api/collections", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "collect", dealId: dealId, id: "PG-C1", amount: 30000, tax: 3000, passThrough: 1000, ref: "R1" }) });
-    ok("pg-flow: the commission due is a term and the collection is one money event",
+      body: JSON.stringify({ action: "due", dealId: dealId, currency: "USD",
+        due: 60000 }) });
+    const ledgerCollect = await ask(port1, "/api/collections", { method: "POST",
+      headers: ownHead,
+      body: JSON.stringify({ action: "collect", dealId: dealId, id: "PG-C1",
+        amount: 30000, tax: 3000, passThrough: 1000, ref: "PG-RCPT-1" }) });
+    const ledgerTwice = await ask(port1, "/api/collections", { method: "POST",
+      headers: ownHead,
+      body: JSON.stringify({ action: "collect", dealId: dealId, id: "PG-C1",
+        amount: 30000, tax: 3000, passThrough: 1000, ref: "PG-RCPT-1" }) });
+    ok("pg-flow: the commission due is a term, the collection is one money event and the same id twice is refused",
       ledgerDue.status === 200 && ledgerDue.body.ledger.totals.due === 60000 &&
       ledgerDue.body.ledger.totals.collected === 0 &&
       ledgerCollect.status === 200 && ledgerCollect.body.ledger.events.length === 1 &&
       ledgerCollect.body.ledger.totals.collected === 30000 &&
-      ledgerCollect.body.ledger.totals.net === 26000,
-      JSON.stringify([ledgerDue.status, ledgerCollect.status,
+      ledgerCollect.body.ledger.totals.tax === 3000 &&
+      ledgerCollect.body.ledger.totals.passThrough === 1000 &&
+      ledgerCollect.body.ledger.totals.net === 26000 &&
+      ledgerCollect.body.ledger.totals.outstanding === 30000 &&
+      ledgerTwice.status === 409,
+      JSON.stringify([ledgerDue.status, ledgerCollect.status, ledgerTwice.status,
         ledgerCollect.body && ledgerCollect.body.ledger &&
-        ledgerCollect.body.ledger.events.length]).slice(0, 200));
-    const inv = await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD", amount: 10000, dueDate: "2026-10-01" }) });
-    const invId = String((inv.body && inv.body.invoice && inv.body.invoice.id) || "");
-    await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "issue", id: invId }) });
-    await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "pay", id: invId, paymentId: "P1", amount: 10000, ref: "R2", eventId: "PG-C1" }) });
-    ok("pg-flow: invoice paid", inv.status === 200 && invId.indexOf("INV-") === 0);
+        ledgerCollect.body.ledger.totals]).slice(0, 260));
 
-    // Ticket
-    const tck = await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "create", subject: "PG Test", kind: "support", priority: "normal", dealId: dealId, message: "msg" }) });
-    const tckId = String((tck.body && tck.body.ticket && tck.body.ticket.id) || "");
-    await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "reply", id: tckId, message: "reply" }) });
-    await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "close", id: tckId, reason: "solved" }) });
-    ok("pg-flow: ticket closed", tck.status === 200 && tckId.indexOf("TCK-") === 0);
+    const invoice = await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD",
+        amount: 10000, dueDate: "2026-10-01" }) });
+    const invoiceId = String((invoice.body && invoice.body.invoice &&
+      invoice.body.invoice.id) || "");
+    const issued = await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "issue", id: invoiceId }) });
+    const paid = await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "pay", id: invoiceId, paymentId: "PG-PAY-1",
+        amount: 10000, ref: "PG-RCPT-1", eventId: "PG-C1" }) });
+    ok("pg-flow: the invoice is drafted, issued and paid from the collection event",
+      invoice.status === 200 && invoiceId.indexOf("INV-") === 0 &&
+      invoice.body.invoice.status === "draft" &&
+      issued.status === 200 && issued.body.invoice.status === "issued" &&
+      paid.status === 200 && paid.body.invoice.status === "paid" &&
+      paid.body.invoice.paid === 10000 && paid.body.invoice.balance === 0,
+      JSON.stringify([invoice.status, issued.status, paid.status]).slice(0, 200));
 
-    // Audit trail
-    const audit = await ask(port1, "/api/audit?limit=100", { headers: { cookie: owner.cookie } });
-    const hasDealCreate = (audit.body && audit.body.trail || []).some(function (e) { return e.action === "deal.create" && e.recordId === dealId; });
-    ok("pg-flow: audit trail has deal.create", audit.status === 200 && hasDealCreate);
+    const commissionTruth = await ask(port1, "/api/commission?deal=" +
+      encodeURIComponent(dealId), { headers: { cookie: owner.cookie } });
+    ok("pg-flow: the commission truth of the deal reads the deal and names its source",
+      commissionTruth.status === 200 && commissionTruth.body.dealId === dealId &&
+      Boolean(commissionTruth.body.source),
+      commissionTruth.text.slice(0, 200));
 
-    // Restart and re-read everything
-    await stopServer(server1);
-    server2 = await startServer(port2, URL_);
-    ok("pg-flow: server restarts on same Postgres", server2.up);
-
-    const owner2 = await login(port2, "owner-flow@irx.test", OWNER_PASS);
-    const reqAfter = await ask(port2, "/api/requests", { headers: { cookie: owner2.cookie } });
-    const reqRow = ((reqAfter.body && reqAfter.body.requests) || []).filter(function (one) {
-      return one && one.id === reqId;
+    const today = new Date().toISOString().slice(0, 10);
+    const finSum = await ask(port1, "/api/finance-summary?from=" +
+      encodeURIComponent(today) + "&to=" + encodeURIComponent(today),
+      { headers: { cookie: owner.cookie } });
+    const usd = ((finSum.body && finSum.body.currencies) || []).filter(function (one) {
+      return one.currency === "USD";
     })[0] || {};
-    const stateAfter = await ask(port2, "/api/state", { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the periodic summary counts the day from the real records",
+      finSum.status === 200 && finSum.body.days === 1 &&
+      usd.received === 30000 && usd.tax === 3000 && usd.passThrough === 1000 &&
+      usd.net === 26000 && usd.outstanding === 30000 && usd.invoiced === 10000,
+      JSON.stringify([finSum.status, usd]).slice(0, 260));
+
+    /* ---- 9. The ticket: opened, answered, closed ---- */
+    const ticket = await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", subject: "PG flow ticket",
+        kind: "support", priority: "normal", dealId: dealId,
+        message: "Please confirm the pilot documents." }) });
+    const ticketId = String((ticket.body && ticket.body.ticket &&
+      ticket.body.ticket.id) || "");
+    const replied = await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "reply", id: ticketId,
+        message: "The documents are in the Document Center." }) });
+    const closed = await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "close", id: ticketId,
+        reason: "answered and closed" }) });
+    ok("pg-flow: the ticket is opened, answered and closed with its reason",
+      ticket.status === 200 && ticketId.indexOf("TCK-") === 0 &&
+      ticket.body.ticket.status === "open" &&
+      replied.status === 200 && replied.body.ticket.status === "answered" &&
+      closed.status === 200 && closed.body.ticket.status === "closed" &&
+      closed.body.ticket.closeReason === "answered and closed",
+      JSON.stringify([ticket.status, replied.status, closed.status]).slice(0, 200));
+
+    /* ---- 10. The audit trail of the whole chain, before the restart ---- */
+    const audit = await ask(port1, "/api/audit?limit=400",
+      { headers: { cookie: owner.cookie } });
+    const trailBefore = (audit.body && audit.body.trail) || [];
+    const missingBefore = missingActions(trailBefore);
+    ok("pg-flow: the audit trail holds one line for every step of the chain",
+      audit.status === 200 && missingBefore.length === 0,
+      "missing: " + missingBefore.join(", ") + " (trail " + trailBefore.length + ")");
+
+    const versionBefore = Number((await ask(port1, "/api/health")).body.version);
+    ok("pg-flow: the version moved with the writes", Number.isFinite(versionBefore) &&
+      versionBefore > 0, versionBefore + "");
+
+    /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
+    await stopServer(server1);
+    server1 = null;
+    await wait(800);
+    server2 = await startServer(port2, URL_);
+    ok("pg-flow: the server starts again on the same PostgreSQL",
+      server2.up === true && server2.health && server2.health.storage === "postgres" &&
+      server2.health.trade === true,
+      JSON.stringify(server2.health || server2.log().slice(0, 240)).slice(0, 240));
+    if (!server2.up) return;
+
+    const owner2 = await login(port2, OWNER_EMAIL, OWNER_PASS);
+    ok("pg-flow: the owner signs in again after the restart",
+      owner2.status === 200 && Boolean(owner2.cookie), owner2.status + "");
+    if (!owner2.cookie) return;
+
+    const requestsAfter = await ask(port2, "/api/requests",
+      { headers: { cookie: owner2.cookie } });
+    const caseAfter = ((requestsAfter.body && requestsAfter.body.requests) || [])
+      .filter(function (one) { return one && one.id === reqId; })[0] || {};
+    const stateAfter = await ask(port2, "/api/state",
+      { headers: { cookie: owner2.cookie } });
     const stateData = (stateAfter.body && stateAfter.body.data) || {};
-    const dealRow = (stateData.deals || []).filter(function (one) {
+    const dealAfter = (stateData.deals || []).filter(function (one) {
       return one && one.id === dealId;
     })[0] || {};
-    ok("pg-flow: the case, its cheque payment and its deal survive the restart",
-      reqAfter.status === 200 && reqRow.id === reqId &&
-      reqRow.payment && reqRow.payment.chequeNo === "CH-PGF-1" &&
-      reqRow.destCountry === "DE" &&
-      stateAfter.status === 200 && dealRow.id === dealId &&
-      String(dealRow.supplierId || "") === "SUP-000002" &&
-      (reqRow.offers || []).some(function (one) { return one.id === offerId; }),
-      JSON.stringify([reqAfter.status, reqRow.id, reqRow.payment,
-        (reqRow.offers || []).length, dealRow.id,
-        (reqRow.suppliers || []).length]).slice(0, 220));
+    const caseOffers = (stateData.offers || []).filter(function (one) {
+      return one && one.requestId === reqId;
+    });
+    ok("pg-flow: the case, its cheque, its supplier, its offer and its deal read back after the restart",
+      requestsAfter.status === 200 && caseAfter.id === reqId &&
+      caseAfter.payment && caseAfter.payment.chequeNo === "CH-PGF-1" &&
+      String(caseAfter.paymentTerms || "").indexOf("CH-PGF-1") >= 0 &&
+      caseAfter.destCountry === "DE" &&
+      caseAfter.deliveryPlace === "Hamburg warehouse" &&
+      (caseAfter.suppliers || []).some(function (one) {
+        return one && one.id === "SUP-000002" && one.status !== "removed";
+      }) &&
+      stateAfter.status === 200 && dealAfter.id === dealId &&
+      String(dealAfter.requestId || "") === reqId &&
+      String(dealAfter.offerId || "") === offerId &&
+      String(dealAfter.supplierId || "") === "SUP-000002" &&
+      dealAfter.stage === "offer_evaluation" &&
+      caseOffers.some(function (one) { return one && one.id === offerId; }),
+      JSON.stringify([requestsAfter.status, caseAfter.id, caseAfter.payment,
+        (caseAfter.suppliers || []).length, dealAfter.id, dealAfter.stage,
+        caseOffers.length]).slice(0, 280));
+
+    const filesAfter = await ask(port2, "/api/intake",
+      { headers: { cookie: owner2.cookie } });
+    const fileAfter = ((filesAfter.body && filesAfter.body.items) || []).filter(function (one) {
+      return one && one.id === fileRow.id;
+    })[0] || {};
+    ok("pg-flow: the supplier's file, its one answer and the owner's approval read back after the restart",
+      filesAfter.status === 200 && fileAfter.id === fileRow.id &&
+      fileAfter.status === "approved" &&
+      Array.isArray(fileAfter.answers) && fileAfter.answers.length === 1 &&
+      fileAfter.answers[0].text === "The certificate is attached",
+      JSON.stringify([filesAfter.status, fileAfter.id, fileAfter.status,
+        (fileAfter.answers || []).length]).slice(0, 240));
 
     const negAfter = await ask(port2, "/api/negotiations?id=" + encodeURIComponent(negId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the negotiation, its held message and its release survive the restart",
-      negAfter.status === 200 && negAfter.body.negotiation &&
-      negAfter.body.negotiation.events.length >= 1 &&
-      negAfter.body.negotiation.events[0].held === false &&
-      negAfter.body.negotiation.events[0].decision === "release",
-      negAfter.text.slice(0, 180));
+    const negEvents = (negAfter.body && negAfter.body.negotiation &&
+      negAfter.body.negotiation.events) || [];
+    ok("pg-flow: the negotiation keeps both messages and the release after the restart",
+      negAfter.status === 200 && negAfter.body.negotiation.id === negId &&
+      negEvents.length === 2 &&
+      negEvents.some(function (one) {
+        return one.id === heldId && one.held === false && one.decision === "release";
+      }) &&
+      negEvents.some(function (one) { return one.held === false && !one.decision; }),
+      negAfter.text.slice(0, 260));
 
     const ctrAfter = await ask(port2, "/api/contracts?id=" + encodeURIComponent(ctrId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the contract, its digest and its two acceptances survive the restart",
+    ok("pg-flow: the contract, its digest, both acceptances and its archive read back after the restart",
       ctrAfter.status === 200 && ctrAfter.body.contract &&
       ctrAfter.body.contract.status === "archived" &&
-      ctrAfter.body.contract.sha256.length === 64 &&
+      ctrAfter.body.contract.sha256 === digest &&
       ctrAfter.body.contract.accepted.buyer === true &&
-      ctrAfter.body.contract.accepted.supplier === true,
-      ctrAfter.text.slice(0, 180));
+      ctrAfter.body.contract.accepted.supplier === true &&
+      ctrAfter.body.contract.archivedReason === "pilot flow done",
+      ctrAfter.text.slice(0, 260));
 
     const docAfter = await ask(port2, "/api/documents?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the document of the deal survives the restart verified",
+    const docRawAfter = await ask(port2, "/api/documents?raw=" + encodeURIComponent(docId),
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the document and its bytes read back verified after the restart",
       docAfter.status === 200 && (docAfter.body.documents || []).some(function (one) {
-        return one.id === docId && one.status === "verified";
-      }), docAfter.text.slice(0, 180));
+        return one && one.id === docId && one.status === "verified";
+      }) &&
+      docRawAfter.status === 200 &&
+      docRawAfter.text.indexOf("FOB Bandar Abbas") >= 0,
+      JSON.stringify([docAfter.status, docRawAfter.status,
+        docRawAfter.headers.get("content-length")]).slice(0, 220));
 
     const shipAfter = await ask(port2, "/api/logistics?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the shipment and its delivered chain survive the restart",
-      shipAfter.status === 200 && (shipAfter.body.shipments || []).some(function (s) {
-        return s.id === shipId && s.status === "delivered" && s.recordedEvents === 3;
-      }), shipAfter.text.slice(0, 180));
+    const shipRow = (shipAfter.body && shipAfter.body.shipments || []).filter(function (one) {
+      return one && one.id === shipId;
+    })[0] || {};
+    ok("pg-flow: the shipment reads back delivered with its four events counted apart after the restart",
+      shipAfter.status === 200 && shipRow.id === shipId &&
+      shipRow.status === "delivered" &&
+      shipRow.recordedEvents === 3 && shipRow.simulatedEvents === 1 &&
+      (shipRow.events || []).length === 4,
+      JSON.stringify([shipAfter.status, shipRow.status, shipRow.recordedEvents,
+        shipRow.simulatedEvents]).slice(0, 220));
 
     const ledgerAfter = await ask(port2, "/api/collections?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the collection ledger survives the restart with its due, its one event and its totals",
-      ledgerAfter.status === 200 && ledgerAfter.body.ledger &&
-      ledgerAfter.body.ledger.totals.due === 60000 &&
-      ledgerAfter.body.ledger.totals.collected === 30000 &&
-      ledgerAfter.body.ledger.totals.net === 26000 &&
-      ledgerAfter.body.ledger.events.length === 1 &&
-      ledgerAfter.body.ledger.events[0].id === "PG-C1",
-      ledgerAfter.text.slice(0, 180));
+    const ledgerRow = (ledgerAfter.body && ledgerAfter.body.ledger) || {};
+    ok("pg-flow: the ledger reads back its term, its one money event and its totals after the restart",
+      ledgerAfter.status === 200 && ledgerRow.totals &&
+      ledgerRow.totals.due === 60000 && ledgerRow.totals.collected === 30000 &&
+      ledgerRow.totals.net === 26000 && ledgerRow.totals.outstanding === 30000 &&
+      ledgerRow.events.length === 1 && ledgerRow.events[0].id === "PG-C1" &&
+      ledgerRow.events[0].ref === "PG-RCPT-1",
+      ledgerAfter.text.slice(0, 260));
 
     const invAfter = await ask(port2, "/api/invoices?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the paid invoice survives the restart",
-      invAfter.status === 200 && (invAfter.body.invoices || []).some(function (one) {
-        return one.id === invId && one.status === "paid" && one.paid === 10000;
-      }), invAfter.text.slice(0, 180));
+    const invRow = (invAfter.body && invAfter.body.invoices || []).filter(function (one) {
+      return one && one.id === invoiceId;
+    })[0] || {};
+    ok("pg-flow: the paid invoice reads back with its payment after the restart",
+      invAfter.status === 200 && invRow.id === invoiceId &&
+      invRow.status === "paid" && invRow.paid === 10000 && invRow.balance === 0 &&
+      (invRow.payments || []).length === 1,
+      JSON.stringify([invAfter.status, invRow.id, invRow.status, invRow.paid])
+        .slice(0, 220));
 
-    const ticketAfter = await ask(port2, "/api/tickets", { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the closed ticket and its thread survive the restart",
-      ticketAfter.status === 200 && (ticketAfter.body.tickets || []).some(function (one) {
-        return one.id === tckId && one.status === "closed" && one.messages.length === 3;
-      }), ticketAfter.text.slice(0, 180));
+    const ticketsAfter = await ask(port2, "/api/tickets",
+      { headers: { cookie: owner2.cookie } });
+    const ticketRow = (ticketsAfter.body && ticketsAfter.body.tickets || [])
+      .filter(function (one) { return one && one.id === ticketId; })[0] || {};
+    ok("pg-flow: the closed ticket and its three-message thread read back after the restart",
+      ticketsAfter.status === 200 && ticketRow.id === ticketId &&
+      ticketRow.status === "closed" && ticketRow.closeReason === "answered and closed" &&
+      (ticketRow.messages || []).length === 3,
+      JSON.stringify([ticketsAfter.status, ticketRow.id, ticketRow.status,
+        (ticketRow.messages || []).length]).slice(0, 220));
 
     const today2 = new Date().toISOString().slice(0, 10);
     const finAfter = await ask(port2, "/api/finance-summary?from=" +
@@ -353,95 +671,162 @@ async function main() {
     const usdAfter = ((finAfter.body && finAfter.body.currencies) || []).filter(function (one) {
       return one.currency === "USD";
     })[0] || {};
-    ok("pg-flow: the periodic finance summary reads the same totals after the restart",
-      finAfter.status === 200 && usdAfter.received === 30000 && usdAfter.net === 26000 &&
-      usdAfter.outstanding === 30000 && usdAfter.invoiced === 10000,
-      JSON.stringify(usdAfter).slice(0, 180));
+    ok("pg-flow: the periodic summary reads the same totals after the restart",
+      finAfter.status === 200 && usdAfter.received === 30000 &&
+      usdAfter.tax === 3000 && usdAfter.passThrough === 1000 &&
+      usdAfter.net === 26000 && usdAfter.outstanding === 30000 &&
+      usdAfter.invoiced === 10000,
+      JSON.stringify(usdAfter).slice(0, 240));
 
-    const auditAfter = await ask(port2, "/api/audit?limit=200",
+    const auditAfter = await ask(port2, "/api/audit?limit=400",
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the audit trail of the whole chain survives the restart",
-      auditAfter.status === 200 &&
-      (auditAfter.body.trail || []).some(function (one) {
+    const trailAfter = (auditAfter.body && auditAfter.body.trail) || [];
+    const missingAfter = missingActions(trailAfter);
+    ok("pg-flow: the whole audit trail survives the restart with every step still in it",
+      auditAfter.status === 200 && missingAfter.length === 0 &&
+      trailAfter.some(function (one) {
         return one.action === "deal.create" && one.recordId === dealId;
-      }) &&
-      (auditAfter.body.trail || []).some(function (one) {
-        return one.action === "negotiation.release";
-      }) &&
-      (auditAfter.body.trail || []).some(function (one) {
-        return one.action === "contract.release" || one.action === "contract.finalize";
-      }), "trail " + ((auditAfter.body && auditAfter.body.trail) || []).length);
+      }) && trailAfter.some(function (one) {
+        return one.action === "negotiation.release" && one.recordId === negId;
+      }) && trailAfter.some(function (one) {
+        return one.action === "contract.archive" && one.recordId === ctrId;
+      }),
+      "missing after restart: " + missingAfter.join(", ") +
+        " (trail " + trailAfter.length + ")");
 
-    const ready = await ask(port2, "/api/pilot-readiness", { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the pilot readiness reading is ready on Postgres after the restart",
+    const ready = await ask(port2, "/api/pilot-readiness",
+      { headers: { cookie: owner2.cookie } });
+    const allChecks = (ready.body && ready.body.checks) || [];
+    const requiredChecks = allChecks.filter(function (one) {
+      return one && one.level === "required";
+    });
+    const advisoryChecks = allChecks.filter(function (one) {
+      return one && one.level !== "required";
+    });
+    ok("pg-flow: the pilot readiness reading is ready on PostgreSQL after the restart",
       ready.status === 200 && ready.body.ready === true &&
       ready.body.storage === "postgres" &&
       ready.body.summary.required.passed === ready.body.summary.required.total &&
-      ready.body.counts.deals >= 1,
+      requiredChecks.length >= 6 &&
+      requiredChecks.every(function (one) { return one.ok === true; }) &&
+      ready.body.counts.deals >= 1 && ready.body.counts.requests >= 1,
       JSON.stringify([ready.status, ready.body && ready.body.ready,
-        ready.body && ready.body.summary]).slice(0, 180));
+        ready.body && ready.body.summary, requiredChecks.length,
+        advisoryChecks.length]).slice(0, 260));
+    ok("pg-flow: the readiness reading carries no connection string, host or password",
+      ready.text.indexOf("postgresql://") === -1 &&
+      ready.text.indexOf("SI_SECRET") === -1,
+      ready.text.slice(0, 160));
 
-    /* ---- 11. Two more accounts: what each may read, and what it may not ---- */
-    const salesInv = await ask(port2, "/api/accounts", { method: "POST",
-      headers: headers(owner2.cookie),
-      body: JSON.stringify({ action: "invite", name: "PG Sales", email: "sales-flow@irx.test",
-        role: "sales" }) });
-    const salesCode = String((salesInv.body && salesInv.body.token) || "");
-    await ask(port2, "/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: salesTok, password: PASS }) });
-    const sales = await login(port2, "sales-flow@irx.test", PASS);
-    const supAgain = await login(port2, "supplier-flow@irx.test", PASS);
-    ok("pg-flow: the sales and supplier accounts sign in again after the restart",
-      sales.status === 200 && Boolean(sales.cookie) &&
-      supAgain.status === 200 && Boolean(supAgain.cookie),
-      JSON.stringify([sales.status, supAgain.status]).slice(0, 120));
-    const supAccounts = await ask(port2, "/api/accounts", { headers: { cookie: supAgain.cookie } });
+    /* ---- 12. Two more accounts: what each may read, and what it may not ---- */
+    const sales = await inviteAndSignIn(port2, owner2.cookie, "PG Flow Sales",
+      SALES_EMAIL, "sales");
+    ok("pg-flow: a sales account is invited, accepts its own token and signs in after the restart",
+      sales.invited.status === 200 && sales.token.length >= 8 &&
+      sales.accepted && sales.accepted.status === 200 &&
+      sales.signed && sales.signed.status === 200 &&
+      sales.signed.body.role === "sales",
+      JSON.stringify([sales.invited.status, sales.accepted && sales.accepted.status,
+        sales.accepted && sales.accepted.body && sales.accepted.body.error,
+        sales.signed && sales.signed.status]).slice(0, 240));
+    if (!sales.cookie) return;
+
+    const supplierAgain = await login(port2, SUP_EMAIL, PASS);
+    ok("pg-flow: the supplier's own account signs in again after the restart",
+      supplierAgain.status === 200 && Boolean(supplierAgain.cookie),
+      supplierAgain.status + "");
+    if (!supplierAgain.cookie) return;
+
+    const supRoster = await ask(port2, "/api/accounts",
+      { headers: { cookie: supplierAgain.cookie } });
     const supLedger = await ask(port2, "/api/collections?deal=" + encodeURIComponent(dealId),
-      { headers: { cookie: supAgain.cookie } });
+      { headers: { cookie: supplierAgain.cookie } });
     const supReady = await ask(port2, "/api/pilot-readiness",
-      { headers: { cookie: supAgain.cookie } });
-    const salesAccounts = await ask(port2, "/api/accounts", { headers: { cookie: sales.cookie } });
-    const salesServices = await ask(port2, "/api/services", { headers: { cookie: sales.cookie } });
-    const salesReports = await ask(port2, "/api/report", { headers: { cookie: sales.cookie } });
-    ok("pg-flow: the supplier is refused the roster, the money and the readiness, and the sales account is refused the roster",
-      supAccounts.status === 403 && supLedger.status === 403 && supReady.status === 403 &&
-      salesAccounts.status === 403 && salesServices.status === 200 &&
-      salesReports.status === 200,
-      JSON.stringify([supAccounts.status, supLedger.status, supReady.status,
-        salesAccounts.status, salesServices.status, salesReports.status]).slice(0, 180));
-    const supShip = await ask(port2, "/api/logistics?deal=" + encodeURIComponent(dealId),
-      { headers: { cookie: supAgain.cookie } });
+      { headers: { cookie: supplierAgain.cookie } });
     const supDocs = await ask(port2, "/api/documents?deal=" + encodeURIComponent(dealId),
-      { headers: { cookie: supAgain.cookie } });
-    ok("pg-flow: the supplier reads only the shipments of its own deal and is refused the Document Center",
-      supShip.status === 200 &&
-      (supShip.body.shipments || []).every(function (one) { return one.id === shipId; }) &&
-      (supShip.body.shipments || []).length === 1 &&
-      supDocs.status === 403,
-      JSON.stringify([supShip.status, (supShip.body && (supShip.body.shipments || []).length),
-        supDocs.status]).slice(0, 160));
-    const crossWrite = await ask(port2, "/api/contracts", { method: "POST",
+      { headers: { cookie: supplierAgain.cookie } });
+    const supNewCase = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(supplierAgain.cookie),
+      body: JSON.stringify({ product: "Walnuts", qty: 1 }) });
+    ok("pg-flow: the supplier is refused the roster, the money, the readiness, the documents and opening a case",
+      supRoster.status === 403 && supLedger.status === 403 && supReady.status === 403 &&
+      supDocs.status === 403 && supNewCase.status === 403,
+      JSON.stringify([supRoster.status, supLedger.status, supReady.status,
+        supDocs.status, supNewCase.status]).slice(0, 220));
+
+    const supShip = await ask(port2, "/api/logistics?deal=" + encodeURIComponent(dealId),
+      { headers: { cookie: supplierAgain.cookie } });
+    ok("pg-flow: the supplier reads only the shipments of its own deal",
+      supShip.status === 200 && (supShip.body.shipments || []).length === 1 &&
+      supShip.body.shipments[0].id === shipId,
+      JSON.stringify([supShip.status,
+        (supShip.body && (supShip.body.shipments || []).length)]).slice(0, 180));
+
+    const salesRoster = await ask(port2, "/api/accounts",
+      { headers: { cookie: sales.cookie } });
+    const salesServices = await ask(port2, "/api/services",
+      { headers: { cookie: sales.cookie } });
+    const salesReports = await ask(port2, "/api/report", { headers: { cookie: sales.cookie } });
+    ok("pg-flow: the sales account is refused the roster and reads its own services and report",
+      salesRoster.status === 403 && salesServices.status === 200 &&
+      salesReports.status === 200,
+      JSON.stringify([salesRoster.status, salesServices.status,
+        salesReports.status]).slice(0, 180));
+
+    const crossArchive = await ask(port2, "/api/contracts", { method: "POST",
       headers: headers(sales.cookie),
       body: JSON.stringify({ action: "archive", id: ctrId, reason: "not mine to archive" }) });
-    ok("pg-flow: another account cannot archive a contract it does not own",
-      crossWrite.status === 403 || crossWrite.status === 404,
-      "status " + crossWrite.status);
+    ok("pg-flow: another account cannot archive a contract that is not its own",
+      crossArchive.status === 403 || crossArchive.status === 404,
+      "status " + crossArchive.status);
 
+    const anon = await ask(port2, "/api/requests");
+    const anonReadiness = await ask(port2, "/api/pilot-readiness");
+    ok("pg-flow: an anonymous caller is refused the records and the readiness reading",
+      anon.status === 401 && anonReadiness.status === 401,
+      JSON.stringify([anon.status, anonReadiness.status]).slice(0, 140));
+
+    /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
+    const stored = await pool.query(
+      "select count(*)::int as n from requests where id = $1", [reqId]);
+    const storedOffers = await pool.query(
+      "select count(*)::int as n from offers where request_id = $1 and supplier_id = $2",
+      [reqId, "SUP-000002"]);
+    const storedDeals = await pool.query(
+      "select count(*)::int as n from deals where id = $1", [dealId]);
+    const storedAudit = await pool.query(
+      "select count(*)::int as n from audit_event where action = $1 and record_id = $2",
+      ["deal.create", dealId]);
+    ok("pg-flow: the case, its offer, its deal and its audit line are rows of the tables themselves",
+      stored.rows[0].n === 1 && storedOffers.rows[0].n === 1 &&
+      storedDeals.rows[0].n === 1 && storedAudit.rows[0].n >= 1,
+      JSON.stringify([stored.rows[0].n, storedOffers.rows[0].n,
+        storedDeals.rows[0].n, storedAudit.rows[0].n]).slice(0, 180));
+
+    const metaRows = await pool.query(
+      "select key from meta where key like $1 or key like $2 or key like $3 or key like $4",
+      ["irx:neg:" + negId, "irx:contract:" + ctrId, "irx:doc:" + docId,
+        "irx:ticket:" + ticketId]);
+    ok("pg-flow: the negotiation, the contract, the document and the ticket are meta rows of this database",
+      metaRows.rows.length === 4, metaRows.rows.length + " of 4");
   } catch (err) {
-    ok("pg-flow: test completes", false, err && err.message);
+    ok("pg-flow: the flow test completes", false, (err && err.stack) || String(err));
   } finally {
     await stopServer(server1);
     await stopServer(server2);
-    try { await pool.end(); } catch (e) {}
+    try { await pool.end(); } catch (err) {}
   }
 
   if (failures.length) {
     console.error("[irx] stage-b-pg-flow FAILED: " + failures.join(" | "));
     process.exit(1);
   }
-  console.log("[irx] stage-b-pg-flow: " + passed + " checks passed on PostgreSQL E2E chain");
+  console.log("[irx] stage-b-pg-flow: " + passed +
+    " checks passed on PostgreSQL (one chain, a real restart, isolation, permissions)");
   process.exit(0);
 }
 
-main().catch(function (err) { console.error("[irx] stage-b-pg-flow failed:", err); process.exit(1); });
+main().catch(function (err) {
+  console.error("[irx] stage-b-pg-flow failed:", (err && err.stack) || err);
+  process.exit(1);
+});
