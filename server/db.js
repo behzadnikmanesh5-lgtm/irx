@@ -1182,17 +1182,20 @@ async function read(pool) {
 
   const mapped = readResultSets(results);
   const truncated = [];
-  const capAt = function (list, rows) {
-    if (rows.length <= WINDOW[list].cap) return rows;
+  const capAt = function (list, result) {
+    if (!result || !Array.isArray(result.rows)) return result;
+    if (result.rows.length <= WINDOW[list].cap) return result;
     if (truncated.indexOf(list) === -1) truncated.push(list);
-    return rows.slice(0, WINDOW[list].cap);
+    result.rows = result.rows.slice(0, WINDOW[list].cap);
+    return result;
   };
   mapped.messages = capAt("messages", mapped.messages);
   mapped.trash = capAt("trash", mapped.trash);
   mapped.contacts = capAt("contacts", mapped.contacts);
   mapped.intake = capAt("suppliers_intake", mapped.intake);
-  if (mapped.activity.length > 200) {
-    mapped.activity = mapped.activity.slice(0, 200);
+  if (mapped.activity && Array.isArray(mapped.activity.rows) &&
+      mapped.activity.rows.length > 200) {
+    mapped.activity.rows = mapped.activity.rows.slice(0, 200);
     truncated.push("activity");
   }
   /* P1: the owner payload of the four lists, read with the document. */

@@ -258,7 +258,7 @@ async function init() {
       }
       pool = null;
       mode = "memory";
-      reason = why(err) + ": " + String((err && err.message) || err).slice(0, 160);
+      reason = why(err);
     }
   }
 
