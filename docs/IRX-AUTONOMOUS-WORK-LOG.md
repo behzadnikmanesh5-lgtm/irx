@@ -1131,3 +1131,54 @@ Artifact `browser-shots`: ۲۰ فایل (2,555,195 بایت، ID `17325353695`،
   حافظه‌ای آن را نمی‌دیدند و آزمون PG هرگز رمز نادرست نداده بود). با یک خط
   (`const db = require("./db.js")`) رفع شد (`bbde51b`) و با سه بررسی تازهٔ PG ثابت شد.
   در همان run بقیهٔ گام‌ها از جمله `browser-test` (۲۹۱) و `firefox-test` (۹۰) سبز بودند.
+
+
+
+## 44. Round 50 — the trade desk on the second-factor list, the awarded reverse auction and its bid versions across a PostgreSQL restart, and a foreign-key defect of the auction found and fixed
+
+All changes below are committed on `stage-b/verify` (code and tests in `da16696`,
+`32230c0` and `ff28ed1`; the documentation commit is the one under this section)
+and run in CI. No Merge, Deploy, Preview publish, real migration, Secret change,
+cost or real message/payment; Acquisition stayed paused. The 321-item table of
+record is `docs/IRX-ROUND-43-RECONCILIATION-321.md`: no row changed status
+(counts 205/100/13/3), and the notes of rows 80, 253 and 254 were strengthened;
+the single report of this round is `docs/IRX-ROUND-50-REPORT.md`.
+
+| # | Area | Change | File |
+|---|---|---|---|
+| 210 | MFA — the trade desk joins the second-factor list | `SECOND_FACTOR` is `["owner", "manager", "finance", "compliance", "trade"]`: by the list's own test the trade desk holds `records:all` and `records:write` (every row of the company and the right to replace it), the roadmap's A14. `selftest`: the trade role needs a second factor and the sales, supplier and auditor roles do not; a trade invitation answers 428 with a secret; activation and sign-in take the code. `http-test`: a trade account is invited, answers 428, activates and signs in with its own code (the owner-lists scenario), and in the cost scenario a trade account proves its authenticator while a sales account still signs in with its password alone and gets no secret. `irx-accounts.html`: the sentence names the roles the server lists and counts the others from the same list instead of a fixed “Seven roles”. `store-test`: the low-risk role change moves the account to `supplier` (the fabricated expiry session carries that role). | `server/rbac.js`, `irx-accounts.html`, `tools/selftest.js`, `tools/http-test.js`, `tools/store-test.js` |
+| 211 | PostgreSQL — the awarded reverse auction across a real restart | `stage-b-pg-flow-test.js` (57 → 59 checks): a public RFQ is taken, the reverse auction created on it as a draft, the supplier `SUP-000002` invited, its acceptance recorded and the round opened; a sealed bid is taken in two versions (1150 then 1130 USD) and the owner awards the first with a reason. After a real restart the auction reads back `awarded` with its chosen bid and reason, both bid versions with their prices, and the supplier's participation `accepted` — from the trade tables of migration 002 (`auctions`, `auction_participants`, `auction_bids`). | `tools/stage-b-pg-flow-test.js` |
+| 212 | Defect found on PostgreSQL — `auction-create` wrote the word “owner” into `buyer_id` | `auctions.buyer_id` is a key into `buyers` (migration 002) and the seed book has no buyer with the id `owner`; the insert failed the foreign key, the change rolled back and the route answered 503 (the server log of job `155923190031` names `auctions_buyer_id_fkey`). The auction now takes the buyer of its case (through its RFQ), or the first buyer row the book holds when the case has none — a real buyer row, never a made-up id. | `server/actions.js` |
+| 213 | The 321-item table of record | No status changed: **205 complete (63.9%), 100 partial (31.2%), 13 not done (4.0%), 3 owner (0.9%)**, sum 321, the percentages sum 100.0. Notes of rows 80 and 253: the trade desk now needs a second factor; the remaining reason is the owner's key (`OWNER_MFA_SECRET`). Note of row 254: the trade desk joined the second-factor list. No closed item reopened. | `docs/IRX-ROUND-43-RECONCILIATION-321.md` |
+
+### نتیجهٔ CI این گام (commit `ff28ed1`)
+
+run `50533998239`، job `155926651485` — **success**، Node `v22.24.0`.
+خروجی واقعی job: `selftest` **954** (در job `155925443719` روی `32230c0` خوانده و در
+همین job هم سبز)؛ `store-test` و `http-test` و `stage-a-gap` در همان job سبز
+(exit 0)؛ `outbox-test` **15**؛ `offline-test` **13**؛
+`stage-b-pg` **153** روی PostgreSQL 16.16 یک‌بارمصرف؛ `backup-pg` **15**؛
+`stage-b-pg-flow` **59** روی PostgreSQL یک‌بارمصرف (زنجیره + Restart + حراج معکوس
+اعطاشده و نسخه‌های پیشنهاد پس از Restart)؛ `browser-test` **291** با
+`Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800)؛ `firefox-test` **90** با
+`Firefox 162.0` (desktop واقعی 1280×714، phone واقعی 500×846)؛
+Artifact `browser-shots`: ۲۰ فایل (2,552,308 بایت، ID `17328012403`، SHA256
+`f81fa5ed8615beb6bec27d6aee271106647d83f67fb2ac6cd65b68320b1e11d9`).
+`migration-check` و `matrix-count` و `env-check` گام‌های پیشین همان job سبز (exit 0).
+
+نقص‌های پیدا و رفع‌شده در این گام (چرخه‌های CI):
+- run `50532887302` / job `155923190031` (روی `da16696`): سه جا افتاد —
+  `store-test` (`a role change succeeds for a low-risk role`: حساب به `trade` می‌رفت
+  که اکنون عامل دوم می‌خواهد)، `http-test` (`a trade account signs in with its
+  password alone`: آزمون نقش‌محور تک‌عاملی می‌خواست) و `stage-b-pg-flow` (بررسی تازهٔ
+  حراج: `auction-create` پاسخ ۵۰۳ داد). لاگ سرور علت واقعی را گفت:
+  `insert or update on table "auctions" violates foreign key constraint
+  "auctions_buyer_id_fkey"` — `Key (buyer_id)=(owner) is not present in table
+  "buyers"`. در همان run `selftest` (۹۵۴)، `stage-b-pg` (۱۵۳)، `backup-pg` (۱۵)،
+  `browser-test` (۲۹۱) و `firefox-test` (۹۰) سبز بودند.
+- run `50533617630` / job `155925443719` (روی `32230c0`): فقط `http-test`، یک بررسی:
+  آزمون هزینه `trade.accepted === 428` را می‌خواند، ولی یاری‌گر وضعیت آخرین
+  accept را برمی‌گرداند (۲۰۰ پس از کد) و نشانهٔ نقش همان authenticator است؛ در
+  `ff28ed1` اصلاح شد. در همان run `selftest` (۹۵۴)، `store-test` (exit 0)،
+  `stage-b-pg` (۱۵۳)، `backup-pg` (۱۵)، `stage-b-pg-flow` (۵۹)، `browser-test`
+  (۲۹۱) و `firefox-test` (۹۰) سبز بودند.

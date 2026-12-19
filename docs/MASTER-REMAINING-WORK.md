@@ -164,6 +164,8 @@
 
 | دور ۴۹ — فیلتر کاتالوگ ایستا در Firefox واقعی، پنجرهٔ ورود و step کد TOTP پس از Restart واقعی روی PostgreSQL، و رفع نقص بارنکردن `db` در `server/auth.js` | **انجام شد (دور ۴۹)** | `tools/firefox-test.js`: `catalogueSuite` در دو اندازه (۷ بررسی در هر برچسب؛ ۹۰ بررسی)؛ `tools/stage-b-pg-flow-test.js`: ۵۷ بررسی (پنجرهٔ ۵ تلاش نادرست و step کد حساب finance پس از Restart از `meta`)؛ `server/auth.js`: `const db = require("./db.js")` (نقص واقعی: پنجره روی PostgreSQL فقط در حافظه بود)؛ `server/mfa.js`: توضیح صادقانهٔ step پایدار؛ `tools/selftest.js`: بررسی step ذخیره‌شده؛ `docs/IRX-ROUND-43-RECONCILIATION-321.md`: شمارش ۲۰۵/۱۰۰/۱۳/۳ (بی‌تغییر در وضعیت ردیف‌ها)؛ CI run `50528231065` / job `155908607871` |
 
+| دور ۵۰ — نقش trade در فهرست عامل دوم، حراج معکوس اعطاشده و نسخه‌های پیشنهاد پس از Restart واقعی روی PostgreSQL، و رفع نقص کلید خارجی حراج | **انجام شد (دور ۵۰)** | `server/rbac.js`: `SECOND_FACTOR` با `trade`؛ `irx-accounts.html`: شمارش نقش‌ها از فهرست سرور؛ `server/actions.js`: `buyerId` حراج از پروندهٔ خودش (نقص واقعی: `owner` در `buyers` نبود و FK روی PostgreSQL شکست → ۵۰۳)؛ `tools/stage-b-pg-flow-test.js`: ۵۹ بررسی (حراج: دعوت/پذیرش/بازکردن/دو نسخهٔ پیشنهاد/اعطا با دلیل، و خواندن پس از Restart)؛ `tools/selftest.js`: ۹۵۴ بررسی (حساب trade)؛ `tools/http-test.js`: حساب trade با کد، sales تک‌عاملی؛ `tools/store-test.js`: تغییر نقش کم‌خطر به supplier؛ CI run `50533998239` / job `155926651485`؛ جدول ۳۲۱: ۲۰۵/۱۰۰/۱۳/۳ (بی‌تغییر در وضعیت؛ شاهد ۸۰/۲۵۳/۲۵۴) |
+
 هر گامی که در این جدول نیست، همان‌گونه که در جدول‌های بالا آمده باز است. شاهد
 این ردیف‌ها commit کد `cbd7007` و run `50352841752` (job `155334350287`،
 **success**، 57s) است؛ `stage-b-pg` 136 بررسی، `browser-test` 137 بررسی،
