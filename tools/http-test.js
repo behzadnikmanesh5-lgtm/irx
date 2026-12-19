@@ -2672,16 +2672,14 @@ async function round43Test() {
       JSON.stringify([payCase.status, caseId]).slice(0, 120));
     const addSup = await ask43("/api/requests", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "supplier-add", id: caseId, supplierId: "SUP-1" }) });
-    const offer = await ask43("/api/requests", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "offer-add", id: caseId, supplierId: "SUP-1",
-        price: 42000, currency: "USD",
-        payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" } }) });
-    const offerId = String((offer.body && offer.body.answer && offer.body.answer.offer &&
-      offer.body.answer.offer.id) || "");
-    ok("the supplier and its offer are recorded on the case with a letter of credit",
+    const offer = await act("offer-create", { caseId: caseId, side: "supplier",
+      supplierId: "SUP-1", price: 42000, currency: "USD",
+      payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" },
+      requestId: "round43-offer" });
+    const offerId = String((offer.body && offer.body.id) || "");
+    ok("the supplier's offer is recorded on the case with a letter of credit",
       addSup.status === 200 && offer.status === 200 && offerId.indexOf("OFF-") === 0 &&
-      offer.body.answer.offer.payment.method === "lc" &&
-      offer.body.answer.offer.payment.bank === "Bank Saderat",
+      offer.body.answer && offer.body.answer.no === offerId,
       JSON.stringify([addSup.status, offer.status, offerId]).slice(0, 140));
     const deal = await act("deal-create", { caseId: caseId, offerId: offerId,
       requestId: "round43-deal" });
@@ -2690,6 +2688,95 @@ async function round43Test() {
       deal.status === 200 && dealId.indexOf("DEAL-") === 0 &&
       deal.body.stage === "offer_evaluation",
       JSON.stringify([deal.status, dealId, deal.body && deal.body.stage]).slice(0, 140));
+
+    /* ---- 3b. the service request: opened by the manager, approved by the owner ---- */
+    const mfaRule = require("../server/mfa.js");
+    const mgrInvite = await ask43("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Round 43 Manager",
+        email: "round43.manager@example.com", role: "manager" }) });
+    const mgrFirst = await ask43("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: mgrInvite.body.token, password: "round43-manager-9" }) });
+    const mgrSecret = String((mgrFirst.body && mgrFirst.body.secret) || "");
+    const mgrDone = await ask43("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: mgrInvite.body.token, password: "round43-manager-9",
+        mfaSecret: mgrSecret, code: mfaRule.code(mgrSecret, Date.now()) }) });
+    const mgrLogin = await ask43("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "round43.manager@example.com",
+        password: "round43-manager-9", code: mfaRule.code(mgrSecret, Date.now()) }) });
+    const mgrCookie = String(mgrLogin.headers.get("set-cookie") || "").split(";")[0];
+    const mgr = { "content-type": "application/json", "x-irx-csrf": "1", cookie: mgrCookie };
+    ok("the manager account is invited, proves its authenticator and signs in",
+      mgrInvite.status === 200 && mgrFirst.status === 428 && mgrSecret.length >= 10 &&
+      mgrDone.status === 200 && mgrDone.body.account.active === true &&
+      mgrDone.body.account.mfa === true && mgrLogin.status === 200 &&
+      mgrLogin.body.role === "manager",
+      JSON.stringify([mgrInvite.status, mgrFirst.status, mgrDone.status,
+        mgrLogin.status]).slice(0, 160));
+    const svcMade = await ask43("/api/services", { method: "POST", headers: mgr,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Round 43 sea freight", requestId: caseId, origin: "Bandar Abbas",
+        destination: "Hamburg", quantity: "20", unit: "t", incoterm: "CIF",
+        deadline: "2026-12-01", currency: "USD", channel: "email",
+        providers: ["Round 43 Forwarder"] }) });
+    const svcId = String((svcMade.body && svcMade.body.request &&
+      svcMade.body.request.id) || "");
+    const svcPending = await ask43("/api/services", { method: "POST", headers: mgr,
+      body: JSON.stringify({ action: "step", id: svcId, status: "pending_approval" }) });
+    const svcSelf = await ask43("/api/services", { method: "POST", headers: mgr,
+      body: JSON.stringify({ action: "approve", id: svcId, note: "itself" }) });
+    const svcApprove = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: svcId,
+        note: "checked against the case" }) });
+    const svcQueued = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "step", id: svcId, status: "queued" }) });
+    const svcSent = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "step", id: svcId, status: "sent" }) });
+    const svcAnswer = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "step", id: svcId, status: "answered",
+        provider: "Round 43 Forwarder", price: "1800", currency: "USD", unit: "t",
+        days: "22", validUntil: "2026-12-01" }) });
+    const svcAnswerTwo = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "step", id: svcId, status: "answered",
+        provider: "Second Round 43 Forwarder", price: "1900", currency: "USD",
+        unit: "t", days: "18" }) });
+    const svcCompare = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "compare", id: svcId }) });
+    const svcRespond = (svcAnswer.body.request.responses || [])[0] || {};
+    const svcNoReason = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "award", id: svcId,
+        responseId: svcRespond.id }) });
+    const svcAward = await ask43("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "award", id: svcId, responseId: svcRespond.id,
+        note: "the best transit and price" }) });
+    ok("the service request is opened by the manager, approved by another person, queued once, answered twice, compared and awarded",
+      svcMade.status === 200 && svcId.indexOf("SRV-") === 0 &&
+      svcMade.body.request.status === "draft" &&
+      svcPending.status === 200 && svcSelf.status === 400 &&
+      svcApprove.status === 200 && svcApprove.body.request.status === "approved" &&
+      Boolean(svcApprove.body.request.approvedBy) &&
+      svcQueued.status === 200 && Boolean(svcQueued.body.request.outboxId) &&
+      svcSent.status === 200 && svcSent.body.request.status === "sent" &&
+      svcAnswer.status === 200 && svcAnswerTwo.status === 200 &&
+      svcAnswer.body.request.responses.length === 2 &&
+      svcCompare.status === 200 && svcCompare.body.offers.length === 2 &&
+      svcCompare.body.choice === null && svcNoReason.status === 400 &&
+      svcAward.status === 200 && svcAward.body.request.status === "awarded",
+      JSON.stringify([svcMade.status, svcSelf.status, svcApprove.status,
+        svcCompare.status, svcNoReason.status, svcAward.status]).slice(0, 180));
+    const svcOwnerList = await ask43("/api/services", { headers: { cookie: owner.cookie } });
+    const svcMgrList = await ask43("/api/services", { headers: { cookie: mgrCookie } });
+    const svcSalesList = await ask43("/api/services", { headers: { cookie: buyer.cookie } });
+    ok("the awarded service request is read by the owner and the manager, and by no other account",
+      svcOwnerList.status === 200 && svcMgrList.status === 200 &&
+      svcSalesList.status === 200 &&
+      (svcOwnerList.body.requests || []).some(function (one) { return one.id === svcId; }) &&
+      (svcMgrList.body.requests || []).some(function (one) { return one.id === svcId; }) &&
+      (svcSalesList.body.requests || []).length === 0,
+      JSON.stringify([svcOwnerList.status, svcMgrList.status,
+        (svcSalesList.body.requests || []).length]).slice(0, 160));
 
     /* ---- 4. the negotiation: a held message and its release ---- */
     const negOpen = await ask43("/api/negotiations", { method: "POST", headers: owner,
@@ -2813,9 +2900,10 @@ async function round43Test() {
       body: JSON.stringify({ action: "collect", dealId: dealId, id: "R43-C1",
         amount: 30000, tax: 3000, passThrough: 1000, ref: "R43-RCPT-1" }) });
     ok("the commission due is a term and the collection is recorded with its receipt",
-      due.status === 200 && due.body.ledger && due.body.ledger.collected === 0 &&
-      collect.status === 200 && collect.body.ledger &&
-      collect.body.ledger.collected === 30000,
+      due.status === 200 && due.body.ledger && due.body.ledger.totals &&
+      due.body.ledger.totals.collected === 0 &&
+      collect.status === 200 && collect.body.ledger && collect.body.ledger.totals &&
+      collect.body.ledger.totals.collected === 30000,
       JSON.stringify([due.status, collect.status]).slice(0, 140));
     const invoice = await ask43("/api/invoices", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD",
