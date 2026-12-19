@@ -6444,8 +6444,9 @@ async function costTest() {
     const managerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: manager.cookie };
     const trade = await signInAs("Sara Karimi", "sara@example.com", "trade", "cotton-market-7");
-    ok("a trade account signs in with its password alone", trade.status === 200 &&
-      trade.body && trade.body.role === "trade" && !trade.secret, "status " + trade.status);
+    ok("a trade account proves its authenticator and signs in with its password and its own code",
+      trade.status === 200 && trade.body && trade.body.role === "trade" &&
+      trade.accepted === 428 && Boolean(trade.secret), "status " + trade.status);
     const tradeHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: trade.cookie };
     const sales = await signInAs("Nima Rad", "nima@example.com", "sales", "silver-lining-3");

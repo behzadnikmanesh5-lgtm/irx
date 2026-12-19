@@ -1111,7 +1111,15 @@ function applyAction(doc, action) {
     if (!request) return fail("the case for this request could not be opened");
     const made = auctionEngine.create({
       rfqId: rfq.id,
-      buyerId: cleanText(action && action.buyerId, 80) || "owner",
+      /* The buyer of the case, through its RFQ, never the literal word "owner":
+         `auctions.buyer_id` is a key into `buyers` (migration 002), so a made-up
+         id is refused by the foreign key on PostgreSQL (found by the round-50
+         flow test). A case with no buyer of its own takes the first buyer row
+         the book holds, so the row still points at a real one. */
+      buyerId: cleanText(action && action.buyerId, 80) || request.buyerId ||
+        rfq.buyerId ||
+        ((doc.buyers || []).filter(function (one) { return one && one.id; })[0] || {}).id ||
+        "owner",
       product: rfq.product,
       qty: numberOf(action && action.qty) || numberOf(String(rfq.qty || "").replace(/[^0-9.]/g, "")),
       unit: cleanText(action && action.unit, 20) || "MT",

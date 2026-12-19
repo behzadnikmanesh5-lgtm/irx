@@ -761,14 +761,14 @@ async function main() {
   assert.strictEqual(accounts.live(sessionId).role, "sales",
     "the session is reloaded when metadata reads recover");
 
-  const changedRole = await accounts.setRole(accountId, "trade", "owner");
+  const changedRole = await accounts.setRole(accountId, "supplier", "owner");
   assert.strictEqual(changedRole.ok, true, "a role change succeeds for a low-risk role");
   assert.strictEqual(accounts.live(sessionId), null,
     "a role change ends sessions in this process");
   assert.strictEqual(JSON.parse(meta.get("irx:session:" + sessionId)).ended, true,
     "a role change persists the session revocation");
 
-  sessionRecord.role = "trade";
+  sessionRecord.role = "supplier";
   sessionRecord.at = Date.now() - (accounts.sessionHours() * 3600 * 1000) - 1000;
   sessionRecord.ended = false;
   meta.set("irx:session:" + sessionId, JSON.stringify(sessionRecord));
