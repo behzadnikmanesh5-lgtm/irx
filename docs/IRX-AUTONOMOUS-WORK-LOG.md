@@ -982,3 +982,52 @@ Artifact `browser-shots`: ۱۸ فایل (2,488,052 بایت، ID `17315856902`،
 - در `server/store.js` مسیر listing در حالت بدون پایگاه‌داده خط Audit را روی همان trail
   حافظه می‌گذارد (`remember_audit`)، وگرنه `/api/audit` در حافظه خط فهرست را نمی‌دید؛ در
   PostgreSQL خط در همان تراکنش رکورد نوشته می‌شود و تکرار نمی‌شود.
+
+
+
+## 41. Round 47 — the CRUD of listings and My Lists completed (delete and restore), the portal's own panels, and the portal driven as a real user in Chrome
+
+All changes below are committed on `stage-b/verify` (code and tests in `3b2f518`; the
+two browser-test corrections in `973d023` and `0d401b7`; the documentation commit is the
+one under this section) and run in CI. No Merge, Deploy, Preview publish, real migration,
+Secret change, cost or real message/payment; Acquisition stayed paused. The 321-item table
+of record is `docs/IRX-ROUND-43-RECONCILIATION-321.md`; no status changed in this round
+(counts 201/103/14/3) and the evidence notes of rows 137, 138, 190 were strengthened;
+the single report of this round is `docs/IRX-ROUND-47-REPORT.md`.
+
+| # | Area | Change | File |
+|---|---|---|---|
+| 190 | Listings — delete and restore | `delete` action: a listing is kept and marked `deleted` (`deletedAt`, history, audit `listing.delete`); it leaves the catalogue and every other account's view (a direct read by another account is refused 403, its owner and the company roles read it with `status:"deleted"`), `update` and `publish` on it are conflicts (409, “restore it to draft first”). `restore` action: brings it back in draft (`listing.restore`), the same status a draft has; publishing again puts it back in the catalogue with a fresh rank. | `server/listings.js` |
+| 191 | My Lists — soft delete and restore | `list-delete` no longer removes the row: the record is kept with `deleted:true`, a direct read answers 404, the active list is gone and its name is free for a new list; `list-restore` brings it back with its items as they were (`mylist.restore`); `GET /api/listings?kind=mylists&deleted=1` lists the deleted lists of the account (another account sees none). Rename/add/remove on a deleted list are 404. | `server/listings.js`, `server/index.js` |
+| 192 | Command Center — the move form and the deleted lists | The move form offers `delete` and `restore` beside publish/archive/draft; a “Deleted lists” panel with its own load button and a restore button for each deleted list (`data-room-act='ml-restore|<id>'`); Persian and English labels. | `irx-command.html` |
+| 193 | Portal — My listings and My Lists, real operations | A “My listings” panel for the account that may write: the create/edit form (product, country, category, path, MOQ, unit, description, specifications), the edit button (form filled from the listing), publish / archive / back to draft / delete / restore buttons per row, and the server's error shown in the form. My Lists: rename (form per list), delete and restore, deleted lists shown separately with their restore button, the add form lists only published listings, the server's duplicate-name error shown. `textarea` joined the portal's field style. | `irx-portal.html` |
+| 194 | PostgreSQL — the deleted rows across a restart | `stage-b-pg-flow-test.js` (51 → 54 checks): a listing and a saved list (with one item) are deleted before the real restart; after it the deleted listing reads back `status:"deleted"`, the deleted saved list reads under `deleted=1` (`deleted:true`, one item) and a direct read is 404, then both are restored (listing to draft, list with its item) and the restored list reads back by id. | `tools/stage-b-pg-flow-test.js` |
+| 195 | Tests — HTTP and self-test | `round46Test` extended: a deleted listing hidden from the catalogue and from another account (403), its owner reads it, update and publish conflict (409), another supplier's restore is 403, restore puts it back in draft and a second restore is a conflict; the deleted saved list read under `deleted=1`, gone from the active lists, another customer's restore is 403, restore brings it back and a second restore is a conflict; the audit trail holds `listing.delete`, `listing.restore`, `mylist.restore`. `selftest` extended with the same rules in memory; the page checks name the new portal buttons and forms and the room's delete/restore options. | `tools/http-test.js`, `tools/selftest.js` |
+| 196 | Chrome — the portal's listings and My Lists driven as a person | New `portalListingsScenario` in `tools/browser-test.js` (phone 430×932 and desktop 1280×800): the supplier's empty listing is refused by the server and the form shows the error; registers a listing; the edit button fills the form and the new MOQ saves; publish, archive, back to draft, publish again through the row's buttons; the buyer signs in, searches with the search form and filters by the trade path (a non-matching path hides the listing, the matching one finds it), opens the inquiry form and sends it, creates a list, adds the published listing, renames the list, removes the item, gets the server's duplicate-name error, deletes the list and restores it; the supplier deletes and restores its listing and publishes it again; another supplier sees none of the first supplier's own listings and none of the buyer's lists. Every click is the page's button and every submit its form; the two expected 4xx answers are cleared from the browser's resource log as the command gate's 401 is, and the page's own errors are checked at the end. | `tools/browser-test.js` |
+| 197 | Two corrections found by CI | In the portal's add form the new list is chosen by its name from the select's options (the list id is not known to the test); the listing id is read from the row's own `small` element (the joined cell text runs into the next cell, so a pattern over it took the country with the id). | `tools/browser-test.js` |
+
+
+### نتیجهٔ CI این گام (commit `0d401b7`)
+
+run `50513450808`، job `155862623086` — **success** (2m3s)، Node `v22.24.0`.
+خروجی واقعی job: `selftest` و `store-test` و `http-test` (با بررسی‌های تازهٔ حذف/بازیابی) و
+`stage-a-gap` در همان job سبز (exit 0)؛ `outbox-test` **15**؛ `offline-test` **13**؛
+`stage-b-pg` **153** روی PostgreSQL 16.16 یک‌بارمصرف؛ `backup-pg` **15**؛
+`stage-b-pg-flow` **54** روی PostgreSQL یک‌بارمصرف (زنجیرهٔ کامل + Restart + جداسازی +
+حذف و بازیابی فهرست و فهرست‌های من پس از Restart)؛
+`browser-test` **269** با `Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800 —
+دو سناریوی تازهٔ `portalListingsScenario` در هر دو viewport اجرا شد)؛
+`firefox-test` **51** با `Firefox 162.0` (desktop واقعی 1280×714، phone واقعی 500×846)؛
+Artifact `browser-shots`: ۱۸ فایل (2,489,191 بایت، ID `17320350824`،
+SHA256 `a31dbeed1799aca9b8740f73bc88df5398412231e77042aff4dccadd32012acf`).
+`migration-check` و `matrix-count` و `env-check` گام‌های پیشین همان job سبز (exit 0).
+
+نقص‌های پیدا و رفع‌شده در این گام (چرخه‌های CI):
+- run `50513039505` / job `155861356692`: فقط در `browser-test` افتاد —
+  `portal-listings/*: the published listing is added to the list and shown with its product`.
+  علت: شناسهٔ فهرست کالا با الگو روی متن ردیف خوانده می‌شد و چون متن خانه‌های جدول بدون
+  فاصله به هم می‌چسبد، کد کشور هم به شناسه افزوده می‌شد (`LST-…IR`) و `list-add` با
+  `listingId` نادرست ۴۰۰ می‌گرفت. اکنون شناسه از عنصر `small` خود ردیف خوانده می‌شود
+  (`0d401b7`).
+- در همان آزمون، انتخاب فهرست تازه در فرم افزودن با شناسهٔ کالا انجام می‌شد؛ اکنون گزینهٔ
+  فهرست با نام آن از میان گزینه‌های `#mlPick` انتخاب می‌شود (`973d023`).
