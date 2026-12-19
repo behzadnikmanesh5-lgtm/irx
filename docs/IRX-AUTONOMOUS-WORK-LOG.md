@@ -1031,3 +1031,56 @@ SHA256 `a31dbeed1799aca9b8740f73bc88df5398412231e77042aff4dccadd32012acf`).
   (`0d401b7`).
 - در همان آزمون، انتخاب فهرست تازه در فرم افزودن با شناسهٔ کالا انجام می‌شد؛ اکنون گزینهٔ
   فهرست با نام آن از میان گزینه‌های `#mlPick` انتخاب می‌شود (`973d023`).
+
+
+
+## 42. Round 48 — the public catalogue's own filter (search, market, origin), the structured MOQ in the public supplier intake, and the portal driven in a real Firefox
+
+All changes below are committed on `stage-b/verify` (code and tests in `d4d96b3`,
+`f87ce81` and `861facf`; the documentation commit is the one under this section)
+and run in CI. No Merge, Deploy, Preview publish, real migration, Secret change,
+cost or real message/payment; Acquisition stayed paused. The 321-item table of
+record is `docs/IRX-ROUND-43-RECONCILIATION-321.md`, updated in round 48 (four
+rows to complete: 15, 131, 132, 136; counts 205/99/14/3); the single report of
+this round is `docs/IRX-ROUND-48-REPORT.md`.
+
+| # | Area | Change | File |
+|---|---|---|---|
+| 198 | Public supplier intake — the structured MOQ | `PUBLIC_FIELDS` now carries `moq` (the supplier's own figure, shown so a buyer can judge the lot without asking; it is not a price); `registration()` reads `moq` (`clean(body.moq, 80)`) into the record; `viewFile()` returns it. `/api/intake` items return `moq` (the owner's queue reads what the supplier declared). Nothing private joins the public card: no company, contact, e-mail or file name. | `server/showcase.js`, `server/index.js` |
+| 199 | Static catalogue — its own filter in the page | `cataloguePage`, `catalogueCards` and `CATALOGUE_FILTER`: the generated `/products/` and `/fa/products/` pages carry a `role="search"` form — the search box (`data-cat-search`), the market select (`data-cat-market`, every market of the catalogue), the origin select (`data-cat-country`, every country that has a product) — the count line (`data-cat-count`, `aria-live`), the no-match text (`data-cat-empty`) and one inline script that hides a card that does not match, updates the count and shows the no-match text: no request and nothing loaded from another host, every card on the page from the first load. Each card carries its words (`data-words`: name, market, MOQ, specifications), its market key (`data-cat`) and its origin (`data-origin`). New Persian and English labels in `T`; `.filters` CSS; `.card[hidden]{display:none}`. | `tools/pages.js` |
+| 200 | Firefox — the portal driven end to end | The owner invites two role accounts by the server's own route (`POST /api/accounts` invite, then each accepts its token with a password: `firefox.supplier@example.com` as supplier, `firefox.buyer@example.com` as sales); new `portalSuite` after each `pageSuite` (desktop and phone, 12 checks per label): the portal loads; the supplier signs in and the form shows; an empty listing is refused by the server and the form shows its error; a listing registers as a draft; the publish button puts it in the catalogue (the id read from the row's own `small`); no horizontal overflow with a listing (a screenshot per label); the buyer signs in and the catalogue and My Lists show; the search finds the listing with its Export label; a list is created; the listing is added and shown with its product; the list is deleted and moves to the deleted lists with its restore button; it is restored with its item. | `tools/firefox-test.js` |
+| 201 | Chrome — the public catalogue's filter driven as a person | New `catalogueScenario` in each viewport (phone 430×932 and desktop 1280×800, 11 checks per viewport): the catalogue loads with its filter and every card; the count line names the number of cards; the search "saffron" leaves only the two matching cards; a search with no match hides every card and shows the no-match text; the market "rugs" leaves only that market's two cards; the origin "IR" keeps every card; the filtered page has no overflow and declares its language, direction and viewport; the Persian page filters in RTL with its own word ("زعفران"); the Persian page declares `lang=fa`, `dir=rtl`, its viewport and title with no overflow (a direct shape check, since `layout()` asserts English LTR). | `tools/browser-test.js` |
+| 202 | Tests — self-test, HTTP and site | `selftest`: a supplier file keeps the MOQ it declared, the approved public card carries it, `viewFile` returns it and `PUBLIC_FIELDS` contains `moq`. `http-test` (`round46Test`, step 8c): `POST /api/public/supplier` with `moq:"MOQ 2 kg"` → the owner's `/api/intake` row has it → the intake move to approved → `GET /api/public/showcase` card has it and the public text carries neither the e-mail nor the company. `site-test`: three checks per language — the filter elements and the script are in the page; every card carries its market, origin and words; the selects list every market and every origin and the no-match text is there. | `tools/selftest.js`, `tools/http-test.js`, `tools/site-test.js` |
+| 203 | Chrome — the race in the portal scenario's buyer steps | The first version sent the export search first; in the phone viewport the sign-in's own read already puts the just-published listing on the page and it is the only published listing, so the "found" wait was satisfied by the sign-in's render before the search's answer arrived; the test then filled the form and submitted the domestic filter while the export search was still in flight — the portal renders from its state and rebuilds its form on every answer, so the late answer rebuilt the form and lost the filled values. The filter now goes first (a row that was there, hidden only by the filter's own answer), then the search (only its own answer shows the row again), then the filter hides it again and clearing the filter (`path=""`) finds it again. The three checks keep their names; nothing is weakened. | `tools/browser-test.js` |
+| 204 | The 321-item table of record | Four rows to complete with the code and tests named above: 15 and 136 (the structured MOQ in the public supplier intake, the card and the owner's queue), 131 and 132 (the static catalogue's own search and its market and origin filters in both languages, driven in Chrome). Counts read from the table: **205 complete (63.9%), 99 partial (30.8%), 14 not done (4.4%), 3 owner (0.9%)**, sum 321, the percentages sum 100.0. No closed item reopened; the round-44–47 rows untouched. | `docs/IRX-ROUND-43-RECONCILIATION-321.md` |
+
+### نتیجهٔ CI این گام (commit `861facf`)
+
+run `50520877622`، job `155885727484` — **success** (1m50s)، Node `v22.24.0`.
+خروجی واقعی job: `selftest` و `store-test` و `http-test` (با گام ۸c برای MOQ) و
+`stage-a-gap` در همان job سبز (exit 0)؛ `outbox-test` **15**؛ `offline-test` **13**؛
+`stage-b-pg` **153** روی PostgreSQL 16.16 یک‌بارمصرف؛ `backup-pg` **15**؛
+`stage-b-pg-flow` **54** روی PostgreSQL یک‌بارمصرف؛
+`browser-test` **291** با `Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800 —
+`catalogueScenario` در هر دو viewport و ترتیب تازهٔ خریدار)؛
+`firefox-test` **76** با `Firefox 162.0` (desktop واقعی 1280×714، phone واقعی 500×846 —
+`portalSuite` در هر دو برچسب)؛ Artifact `browser-shots`: ۲۰ فایل (2,555,247 بایت،
+ID `17322916850`، SHA256 `d2ce08a003f50b8f921f75b47672a4a190217f2bdbb61b21b140710b9efe75b7`).
+`migration-check` و `matrix-count` و `env-check` گام‌های پیشین همان job سبز (exit 0).
+
+نقص‌های پیدا و رفع‌شده در این گام (چرخه‌های CI):
+- run `50518310200` / job `155877727225`: فقط در `http-test` افتاد —
+  `round 46: the public supplier file keeps the MOQ it declared and the approved showcase card carries it ([200,null,200,"MOQ 2 kg"])`.
+  فایل MOQ خود را نگه می‌داشت و کارت عمومی نشان می‌داد، ولی صف `/api/intake` فیلد را
+  برنمی‌گرداند؛ با یک خط (`moq: item.moq || ""`) رفع شد (`f87ce81`). در همان run
+  `firefox-test` با `portalSuite` تازه (۷۶) سبز بود.
+- run `50519422514` / job `155881203063` (روی `f87ce81`): فقط در `browser-test` افتاد —
+  `portal-listings/phone: the trade path filter hides the listing when the path does not match`.
+  علت: رقابت در ترتیب خود آزمون بود، نه ایراد صفحه — در viewport تلفن، خواندنِ خودِ ورود
+  فهرست تازه‌منتشرشده را روی صفحه می‌گذارد و همان تنها فهرست منتشرشده است، پس `found`
+  به‌جای پاسخ جست‌وجو با همان رندر ورود برآورده می‌شد؛ آزمون فرم را پر می‌کرد و فیلتر
+  `domestic` را می‌فرستاد در حالی که جست‌وجوی `export` هنوز در راه بود؛ درگاه پاسخ را از
+  state خودش می‌سازد و فرم را از نو می‌سازد، پس پاسخ دیررس مقادیر پر‌شده را از دست
+  می‌داد. اکنون فیلتر اول و جست‌وجو دوم است، یک درخواست در هر زمان (`861facf`).
+- در همان run `50519422514` بقیهٔ گام‌ها (`http-test`، `selftest`، `stage-b-pg` ۱۵۳،
+  `backup-pg` ۱۵، `stage-b-pg-flow` ۵۴، `firefox-test` ۷۶) سبز بودند.
