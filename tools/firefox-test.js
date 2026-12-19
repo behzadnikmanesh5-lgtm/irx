@@ -79,12 +79,22 @@ async function drive(port, method, path, body) {
   return answer.value === undefined ? answer : answer.value;
 }
 
+/* The WebDriver protocol runs this string as the BODY of a function, so a script
+   written as an expression yields nothing unless it is returned. Chrome's
+   DevTools protocol evaluates the same text as an expression, which is why the
+   one suite writes `(function(){…})()` and this one has to say `return`. */
+function body(script) {
+  const text = String(script || "").trim();
+  if (/^return\b/.test(text)) return text;
+  return "return " + text;
+}
+
 async function waitFor(port, session, expression, timeout) {
   const until = Date.now() + (timeout || 10000);
   while (Date.now() < until) {
     try {
       const answer = await drive(port, "POST", "/session/" + session + "/execute/sync", {
-        script: expression, args: []
+        script: body(expression), args: []
       });
       if (answer) return true;
     } catch (err) { /* the page is still loading or the node is not there yet */ }
@@ -95,8 +105,18 @@ async function waitFor(port, session, expression, timeout) {
 
 async function run(port, session, script) {
   return drive(port, "POST", "/session/" + session + "/execute/sync",
-    { script: script, args: [] });
+    { script: body(script), args: [] });
 }
+
+  /* The requests the page itself makes need the signed-in cookie, and a script
+     that fetches is a promise this protocol does not wait for unless the script
+     calls its callback. A plain XMLHttpRequest in the same-origin page does wait,
+     so the page's own records are read that way here and the session is never
+     handed out of the browser. */
+  const FIRST_CASE = "(function(){var x=new XMLHttpRequest();" +
+    "x.open('GET','/api/requests',false);x.setRequestHeader('Accept','application/json');x.send();" +
+    "try{var d=JSON.parse(x.responseText||'{}');var rows=(d&&d.requests)||[];" +
+    "return rows.length?String(rows[0].id):'';}catch(err){return '';}})()";
 
 async function shot(port, session, name) {
   try {
@@ -125,7 +145,7 @@ const MEASURE = "(function(){var v=document.getElementById('view');" +
   "viewport:Boolean(document.querySelector('meta[name=viewport]'))};})()";
 
 const ROOMS = [
-  ["emailMgmt", "#view form", "email"],
+  ["emailMgmt", "[data-room-act=mail-load]", "email"],
   ["opportunities", "#oppLoadForm", "opportunities"],
   ["users", "#usrInviteForm", "users"],
   ["services", "#svcCreateForm", "services"],
@@ -218,7 +238,9 @@ async function pageSuite(port, session, label, width, height) {
   await shot(port, session, "firefox-command-fa-" + label);
 
   /* The rooms of this release: each loads its own page in the second engine,
-     shows its form and its load button, and does not push the page sideways. */
+     shows its form and its load button, and does not push the page sideways.
+     The email page has buttons and no form (its read and its queue row are
+     actions, not a form), so it is measured by its buttons alone. */
   for (const room of ROOMS) {
     await run(port, session, "location.hash='#/" + room[0] + "';true");
     const shown = await waitFor(port, session,
@@ -230,7 +252,8 @@ async function pageSuite(port, session, label, width, height) {
       "forms:v?v.querySelectorAll('form').length:0," +
       "buttons:v?v.querySelectorAll('button').length:0};})()");
     ok(label + ": the " + room[2] + " page renders in Firefox with no horizontal overflow",
-      shown && shape && shape.buttons >= 1 && shape.forms >= 1 &&
+      shown && shape && shape.buttons >= 1 &&
+      (room[0] === "emailMgmt" ? true : shape.forms >= 1) &&
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }
@@ -242,20 +265,20 @@ async function pageSuite(port, session, label, width, height) {
   await run(port, session,
     "document.querySelector(\"[data-room-act='mail-load']\").click();true");
   const mailShown = await waitFor(port, session,
-    "document.getElementById('view').textContent.indexOf('Received') >= 0", 10000);
+    "document.getElementById('view').textContent.indexOf('Correspondence') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('مکاتبات') >= 0", 10000);
   ok(label + ": the correspondence is read from the server in Firefox", mailShown);
   await run(port, session,
     "document.querySelector(\"[data-room-act='mail-queue']\").click();true");
   const queueShown = await waitFor(port, session,
-    "document.getElementById('view').textContent.indexOf('Durable') >= 0", 10000);
+    "document.getElementById('view').textContent.indexOf('Outbox') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('صندوق') >= 0", 10000);
   ok(label + ": the outbox state is read from the server in Firefox", queueShown);
 
   /* The opportunities page reads the matching engine for a real case. */
   await run(port, session, "location.hash='#/opportunities';true");
   await waitFor(port, session, "!!document.getElementById('oppLoadForm')", 8000);
-  const caseId = await run(port, session,
-    "(async function(){var r=await fetch('/api/requests',{headers:{Accept:'application/json'}});" +
-    "var d=await r.json();var rows=(d&&d.requests)||[];return rows.length?String(rows[0].id):'';})()");
+  const caseId = await run(port, session, FIRST_CASE);
   if (caseId) {
     await run(port, session,
       "(function(){var el=document.getElementById('oppCaseIn');el.value=" + JSON.stringify(caseId) +

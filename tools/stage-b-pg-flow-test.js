@@ -253,12 +253,21 @@ async function main() {
     const reqRow = ((reqAfter.body && reqAfter.body.requests) || []).filter(function (one) {
       return one && one.id === reqId;
     })[0] || {};
-    ok("pg-flow: the case and its cheque payment survive the restart",
+    const stateAfter = await ask(port2, "/api/state", { headers: { cookie: owner2.cookie } });
+    const stateData = (stateAfter.body && stateAfter.body.data) || {};
+    const dealRow = (stateData.deals || []).filter(function (one) {
+      return one && one.id === dealId;
+    })[0] || {};
+    ok("pg-flow: the case, its cheque payment and its deal survive the restart",
       reqAfter.status === 200 && reqRow.id === reqId &&
       reqRow.payment && reqRow.payment.chequeNo === "CH-PGF-1" &&
-      (reqRow.suppliers || []).some(function (one) { return one.id === "SUP-000002"; }) &&
+      reqRow.destCountry === "DE" &&
+      stateAfter.status === 200 && dealRow.id === dealId &&
+      String(dealRow.supplierId || "") === "SUP-000002" &&
       (reqRow.offers || []).some(function (one) { return one.id === offerId; }),
-      JSON.stringify([reqAfter.status, reqRow.id, reqRow.payment]).slice(0, 180));
+      JSON.stringify([reqAfter.status, reqRow.id, reqRow.payment,
+        (reqRow.offers || []).length, dealRow.id,
+        (reqRow.suppliers || []).length]).slice(0, 220));
 
     const negAfter = await ask(port2, "/api/negotiations?id=" + encodeURIComponent(negId),
       { headers: { cookie: owner2.cookie } });

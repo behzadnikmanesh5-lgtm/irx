@@ -730,7 +730,7 @@ async function roomsScenario(page, viewport) {
       "lang:document.documentElement.lang,dir:document.documentElement.dir};})()");
     ok(label + ": the " + room[2] + " room renders its forms with no horizontal overflow",
       shown && shape && shape.buttons >= 1 &&
-      (room[2] === "readiness" || room[2] === "security" ||
+      (room[2] === "readiness" || room[2] === "security" || room[2] === "emailMgmt" ||
         (shape.forms >= 1 && shape.fields >= 1)) &&
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
