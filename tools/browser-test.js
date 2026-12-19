@@ -597,7 +597,7 @@ async function portalListingsScenario(page, viewport, data) {
   const publishedAgain = await page.waitFor(rowHas("Published"), 10000);
   ok(label + ": the listing is published again from the draft", publishedAgain);
 
-  /* ---- 5. the buyer: search, path filter, inquiry, My Lists ---- */
+  /* ---- 5. the buyer: path filter, search, inquiry, My Lists ---- */
   await page.click("#out");
   await page.waitFor("document.getElementById('in') !== null", 8000);
   await signIn(page, data.buyerEmail, PASS);
@@ -605,18 +605,14 @@ async function portalListingsScenario(page, viewport, data) {
     "document.getElementById('mlForm') !== null", 10000);
   ok(label + ": the buyer signs in and the catalogue and My Lists are shown", buyerIn);
   if (!buyerIn) return;
-  await page.setValue("#lstQ", tag);
-  await page.setValue("#lstPath", "export");
-  await page.submit("#lstSearch");
-  /* The search's own answer is the only one E2E listing row left on the page:
-     the catalogue has more than one published listing by the second viewport,
-     so the check waits for the list to narrow, not for a row that was already
-     there before the search was sent. */
-  const found = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
-    "var all=0,mine=0;for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
-    "if(t.indexOf('E2E listing')>=0){all+=1;if(t.indexOf(" + JSON.stringify(tag) +
-    ")>=0 && t.indexOf('Export')>=0)mine+=1;}}return all===1 && mine===1;})()", 10000);
-  ok(label + ": the buyer's search finds the published listing with its path label", found);
+  /* The filter goes first and the search second, one request in flight at a
+     time: the sign-in's own read already puts the just-published listing on
+     the page, and in the first viewport it is the only published listing, so
+     a search sent first would find its answer already on the page and the
+     next form would be filled while its request still runs. The portal builds
+     its answer from state, not from the form, so a late answer would rebuild
+     the form and lose what was filled. The filter hides a row that was there,
+     so only the filter's own answer hides it. */
   await page.setValue("#lstQ", tag);
   await page.setValue("#lstPath", "domestic");
   await page.submit("#lstSearch");
@@ -626,8 +622,28 @@ async function portalListingsScenario(page, viewport, data) {
   await page.setValue("#lstQ", tag);
   await page.setValue("#lstPath", "export");
   await page.submit("#lstSearch");
+  /* The search's own answer is the only one E2E listing row with the path
+     label on the page: the filter had just taken the row away, so the check
+     waits for the list to show it again, not for a row that was already
+     there before the search was sent. */
+  const found = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "var all=0,mine=0;for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
+    "if(t.indexOf('E2E listing')>=0){all+=1;if(t.indexOf(" + JSON.stringify(tag) +
+    ")>=0 && t.indexOf('Export')>=0)mine+=1;}}return all===1 && mine===1;})()", 10000);
+  ok(label + ": the buyer's search finds the published listing with its path label", found);
+  /* The filter hides it again, and clearing the filter finds it again: both
+     are the page's own answers, each waited for after the row changed. */
+  await page.setValue("#lstQ", tag);
+  await page.setValue("#lstPath", "domestic");
+  await page.submit("#lstSearch");
+  const hiddenAgain = await page.waitFor("document.getElementById('lstSearch') !== null && " +
+    "document.getElementById('app').textContent.indexOf(" + JSON.stringify(tag) + ") === -1", 8000);
+  await page.setValue("#lstQ", tag);
+  await page.setValue("#lstPath", "");
+  await page.submit("#lstSearch");
   const foundAgain = await page.waitFor(rowHas("Export"), 10000);
-  ok(label + ": clearing the filter finds the listing again", foundAgain);
+  ok(label + ": clearing the filter finds the listing again",
+    hiddenAgain === true && foundAgain === true);
   await page.ev(rowButton("[data-ask]"));
   const asking = await page.waitFor("document.getElementById('lstAskForm') !== null", 8000);
   ok(label + ": the inquiry button opens the inquiry form for that listing", asking);
