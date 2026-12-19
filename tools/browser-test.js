@@ -713,7 +713,9 @@ async function roomsScenario(page, viewport) {
     ["users", "#usrInviteForm", "users"],
     ["services", "#svcCreateForm", "services"],
     ["security", "[data-room-act=sec-load]", "security"],
-    ["readiness", "[data-room-act=ready-load]", "readiness"]
+    ["readiness", "[data-room-act=ready-load]", "readiness"],
+    ["emailMgmt", "[data-room-act=mail-load]", "emailMgmt"],
+    ["opportunities", "#oppLoadForm", "opportunities"]
   ];
   for (const room of rooms) {
     await page.ev("location.hash = '#/" + room[0] + "'");
@@ -785,6 +787,52 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the security page reads the security checks from the server with no error",
     secShown && secOut && secOut.rows >= 4 && secOut.err === "" &&
     secOut.width <= secOut.inner + 1, JSON.stringify(secOut));
+  /* the email management page reads the correspondence and the outbox from the
+     server, and queues one internal test row that no channel can hand to a person */
+  await page.ev("location.hash = '#/emailMgmt'");
+  await page.waitFor("document.querySelector(\"[data-room-act='mail-load']\") !== null", 8000);
+  await page.click("[data-room-act='mail-load']");
+  const mailShown = await page.waitFor("document.getElementById('view').textContent.indexOf('Received') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('دریافت') >= 0", 8000);
+  const mailOut = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the email management page reads the correspondence from the server with no error",
+    mailShown && mailOut && mailOut.rows >= 1 && mailOut.err === "" &&
+    mailOut.width <= mailOut.inner + 1, JSON.stringify(mailOut));
+  await page.click("[data-room-act='mail-queue']");
+  const queueShown = await page.waitFor("document.getElementById('view').textContent.indexOf('Durable') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('پایدار') >= 0", 8000);
+  ok(label + ": the outbox queue is read from the server and shows its own state", queueShown);
+  await page.click("[data-room-act='mail-test']");
+  const queued = await page.waitFor("document.getElementById('view').textContent.indexOf('internal') >= 0", 8000);
+  ok(label + ": the internal test row is queued and the queue reads it back", queued);
+  /* the opportunities page reads the matching engine's ranking for a case. The
+     case it reads is the first one the server hands the signed-in owner, so the
+     page is measured against a real record and not a name written here. */
+  await page.ev("location.hash = '#/opportunities'");
+  await page.waitFor("document.getElementById('oppLoadForm') !== null", 8000);
+  const firstCase = await page.ev("(async function(){var r=await fetch('/api/requests'," +
+    "{headers:{Accept:'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.requests)||[];return rows.length?String(rows[0].id):'';})()");
+  ok(label + ": the owner's own case list gives the opportunities page a case to read",
+    typeof firstCase === "string" && firstCase.length > 0, String(firstCase));
+  if (firstCase) {
+    await page.setValue("#oppCaseIn", firstCase);
+    await page.submit("#oppLoadForm");
+    const oppShown = await page.waitFor("document.getElementById('view').textContent.indexOf('The case it was read against') >= 0 || " +
+      "document.getElementById('view').textContent.indexOf('پرونده‌ای که با آن سنجیده شد') >= 0", 8000);
+    const oppOut = await page.ev("(function(){var v=document.getElementById('view');" +
+      "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+      "ranked:v.querySelectorAll('table tbody tr').length," +
+      "empty:String((v.querySelector('.empty')||{}).textContent||'')," +
+      "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+    ok(label + ": the opportunities page reads the matching ranking from the server with no error",
+      oppShown && oppOut && oppOut.err === "" &&
+      (oppOut.ranked >= 1 || oppOut.empty.length > 0) &&
+      oppOut.width <= oppOut.inner + 1, JSON.stringify(oppOut));
+  }
   /* the sanctions register reads the server's answer: the load button fetches
      the list and the page shows it (empty or with entries), never an error */
   await page.ev("location.hash = '#/sanctions'");

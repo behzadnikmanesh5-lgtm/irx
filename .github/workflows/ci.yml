@@ -98,6 +98,19 @@ jobs:
         env:
           IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
         run: node tools/backup-pg-test.js
+      # The whole pilot trade on one PostgreSQL, in one test: the supplier's public
+      # file and its answer, the owner's approval, the case with its cheque, the
+      # offer with its letter of credit, the deal, the negotiation and its held
+      # message, the contract frozen and accepted by both sides, the document, the
+      # shipment chain, the collection, the invoice, the ticket and the periodic
+      # summary, then a real process restart that reads every one of them back, and
+      # the two other accounts refused what is not theirs. It drops and recreates
+      # the schema of its own test database and never opens a live one.
+      - name: Stage B PostgreSQL end-to-end pilot flow (disposable test database)
+        if: ${{ !cancelled() }}
+        env:
+          IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
+        run: node tools/stage-b-pg-flow-test.js
       # The Stage B browser suite: the Chrome already on the runner, driven over
       # the DevTools protocol, at the phone (430x932) and desktop (1280x800)
       # sizes. No page is published and no preview changes; the screenshots are

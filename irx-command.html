@@ -1183,7 +1183,20 @@
     readyLoad: "Read the readiness", readyReady: "Ready for a pilot",
     readyNotReady: "Not ready yet", readyRequired: "Required checks",
     readyAdvisory: "Advisory checks", readyCounts: "Records", readyWhy: "Note",
-    readyEnv: "Environment", readyStorage: "Storage", readyChecks: "Checks"
+    readyEnv: "Environment", readyStorage: "Storage", readyChecks: "Checks",
+    mailHint: "The correspondence this desk holds, filed under its buyer, and the outbox that writes every message down before anything is handed to a channel. The inbox is read with its own permission and the queue with its own; the page sends nothing itself, and a queue row that no channel accepted stays visible as waiting rather than lost.",
+    mailInbox: "Correspondence", mailQueue: "Outbox queue", mailLoad: "Read the correspondence",
+    mailQueueLoad: "Read the outbox", mailStats: "Queue state", mailDurable: "Durable",
+    mailChannel: "Channel", mailStatus: "Status", mailBuyer: "Buyer or company",
+    mailAt: "When", mailText: "Text", mailNoInbox: "No correspondence is read yet.",
+    mailNoQueue: "No message is queued.", mailAttempts: "Attempts", mailLast: "Last error",
+    mailSent: "Sent", mailQueued: "Waiting", mailDead: "Given up",
+    mailTest: "Queue an internal test row", mailTestNote: "The test row stays inside IRX: the internal channel is never handed to a person.",
+    oppHint: "The matching engine's reading of one case against the registry: every candidate with its score and its written reasons. It ranks and never chooses; the decision stays with a person, on the quote comparison and then the offer.",
+    oppLoad: "Read the candidates", oppCase: "Case id (IRX-REQ or REQ)",
+    oppRank: "Candidates", oppScore: "Score", oppReasons: "Reasons",
+    oppCompany: "Company", oppCountry: "Country", oppNone: "No candidate is named for this case, and the engine chooses nobody.",
+    oppRequest: "The case it was read against", oppNote: "The engine's own note"
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1240,7 +1253,20 @@
     readyLoad: "خواندن آمادگی", readyReady: "آمادهٔ پایلوت",
     readyNotReady: "هنوز آماده نیست", readyRequired: "بررسی‌های الزامی",
     readyAdvisory: "بررسی‌های مشورتی", readyCounts: "رکوردها", readyWhy: "یادداشت",
-    readyEnv: "محیط", readyStorage: "ذخیره‌سازی", readyChecks: "بررسی‌ها"
+    readyEnv: "محیط", readyStorage: "ذخیره‌سازی", readyChecks: "بررسی‌ها",
+    mailHint: "مکاتباتی که این میز نگه می‌دارد، زیر خریدارش، و صندوق خروجی که هر پیام را پیش از سپردن به هیچ کانالی ثبت می‌کند. صندوق ورودی با مجوز خودش و صف با مجوز خودش خوانده می‌شود؛ صفحه خودش چیزی نمی‌فرستد و ردیفی که هیچ کانالی نپذیرفته به‌جای گم‌شدن، در انتظار می‌ماند.",
+    mailInbox: "مکاتبات", mailQueue: "صف صندوق خروجی", mailLoad: "خواندن مکاتبات",
+    mailQueueLoad: "خواندن صندوق خروجی", mailStats: "وضعیت صف", mailDurable: "پایدار",
+    mailChannel: "کانال", mailStatus: "وضعیت", mailBuyer: "خریدار یا شرکت",
+    mailAt: "زمان", mailText: "متن", mailNoInbox: "هنوز مکاتبه‌ای خوانده نشده.",
+    mailNoQueue: "هیچ پیامی در صف نیست.", mailAttempts: "تلاش‌ها", mailLast: "آخرین خطا",
+    mailSent: "ارسال‌شده", mailQueued: "در انتظار", mailDead: "رها‌شده",
+    mailTest: "گذاشتن یک ردیف آزمون داخلی در صف", mailTestNote: "ردیف آزمون داخل IRX می‌ماند: کانال داخلی هرگز به کسی سپرده نمی‌شود.",
+    oppHint: "خوانش موتور تطبیق از یک پرونده در برابر رجیستری: هر نامزد با امتیاز و دلایل نوشته‌شده‌اش. فقط رتبه می‌دهد و انتخاب نمی‌کند؛ تصمیم نزد یک شخص می‌ماند، در مقایسهٔ پیشنهادها و سپس خود پیشنهاد.",
+    oppLoad: "خواندن نامزدها", oppCase: "شناسهٔ پرونده (IRX-REQ یا REQ)",
+    oppRank: "نامزدها", oppScore: "امتیاز", oppReasons: "دلایل",
+    oppCompany: "شرکت", oppCountry: "کشور", oppNone: "هیچ نامزدی برای این پرونده نام برده نشد و موتور کسی را انتخاب نمی‌کند.",
+    oppRequest: "پرونده‌ای که با آن سنجیده شد", oppNote: "یادداشت خود موتور"
   });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
@@ -1825,7 +1851,7 @@
     ["gLogistics", [["logistics", 0], ["services", 0], ["risk", 0]]],
     ["gContracts", [["contracts", 0], ["negotiations", 0], ["disclosure", 0],
       ["documents", 0]]],
-    ["gComms", [["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 5],
+    ["gComms", [["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 0],
       ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["market", 0], ["globalResearch", 4],
@@ -6277,8 +6303,114 @@
       "<a class='btn' href='#/audit'>" + esc(t("audit")) + "</a></div></section>";
   };
 
+  /* The correspondence and the outbox: the inbox is read with its own permission
+     (/api/messages, scoped by server/scope.js) and the queue with its own
+     (/api/outbox). Both are the server's answer; this page only shows them. An
+     outbox row appears the moment a message is written down, and no channel is
+     touched by this page: the test action queues one row on the internal channel,
+     which is never handed to a person. */
+  VIEWS.emailMgmt = function () {
+    var inbox = ROOM.data.mailInbox;
+    var queue = ROOM.data.mailQueue;
+    var rows = "";
+    if (inbox && Array.isArray(inbox.messages)) {
+      rows = inbox.messages.map(function (one) {
+        var out = one.dir === "out";
+        return "<tr><td><span class='tag " + (out ? "blue" : "good") + "'>" +
+          esc(out ? pick({ fa: "ارسالی", en: "Sent" }) : pick({ fa: "دریافت", en: "Received" })) +
+          "</span></td><td><b>" + esc(one.fa || "") + "</b><br><small dir='ltr'>" +
+          esc(one.en || "") + "</small></td><td>" +
+          esc(one.buyer || one.to || one.from || "—") + "</td><td><small>" +
+          esc(one.at ? new Date(Number(one.at)).toISOString().slice(0, 16).replace("T", " ") : "—") +
+          "</small></td></tr>";
+      }).join("");
+    }
+    var queued = "";
+    var stats = "";
+    if (queue && Array.isArray(queue.rows)) {
+      queued = queue.rows.map(function (one) {
+        var kind = one.status === "sent" ? "good"
+          : (one.status === "dead" || one.status === "failed" ? "bad" : "warn");
+        return "<tr><td><small>" + esc(one.id) + "</small></td><td>" + esc(one.channel) +
+          "</td><td>" + esc(one.to || "—") + "</td><td><span class='tag " + kind + "'>" +
+          esc(one.status) + "</span></td><td>" + num(one.attempts) + "</td><td><small>" +
+          esc(String(one.lastError || "").slice(0, 80)) + "</small></td></tr>";
+      }).join("");
+      var s = queue.stats || {};
+      stats = "<p class='mut'>" + esc(t("mailQueued")) + ": <b>" + num(s.queued) + "</b> · " +
+        esc(t("mailSent")) + ": <b>" + num(s.sent) + "</b> · " +
+        esc(t("mailDead")) + ": <b>" + num(s.dead) + "</b> · " +
+        esc(t("mailDurable")) + ": <b>" + esc(queue.durable ? "✓" : "—") + "</b> · " +
+        esc(t("mailChannel")) + ": telegram " +
+        esc(queue.channels && queue.channels.telegram ? "✓" : "—") + "</p>";
+    }
+    return pageHead("emailMgmt") +
+      "<p class='mut'>" + esc(t("mailHint")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mailInbox")) + "</h2>" +
+      roomLoadButton("mail-load", "mailLoad") + "</div>" + roomNote("mailInbox") +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("stage")) +
+      "</th><th>" + esc(t("mailText")) + "</th><th>" + esc(t("mailBuyer")) + "</th><th>" +
+      esc(t("mailAt")) + "</th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='4'><div class='empty'>" + esc(t("mailNoInbox")) +
+        "</div></td></tr>") + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mailQueue")) + "</h2>" +
+      roomLoadButton("mail-queue", "mailQueueLoad") + "</div>" + roomNote("mailQueue") +
+      stats +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("sanId")) +
+      "</th><th>" + esc(t("mailChannel")) + "</th><th>" + esc(t("usrAccount")) + "</th><th>" +
+      esc(t("mailStatus")) + "</th><th>" + esc(t("mailAttempts")) + "</th><th>" +
+      esc(t("mailLast")) + "</th></tr></thead><tbody>" +
+      (queued || "<tr><td colspan='6'><div class='empty'>" + esc(t("mailNoQueue")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      "<p class='mut'>" + esc(t("mailTestNote")) + "</p>" +
+      roomLoadButton("mail-test", "mailTest") + "</section>";
+  };
+
+  /* The export opportunity discovery: the matching engine's reading of one case
+     against the central registry (server/matching.js, /api/matching, records:all).
+     It ranks with a written reason for every point and chooses nobody; the page
+     prints the ranking and says so. */
+  VIEWS.opportunities = function () {
+    var d = ROOM.data.opportunities;
+    var out = "";
+    if (d && d.ok && Array.isArray(d.candidates)) {
+      var rows = d.candidates.map(function (one, index) {
+        return "<tr><td>" + num(index + 1) + "</td><td><b>" + esc(one.company || "—") +
+          "</b><br><small>" + esc(String(one.supplierId || "")) + "</small></td><td>" +
+          esc(one.country || "—") + "</td><td><b>" + num(one.score) + "</b></td><td><small>" +
+          esc((one.reasons || []).join(" · ")) + "</small></td></tr>";
+      }).join("");
+      out = "<p class='mut'>" + esc(t("oppRequest")) + ": <b>" +
+        esc((d.request && d.request.product) || "—") + "</b> · " +
+        esc((d.request && d.request.qty) || "—") + " · " +
+        esc((d.request && d.request.destCountry) || "—") + "</p>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>#</th><th>" +
+        esc(t("oppCompany")) + "</th><th>" + esc(t("oppCountry")) + "</th><th>" +
+        esc(t("oppScore")) + "</th><th>" + esc(t("oppReasons")) + "</th></tr></thead><tbody>" +
+        (rows || "<tr><td colspan='5'><div class='empty'>" + esc(t("oppNone")) +
+          "</div></td></tr>") + "</tbody></table></div>" +
+        "<p class='mut'>" + esc(d.note || t("oppNote")) + "</p>";
+    } else if (d && !d.ok) {
+      out = "<p class='err'>" + esc(String(d.error || "")) + "</p>";
+    }
+    return pageHead("opportunities") +
+      "<p class='mut'>" + esc(t("oppHint")) + "</p>" + roomNote("opportunities") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("oppRank")) + "</h2></div>" +
+      "<form id='oppLoadForm' class='actions'>" +
+      roomField("oppCaseIn", "oppCase") +
+      "<button class='btn gold' type='submit'>" + esc(t("oppLoad")) + "</button></form>" +
+      "<div id='oppOut'>" + (out || "<p class='mut'>" + esc(t("oppLoad")) + "</p>") +
+      "</div></section>";
+  };
+
   function roomClick(act) {
     if (act === "doc-load") { roomLoad("documents", "/api/documents"); return; }
+    if (act === "mail-load") { roomLoad("mailInbox", "/api/messages"); return; }
+    if (act === "mail-queue") { roomLoad("mailQueue", "/api/outbox"); return; }
+    if (act === "mail-test") {
+      roomSend("mailQueue", "/api/outbox", { action: "test" }, "/api/outbox");
+      return;
+    }
     if (act === "ticket-load") { roomLoad("tickets", "/api/tickets"); return; }
     if (act === "ship-load") { roomLoad("logistics", "/api/logistics"); return; }
     if (act === "ready-load") { roomLoad("readiness", "/api/pilot-readiness"); return; }
@@ -6899,6 +7031,12 @@
         deadline: ledgerValue("svcDeadline"), currency: ledgerValue("svcCurrency"),
         channel: ledgerValue("svcChannel"), providers: providers }, "/api/services");
     });
+    var oppLoad = document.getElementById("oppLoadForm");
+    if (oppLoad) oppLoad.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("opportunities", "/api/matching?request=" +
+        encodeURIComponent(ledgerValue("oppCaseIn")));
+    });
     var svcStep = document.getElementById("svcStepForm");
     if (svcStep) svcStep.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -7064,7 +7202,8 @@
     if (view === "negotiations" || view === "contracts" || view === "sanctions" ||
         view === "market" || view === "disclosure" || view === "documents" ||
         view === "tickets" || view === "logistics" || view === "readiness" ||
-        view === "users" || view === "services" || view === "security") wireRooms(view);
+        view === "users" || view === "services" || view === "security" ||
+        view === "emailMgmt" || view === "opportunities") wireRooms(view);
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {
