@@ -118,6 +118,13 @@ jobs:
       - name: Stage B browser suite (real Chrome, phone and desktop)
         if: ${{ !cancelled() }}
         run: node tools/browser-test.js
+      # The same pages in a second engine: the Firefox and the geckodriver this
+      # image carries, driven over the W3C WebDriver protocol with the fetch Node
+      # already has. No npm package, no page published. The step names the engine
+      # it ran and skips with a written reason when the image has neither.
+      - name: Stage B cross-engine browser suite (real Firefox, phone and desktop)
+        if: ${{ !cancelled() }}
+        run: node tools/firefox-test.js
       - name: Browser screenshots
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
