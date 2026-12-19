@@ -202,23 +202,43 @@ async function main() {
       body: JSON.stringify({ action: "verify", id: docId, status: "verified" }) });
     ok("pg-flow: document uploaded and verified", doc.status === 200 && docId.indexOf("DOC-") === 0);
 
-    // Shipment chain
+    // Shipment chain: the module asks every event whether it is simulated, so
+    // each step says so; the chain is booked → in_transit → customs → delivered.
     const ship = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "create", dealId: dealId, mode: "sea", origin: "Bandar Abbas", destination: "Hamburg", carrier: "Test", trackingRef: "T1", simulated: true }) });
     const shipId = String((ship.body && ship.body.shipment && ship.body.shipment.id) || "");
-    await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit", place: "Hormuz" }) });
-    await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "event", id: shipId, code: "customs", place: "Hamburg" }) });
-    await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
-      body: JSON.stringify({ action: "event", id: shipId, code: "delivered", place: "Hamburg" }) });
-    ok("pg-flow: shipment delivered", ship.status === 200 && shipId.indexOf("SHP-") === 0);
+    const shipMove = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "event", id: shipId, code: "in_transit", place: "Hormuz", simulated: false }) });
+    const shipCustoms = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "event", id: shipId, code: "customs", place: "Hamburg", simulated: false }) });
+    const shipDone = await ask(port1, "/api/logistics", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "event", id: shipId, code: "delivered", place: "Hamburg", simulated: false }) });
+    ok("pg-flow: the shipment is booked simulated and walks the three recorded steps",
+      ship.status === 200 && shipId.indexOf("SHP-") === 0 &&
+      ship.body.shipment.onlySimulated === true &&
+      shipMove.status === 200 && shipMove.body.shipment.status === "in_transit" &&
+      shipCustoms.status === 200 && shipCustoms.body.shipment.status === "customs" &&
+      shipDone.status === 200 && shipDone.body.shipment.status === "delivered" &&
+      shipDone.body.shipment.recordedEvents === 3 &&
+      shipDone.body.shipment.simulatedEvents === 1,
+      JSON.stringify([ship.status, shipMove.status, shipCustoms.status, shipDone.status,
+        shipDone.body && shipDone.body.shipment && shipDone.body.shipment.recordedEvents])
+        .slice(0, 220));
 
     // Collection, invoice, finance summary
-    await ask(port1, "/api/collections", { method: "POST", headers: ownHead,
+    const ledgerDue = await ask(port1, "/api/collections", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "due", dealId: dealId, currency: "USD", due: 60000 }) });
-    await ask(port1, "/api/collections", { method: "POST", headers: ownHead,
+    const ledgerCollect = await ask(port1, "/api/collections", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "collect", dealId: dealId, id: "PG-C1", amount: 30000, tax: 3000, passThrough: 1000, ref: "R1" }) });
+    ok("pg-flow: the commission due is a term and the collection is one money event",
+      ledgerDue.status === 200 && ledgerDue.body.ledger.totals.due === 60000 &&
+      ledgerDue.body.ledger.totals.collected === 0 &&
+      ledgerCollect.status === 200 && ledgerCollect.body.ledger.events.length === 1 &&
+      ledgerCollect.body.ledger.totals.collected === 30000 &&
+      ledgerCollect.body.ledger.totals.net === 26000,
+      JSON.stringify([ledgerDue.status, ledgerCollect.status,
+        ledgerCollect.body && ledgerCollect.body.ledger &&
+        ledgerCollect.body.ledger.events.length]).slice(0, 200));
     const inv = await ask(port1, "/api/invoices", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD", amount: 10000, dueDate: "2026-10-01" }) });
     const invId = String((inv.body && inv.body.invoice && inv.body.invoice.id) || "");
@@ -304,10 +324,13 @@ async function main() {
 
     const ledgerAfter = await ask(port2, "/api/collections?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the collection ledger survives the restart with its collected total",
+    ok("pg-flow: the collection ledger survives the restart with its due, its one event and its totals",
       ledgerAfter.status === 200 && ledgerAfter.body.ledger &&
+      ledgerAfter.body.ledger.totals.due === 60000 &&
       ledgerAfter.body.ledger.totals.collected === 30000 &&
-      ledgerAfter.body.ledger.events.length === 2,
+      ledgerAfter.body.ledger.totals.net === 26000 &&
+      ledgerAfter.body.ledger.events.length === 1 &&
+      ledgerAfter.body.ledger.events[0].id === "PG-C1",
       ledgerAfter.text.slice(0, 180));
 
     const invAfter = await ask(port2, "/api/invoices?deal=" + encodeURIComponent(dealId),
