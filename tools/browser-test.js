@@ -608,7 +608,14 @@ async function portalListingsScenario(page, viewport, data) {
   await page.setValue("#lstQ", tag);
   await page.setValue("#lstPath", "export");
   await page.submit("#lstSearch");
-  const found = await page.waitFor(rowHas("Export"), 10000);
+  /* The search's own answer is the only one E2E listing row left on the page:
+     the catalogue has more than one published listing by the second viewport,
+     so the check waits for the list to narrow, not for a row that was already
+     there before the search was sent. */
+  const found = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "var all=0,mine=0;for(var i=0;i<rows.length;i++){var t=rows[i].textContent;" +
+    "if(t.indexOf('E2E listing')>=0){all+=1;if(t.indexOf(" + JSON.stringify(tag) +
+    ")>=0 && t.indexOf('Export')>=0)mine+=1;}}return all===1 && mine===1;})()", 10000);
   ok(label + ": the buyer's search finds the published listing with its path label", found);
   await page.setValue("#lstQ", tag);
   await page.setValue("#lstPath", "domestic");
@@ -764,7 +771,14 @@ async function catalogueScenario(page, viewport) {
     "document.querySelectorAll('.grid .card[data-words]').forEach(function(c){" +
     "if(!c.hidden)shown+=1;});return shown===2;})()", 5000);
   ok(label + ": the Persian catalogue filters in RTL with its own words", faReady && faFound);
-  await layout(page, label + " Persian");
+  const faShape = await page.ev("(function(){return {inner:window.innerWidth," +
+    "scroll:document.documentElement.scrollWidth,body:document.body?document.body.scrollWidth:0," +
+    "lang:document.documentElement.lang,dir:document.documentElement.dir," +
+    "viewport:Boolean(document.querySelector('meta[name=viewport]')),title:document.title};})()");
+  ok(label + ": the Persian catalogue declares RTL, its language and viewport with no horizontal overflow",
+    faShape && faShape.inner > 0 && faShape.scroll <= faShape.inner + 1 &&
+    faShape.body <= faShape.inner + 1 && faShape.lang === "fa" && faShape.dir === "rtl" &&
+    faShape.viewport === true && Boolean(faShape.title), JSON.stringify(faShape));
   await cleanErrors(page, label);
 }
 

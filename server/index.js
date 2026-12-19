@@ -3353,6 +3353,7 @@ async function handler(req, res) {
         product: item.product,
         country: item.country,
         category: item.category || "",
+        moq: item.moq || "",
         description: item.description || "",
         status: item.status,
         statusFa: showcase.label(item.status, true),
