@@ -6444,12 +6444,18 @@ async function costTest() {
     const managerHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: manager.cookie };
     const trade = await signInAs("Sara Karimi", "sara@example.com", "trade", "cotton-market-7");
+    /* The helper's `accepted` is the status of the last accept call, so the
+       authenticator is what tells the roles apart here: a trade account got a
+       secret and the sales account below got none. */
     ok("a trade account proves its authenticator and signs in with its password and its own code",
       trade.status === 200 && trade.body && trade.body.role === "trade" &&
-      trade.accepted === 428 && Boolean(trade.secret), "status " + trade.status);
+      Boolean(trade.secret), "status " + trade.status);
     const tradeHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: trade.cookie };
     const sales = await signInAs("Nima Rad", "nima@example.com", "sales", "silver-lining-3");
+    ok("a sales account still signs in with its password alone and gets no secret",
+      sales.status === 200 && sales.body && sales.body.role === "sales" &&
+      sales.secret === "", "status " + sales.status);
     const salesHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: sales.cookie };
 
