@@ -1084,3 +1084,50 @@ ID `17322916850`، SHA256 `d2ce08a003f50b8f921f75b47672a4a190217f2bdbb61b21b1407
   می‌داد. اکنون فیلتر اول و جست‌وجو دوم است، یک درخواست در هر زمان (`861facf`).
 - در همان run `50519422514` بقیهٔ گام‌ها (`http-test`، `selftest`، `stage-b-pg` ۱۵۳،
   `backup-pg` ۱۵، `stage-b-pg-flow` ۵۴، `firefox-test` ۷۶) سبز بودند.
+
+
+
+## 43. Round 49 — the public catalogue's filter in a real Firefox, the sign-in window and the authenticator step proven across a PostgreSQL restart, and a missing require found and fixed
+
+All changes below are committed on `stage-b/verify` (code and tests in `17d0dc9`
+and `bbde51b`; the documentation commit is the one under this section) and run in
+CI. No Merge, Deploy, Preview publish, real migration, Secret change, cost or real
+message/payment; Acquisition stayed paused. The 321-item table of record is
+`docs/IRX-ROUND-43-RECONCILIATION-321.md`: no row changed status, and its headline
+was made to agree with the rows (205/100/13/3 — row 130 had left «نیست» in round 41
+and was still counted there); the single report of this round is
+`docs/IRX-ROUND-49-REPORT.md`.
+
+| # | Area | Change | File |
+|---|---|---|---|
+| 205 | Firefox — the public catalogue's filter at both sizes | New `catalogueSuite` after each `portalSuite` (desktop and phone, 7 checks per label): the catalogue loads with its filter and every card; the count line; the search "saffron" (two cards); a search with no match (every card hidden, the no-match text shown); the market "rugs"; the origin "IR"; the Persian catalogue filters in RTL with "زعفران" and has no horizontal overflow. The page is static and needs no account; the filter is the page's own inline script, no request. | `tools/firefox-test.js` |
+| 206 | PostgreSQL — the sign-in window and the authenticator step across a real restart | `stage-b-pg-flow-test.js` (54 → 57 checks): five wrong owner passwords from one address (last hop of `x-forwarded-for`) are refused 401 and the sixth is 429 even with the right password; a `finance` account proves its authenticator, signs in once with a code and the same code is refused again; after a real restart the same code is still refused, the next step's code signs in, and the same address is still closed — the window (`irx:rate:login:<address>`) and the step (`irx:totp:acc:<id>`) read from `meta`. | `tools/stage-b-pg-flow-test.js` |
+| 207 | Defect found on PostgreSQL — the sign-in gate never loaded the database module | `server/auth.js` called `db.readMeta` / `db.writeMeta` / `db.deleteMeta` without `require("./db.js")`; each call threw a `ReferenceError` swallowed by its `try/catch`, so the sign-in window was only ever in the process memory on PostgreSQL. One line adds the require; the new PostgreSQL checks prove it. A scan of the 24 modules that call `db.*` against the 23 that required `./db.js` named the one file. | `server/auth.js` |
+| 208 | Self-test — a stored step refuses its own code | `mfa.verify(secret, code, at, scope, storedLast)` refuses the code of a step the database already holds (as after a restart) and accepts it with no stored step. `server/mfa.js`'s header now states the durable step exactly (`verifyStored`, `meta`, the PostgreSQL suite). | `tools/selftest.js`, `server/mfa.js` |
+| 209 | The 321-item table of record — the corrected split | Counted row by row from the table: **205 complete (63.9%), 100 partial (31.2%), 13 not done (4.0%), 3 owner (0.9%)**, sum 321, the percentages sum 100.0. Row 130 moved نیست → جزئی in round 41 and the headline had kept it in نیست (partial 103 + 1, not done 14 − 1; after round 48's four rows 100 and 13). Notes of 80, 224 and 254 strengthened; no closed item reopened. | `docs/IRX-ROUND-43-RECONCILIATION-321.md` |
+
+### نتیجهٔ CI این گام (commit `bbde51b`)
+
+run `50528231065`، job `155908607871` — **success** (1m44s)، Node `v22.24.0`.
+خروجی واقعی job: `selftest` و `store-test` و `http-test` و `stage-a-gap` در همان job
+سبز (exit 0)؛ `outbox-test` **15**؛ `offline-test` **13**؛
+`stage-b-pg` **153** روی PostgreSQL 16.16 یک‌بارمصرف؛ `backup-pg` **15**؛
+`stage-b-pg-flow` **57** روی PostgreSQL یک‌بارمصرف (زنجیره + Restart + پنجرهٔ ورود و
+step کد TOTP پس از Restart)؛ `browser-test` **291** با `Chrome/159.0.8154.58`
+(phone 430x932, desktop 1280x800)؛ `firefox-test` **90** با `Firefox 162.0`
+(desktop واقعی 1280×714، phone واقعی 500×846 — `catalogueSuite` در هر دو برچسب)؛
+Artifact `browser-shots`: ۲۰ فایل (2,555,195 بایت، ID `17325353695`، SHA256
+`884af6831150245e219db1355b736edb2bd4b4099e162a7278e92486ac4dc85d`).
+`migration-check` و `matrix-count` و `env-check` گام‌های پیشین همان job سبز (exit 0).
+
+نقص‌های پیدا و رفع‌شده در این گام (چرخه‌های CI):
+- run `50525838922` / job `155901170172`: فقط در `stage-b-pg-flow` افتاد —
+  `pg-flow: the code used before the restart is refused after it, the next code signs in,
+  and the closed sign-in window is still closed ([401,"this code was already used; wait for
+  the next one",200,null,200])`. کد TOTP درست رد شد، ولی پنجرهٔ ورود پس از Restart باز
+  بود. علت یک نقص واقعی بود: `server/auth.js` ماژول `./db.js` را بار نمی‌کرد و هر سه
+  فراخوانی `db.readMeta`/`db.writeMeta`/`db.deleteMeta` با `ReferenceError` در
+  `try/catch` گم می‌شد؛ پس پنجره روی PostgreSQL فقط در حافظهٔ پروسه بود (آزمون‌های
+  حافظه‌ای آن را نمی‌دیدند و آزمون PG هرگز رمز نادرست نداده بود). با یک خط
+  (`const db = require("./db.js")`) رفع شد (`bbde51b`) و با سه بررسی تازهٔ PG ثابت شد.
+  در همان run بقیهٔ گام‌ها از جمله `browser-test` (۲۹۱) و `firefox-test` (۹۰) سبز بودند.

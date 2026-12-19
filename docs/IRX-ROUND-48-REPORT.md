@@ -173,6 +173,9 @@ Four rows to complete in this round: **15, 131, 132, 136** — counts read from
 `docs/IRX-ROUND-43-RECONCILIATION-321.md`: **205 complete (63.9 %), 99 partial
 (30.8 %), 14 not done (4.4 %), 3 owner (0.9 %)** — sum 321, the percentages
 sum 100.0. No closed item was reopened; the round-44–47 rows are untouched.
+Corrected in round 49 by counting the rows themselves: 100 partial and 13 not
+done — row 130 moved from not done to partial in round 41 and the headline had
+kept it in not done (`docs/IRX-ROUND-49-REPORT.md` §5).
 
 ## 7. What remains (the reason)
 
