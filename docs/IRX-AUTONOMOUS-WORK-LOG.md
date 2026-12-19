@@ -786,3 +786,15 @@ All Code Inspected only; the CI run for this change is recorded below once green
 | 148 | G21 — image metadata (open) | **Still JPEG/PNG only**: the MIME allow-list is PDF, PNG, JPEG and text, so WebP and GIF cannot be uploaded and are not claimed stripped; the image-facing view (held until the owner looks) is not built. | `server/documents.js` |
 | 149 | D3-02 — no window prune, truncated flag | **A row outside the read window is kept**: `dropMissing` deletes only a row the document no longer holds (no `order by … limit` prune); a capped list is read one row past its cap and the page is told with `truncated:[list]` when the window cut it. | `server/db.js`, `tools/store-test.js`, `tools/selftest.js` |
 | 150 | G23 — CSRF cross-site refusal | **A cross-site write with a session cookie is refused over HTTP** (`sec-fetch-site: cross-site` + foreign Origin with the constant header answers 403); the session-bound token still works. | `server/auth.js`, `tools/http-test.js` |
+
+
+### نتیجهٔ CI این گام (commit `7286fbd`)
+
+run `50417299928`، job `155558485265` — **success** (1m2s)، Node `v22.24.0`. خروجی واقعی job:
+`selftest` **941**؛ `store-test` exit 0 (با خط KNOWN GAP)؛ `http-test` **766**؛ `stage-a-gap` **15**؛
+`outbox` **15**؛ `offline` **13**؛ `stage-b-pg` **136** روی PostgreSQL 16.16 یک‌بارمصرف (001–005، ۴۶ جدول)؛
+`browser-test` **137** با `Chrome/159.0.8154.58`؛ Artifact `browser-shots`: ۱۲ فایل (1,803,281 بایت، ID `17279813585`، SHA256 `b0aa628aa3dd0e897008d07e75abebd5e3ade892fff45b4cc00378238fa0f091`). `migration-check` 20؛ `matrix-count` 110 ردیف؛ `env-check` 32 نام / 23 خوانده‌شده.
+
+یک نقص در همین گام پیدا و رفع شد: `readResultSets` هر فهرست را به شیء نتیجهٔ پرس‌وجو (`{rows, rowCount}`) نگاشت می‌کند، و سقف `capAt` به‌جای `result.rows` روی خود شیء اعمال شده بود (`rows.slice is not a function`) و پایگاه‌داده به حافظه برمی‌گشت؛ اکنون روی `result.rows` اعمال می‌شود.
+
+باقی‌ماندهٔ دور ۴۱ که در این گام انجام نشد (بدون ادعا): فیلتر متن اتاق مذاکره و قرارداد (G28)، رکورد افشا (G22)، شرایط پرداخت ساخت‌یافته/چک و خلاصهٔ مالی دوره‌ای (G27/G31)، نماهای UI در `irx-command.html` (G19/G23/G24)، نگه‌داشت `sanctionHold` روی `requestOpen`، تصاویر WebP/GIF (خارج از MIME list)، Safari دسکتاپ/Firefox/Android و ۴۰۴ بودن Preview.
