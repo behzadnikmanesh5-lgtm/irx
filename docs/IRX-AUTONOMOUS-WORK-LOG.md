@@ -814,3 +814,18 @@ All below are in the working tree, **not yet committed or run** until the CI rec
 | 157 | G21 — WebP and GIF metadata | `image/webp` and `image/gif` added to the allow-list; a WebP loses its `EXIF` and `XMP ` RIFF chunks, its `VP8X` flags are cleared and the RIFF size is corrected; a GIF loses its `0x21 0xFE` comment blocks and keeps every other byte; a container this file cannot read is returned exactly as it arrived; `withoutMetadata` compares the kept bytes with the original bytes. | `server/documents.js` |
 | 158 | G19/G23/G24 — command page views | New views and nav entries: negotiation room (open/post/close/review), contract room (create/action/review), sanctions register (entries/add/remove/screen/flags/clear), market data store (CSV import/review/approve/reject/public view), disclosure control (mark/list/release/read) and the periodic finance summary form on the finance page; labels in Persian and English; every rule stays on the server. | `irx-command.html` |
 | 159 | tests | `selftest`: payment terms, WebP/GIF stripping, disclosure allow-list and filter, review flows, supplier hold, summary period rules. `store-test` (memory): payment terms on the case and the offer, sanction hold on `requestOpen`/`partyLink`, negotiation and contract review, disclosure mark/read/release, exact summary totals. `http-test` (`round41Test`): payment terms, hold, reviews, disclosure, summary, WebP/GIF over a real server. `stage-b-pg-test` (7b + restart): payment term and hold in `requests.note`, reviews and holds in `meta`, disclosure, summary from the real ledger/invoice rows, WebP/GIF before and after the restart. `browser-test` (`roomsScenario`): the five rooms and the summary form in the real browser in both viewports and both languages. | `tools/selftest.js`, `tools/store-test.js`, `tools/http-test.js`, `tools/stage-b-pg-test.js`, `tools/browser-test.js` |
+
+### نتیجهٔ CI این گام (commit `ecbe8a7`)
+
+run `50427273426`، job `155591820830` — **success** (52s)، Node `v22.24.0`. خروجی واقعی job:
+`selftest` **951**؛ `store-test` exit 0 (با خط KNOWN GAP)؛ `http-test` **775**؛ `stage-a-gap` **15**؛
+`outbox` **15**؛ `offline` **13**؛ `stage-b-pg` **151** روی PostgreSQL 16.16 یک‌بارمصرف (001–005، ۳۰ جدول ۰۰۱–۰۰۳، ستون‌های ۰۰۴/۰۰۵، ۴۶ جدول در schema)؛
+`browser-test` **159** با `Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800)؛ Artifact `browser-shots`: ۱۴ فایل (2,086,150 بایت، ID `17283613707`، SHA256 `3f2a11d11a0603512a5a5698cc23920fec7195f023dd6f9e10253bca532e9df9`).
+`migration-check` 20؛ `matrix-count` ۱۱۰ ردیف (۲۳ آزمون نام‌برده)؛ `env-check` ۳۲ نام / ۲۳ خوانده‌شده.
+
+نقص‌های پیدا و رفع‌شده در همین گام (چرخهٔ اول و دوم CI):
+- `server/negotiations.js`/`contracts.js` درست بود؛ در آزمون‌ها، `answer.offer` باید از پاسخ `store.act` / `/api/requests` خوانده می‌شد، نه `offer` در ریشه (commit `4383559`).
+- فیکسچر GIF آزمون یک بایت اضافه پس از زیربلوک و یک صفر میان LZW و داده داشت؛ اکنون `0x2c + 9 + [2] + sub-blocks` است (commit `4383559`).
+- `partyLink` با همان `requestId` که `requestOpen` خودش پیوند داده بود ۴۰۹ می‌شد؛ آزمون‌ها اکنون یک حساب کانال پیوند می‌کنند (commit `4383559`).
+- در آزمون PG، `versionBefore` پیش از نوشتن‌های ۴۱ خوانده می‌شد و مقایسهٔ Restart می‌شکست؛ اکنون `versionAtRestart` درست پیش از Restart خوانده می‌شود، و حساب `c` که نشستش در آزمون‌های پیشین لغو شده بود برای ۴۰۳ افشا با حساب تأمین‌کننده `a` عوض شد (commit `ecbe8a7`).
+- یک بار `browser-test` در شروع Chrome با خطای dbus نتوانست پورت را در ۲۵ ثانیه باز کند و در اجرای بعدی سبز شد؛ علت در کد صفحه دیده نشد.
