@@ -562,9 +562,11 @@ async function portalListingsScenario(page, viewport, data) {
   await page.setValue("#mySpecs", "Grade: Akbari\nPacking: 25 kg bags");
   await page.submit("#myLstForm");
   const created = await page.waitFor(rowHas("Draft"), 10000);
+  /* The id is the row's own small element: the text of the cells is joined
+     without a space, so a pattern over the row would run into the next cell. */
   const lstId = await page.ev("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
-    "for(var i=0;i<rows.length;i++){var m=/LST-[A-Z0-9-]+/.exec(rows[i].textContent);" +
-    "if(m && rows[i].textContent.indexOf(" + JSON.stringify(tag) + ")>=0)return m[0];}return '';})()");
+    "for(var i=0;i<rows.length;i++){if(rows[i].textContent.indexOf(" + JSON.stringify(tag) + ")>=0){" +
+    "var s=rows[i].querySelector('small');if(s)return String(s.textContent||'').trim();}}return '';})()");
   ok(label + ": the supplier registers a listing in the portal and it shows as a draft",
     created && String(lstId).indexOf("LST-") === 0, String(lstId));
 
