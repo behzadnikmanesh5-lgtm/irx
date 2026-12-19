@@ -1182,3 +1182,33 @@ Artifact `browser-shots`: ۲۰ فایل (2,552,308 بایت، ID `17328012403`،
   `ff28ed1` اصلاح شد. در همان run `selftest` (۹۵۴)، `store-test` (exit 0)،
   `stage-b-pg` (۱۵۳)، `backup-pg` (۱۵)، `stage-b-pg-flow` (۵۹)، `browser-test`
   (۲۹۱) و `firefox-test` (۹۰) سبز بودند.
+
+---
+
+## ۴۵. دور ۵۱ — خریدار حراج معکوس از زنجیرهٔ واقعی RFQ → پرونده → خریدار (حذف انتخاب «اولین خریدار دفتر» و واژهٔ «owner»)، با آزمون چند خریدار، جداسازی مالکیت، دسترسی متقاطع، rollback و ماندگاری پس از Restart
+
+commit کد و آزمون: `19f8dd6` و `2ab0e66` (فقط روی `stage-b/verify`). commit مستندات همین پرونده است.
+
+| # | بند/موضوع | چه شد | کجا |
+|---|---|---|---|
+| 214 | اصلاح `auction-create` — خریدار از زنجیرهٔ واقعی | منطق دور ۵۰ که «اولین ردیف خریدار دفتر» را برمی‌داشت و اگر دفتر خالی بود واژهٔ «owner» را می‌نوشت حذف شد. اکنون خریدار از زنجیرهٔ خود معامله خوانده می‌شود: پرونده‌ای که RFQ باز کرده (`REQ-<rfq id>`) و سپس خود RFQ (`(dealCase && dealCase.buyerId) \|\| rfq.buyerId`)؛ روی PostgreSQL ستون `buyer_id` در جدول `rfqs` نیست، پس پس از reload یا Restart تنها `requests.buyer_id` خریدار را نگه می‌دارد. همهٔ بررسی‌ها پیش از هر نوشتن انجام می‌شود: نبود خریدار در زنجیره («this request has no buyer: an auction needs the buyer of its case»)، نامی که خریدار زنجیره نیست («the buyer named is not the buyer of this request»)، شناسه‌ای که ردیف خریدار نیست («the buyer of this request is not a buyer row»)، و مالکیتی که `scope.buyerLink` رد می‌کند؛ آن‌گاه `ensureCase` و `auctionEngine.create`. تغییر روی نسخهٔ staging (`changeWith`) انجام می‌شود، پس رد شدن، نه پرونده و نه حراج باقی می‌گذارد. خط ممیزی و پاسخ، خریدار را نام می‌برند (`after.buyer`، `buyerId`). نقش‌های محدود (`sales`) پیش از نوشتن با ۴۰۳ («a role without records:all may not make this change yet: auction-create») رد می‌شوند. | `server/actions.js` |
+| 215 | آزمون‌ها | `tools/selftest.js` ۹۵۴ → ۹۶۵: سند تجاری دو خریدار دارد (`BUY-FIRST` جلوتر از `BUY-AUCTION`) و حراج باید خریدار پروندهٔ خود را بگیرد؛ یک بلوک قواعد تازه (۱۰ بررسی: زنجیره، نام نادرست، نبود خریدار، شناسهٔ ناموجود، اولویت پرونده بر RFQ، خریدار حساب خودی، خریدار حساب دیگر، خریدار نمونهٔ بی‌مالک). `tools/http-test.js` (`tradeCoreTest`): درخواست دوم خریدار خود را جلوی دفتر می‌گذارد و حراج درخواست اول خریدار خودش را می‌گیرد؛ درخواست سوم با نام خریدار نادرست ۴۰۰ و بدون حراج تازه، پروندهٔ خود درخواست دست‌نخورده (`received`) و شمارش‌ها بی‌تغییر؛ درخواست seed بی‌خریدار ۴۰۰ و بدون حراج. `tools/stage-b-pg-flow-test.js` ۵۹ → ۶۹: همان زنجیره روی PostgreSQL — لینک در `/api/state` و در جدول `auctions`، رد شدن نام نادرست با پروندهٔ `received` در جدول `requests`، seed بی‌خریدار بدون ردیف، لینک پس از Restart واقعی، و حراج ساخته‌شده پس از Restart روی درخواستی که `rfqs` دیگر `buyerId` ندارد و خریدارش تنها از `requests.buyer_id` می‌آید؛ حساب `sales` با ۴۰۳ رد و یک ردیف حراج دست‌نخورده. | `tools/selftest.js`، `tools/http-test.js`، `tools/stage-b-pg-flow-test.js` |
+| 216 | جدول ۳۲۱ | هیچ ردیفی وضعیت خود را عوض نکرد (**۲۰۵ کامل / ۱۰۰ جزئی / ۱۳ نیست / ۳ مالک**، جمع ۳۲۱). این دور اصلاح نقص و قاعدهٔ پیوند خریدار حراج است، نه بند تازه؛ بند بسته‌شده‌ای باز نشد و ردیف‌های دور ۴۴–۵۰ دست‌نخورده‌اند. | `docs/IRX-ROUND-51-REPORT.md`، `docs/IRX-ROUND-43-RECONCILIATION-321.md` |
+| 217 | نخستین اجرای CI و دو اصلاح آزمون | run `50539631425` / job `155944283210` (روی `19f8dd6`): `http-test` یک بررسی تازه و `stage-b-pg-flow` دو بررسی تازه افتادند — آزمون‌ها فرض کرده بودند رد شدن حراج پرونده‌ای نمی‌گذارد، در حالی که پرونده را خود درخواست عمومی باز کرده (پس همان یک پرونده با خریدار خود و وضعیت `received` می‌ماند)، و در فرایند در حال اجرا خریدار درخواست دوم جلوی دفتر است. در `2ab0e66` آزمون‌ها پروندهٔ درخواست را با خریدار و وضعیتش و شمارش درخواست/حراج پیش و پس از رد شدن می‌سنجند و خریدار درخواست دوم را ردیف اول دفتر در همان فرایند می‌دانند. در همان run `selftest` (۹۶۵)، `store-test`، `stage-b-pg` (۱۵۳)، `backup-pg` (۱۵)، `browser-test` (۲۹۱) و `firefox-test` (۹۰) سبز بودند. | `tools/http-test.js`، `tools/stage-b-pg-flow-test.js` |
+
+### نتیجهٔ CI این گام (commit `2ab0e66`)
+
+run `50540258843`، job `155946248069` — **success**، ۲m 12s، Node `v22.24.0`.
+خروجی واقعی job: `stage-b-pg-flow` **69** روی PostgreSQL 16.16 یک‌بارمصرف (زنجیره + Restart
+واقعی + حراج: پیوند خریدار، رد نام نادرست، seed بی‌خریدار، حراج پس از Restart از
+`requests.buyer_id`، حساب `sales` با ۴۰۳)؛ `stage-b-pg` **153**؛ `backup-pg` **15**؛
+`browser-test` **291** با `Chrome/159.0.8154.58` (phone 430x932, desktop 1280x800)؛
+`firefox-test` **90** با `Firefox 162.0` (desktop واقعی 1280×714، phone واقعی 500×846)؛
+`outbox-test` **15**؛ `offline-test` **13**؛ Artifact `browser-shots`: ۲۰ فایل
+(2,552,603 بایت، ID `17330568025`، SHA256
+`25bb9fe7fdb75f6e0ea76e39eae361244ecf80ab586692b7abccf561596c2da3`).
+`selftest` **965** در job `155944283210` روی `19f8dd6` خوانده شد و در job
+`155946248069` هم سبز بود؛ `store-test` و `http-test` و `stage-a-gap-test` (۱۵) در
+همان job سبز (exit 0)؛ `migration-check`، `matrix-count`، `env-check`، `secret-scan`،
+`site-test`، `publish-site --check` و `pages` گام‌های پیشین همان job سبز (exit 0).
+`https://github.com/behzadnikmanesh5-lgtm/irx/actions/runs/50540258843`.
