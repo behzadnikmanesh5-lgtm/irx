@@ -1631,6 +1631,267 @@ async function main() {
     const auditCount = Number((await one("select count(*)::int as n from audit_event")).n);
     const versionBefore = Number((await ask(port, "/api/health")).body.version);
 
+    /* ---- 7b. Round 41 on Postgres: the structured payment term and cheque,
+       the supplier hold on the paths that write, the review of a held text,
+       disclosure control, the WebP/GIF metadata and the periodic summary ---- */
+    const r41Today = new Date().toISOString().slice(0, 10);
+    const r41Case = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg", path: "export",
+        deliveryPlace: "PG warehouse, call +98 912 111 2233",
+        payment: { method: "cheque", dueDate: "2026-06-01", chequeNo: "CH-PG-1",
+          bank: "Bank Melli" } }) });
+    const r41CaseId = String((r41Case.body && r41Case.body.id) || "");
+    const r41BadPay = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg",
+        payment: { method: "cheque", chequeNo: "CH-PG-2" } }) });
+    const r41Note = await one("select note from requests where id = $1", [r41CaseId]);
+    ok("a case with a structured cheque payment is kept in Postgres, and an incomplete cheque is refused",
+      r41Case.status === 200 && r41Case.body.request.payment.chequeNo === "CH-PG-1" &&
+      r41Case.body.request.paymentTerms.indexOf("CH-PG-1") >= 0 &&
+      r41BadPay.status === 400 && Boolean(r41Note) &&
+      String(r41Note.note).indexOf("IRX_REQUEST_V1:") === 0 &&
+      String(r41Note.note).indexOf('"chequeNo":"CH-PG-1"') >= 0,
+      JSON.stringify([r41Case.status, r41BadPay.status]).slice(0, 140));
+    const r41SuppA = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "supplier-add", id: r41CaseId, supplierId: "SUP-1" }) });
+    await ask(port, "/api/requests", { method: "POST", headers: headers(b.cookie),
+      body: JSON.stringify({ action: "supplier-add", id: r41CaseId, supplierId: "SUP-2" }) });
+    const r41Offer = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "offer-add", id: r41CaseId, supplierId: "SUP-1",
+        price: 1200, currency: "USD",
+        payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-07-01" } }) });
+    ok("an offer with a structured letter of credit is kept on the case in Postgres",
+      r41SuppA.status === 200 && r41Offer.status === 200 &&
+      r41Offer.body.offer.payment.bank === "Bank Saderat" &&
+      r41Offer.body.offer.payment.method === "lc" &&
+      r41Offer.body.offer.paymentTerms.indexOf("Bank Saderat") >= 0,
+      JSON.stringify([r41SuppA.status, r41Offer.status]).slice(0, 140));
+    const r41Neg = await ask(port, "/api/negotiations", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "open", requestId: r41CaseId, supplierId: "SUP-2" }) });
+    const r41NegId = String((r41Neg.body && r41Neg.body.negotiation &&
+      r41Neg.body.negotiation.id) || "");
+    const r41NegPost = await ask(port, "/api/negotiations", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "post", id: r41NegId, side: "buyer",
+        account: "@pg_buyer", channel: "telegram",
+        text: "mail me at buyer.r41@example.com for the papers", requestId: "pg-r41-neg-1" }) });
+    const r41NegReviewB = await ask(port, "/api/negotiations", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "review", id: r41NegId,
+        eventId: r41NegPost.body && r41NegPost.body.event && r41NegPost.body.event.id,
+        decision: "release" }) });
+    const r41NegRelease = await ask(port, "/api/negotiations", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "review", id: r41NegId,
+        eventId: r41NegPost.body && r41NegPost.body.event && r41NegPost.body.event.id,
+        decision: "release" }) });
+    const r41NegReviewAgain = await ask(port, "/api/negotiations", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "review", id: r41NegId,
+        eventId: r41NegPost.body && r41NegPost.body.event && r41NegPost.body.event.id,
+        decision: "release" }) });
+    const r41NegMeta = await one("select value from meta where key = $1",
+      ["irx:neg:" + r41NegId]);
+    ok("a held negotiation message is released once in Postgres and the hold is kept in meta",
+      r41Neg.status === 200 && r41NegPost.status === 200 &&
+      r41NegPost.body.held === true && r41NegReviewB.status === 403 &&
+      r41NegRelease.status === 200 && r41NegRelease.body.event.held === false &&
+      r41NegReviewAgain.status === 409 && Boolean(r41NegMeta) &&
+      String(r41NegMeta.value).indexOf('"held":false') >= 0 &&
+      String(r41NegMeta.value).indexOf('"decision":"release"') >= 0,
+      JSON.stringify([r41NegPost.status, r41NegReviewB.status, r41NegRelease.status,
+        r41NegReviewAgain.status]).slice(0, 160));
+    const r41Ctr = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "create", requestId: r41CaseId, supplierId: "SUP-1",
+        kind: "contract", title: "PG round 41 contract", amount: 900, currency: "USD",
+        terms: ["FOB Bandar Abbas"], text: "PG contract, call +98 912 111 2233" }) });
+    const r41CtrId = String((r41Ctr.body && r41Ctr.body.contract &&
+      r41Ctr.body.contract.id) || "");
+    const r41CtrFinal = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "finalize", id: r41CtrId }) });
+    const r41CtrSha = String((r41CtrFinal.body && r41CtrFinal.body.contract &&
+      r41CtrFinal.body.contract.sha256) || "");
+    const r41CtrReview = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "review", id: r41CtrId, decision: "release" }) });
+    const r41CtrMeta = await one("select value from meta where key = $1",
+      ["irx:contract:" + r41CtrId]);
+    ok("a held contract is frozen with its digest, released in Postgres and the digest never moves",
+      r41Ctr.status === 200 && r41Ctr.body.contract.held === true &&
+      r41CtrFinal.status === 200 && r41CtrSha.length === 64 &&
+      r41CtrReview.status === 200 && r41CtrReview.body.contract.held === false &&
+      r41CtrReview.body.contract.sha256 === r41CtrSha &&
+      Boolean(r41CtrMeta) && String(r41CtrMeta.value).indexOf('"held":false') >= 0 &&
+      String(r41CtrMeta.value).indexOf(r41CtrSha) >= 0,
+      JSON.stringify([r41Ctr.status, r41CtrFinal.status, r41CtrReview.status]).slice(0, 160));
+
+    /* the supplier and party hold on the paths that write */
+    const r41Party = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "PG Round41 Hold Co", country: "IR" }) });
+    const r41PartyId = String((r41Party.body && r41Party.body.party &&
+      r41Party.body.party.id) || "");
+    await ask(port, "/api/sanctions", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "add", name: "PG Round41 Hold Co",
+        list: "PG list", country: "IR" }) });
+    const r41Screen = await ask(port, "/api/sanctions", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "screen", name: "PG Round41 Hold Co",
+        subjectKind: "party", subjectId: r41PartyId, country: "IR" }) });
+    const r41HeldCase = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Dates", qty: 3, unit: "t", path: "export",
+        partyId: r41PartyId }) });
+    const r41HeldCaseId = String((r41HeldCase.body && r41HeldCase.body.id) || "");
+    const r41Link = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "link", id: r41PartyId, requestId: r41HeldCaseId }) });
+    await ask(port, "/api/sanctions", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "clear", kind: "party", subjectId: r41PartyId,
+        reason: "PG not the listed company" }) });
+    const r41FreeCase = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ product: "Dates", qty: 4, unit: "t", path: "export",
+        partyId: r41PartyId }) });
+    ok("a case opened for a company held by a sanction flag carries the hold in Postgres, and a cleared flag no longer holds",
+      r41Party.status === 200 && r41Screen.status === 200 &&
+      r41Screen.body.hit === true && r41HeldCase.status === 200 &&
+      r41HeldCase.body.sanctionHold === true &&
+      r41HeldCase.body.request.sanctionHold === true &&
+      r41HeldCase.body.request.sanctionFlag.indexOf(r41PartyId) > 0 &&
+      r41Link.status === 200 && r41Link.body.party.sanctionHold === true &&
+      r41FreeCase.status === 200 && r41FreeCase.body.sanctionHold === false &&
+      r41FreeCase.body.request.sanctionHold === undefined,
+      JSON.stringify([r41Party.status, r41Screen.status, r41HeldCase.status,
+        r41Link.body && r41Link.body.party && r41Link.body.party.sanctionHold,
+        r41FreeCase.body && r41FreeCase.body.sanctionHold]).slice(0, 180));
+
+    /* disclosure control: only the named fields leave, and nothing while held */
+    const r41Disc = await ask(port, "/api/disclosure", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "mark", subjectKind: "request",
+        subjectId: r41CaseId, fields: "product,deliveryPlace", recipient: "PG Bank",
+        purpose: "PG trade finance check" }) });
+    const r41DiscId = String((r41Disc.body && r41Disc.body.disclosure &&
+      r41Disc.body.disclosure.id) || "");
+    const r41DiscHeld = await ask(port, "/api/disclosure?id=" + encodeURIComponent(r41DiscId),
+      { headers: { cookie: ownerCookie } });
+    const r41DiscReleaseB = await ask(port, "/api/disclosure", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "release", id: r41DiscId, decision: "release" }) });
+    const r41DiscRelease = await ask(port, "/api/disclosure", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "release", id: r41DiscId, decision: "release" }) });
+    const r41DiscRead = await ask(port, "/api/disclosure?id=" + encodeURIComponent(r41DiscId),
+      { headers: { cookie: ownerCookie } });
+    const r41DiscOther = await ask(port, "/api/disclosure?id=" + encodeURIComponent(r41DiscId),
+      { headers: { cookie: c.cookie } });
+    const r41DiscMeta = await one("select value from meta where key = $1",
+      ["irx:disclose:" + r41DiscId]);
+    ok("a held disclosure leaves nothing in Postgres until it is released, then only the named fields",
+      r41Disc.status === 200 && r41Disc.body.held === true && Boolean(r41DiscId) &&
+      r41DiscHeld.status === 200 && r41DiscHeld.body.released === null &&
+      r41DiscReleaseB.status === 403 && r41DiscRelease.status === 200 &&
+      r41DiscRead.status === 200 && r41DiscRead.body.released.product === "Saffron" &&
+      r41DiscRead.body.released.deliveryPlace.indexOf("912") > 0 &&
+      r41DiscRead.body.released.qty === undefined &&
+      r41DiscRead.body.released.buyerMessage === undefined &&
+      r41DiscOther.status === 403 && Boolean(r41DiscMeta) &&
+      String(r41DiscMeta.value).indexOf('"held":false') >= 0,
+      JSON.stringify([r41Disc.status, r41DiscHeld.status, r41DiscReleaseB.status,
+        r41DiscRelease.status, r41DiscOther.status]).slice(0, 180));
+
+    /* the periodic finance summary of the day: the ledger of DEAL-000007 and the
+       issued invoice of DEAL-000005 are the records already written above */
+    const r41Fin = await ask(port, "/api/finance-summary?from=" + encodeURIComponent(r41Today) +
+      "&to=" + encodeURIComponent(r41Today), { headers: { cookie: ownerCookie } });
+    const r41FinB = await ask(port, "/api/finance-summary?from=" + encodeURIComponent(r41Today) +
+      "&to=" + encodeURIComponent(r41Today), { headers: { cookie: b.cookie } });
+    const r41FinBad = await ask(port, "/api/finance-summary?from=2026-02-30&to=" +
+      encodeURIComponent(r41Today), { headers: { cookie: ownerCookie } });
+    const r41Usd = ((r41Fin.body && r41Fin.body.currencies) || []).filter(function (one) {
+      return one.currency === "USD";
+    })[0] || {};
+    ok("the periodic finance summary reads the Postgres ledgers, invoices and payments by currency",
+      r41Fin.status === 200 && r41Fin.body.days === 1 &&
+      r41FinB.status === 403 && r41FinBad.status === 400 &&
+      r41Usd.received === 300000 && r41Usd.refunds === 50000 &&
+      r41Usd.net === 250000 && r41Usd.outstanding === 250000 &&
+      r41Usd.invoiced === 500000 && r41Usd.paidOut === 0 &&
+      r41Usd.ledgers === 1 && r41Usd.events === 2 && r41Usd.invoices === 1,
+      JSON.stringify([r41Fin.status, r41FinB.status, r41FinBad.status, r41Usd]).slice(0, 220));
+
+    /* the WebP and the GIF: metadata taken off before they are kept */
+    const r41WebpChunk = function (name, data) {
+      const head = Buffer.alloc(8);
+      head.write(name, 0, 4, "ascii");
+      head.writeUInt32LE(data.length, 4);
+      return Buffer.concat([head, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+    };
+    const r41WebpFlags = Buffer.alloc(10, 0);
+    r41WebpFlags[0] = 0x0c;
+    const r41Webp = Buffer.concat([Buffer.from("RIFF", "ascii"), Buffer.alloc(4),
+      Buffer.from("WEBP", "ascii"), r41WebpChunk("VP8X", r41WebpFlags),
+      r41WebpChunk("EXIF", Buffer.from("Exif\u0000\u0000pg-camera-place", "latin1")),
+      r41WebpChunk("VP8 ", Buffer.from([9, 8, 7, 6, 5, 4]))]);
+    r41Webp.writeUInt32LE(r41Webp.length - 8, 4);
+    const r41WebpMade = await ask(port, "/api/documents", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", title: "PG WebP photo", kind: "other",
+        dealId: "DEAL-1", fileName: "photo.webp", mime: "image/webp",
+        data: r41Webp.toString("base64") }) });
+    const r41WebpId = String((r41WebpMade.body && r41WebpMade.body.document &&
+      r41WebpMade.body.document.id) || "");
+    const r41WebpRaw = await ask(port, "/api/documents?raw=" + encodeURIComponent(r41WebpId),
+      { headers: { cookie: ownerCookie } });
+    const r41WebpMeta = await one("select value from meta where key = $1", ["irx:doc:" + r41WebpId]);
+    ok("a WebP document is kept without its EXIF chunk in Postgres and its VP8X flags are cleared",
+      r41WebpMade.status === 200 &&
+      r41WebpMade.body.document.file.withoutMetadata === true &&
+      r41WebpMade.body.document.file.bytes === r41Webp.length -
+        r41WebpChunk("EXIF", Buffer.from("Exif\u0000\u0000pg-camera-place", "latin1")).length &&
+      r41WebpRaw.status === 200 && r41WebpRaw.text.indexOf("EXIF") === -1 &&
+      r41WebpRaw.text.indexOf("VP8X") >= 0 &&
+      Boolean(r41WebpMeta) &&
+      String(r41WebpMeta.value).indexOf('"withoutMetadata":true') >= 0,
+      JSON.stringify([r41WebpMade.status, r41WebpMade.body.document &&
+        r41WebpMade.body.document.file]).slice(0, 180));
+    const r41GifSub = function (data) {
+      return Buffer.concat([Buffer.from([data.length]), Buffer.from(data, "latin1"),
+        Buffer.from([0])]);
+    };
+    const r41GifImage = Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9, 0),
+      Buffer.from([2, 0]), r41GifSub("pg-pixels"), Buffer.from([0])]);
+    const r41Gif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.alloc(7, 0),
+      Buffer.from([0x21, 0xfe]), r41GifSub("pg comment block"), r41GifImage,
+      Buffer.from([0x3b])]);
+    const r41GifMade = await ask(port, "/api/documents", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", title: "PG GIF photo", kind: "other",
+        dealId: "DEAL-1", fileName: "photo.gif", mime: "image/gif",
+        data: r41Gif.toString("base64") }) });
+    const r41GifId = String((r41GifMade.body && r41GifMade.body.document &&
+      r41GifMade.body.document.id) || "");
+    const r41GifRaw = await ask(port, "/api/documents?raw=" + encodeURIComponent(r41GifId),
+      { headers: { cookie: ownerCookie } });
+    ok("a GIF document is kept without its comment block in Postgres and the image stays",
+      r41GifMade.status === 200 &&
+      r41GifMade.body.document.file.withoutMetadata === true &&
+      r41GifMade.body.document.file.bytes === r41Gif.length -
+        (2 + r41GifSub("pg comment block").length) &&
+      r41GifRaw.status === 200 && r41GifRaw.text.indexOf("pg comment") === -1 &&
+      r41GifRaw.text.indexOf("pg-pixels") >= 0,
+      JSON.stringify([r41GifMade.status, r41GifMade.body.document &&
+        r41GifMade.body.document.file]).slice(0, 180));
+
     /* A legacy case written before the payload marker existed and with no
        owner: the restarted server must still read it as it was. */
     await pool.query(
@@ -1885,6 +2146,71 @@ async function main() {
       Boolean(jpegMetaStill) &&
       String(jpegMetaStill.value).indexOf('"withoutMetadata":true') >= 0,
       jpegStill.status + " " + jpegStill.headers.get("content-length"));
+    const r41RequestsStill = await ask(port2, "/api/requests",
+      { headers: { cookie: ownerCookie } });
+    const r41Rows = (r41RequestsStill.body && r41RequestsStill.body.requests) || [];
+    const r41CaseStill = r41Rows.filter(function (one) { return one.id === r41CaseId; })[0] || {};
+    const r41HeldStill = r41Rows.filter(function (one) { return one.id === r41HeldCaseId; })[0] || {};
+    const r41FreeStill = r41Rows.filter(function (one) {
+      return one.id === r41FreeCase.body.id;
+    })[0] || {};
+    ok("the structured payment of the case and offer and the sanction hold read back after the restart",
+      r41RequestsStill.status === 200 &&
+      r41CaseStill.payment && r41CaseStill.payment.chequeNo === "CH-PG-1" &&
+      String(r41CaseStill.paymentTerms || "").indexOf("CH-PG-1") >= 0 &&
+      r41HeldStill.sanctionHold === true &&
+      r41HeldStill.sanctionFlag.indexOf(r41PartyId) > 0 &&
+      r41FreeStill.sanctionHold === undefined,
+      JSON.stringify([r41CaseStill.payment, r41HeldStill.sanctionHold]).slice(0, 180));
+    const r41NegStill = await ask(port2, "/api/negotiations?id=" + encodeURIComponent(r41NegId),
+      { headers: { cookie: ownerCookie } });
+    ok("the released negotiation message survives the restart with its hold cleared",
+      r41NegStill.status === 200 && r41NegStill.body.negotiation &&
+      r41NegStill.body.negotiation.events[0].held === false &&
+      r41NegStill.body.negotiation.events[0].decision === "release",
+      r41NegStill.text.slice(0, 160));
+    const r41CtrStill = await ask(port2, "/api/contracts?id=" + encodeURIComponent(r41CtrId),
+      { headers: { cookie: ownerCookie } });
+    ok("the contract, its digest and its released hold survive the restart",
+      r41CtrStill.status === 200 && r41CtrStill.body.contract &&
+      r41CtrStill.body.contract.held === false &&
+      r41CtrStill.body.contract.sha256 === r41CtrSha &&
+      r41CtrStill.body.contract.review && r41CtrStill.body.contract.review.decision === "release",
+      r41CtrStill.text.slice(0, 160));
+    const r41DiscStill = await ask(port2, "/api/disclosure?id=" + encodeURIComponent(r41DiscId),
+      { headers: { cookie: ownerCookie } });
+    ok("the disclosure survives the restart and still releases only the named fields",
+      r41DiscStill.status === 200 && r41DiscStill.body.released &&
+      r41DiscStill.body.released.product === "Saffron" &&
+      r41DiscStill.body.released.qty === undefined &&
+      r41DiscStill.body.disclosure.held === false,
+      r41DiscStill.text.slice(0, 160));
+    const r41FinStill = await ask(port2, "/api/finance-summary?from=" +
+      encodeURIComponent(r41Today) + "&to=" + encodeURIComponent(r41Today),
+      { headers: { cookie: ownerCookie } });
+    const r41UsdStill = ((r41FinStill.body && r41FinStill.body.currencies) || [])
+      .filter(function (one) { return one.currency === "USD"; })[0] || {};
+    ok("the periodic finance summary reads the same totals after the restart",
+      r41FinStill.status === 200 && r41UsdStill.received === 300000 &&
+      r41UsdStill.outstanding === 250000 && r41UsdStill.invoiced === 500000 &&
+      r41UsdStill.net === 250000 && r41UsdStill.ledgers === 1,
+      JSON.stringify(r41UsdStill).slice(0, 180));
+    const r41WebpStill = await ask(port2,
+      "/api/documents?raw=" + encodeURIComponent(r41WebpId),
+      { headers: { cookie: ownerCookie } });
+    const r41GifStill = await ask(port2,
+      "/api/documents?raw=" + encodeURIComponent(r41GifId),
+      { headers: { cookie: ownerCookie } });
+    ok("the WebP and the GIF without their metadata survive the restart",
+      r41WebpStill.status === 200 &&
+      Number(r41WebpStill.headers.get("content-length")) ===
+        r41WebpMade.body.document.file.bytes &&
+      r41WebpStill.text.indexOf("EXIF") === -1 &&
+      r41GifStill.status === 200 &&
+      Number(r41GifStill.headers.get("content-length")) ===
+        r41GifMade.body.document.file.bytes &&
+      r41GifStill.text.indexOf("pg comment") === -1,
+      JSON.stringify([r41WebpStill.status, r41GifStill.status]).slice(0, 120));
     const dupAfterRestart = await ask(port2, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "contact-create", name: "PG Dup After Restart",

@@ -31,12 +31,15 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
+const showcase = require("./showcase.js");
+const sanctions = require("./sanctions.js");
 
 const PREFIX = "irx:contract:";
 const KINDS = ["contract", "proforma", "invoice", "certificate"];
 const STATUSES = ["draft", "final", "agreed", "archived", "superseded"];
 const SIDES = ["buyer", "supplier"];
 const ARCHIVERS = ["owner", "manager"];
+const REVIEWERS = ["owner", "manager", "compliance"];
 const KEEP = 200;
 const MAX_TERMS = 100;
 
@@ -128,6 +131,17 @@ function contentOf(record) {
     text: record.text || "" };
 }
 
+/* The words of a contract that could carry a way round IRX: its title, its
+   terms and its text. A way to reach someone found there holds the version for
+   the owner until it is released; the hold is kept beside the frozen snapshot,
+   so the digest and the acceptances of a version never move. */
+function scanOf(record) {
+  const flags = showcase.signs([record && record.title || "",
+    termsOf(record && record.terms).join(" "), record && record.text || ""].join(" "));
+  return { held: Boolean(flags.email || flags.phone || flags.link ||
+    flags.handle || flags.qr), flags: flags };
+}
+
 function digest(input) {
   return crypto.createHash("sha256").update(JSON.stringify(contentOf(input || {}))).digest("hex");
 }
@@ -160,6 +174,10 @@ function view(record) {
     accepted: { buyer: Boolean(record.accepts && record.accepts.buyer),
       supplier: Boolean(record.accepts && record.accepts.supplier) },
     agreedAt: record.agreedAt || 0,
+    held: Boolean(record.held), flags: record.flags || null,
+    review: record.review && typeof record.review === "object"
+      ? Object.assign({}, record.review) : null,
+    sanctionHold: Boolean(record.sanctionHold), sanctionFlag: record.sanctionFlag || "",
     archivedBy: record.archivedBy || "", archivedAt: record.archivedAt || 0,
     archivedReason: record.archivedReason || "",
     ownerId: record.ownerId || "", createdBy: record.createdBy || "",
@@ -235,12 +253,21 @@ async function create(input, who) {
   const currency = text(body.currency, 8).toUpperCase();
   const at = nowMs();
   const by = text(actor.id, 80) || "owner";
+  const terms = termsOf(body.terms);
+  const bodyText = text(body.text, 4000);
+  const scan = scanOf({ title: title, terms: terms, text: bodyText });
+  /* A supplier held by a sanction flag is carried on the new draft: nothing is
+     blocked automatically, and the owner or compliance clears the flag by name. */
+  const flagged = supplierId ? await sanctions.flagOf("supplier", supplierId) : null;
+  const supplierHeld = Boolean(flagged && flagged.held);
   const record = { id: idOf(), requestId: requestId, supplierId: supplierId,
     ownerId: foundCase ? text(foundCase.ownerId, 80) : by,
     kind: kind, title: title, version: 1, replaces: "", supersededBy: "",
-    status: "draft", amount: amount, currency: currency, terms: termsOf(body.terms),
-    text: text(body.text, 4000), sha256: "", frozen: null,
+    status: "draft", amount: amount, currency: currency, terms: terms,
+    text: bodyText, sha256: "", frozen: null,
     accepts: { buyer: null, supplier: null }, agreedAt: 0,
+    held: scan.held, flags: scan.held ? scan.flags : null, review: null,
+    sanctionHold: supplierHeld, sanctionFlag: supplierHeld ? flagged.id : "",
     archivedBy: "", archivedAt: 0, archivedReason: "",
     createdBy: by, created: at, updated: at,
     history: [{ at: at, by: by, what: "created", to: "draft",
@@ -311,6 +338,13 @@ async function edit(input, who) {
   }
   const at = nowMs();
   const by = text(actor.id, 80) || "owner";
+  /* A changed title, term or text is read again for a way round IRX: a draft
+     that now carries one is held for the owner, and a draft made clean by the
+     edit is no longer held. The frozen snapshot is not touched. */
+  const scan = scanOf(record);
+  record.held = scan.held;
+  record.flags = scan.held ? scan.flags : null;
+  if (!scan.held) record.review = null;
   record.updated = at;
   record.history = Array.isArray(record.history) ? record.history : [];
   record.history.unshift({ at: at, by: by, what: "edited", to: "draft",
@@ -377,12 +411,17 @@ async function revise(input, who) {
   const at = nowMs();
   const by = text(actor.id, 80) || "owner";
   const prior = old.status;
+  const freshTerms = termsOf(old.terms);
+  const freshText = old.text || "";
+  const scan = scanOf({ title: old.title, terms: freshTerms, text: freshText });
   const fresh = { id: idOf(), requestId: old.requestId, supplierId: old.supplierId,
     ownerId: old.ownerId || by, kind: old.kind, title: old.title,
     version: Number(old.version || 1) + 1, replaces: old.id, supersededBy: "",
     status: "draft", amount: old.amount === undefined ? null : old.amount,
-    currency: old.currency || "", terms: termsOf(old.terms), text: old.text || "",
+    currency: old.currency || "", terms: freshTerms, text: freshText,
     sha256: "", frozen: null, accepts: { buyer: null, supplier: null }, agreedAt: 0,
+    held: scan.held, flags: scan.held ? scan.flags : null, review: null,
+    sanctionHold: Boolean(old.sanctionHold), sanctionFlag: old.sanctionFlag || "",
     archivedBy: "", archivedAt: 0, archivedReason: "", createdBy: by, created: at,
     updated: at, history: [{ at: at, by: by, what: "created", to: "draft",
       note: "version " + (Number(old.version || 1) + 1) + " replaces " + old.id +
@@ -502,6 +541,51 @@ async function archive(input, who) {
   return { ok: true, contract: view(record), storage: mode(), audit: audit };
 }
 
+/* A version held for the owner is released or rejected by the owner, the
+   manager or compliance, once: the version, its frozen snapshot, its digest
+   and its acceptances stay as they are, and only the hold and the decision
+   are kept beside them. A version that is not held takes no review, and a
+   rejection needs its reason. */
+async function review(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (REVIEWERS.indexOf(String(actor.role || "")) === -1 &&
+      !rbac.allows(actor.role, "records:all")) {
+    return denied("only the owner, the manager or compliance reviews a held contract",
+      "doc:verify");
+  }
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown contract" };
+  if (!sees(record, actor)) {
+    return denied("this contract belongs to another account", "records:own");
+  }
+  if (!record.held) {
+    return { ok: false, conflict: true, error: "this contract is not held for review" };
+  }
+  const decision = text(body.decision || body.act, 20).toLowerCase() || "release";
+  if (["release", "reject"].indexOf(decision) === -1) {
+    return { ok: false, status: 400, error: "the decision is release or reject" };
+  }
+  const reason = text(body.reason || body.why, 300);
+  if (decision === "reject" && !reason) {
+    return { ok: false, status: 400, error: "rejecting a held contract needs its reason" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  record.held = false;
+  record.review = { decision: decision, by: by, role: text(actor.role, 40), at: at,
+    reason: reason };
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: decision === "reject" ? "rejected" : "released",
+    to: record.status, note: reason || ("a held version was " + decision + "d for disclosure") });
+  const audit = [entry(decision === "reject" ? "contract.reject" : "contract.release",
+    record, actor, { note: reason || "a held version was released for disclosure" })];
+  await save(record, audit);
+  return { ok: true, contract: view(record), decision: decision, storage: mode(),
+    audit: audit };
+}
+
 /* One contract is read by id by an account that sees it; the list is the
    contracts the account sees and no others, newest first. */
 async function read(input, who) {
@@ -532,8 +616,8 @@ function forget() {
 
 module.exports = {
   PREFIX: PREFIX, KINDS: KINDS, STATUSES: STATUSES, SIDES: SIDES,
-  ARCHIVERS: ARCHIVERS, mode: mode, attach: attach, load: load, every: every,
-  view: view, sees: sees, digest: digest, contentOf: contentOf,
-  create: create, edit: edit, finalize: finalize, revise: revise,
-  accept: accept, archive: archive, read: read, forget: forget
+  ARCHIVERS: ARCHIVERS, REVIEWERS: REVIEWERS, mode: mode, attach: attach, load: load,
+  every: every, view: view, sees: sees, digest: digest, contentOf: contentOf,
+  scanOf: scanOf, create: create, edit: edit, finalize: finalize, revise: revise,
+  accept: accept, archive: archive, review: review, read: read, forget: forget
 };

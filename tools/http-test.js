@@ -2099,6 +2099,312 @@ async function round40Test() {
   }
 }
 
+async function round41Test() {
+  const port = 8142;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", DATABASE_URL: "",
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function askH(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = {};
+    try { body = JSON.parse(text); } catch (err) { body = {}; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try { if ((await askH("/api/health")).status === 200) { up = true; break; } } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the round 41 server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const login = await askH("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    const today = new Date().toISOString().slice(0, 10);
+
+    /* ---- the structured payment term and the cheque over HTTP ---- */
+    const payCase = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg", path: "export",
+        deliveryPlace: "HTTP warehouse, call +98 912 111 2233",
+        buyerMessage: "a private note to the buyer",
+        payment: { method: "cheque", dueDate: "2026-06-01", chequeNo: "CH-HTTP-1",
+          bank: "Bank Melli" } }) });
+    const payCaseId = String((payCase.body && payCase.body.id) || "");
+    const payBad = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg",
+        payment: { method: "instalment", count: 3 } }) });
+    const payBadKind = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Saffron", qty: 5, unit: "kg",
+        payment: { method: "bitcoin" } }) });
+    ok("a case with a structured cheque payment is accepted over HTTP and an incomplete one is 400",
+      payCase.status === 200 && payCase.body.request.payment.chequeNo === "CH-HTTP-1" &&
+      payCase.body.request.payment.bank === "Bank Melli" &&
+      payCase.body.request.paymentTerms.indexOf("CH-HTTP-1") >= 0 &&
+      payBad.status === 400 && payBadKind.status === 400,
+      JSON.stringify([payCase.status, payBad.status, payBadKind.status]).slice(0, 140));
+    const paySup = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "supplier-add", id: payCaseId, supplierId: "SUP-1" }) });
+    const payOffer = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "offer-add", id: payCaseId, supplierId: "SUP-1",
+        price: 1200, currency: "USD",
+        payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-07-01" } }) });
+    const payOfferBad = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "offer-add", id: payCaseId, supplierId: "SUP-1",
+        price: 1190, currency: "USD",
+        payment: { method: "cheque", chequeNo: "CH-2" } }) });
+    const payEdit = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", id: payCaseId,
+        payment: { method: "instalment", dueDate: "2026-08-01", count: 3 } }) });
+    ok("an offer with a structured letter of credit is recorded over HTTP and the structured term is edited",
+      paySup.status === 200 && payOffer.status === 200 &&
+      payOffer.body.offer.payment.bank === "Bank Saderat" &&
+      payOffer.body.offer.payment.method === "lc" &&
+      payOffer.body.offer.paymentTerms.indexOf("Bank Saderat") >= 0 &&
+      payOfferBad.status === 400 && payEdit.status === 200 &&
+      payEdit.body.after.payment.count === 3,
+      JSON.stringify([payOffer.status, payOfferBad.status, payEdit.status]).slice(0, 140));
+
+    /* ---- the supplier hold on the case and on the link ---- */
+    const holdParty = await askH("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "HTTP Hold Company", country: "IR" }) });
+    const holdPartyId = String((holdParty.body && holdParty.body.party &&
+      holdParty.body.party.id) || "");
+    const holdAdd = await askH("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", name: "HTTP Hold Company",
+        list: "HTTP list", country: "IR" }) });
+    const holdScreen = await askH("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "screen", name: "HTTP Hold Company",
+        subjectKind: "party", subjectId: holdPartyId, country: "IR" }) });
+    const holdCase = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Dates", qty: 3, unit: "t", path: "export",
+        partyId: holdPartyId }) });
+    const holdCaseId = String((holdCase.body && holdCase.body.id) || "");
+    const holdLink = await askH("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "link", id: holdPartyId, requestId: holdCaseId }) });
+    const holdClear = await askH("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "clear", kind: "party", subjectId: holdPartyId,
+        reason: "not the listed company" }) });
+    const freeCase = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Dates", qty: 4, unit: "t", path: "export",
+        partyId: holdPartyId }) });
+    ok("a case opened for a company held by a sanction flag carries the hold over HTTP, and a cleared flag no longer holds",
+      holdParty.status === 200 && holdAdd.status === 200 && holdScreen.status === 200 &&
+      holdScreen.body.hit === true && holdCase.status === 200 &&
+      holdCase.body.sanctionHold === true && holdCase.body.request.sanctionHold === true &&
+      holdCase.body.request.sanctionFlag.indexOf(holdPartyId) > 0 &&
+      holdLink.status === 200 && holdLink.body.party.sanctionHold === true &&
+      holdClear.status === 200 && holdClear.body.flag.held === false &&
+      freeCase.status === 200 && freeCase.body.sanctionHold === false &&
+      freeCase.body.request.sanctionHold === undefined,
+      JSON.stringify([holdParty.status, holdScreen.status, holdCase.status,
+        holdLink.body && holdLink.body.party && holdLink.body.party.sanctionHold,
+        freeCase.body && freeCase.body.sanctionHold]).slice(0, 180));
+
+    /* ---- the negotiation room: a held message and its release over HTTP ---- */
+    const negOpen = await askH("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "open", requestId: payCaseId, supplierId: "SUP-1" }) });
+    const negId = String((negOpen.body && negOpen.body.negotiation &&
+      negOpen.body.negotiation.id) || "");
+    const negPlain = await askH("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@http_owner", channel: "telegram", text: "we need 5 kg", requestId: "h-neg-1" }) });
+    const negHeld = await askH("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "post", id: negId, side: "buyer",
+        account: "@http_owner", channel: "telegram",
+        text: "mail me at http.owner@example.com", requestId: "h-neg-2" }) });
+    const negBadAct = await askH("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: negId, eventId: negHeld.body.event.id,
+        decision: "reject" }) });
+    const negRelease = await askH("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: negId, eventId: negHeld.body.event.id,
+        decision: "release" }) });
+    const negTwice = await askH("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: negId, eventId: negHeld.body.event.id,
+        decision: "release" }) });
+    ok("a negotiation message with an email is held, a rejection needs its reason, and it is released once over HTTP",
+      negOpen.status === 200 && negPlain.status === 200 && negPlain.body.held === false &&
+      negHeld.status === 200 && negHeld.body.held === true &&
+      negHeld.body.flags.email === true && negBadAct.status === 400 &&
+      negRelease.status === 200 && negRelease.body.event.held === false &&
+      negRelease.body.event.decision === "release" && negTwice.status === 409,
+      JSON.stringify([negPlain.body && negPlain.body.held, negHeld.body && negHeld.body.held,
+        negBadAct.status, negRelease.status, negTwice.status]).slice(0, 160));
+
+    /* ---- the contract room: a held draft, its frozen digest and the release ---- */
+    const ctrNew = await askH("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: payCaseId, supplierId: "SUP-1",
+        kind: "contract", title: "HTTP held contract", amount: 900, currency: "USD",
+        terms: ["FOB Bandar Abbas"], text: "questions: call +98 912 111 2233" }) });
+    const ctrNewId = String((ctrNew.body && ctrNew.body.contract &&
+      ctrNew.body.contract.id) || "");
+    const ctrFinal = await askH("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "finalize", id: ctrNewId }) });
+    const ctrSha = String((ctrFinal.body && ctrFinal.body.contract &&
+      ctrFinal.body.contract.sha256) || "");
+    const ctrRejectNo = await askH("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: ctrNewId, decision: "reject" }) });
+    const ctrRelease = await askH("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", id: ctrNewId, decision: "release" }) });
+    const ctrList = await askH("/api/contracts?id=" + encodeURIComponent(ctrNewId),
+      { headers: { cookie: owner.cookie } });
+    ok("a contract holding a phone number is frozen, released once over HTTP and its digest never moves",
+      ctrNew.status === 200 && ctrNew.body.contract.held === true &&
+      ctrNew.body.contract.flags.phone === true &&
+      ctrFinal.status === 200 && ctrSha.length === 64 &&
+      ctrRejectNo.status === 400 && ctrRelease.status === 200 &&
+      ctrRelease.body.contract.held === false &&
+      ctrRelease.body.contract.sha256 === ctrSha &&
+      ctrList.status === 200 && ctrList.body.contract.review.decision === "release",
+      JSON.stringify([ctrNew.status, ctrFinal.status, ctrRejectNo.status,
+        ctrRelease.status]).slice(0, 160));
+
+    /* ---- disclosure control over HTTP ---- */
+    const dscBadField = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: payCaseId,
+        fields: "buyerMessage", recipient: "HTTP Bank", purpose: "trade finance" }) });
+    const dscMark = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: payCaseId,
+        fields: "product,deliveryPlace", recipient: "HTTP Bank",
+        purpose: "trade finance check" }) });
+    const dscId = String((dscMark.body && dscMark.body.disclosure &&
+      dscMark.body.disclosure.id) || "");
+    const dscHeld = await askH("/api/disclosure?id=" + encodeURIComponent(dscId),
+      { headers: { cookie: owner.cookie } });
+    const dscRelease = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "release", id: dscId, decision: "release" }) });
+    const dscRead = await askH("/api/disclosure?id=" + encodeURIComponent(dscId),
+      { headers: { cookie: owner.cookie } });
+    const dscList = await askH("/api/disclosure", { headers: { cookie: owner.cookie } });
+    ok("a disclosure with a phone in a field is held over HTTP, then only the named fields leave",
+      dscBadField.status === 400 && dscMark.status === 200 && dscMark.body.held === true &&
+      dscMark.body.disclosure.flags.phone === true &&
+      dscHeld.status === 200 && dscHeld.body.released === null &&
+      dscRelease.status === 200 && dscRelease.body.disclosure.held === false &&
+      dscRead.status === 200 && dscRead.body.released.product === "Saffron" &&
+      dscRead.body.released.deliveryPlace.indexOf("912") > 0 &&
+      dscRead.body.released.qty === undefined &&
+      dscRead.body.released.buyer === undefined &&
+      dscRead.body.released.buyerMessage === undefined &&
+      dscList.status === 200 && (dscList.body.disclosures || []).some(function (one) {
+        return one.id === dscId;
+      }),
+      JSON.stringify([dscBadField.status, dscMark.status, dscHeld.body && dscHeld.body.released,
+        dscRelease.status, dscRead.status]).slice(0, 180));
+
+    /* ---- the periodic finance summary over HTTP ---- */
+    const finDue = await askH("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "due", dealId: "DEAL-HTTP-FIN", currency: "USD",
+        due: 50000 }) });
+    const finCollect = await askH("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-HTTP-FIN", id: "H-FIN-1",
+        amount: 30000, tax: 3000, passThrough: 1000, ref: "H-RCPT-1" }) });
+    const finRefund = await askH("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "refund", dealId: "DEAL-HTTP-FIN", id: "H-FIN-2",
+        amount: 2000, ref: "H-RCPT-2" }) });
+    const finSum = await askH("/api/finance-summary?from=" + encodeURIComponent(today) +
+      "&to=" + encodeURIComponent(today), { headers: { cookie: owner.cookie } });
+    const finUsd = ((finSum.body && finSum.body.currencies) || []).filter(function (one) {
+      return one.currency === "USD";
+    })[0] || {};
+    const finBad = await askH("/api/finance-summary?from=2026-02-30&to=" +
+      encodeURIComponent(today), { headers: { cookie: owner.cookie } });
+    const finPost = await askH("/api/finance-summary", { method: "POST",
+      headers: owner, body: "{}" });
+    const finNoSession = await askH("/api/finance-summary");
+    ok("the periodic finance summary reads received, net, outstanding and invoiced over HTTP and refuses a bad day",
+      finDue.status === 200 && finCollect.status === 200 && finRefund.status === 200 &&
+      finSum.status === 200 && finSum.body.days === 1 &&
+      finUsd.received === 30000 && finUsd.tax === 3000 && finUsd.passThrough === 1000 &&
+      finUsd.refunds === 2000 && finUsd.net === 24000 && finUsd.outstanding === 22000 &&
+      finUsd.invoiced === 0 && finUsd.paidOut === 0 && finUsd.ledgers === 1 &&
+      finUsd.events === 2 && finBad.status === 400 && finPost.status === 405 &&
+      finNoSession.status === 401,
+      JSON.stringify([finSum.status, finUsd, finBad.status, finPost.status]).slice(0, 220));
+
+    /* ---- the WebP and the GIF over HTTP ---- */
+    const webpChunk = function (name, data) {
+      const head = Buffer.alloc(8);
+      head.write(name, 0, 4, "ascii");
+      head.writeUInt32LE(data.length, 4);
+      return Buffer.concat([head, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+    };
+    const webpFlags = Buffer.alloc(10, 0);
+    webpFlags[0] = 0x0c;
+    const webp = Buffer.concat([Buffer.from("RIFF", "ascii"), Buffer.alloc(4),
+      Buffer.from("WEBP", "ascii"), webpChunk("VP8X", webpFlags),
+      webpChunk("EXIF", Buffer.from("Exif\u0000\u0000http-camera-place", "latin1")),
+      webpChunk("XMP ", Buffer.from("<x:xmpmeta>author</x:xmpmeta>", "latin1")),
+      webpChunk("VP8 ", Buffer.from([9, 8, 7, 6, 5, 4]))]);
+    webp.writeUInt32LE(webp.length - 8, 4);
+    const webpMade = await askH("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "HTTP WebP photo", kind: "other",
+        dealId: "DEAL-1", fileName: "photo.webp", mime: "image/webp",
+        data: webp.toString("base64") }) });
+    const webpId = String((webpMade.body && webpMade.body.document &&
+      webpMade.body.document.id) || "");
+    const webpRaw = await askH("/api/documents?raw=" + encodeURIComponent(webpId),
+      { headers: { cookie: owner.cookie } });
+    ok("a WebP document is kept without its EXIF and XMP chunks over HTTP and its VP8X flags are cleared",
+      webpMade.status === 200 && webpMade.body.document.file.withoutMetadata === true &&
+      webpMade.body.document.file.bytes === webp.length -
+        webpChunk("EXIF", Buffer.from("Exif\u0000\u0000http-camera-place", "latin1")).length -
+        webpChunk("XMP ", Buffer.from("<x:xmpmeta>author</x:xmpmeta>", "latin1")).length &&
+      webpRaw.status === 200 && webpRaw.text.indexOf("EXIF") === -1 &&
+      webpRaw.text.indexOf("XMP ") === -1 && webpRaw.text.indexOf("VP8X") >= 0 &&
+      Number(webpRaw.headers.get("content-length")) === webpMade.body.document.file.bytes,
+      JSON.stringify([webpMade.status, webpMade.body.document &&
+        webpMade.body.document.file]).slice(0, 180));
+    const gifSub = function (data) {
+      return Buffer.concat([Buffer.from([data.length]), Buffer.from(data, "latin1"),
+        Buffer.from([0])]);
+    };
+    const gifImage = Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9, 0),
+      Buffer.from([2, 0]), gifSub("http-pixels"), Buffer.from([0])]);
+    const gif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.alloc(7, 0),
+      Buffer.from([0x21, 0xfe]), gifSub("http comment block"), gifImage,
+      Buffer.from([0x3b])]);
+    const gifMade = await askH("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "HTTP GIF photo", kind: "other",
+        dealId: "DEAL-1", fileName: "photo.gif", mime: "image/gif",
+        data: gif.toString("base64") }) });
+    const gifId = String((gifMade.body && gifMade.body.document &&
+      gifMade.body.document.id) || "");
+    const gifRaw = await askH("/api/documents?raw=" + encodeURIComponent(gifId),
+      { headers: { cookie: owner.cookie } });
+    ok("a GIF document is kept without its comment block over HTTP and the image stays",
+      gifMade.status === 200 && gifMade.body.document.file.withoutMetadata === true &&
+      gifMade.body.document.file.bytes === gif.length -
+        (2 + gifSub("http comment block").length) &&
+      gifRaw.status === 200 && gifRaw.text.indexOf("http comment") === -1 &&
+      gifRaw.text.indexOf("http-pixels") >= 0 &&
+      Number(gifRaw.headers.get("content-length")) === gifMade.body.document.file.bytes,
+      JSON.stringify([gifMade.status, gifMade.body.document &&
+        gifMade.body.document.file]).slice(0, 180));
+  } catch (err) {
+    ok("the round 41 HTTP test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 async function main() {
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: Object.assign({}, process.env, {
@@ -3361,6 +3667,7 @@ async function main() {
   await repsTest();
   await servicesTest();
   await round40Test();
+  await round41Test();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));

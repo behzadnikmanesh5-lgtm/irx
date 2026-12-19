@@ -353,6 +353,168 @@ async function main() {
     return one.ids.indexOf(partyB.party.id) >= 0 && one.ids.indexOf(partyBuyer.id) >= 0;
   }), "the company and its buyer row are reported as one");
 
+  /* ---- round 41: the structured payment terms, the sanction hold, the
+     review of a held text, the disclosure projection and the periodic
+     summary, all through the store in memory ---- */
+  const payWho = { id: "owner", role: "owner" };
+  const paySales = { id: "USR-PAY-S", role: "sales" };
+  const paidCase = await store.requestOpen({ product: "Pistachio kernels", qty: 12,
+    unit: "t", path: "export", payment: { method: "cheque", dueDate: "2026-06-01",
+      chequeNo: "CH-445566", bank: "Bank Melli" }, who: paySales, buyer: "Pay Buyer" });
+  assert.strictEqual(paidCase.ok, true, "a case with a structured cheque payment opens");
+  assert.strictEqual(paidCase.request.payment.chequeNo, "CH-445566",
+    "the cheque number is kept on the case");
+  assert.ok(paidCase.request.paymentTerms.indexOf("CH-445566") >= 0,
+    "the one short line of the structured payment becomes the free text");
+  const payBad = await store.requestOpen({ product: "Saffron", qty: 2, unit: "kg",
+    path: "export", payment: { method: "cheque", chequeNo: "CH-1" }, who: paySales,
+    buyer: "Pay Buyer" });
+  assert.strictEqual(payBad.ok, false, "a cheque without its bank or date is refused");
+  const caseSupplied = await store.act({ type: "request-supplier-add", id: paidCase.id,
+    supplierId: "SUP-1", person: payWho });
+  assert.strictEqual(caseSupplied.ok, true, "the supplier is added to the case");
+  const paidOffer = await store.act({ type: "request-offer-add", id: paidCase.id,
+    supplierId: "SUP-1", price: 1200, currency: "USD",
+    payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-07-01" },
+    person: payWho });
+  assert.strictEqual(paidOffer.ok, true, "an offer with a structured letter of credit is recorded");
+  assert.strictEqual(paidOffer.offer.payment.bank, "Bank Saderat",
+    "the structured payment is kept on the offer");
+  const offeredCase = (store.snapshot().data.requests || []).filter(function (one) {
+    return one.id === paidCase.id;
+  })[0] || {};
+  assert.strictEqual(offeredCase.offers.length, 1, "the offer is in the case");
+  assert.strictEqual(offeredCase.offers[0].payment.method, "lc",
+    "the case's offer keeps its structured payment");
+  const paidEdit = await store.requestEdit({ id: paidCase.id,
+    payment: { method: "instalment", dueDate: "2026-08-01", count: 3 },
+    who: payWho });
+  assert.strictEqual(paidEdit.ok, true, "the buyer's structured payment is edited before validation");
+  assert.strictEqual(paidEdit.after.payment.count, 3, "the instalments are kept");
+  const paidEditBad = await store.requestEdit({ id: paidCase.id,
+    payment: { method: "instalment", count: 3 }, who: payWho });
+  assert.strictEqual(paidEditBad.ok, false, "an instalment without its first date is refused");
+
+  /* the sanction hold on every path that writes a company or a case */
+  const holdParty = await store.partyCreate({ kind: "supplier",
+    company: "Store Hold Company", country: "IR", who: payWho });
+  assert.strictEqual(holdParty.ok, true, "the company for the hold is registered");
+  const holdEntry = await store.sanctionAdd({ name: "Store Hold Company",
+    list: "Store test list", country: "IR", who: payWho });
+  assert.strictEqual(holdEntry.ok, true, "the entry is in the register");
+  const holdScreen = await store.sanctionScreen({ name: "Store Hold Company",
+    subjectKind: "party", subjectId: holdParty.party.id, country: "IR", who: payWho });
+  assert.strictEqual(holdScreen.hit, true, "the company matches the register");
+  const heldCase = await store.requestOpen({ product: "Dates", qty: 3, unit: "t",
+    path: "export", partyId: holdParty.party.id, who: paySales, buyer: "Hold Buyer" });
+  assert.strictEqual(heldCase.sanctionHold, true, "the case opened for a held company carries the hold");
+  assert.strictEqual(heldCase.request.sanctionHold, true, "the hold is written on the case itself");
+  const heldLink = await store.partyLink({ id: holdParty.party.id,
+    requestId: heldCase.id, who: payWho });
+  assert.strictEqual(heldLink.party.sanctionHold, true, "a link carries the hold on the company");
+  const heldSearch = await store.partyList({ who: payWho });
+  assert.strictEqual(heldSearch.ok, true, "the company list is read");
+  await store.sanctionClear({ kind: "party", subjectId: holdParty.party.id,
+    reason: "not the listed company", who: payWho });
+  const freeCase = await store.requestOpen({ product: "Dates", qty: 4, unit: "t",
+    path: "export", partyId: holdParty.party.id, who: paySales, buyer: "Hold Buyer" });
+  assert.strictEqual(freeCase.sanctionHold, false, "a cleared flag no longer holds a new case");
+  assert.strictEqual(freeCase.request.sanctionHold, undefined,
+    "a cleared flag writes no hold on a new case");
+
+  /* the negotiation and contract rooms: a held text, reviewed once */
+  const roomCase = await store.requestOpen({ product: "Saffron", qty: 5, unit: "kg",
+    path: "export", who: paySales, buyer: "Room Buyer" });
+  assert.strictEqual(roomCase.ok, true, "the case for the rooms is opened");
+  await store.act({ type: "request-supplier-add", id: roomCase.id, supplierId: "SUP-2",
+    person: payWho });
+  const roomNeg = await store.negotiationOpen({ requestId: roomCase.id,
+    supplierId: "SUP-2", who: payWho });
+  assert.strictEqual(roomNeg.ok, true, "the negotiation thread is opened");
+  const roomNegId = roomNeg.negotiation.id;
+  const roomPost = await store.negotiationPost({ id: roomNegId, side: "buyer",
+    account: "@room", channel: "telegram", text: "write me at room@example.com",
+    requestId: "store-room-1", who: payWho });
+  assert.strictEqual(roomPost.held, true, "the negotiation message with an email is held");
+  const roomNegReview = await store.negotiationReview({ id: roomNegId,
+    eventId: roomPost.event.id, decision: "release", who: payWho });
+  assert.strictEqual(roomNegReview.ok, true, "the held negotiation message is released");
+  assert.strictEqual(roomNegReview.event.held, false, "the released message is no longer held");
+  const roomCtr = await store.contractCreate({ requestId: roomCase.id, supplierId: "SUP-2",
+    kind: "contract", title: "Store held contract", amount: 500, currency: "USD",
+    terms: ["FOB Bandar Abbas"], text: "call +98 912 111 2233", who: payWho });
+  assert.strictEqual(roomCtr.ok, true, "the contract draft is made");
+  assert.strictEqual(roomCtr.contract.held, true, "the contract text with a phone is held");
+  const roomFinal = await store.contractFinalize({ id: roomCtr.contract.id, who: payWho });
+  const roomSha = roomFinal.contract.sha256;
+  const roomCtrReview = await store.contractReview({ id: roomCtr.contract.id,
+    decision: "release", who: payWho });
+  assert.strictEqual(roomCtrReview.ok, true, "the held contract is released");
+  assert.strictEqual(roomCtrReview.contract.held, false, "the released contract is no longer held");
+  assert.strictEqual(roomCtrReview.contract.sha256, roomSha,
+    "releasing the hold does not move the frozen digest");
+  const roomCtrAgain = await store.contractReview({ id: roomCtr.contract.id,
+    decision: "release", who: payWho });
+  assert.strictEqual(roomCtrAgain.conflict, true, "a reviewed contract takes no second review");
+
+  /* disclosure control through the store: only the named fields leave */
+  const discCase = await store.requestOpen({ product: "Saffron", qty: 5, unit: "kg",
+    path: "export", deliveryPlace: "Tehran warehouse, call +98 912 111 2233",
+    buyerMessage: "a private note", who: paySales, buyer: "Disc Buyer" });
+  assert.strictEqual(discCase.ok, true, "the case for the disclosure is opened");
+  const discMarked = await store.disclosureMark({ subjectKind: "request",
+    subjectId: discCase.id, fields: ["product", "deliveryPlace"],
+    recipient: "Bank X", purpose: "trade finance check", who: stageOwner });
+  assert.strictEqual(discMarked.ok, true, "the disclosure is marked");
+  assert.strictEqual(discMarked.held, true, "the disclosure with a phone in a field is held");
+  const discHeld = await store.disclosureRead({ id: discMarked.disclosure.id, who: payWho });
+  assert.strictEqual(discHeld.released, null, "nothing leaves while the disclosure is held");
+  const discReleased = await store.disclosureRelease({ id: discMarked.disclosure.id,
+    decision: "release", who: payWho });
+  assert.strictEqual(discReleased.ok, true, "the held disclosure is released");
+  const discRead = await store.disclosureRead({ id: discMarked.disclosure.id, who: payWho });
+  assert.strictEqual(discRead.released.product, "Saffron", "the named product leaves");
+  assert.ok(discRead.released.deliveryPlace.indexOf("912") > 0, "the named place leaves");
+  assert.strictEqual(discRead.released.buyerMessage, undefined,
+    "a field the disclosure did not name does not leave");
+
+  /* the periodic finance summary, by currency */
+  const finToday = new Date().toISOString().slice(0, 10);
+  const finDeal = "DEAL-STORE-FIN";
+  await store.collectionDue({ dealId: finDeal, currency: "USD", due: 50000, who: stageOwner });
+  await store.collectionEvent({ dealId: finDeal, id: "STORE-FIN-1", kind: "collection",
+    amount: 30000, tax: 3000, passThrough: 1000, ref: "STORE-RCPT-1", who: stageOwner });
+  await store.collectionEvent({ dealId: finDeal, id: "STORE-FIN-2", kind: "refund",
+    amount: 2000, ref: "STORE-RCPT-2", who: stageOwner });
+  const storeBill = await store.invoiceCreate({ dealId: finDeal, currency: "USD",
+    amount: 7000, dueDate: "2027-01-01", who: stageOwner });
+  assert.strictEqual(storeBill.ok, true, "the commission invoice draft is made");
+  await store.invoiceIssue({ id: storeBill.invoice.id, who: stageOwner });
+  const finRefused = await store.financeSummary({ who: paySales });
+  assert.strictEqual(finRefused.status, 403, "a role without cost:read is refused the summary");
+  const finBad = await store.financeSummary({ from: "2026-02-30", to: finToday,
+    who: stageOwner });
+  assert.strictEqual(finBad.status, 400, "a day that is not a day is refused");
+  const finBack = await store.financeSummary({ from: finToday, to: finToday,
+    who: stageOwner });
+  const finUsd = (finBack.currencies || []).filter(function (one) {
+    return one.currency === "USD";
+  })[0] || {};
+  assert.strictEqual(finBack.ok, true, "the summary is read for the day");
+  assert.strictEqual(finBack.days, 1, "one day is one day");
+  assert.strictEqual(finUsd.received, 30000, "the collected money of the day is received");
+  assert.strictEqual(finUsd.tax, 3000, "the tax kept apart is named");
+  assert.strictEqual(finUsd.passThrough, 1000, "the pass-through kept apart is named");
+  assert.strictEqual(finUsd.refunds, 2000, "the refund of the day is named");
+  assert.strictEqual(finUsd.net, 24000, "the net is what IRX kept of the collections");
+  assert.strictEqual(finUsd.outstanding, 22000, "the outstanding is what the ledger still owes");
+  assert.strictEqual(finUsd.invoiced, 7000, "the issued commission invoice of the day is named");
+  assert.strictEqual(finUsd.ledgers, 1, "one ledger was active in the period");
+  const finEmpty = await store.financeSummary({ from: "2019-01-01", to: "2019-01-02",
+    who: stageOwner });
+  assert.strictEqual(finEmpty.ok, true, "a period with no event is an empty summary");
+  assert.strictEqual(finEmpty.currencies.length, 0, "no currency is invented for an empty period");
+
   process.env.DATABASE_URL_DEV = DEV;
   assert.ok(store.targetUrl().indexOf("ep-dev-host") >= 0, "a preview targets its own database");
   assert.strictEqual(store.targetUrl().indexOf("ep-live-host"), -1,

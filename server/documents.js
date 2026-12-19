@@ -31,7 +31,8 @@ const rbac = require("./rbac.js");
 const PREFIX = "irx:doc:";
 const KINDS = ["contract", "invoice", "certificate", "receipt", "other"];
 const STATUSES = ["pending", "verified", "rejected", "superseded"];
-const MIME = ["application/pdf", "image/png", "image/jpeg", "text/plain"];
+const MIME = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif",
+  "text/plain"];
 const MAX_BYTES = 256 * 1024;
 const VERIFIERS = ["owner", "manager", "compliance"];
 const KEEP = 200;
@@ -158,7 +159,8 @@ async function list(input) {
 }
 
 /* The metadata an image carries is taken off before it is kept: a JPEG loses its
-   APP1 segment (EXIF, XMP) and a PNG loses its tEXt, iTXt, zTXt and eXIf chunks,
+   APP1 segment (EXIF, XMP), a PNG loses its tEXt, iTXt, zTXt and eXIf chunks, a
+   WebP loses its EXIF and XMP RIFF chunks, and a GIF loses its comment blocks,
    so the camera, the place, the time and the author do not travel with the file
    to a page or a download. The pixels are untouched; anything this file cannot
    read with confidence is left exactly as it arrived. */
@@ -202,11 +204,129 @@ function stripPng(buffer) {
   return Buffer.concat(parts);
 }
 
+/* A WebP is a RIFF container: its metadata sits in the `EXIF` and `XMP ` chunks,
+   and the `VP8X` chunk says in its flags that they are there. Both chunks are
+   taken out, the two flags are cleared and the RIFF size is corrected; every
+   other chunk (the image itself, its alpha, its colour profile) stays byte for
+   byte. A container whose size does not match its bytes, or a chunk that runs
+   past the end, is left exactly as it arrived. */
+function stripWebp(buffer) {
+  if (buffer.length < 12 || buffer.toString("ascii", 0, 4) !== "RIFF" ||
+      buffer.toString("ascii", 8, 12) !== "WEBP") return buffer;
+  const end = buffer.readUInt32LE(4) + 8;
+  if (end < 12 || end > buffer.length) return buffer;
+  const parts = [buffer.slice(0, 12)];
+  let at = 12;
+  let changed = false;
+  while (at + 8 <= end) {
+    const name = buffer.toString("ascii", at, at + 4);
+    const length = buffer.readUInt32LE(at + 4);
+    const next = at + 8 + length + (length % 2);
+    if (next > end) return buffer;
+    if (name === "EXIF" || name === "XMP ") {
+      changed = true;
+      at = next;
+      continue;
+    }
+    if (name === "VP8X" && length >= 1) {
+      const copy = Buffer.from(buffer.slice(at, next));
+      /* The flags byte is the first byte of the chunk's payload: bit 3 is the
+         EXIF metadata and bit 2 the XMP metadata. */
+      if ((copy[8] & 0x0c) !== 0) { copy[8] = copy[8] & 0xf3; changed = true; }
+      parts.push(copy);
+    } else {
+      parts.push(buffer.slice(at, next));
+    }
+    at = next;
+  }
+  if (at !== end) return buffer;
+  if (!changed) return buffer;
+  const body = Buffer.concat(parts);
+  body.writeUInt32LE(body.length - 8, 4);
+  return body;
+}
+
+/* The GIF blocks that follow an extension or an image descriptor are
+   sub-blocks: a length byte, that many bytes, until a zero length. The offset
+   after the whole sequence is returned, or -1 when it runs past the buffer. */
+function gifBlocksEnd(buffer, at) {
+  let pos = at;
+  while (pos < buffer.length) {
+    const size = buffer[pos];
+    pos += 1;
+    if (size === 0) return pos;
+    pos += size;
+    if (pos > buffer.length) return -1;
+  }
+  return -1;
+}
+
+/* A GIF carries its comment in a `0x21 0xFE` extension block, which changes no
+   pixel and no other block's offset: the whole block is taken out and every
+   other byte stays as it arrived. An XMP application extension is not laid out
+   as sub-blocks, so a file that has one is copied whole from there; a block
+   this file cannot read with confidence leaves the file as it arrived. */
+function stripGif(buffer) {
+  if (buffer.length < 13) return buffer;
+  const head = buffer.toString("ascii", 0, 6);
+  if (head !== "GIF87a" && head !== "GIF89a") return buffer;
+  const packed = buffer[10];
+  let screen = 13;
+  if (packed & 0x80) screen += 3 * (1 << ((packed & 0x07) + 1));
+  if (screen > buffer.length) return buffer;
+  const parts = [buffer.slice(0, screen)];
+  let at = screen;
+  let changed = false;
+  while (at < buffer.length) {
+    const kind = buffer[at];
+    if (kind === 0x3b) { parts.push(buffer.slice(at)); at = buffer.length; break; }
+    if (kind === 0x21) {
+      if (at + 2 > buffer.length) return buffer;
+      const label = buffer[at + 1];
+      if (label === 0xff) {
+        const size = at + 3 <= buffer.length ? buffer[at + 2] : 0;
+        const identifier = buffer.toString("latin1", at + 3,
+          Math.min(at + 3 + size, buffer.length));
+        if (identifier === "XMP DataXMP") {
+          parts.push(buffer.slice(at));
+          at = buffer.length;
+          break;
+        }
+      }
+      const end = gifBlocksEnd(buffer, at + 2);
+      if (end === -1) return buffer;
+      if (label === 0xfe) { changed = true; at = end; continue; }
+      parts.push(buffer.slice(at, end));
+      at = end;
+      continue;
+    }
+    if (kind === 0x2c) {
+      if (at + 10 > buffer.length) return buffer;
+      const local = buffer[at + 9];
+      let pos = at + 10;
+      if (local & 0x80) pos += 3 * (1 << ((local & 0x07) + 1));
+      pos += 1;
+      if (pos > buffer.length) return buffer;
+      const end = gifBlocksEnd(buffer, pos);
+      if (end === -1) return buffer;
+      parts.push(buffer.slice(at, end));
+      at = end;
+      continue;
+    }
+    return buffer;
+  }
+  if (at !== buffer.length) return buffer;
+  if (!changed) return buffer;
+  return Buffer.concat(parts);
+}
+
 function stripMetadata(buffer, mime) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) return buffer;
   try {
     const out = mime === "image/jpeg" ? stripJpeg(buffer)
-      : (mime === "image/png" ? stripPng(buffer) : buffer);
+      : (mime === "image/png" ? stripPng(buffer)
+        : (mime === "image/webp" ? stripWebp(buffer)
+          : (mime === "image/gif" ? stripGif(buffer) : buffer)));
     return out.length ? out : buffer;
   } catch (err) {
     return buffer;
@@ -257,11 +377,12 @@ async function create(input) {
   if (!content.ok) return { ok: false, error: content.error };
   /* The metadata the image arrived with is taken off before it is kept: the stored
      bytes and the checksum are those of the file without it. */
-  const stripped = stripMetadata(Buffer.from(String(body.data), "base64"), mime);
+  const original = Buffer.from(String(body.data), "base64");
+  const stripped = stripMetadata(original, mime);
   const bytes = stripped.length;
   const sha256 = crypto.createHash("sha256").update(stripped).digest("hex");
   const dataBase64 = stripped.toString("base64");
-  const withoutMetadata = bytes !== content.bytes;
+  const withoutMetadata = !stripped.equals(original);
   const validUntil = text(body.validUntil, 10);
   if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) {
     return { ok: false, error: "the validity date is YYYY-MM-DD" };

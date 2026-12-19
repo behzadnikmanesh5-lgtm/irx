@@ -22,6 +22,8 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
+const showcase = require("./showcase.js");
+const sanctions = require("./sanctions.js");
 
 const PREFIX = "irx:neg:";
 const SIDES = ["buyer", "supplier"];
@@ -162,13 +164,18 @@ async function open(input, who) {
   })[0];
   if (twin) return { ok: true, negotiation: view(twin), repeated: true, storage: mode() };
   const at = nowMs();
+  /* A supplier held by a sanction flag is carried on the new thread: nothing is
+     blocked automatically, and the owner or compliance clears the flag by name. */
+  const flagged = supplierId ? await sanctions.flagOf("supplier", supplierId) : null;
+  const supplierHeld = Boolean(flagged && flagged.held);
   const record = { id: idOf(), requestId: requestId, supplierId: supplierId,
     ownerId: text(actor.id, 80), status: "open", createdBy: text(actor.id, 80) || "owner",
-    created: at, updated: at, closedBy: "", closedAt: 0, closedReason: "", events: [] };
+    created: at, updated: at, closedBy: "", closedAt: 0, closedReason: "", events: [],
+    sanctionHold: supplierHeld, sanctionFlag: supplierHeld ? flagged.id : "" };
   const audit = [entry("negotiation.open", record, { note: "case " + requestId })];
   await save(record, audit);
   return { ok: true, negotiation: view(record), repeated: false, storage: mode(),
-    audit: audit };
+    sanctionHold: supplierHeld, audit: audit };
 }
 
 /* One message in the thread: from the buyer side or the supplier side, from a
@@ -218,9 +225,16 @@ async function post(input, who) {
     }
   }
   const at = nowMs();
+  /* A message that carries a way to reach someone round IRX - an e-mail, a
+     phone number, a link, a messenger handle or a QR code - is held for the
+     owner before the other side reads it. The words are kept as written; the
+     hold, the flags found and the owner's release or rejection live beside it. */
+  const flags = showcase.signs(message);
+  const held = Boolean(flags.email || flags.phone || flags.link || flags.handle || flags.qr);
   const made = { id: eventId(), at: at, side: side, by: text(actor.id, 80),
     role: text(actor.role, 40), account: account, channel: channel, text: message,
-    requestId: requestId };
+    requestId: requestId, held: held, flags: held ? flags : null,
+    decision: "", reviewedBy: "", reviewedAt: 0, reviewReason: "" };
   record.events = Array.isArray(record.events) ? record.events : [];
   record.events.unshift(made);
   record.events = record.events.slice(0, MAX_EVENTS);
@@ -228,7 +242,7 @@ async function post(input, who) {
   const audit = [entry("negotiation.post", record, { note: side + " message: " + message.slice(0, 60) })];
   await save(record, audit);
   return { ok: true, negotiation: view(record), event: Object.assign({}, made),
-    repeated: false, storage: mode(), audit: audit };
+    repeated: false, held: held, flags: held ? flags : null, storage: mode(), audit: audit };
 }
 
 /* A thread is closed with its reason, by the owner or the manager, once; a closed
@@ -258,6 +272,53 @@ async function close(input, who) {
   return { ok: true, negotiation: view(record), storage: mode(), audit: audit };
 }
 
+/* A message held for the owner is released or rejected by the owner or the
+   manager (or a role that reads every row), once: the message stays in the
+   thread with its words, and the decision, who made it and why are kept beside
+   it. A message that is not held takes no review, and a rejection needs its
+   reason. */
+async function review(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (CLOSERS.indexOf(String(actor.role || "")) === -1 &&
+      !rbac.allows(actor.role, "records:all")) {
+    return denied("only the owner or the manager reviews a held negotiation message");
+  }
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown negotiation" };
+  if (!sees(record, actor)) return denied("this negotiation belongs to another account");
+  const eventId = text(body.eventId || body.messageId, 80);
+  if (!eventId) return { ok: false, status: 400, error: "a review names the message: eventId" };
+  const event = (record.events || []).filter(function (one) {
+    return one && one.id === eventId;
+  })[0];
+  if (!event) return { ok: false, status: 404, error: "unknown negotiation message" };
+  if (!event.held) {
+    return { ok: false, conflict: true, error: "this message is not held for review" };
+  }
+  const decision = text(body.decision || body.act, 20).toLowerCase() || "release";
+  if (["release", "reject"].indexOf(decision) === -1) {
+    return { ok: false, status: 400, error: "the decision is release or reject" };
+  }
+  const reason = text(body.reason || body.why, 300);
+  if (decision === "reject" && !reason) {
+    return { ok: false, status: 400, error: "rejecting a held message needs its reason" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  event.held = false;
+  event.decision = decision;
+  event.reviewedBy = by;
+  event.reviewedAt = at;
+  event.reviewReason = reason;
+  record.updated = at;
+  const audit = [entry(decision === "reject" ? "negotiation.reject" : "negotiation.release",
+    record, { note: eventId + (reason ? ": " + reason : "") })];
+  await save(record, audit);
+  return { ok: true, negotiation: view(record), event: Object.assign({}, event),
+    decision: decision, storage: mode(), audit: audit };
+}
+
 /* One thread is read by id by an account that sees it; the list is the threads
    the account sees and no others. */
 async function read(input, who) {
@@ -284,5 +345,5 @@ function forget() {
 module.exports = {
   PREFIX: PREFIX, SIDES: SIDES, CHANNELS: CHANNELS, CLOSERS: CLOSERS,
   mode: mode, attach: attach, load: load, every: every, view: view, sees: sees,
-  open: open, post: post, close: close, read: read, forget: forget
+  open: open, post: post, close: close, review: review, read: read, forget: forget
 };

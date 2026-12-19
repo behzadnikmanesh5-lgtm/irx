@@ -7340,6 +7340,332 @@ ok("the audit trail can be read, and only read",
       "message-review"].every(function (type) {
       return Boolean(scopeRules.CHANGES[type]);
     }) && readFile("irx-command.html").indexOf("data-openchat") > 0);
+  /* ---- round 41: the structured payment terms and the cheque ---- */
+  const payRules = require("../server/paymentterms.js");
+  const payCash = payRules.parse({ method: "cash" });
+  const payCheque = payRules.parse({ method: "cheque", dueDate: "2026-02-01",
+    chequeNo: "CH-778899", bank: "Bank Melli", note: "on delivery" });
+  const payNoNo = payRules.parse({ method: "cheque", dueDate: "2026-02-01" });
+  const payNoBank = payRules.parse({ method: "cheque", dueDate: "2026-02-01",
+    chequeNo: "CH-1" });
+  const paySight = payRules.parse({ method: "cheque", chequeNo: "CH-1", bank: "Melli" });
+  const payLc = payRules.parse({ method: "lc", bank: "Bank Saderat" });
+  const payLcNoBank = payRules.parse({ method: "lc" });
+  const payInstal = payRules.parse({ method: "instalment", dueDate: "2026-03-01", count: 4 });
+  const payInstalNoDue = payRules.parse({ method: "instalment", count: 4 });
+  const payInstalBad = payRules.parse({ method: "instalment", dueDate: "2026-03-01", count: 0 });
+  const payBadDay = payRules.parse({ method: "cash", dueDate: "2026-02-30" });
+  const payBadMethod = payRules.parse({ method: "bitcoin" });
+  const payNone = payRules.parse(undefined);
+  ok("a structured payment term is cash, cheque, letter of credit or instalment, with its own fields",
+    payCash.ok === true && payCash.payment.method === "cash" &&
+    payCheque.ok === true && payCheque.payment.chequeNo === "CH-778899" &&
+    payCheque.payment.bank === "Bank Melli" &&
+    payCheque.payment.dueDate === "2026-02-01" &&
+    payLc.ok === true && payLc.payment.bank === "Bank Saderat" &&
+    payInstal.ok === true && payInstal.payment.count === 4 &&
+    payNone.ok === true && payNone.payment === null &&
+    payRules.METHODS.join(",") === "cash,cheque,lc,instalment");
+  ok("a cheque needs its date, its number and its bank; a letter of credit its bank; an instalment its date",
+    payNoNo.ok === false && payNoBank.ok === false && paySight.ok === false &&
+    payLcNoBank.ok === false && payInstalNoDue.ok === false &&
+    payInstalBad.ok === false && payBadDay.ok === false && payBadMethod.ok === false,
+    JSON.stringify([payNoNo.error, payLcNoBank.error, payInstalBad.error]));
+  ok("the one short line of a structured payment names its method, its date and its cheque",
+    payRules.line(payCheque.payment).indexOf("cheque") === 0 &&
+    payRules.line(payCheque.payment).indexOf("due 2026-02-01") > 0 &&
+    payRules.line(payCheque.payment).indexOf("CH-778899") > 0 &&
+    payRules.line(null) === "" &&
+    payRules.view({ method: "bitcoin" }) === null &&
+    payRules.view(payCheque.payment).chequeNo === "CH-778899");
+
+  /* ---- round 41: the WebP and GIF metadata ---- */
+  const webpChunk = function (name, data) {
+    const head = Buffer.alloc(8);
+    head.write(name, 0, 4, "ascii");
+    head.writeUInt32LE(data.length, 4);
+    return Buffer.concat([head, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+  };
+  const webpFlags = Buffer.alloc(10, 0);
+  webpFlags[0] = 0x0c;
+  const webp = Buffer.concat([Buffer.from("RIFF", "ascii"), Buffer.alloc(4),
+    Buffer.from("WEBP", "ascii"), webpChunk("VP8X", webpFlags),
+    webpChunk("EXIF", Buffer.from("Exif\u0000\u0000camera-place", "latin1")),
+    webpChunk("XMP ", Buffer.from("<x:xmpmeta>author</x:xmpmeta>", "latin1")),
+    webpChunk("VP8 ", Buffer.from([1, 2, 3, 4, 5, 6]))]);
+  webp.writeUInt32LE(webp.length - 8, 4);
+  const webpClean = docs.stripMetadata(webp, "image/webp");
+  ok("a WebP is kept without its EXIF and XMP chunks, its VP8X flags are cleared and the pixels stay",
+    webpClean.indexOf(Buffer.from("EXIF", "ascii")) === -1 &&
+    webpClean.indexOf(Buffer.from("XMP ", "ascii")) === -1 &&
+    webpClean.indexOf(Buffer.from("VP8X", "ascii")) >= 0 &&
+    webpClean.indexOf(Buffer.from("VP8 ", "ascii")) >= 0 &&
+    webpClean[20] === 0x00 &&
+    webpClean.readUInt32LE(4) === webpClean.length - 8 &&
+    webpClean.length === webp.length - webpChunk("EXIF", Buffer.from("Exif\u0000\u0000camera-place", "latin1")).length -
+      webpChunk("XMP ", Buffer.from("<x:xmpmeta>author</x:xmpmeta>", "latin1")).length &&
+    docs.stripMetadata(webp, "image/jpeg").equals(webp) === true &&
+    docs.stripMetadata(Buffer.from("RIFF\u0004\u0000\u0000\u0000WEBP", "latin1"), "image/webp").length === 12,
+    JSON.stringify([webp.length, webpClean.length, webpClean[20]]));
+  const gifSub = function (data) {
+    return Buffer.concat([Buffer.from([data.length]), Buffer.from(data, "latin1"), Buffer.from([0])]);
+  };
+  const gifImage = Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9, 0),
+    Buffer.from([2, 0]), gifSub("pixels"), Buffer.from([0])]);
+  const gif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.alloc(7, 0),
+    Buffer.from([0x21, 0xfe]), gifSub("comment by the camera app"), gifImage, Buffer.from([0x3b])]);
+  const gifClean = docs.stripMetadata(gif, "image/gif");
+  ok("a GIF is kept without its comment block and its image block stays byte for byte",
+    gifClean.toString("ascii", 0, 6) === "GIF89a" &&
+    gifClean.indexOf(Buffer.from("comment by the camera app", "latin1")) === -1 &&
+    gifClean.indexOf(gifImage) >= 0 &&
+    gifClean.length === gif.length - (2 + gifSub("comment by the camera app").length) &&
+    gifClean[gifClean.length - 1] === 0x3b &&
+    docs.stripMetadata(Buffer.from("not a gif at all", "latin1"), "image/gif").length === 18,
+    JSON.stringify([gif.length, gifClean.length]));
+
+  /* ---- round 41: the disclosure allow-list and the bypass filter ---- */
+  const discRules = require("../server/disclosure.js");
+  const discPick = discRules.fieldsOf("request", "product, buyerMessage, qty");
+  const discPartyPick = discRules.fieldsOf("party", "company,contact,country");
+  ok("the disclosure fields are an allow-list per subject kind, and a private detail is not one by default",
+    discPick.fields.indexOf("product") !== -1 && discPick.fields.indexOf("qty") !== -1 &&
+    discPick.fields.indexOf("buyerMessage") === -1 &&
+    discRules.KIND_FIELDS.request.indexOf("buyerMessage") === -1 &&
+    discRules.KIND_FIELDS.request.indexOf("payment") !== -1 &&
+    discPartyPick.fields.indexOf("company") !== -1 &&
+    discPartyPick.fields.indexOf("contact") === -1 &&
+    discRules.KIND_FIELDS.party.indexOf("contact") === -1 &&
+    discRules.scanOf({ deliveryPlace: "Tehran, call +98 912 111 2233" },
+      ["deliveryPlace"]).held === true &&
+    discRules.scanOf({ product: "Pistachio kernels" }, ["product"]).held === false &&
+    discRules.project({ held: true, fields: ["product"] }, { product: "x" }) === null &&
+    discRules.project({ held: false, fields: ["product"] }, { product: "x", qty: 20 }).qty === undefined);
+
+  /* ---- round 41: the finance summary days ---- */
+  const finRules = require("../server/finance.js");
+  ok("a period of the finance summary is two real days, the first not after the last",
+    finRules.dayOf("2026-03-01") === "2026-03-01" &&
+    finRules.dayOf("2026-02-30") === "" && finRules.dayOf("") === "" &&
+    finRules.dayAt(Number(new Date("2026-03-01T12:00:00Z"))) === "2026-03-01" &&
+    finRules.dayAt(0) === "" && finRules.MAX_DAYS === 366);
+
+  (async function () {
+    try {
+      const payments = require("../server/negotiations.js");
+      const negCase = { id: "REQ-PAY1", ownerId: "USR-OWN", suppliers: [
+        { id: "SUP-9", status: "invited" }] };
+      const negOwner = { id: "USR-OWN", role: "owner" };
+      const negBuyer = { id: "USR-BUY", role: "sales" };
+      const negOpened = await payments.open({ requestId: "REQ-PAY1", supplierId: "SUP-9",
+        cases: [negCase] }, negBuyer);
+      const negId = String((negOpened.negotiation && negOpened.negotiation.id) || "");
+      const plain = await payments.post({ id: negId, side: "buyer", account: "@b",
+        channel: "telegram", text: "we need 20 t CIF", requestId: "n-1" }, negBuyer);
+      const flagged = await payments.post({ id: negId, side: "buyer", account: "@b",
+        channel: "telegram", text: "write me at buyer@example.com", requestId: "n-2" }, negBuyer);
+      ok("a negotiation message with an email, phone, link, handle or QR code is held for the owner",
+        plain.ok === true && plain.held === false && plain.event.held === false &&
+        flagged.ok === true && flagged.held === true && flagged.event.held === true &&
+        flagged.flags.email === true &&
+        flagged.negotiation.events.some(function (one) {
+          return one.id === flagged.event.id && one.held === true;
+        }), JSON.stringify([plain.held, flagged.held]));
+      const reviewByBuyer = await payments.review({ id: negId,
+        eventId: flagged.event.id, decision: "release" }, negBuyer);
+      const reviewNoReason = await payments.review({ id: negId,
+        eventId: flagged.event.id, decision: "reject" }, negOwner);
+      const released = await payments.review({ id: negId,
+        eventId: flagged.event.id, decision: "release" }, negOwner);
+      const releasedTwice = await payments.review({ id: negId,
+        eventId: flagged.event.id, decision: "release" }, negOwner);
+      ok("a held negotiation message is released or rejected once by the owner or the manager",
+        reviewByBuyer.status === 403 && reviewNoReason.status === 400 &&
+        released.ok === true && released.event.held === false &&
+        released.negotiation.events.filter(function (one) {
+          return one.id === flagged.event.id;
+        })[0].held === false &&
+        releasedTwice.conflict === true,
+        JSON.stringify([reviewByBuyer.status, reviewNoReason.status, releasedTwice.status]));
+    } catch (err) {
+      ok("the negotiation review rules failed (" + err.message + ")", false);
+    }
+  })();
+
+  (async function () {
+    try {
+      const ctrs = require("../server/contracts.js");
+      const ctrCase = { id: "REQ-CT1", ownerId: "USR-CT41", suppliers: [
+        { id: "SUP-1", status: "invited" }] };
+      const ctrOwner = { id: "USR-OWN", role: "owner" };
+      const ctrBuyer = { id: "USR-CT41", role: "sales" };
+      const ctrHeld = await ctrs.create({ requestId: "REQ-CT1", supplierId: "SUP-1",
+        kind: "contract", title: "Contract with a way round", amount: 1000, currency: "USD",
+        terms: ["FOB Bandar Abbas"], text: "questions: call +98 912 111 2233",
+        cases: [ctrCase] }, ctrBuyer);
+      const ctrHeldId = String((ctrHeld.contract && ctrHeld.contract.id) || "");
+      const ctrClean = await ctrs.create({ requestId: "REQ-CT1", supplierId: "SUP-1",
+        kind: "contract", title: "Clean contract", amount: 1000, currency: "USD",
+        terms: ["FOB Bandar Abbas"], text: "delivery in thirty days",
+        cases: [ctrCase] }, ctrBuyer);
+      ok("a contract whose title, terms or text carries a way round IRX is held; a clean one is not",
+        ctrHeld.ok === true && ctrHeld.contract.held === true &&
+        ctrHeld.contract.flags.phone === true && ctrHeld.contract.review === null &&
+        ctrClean.ok === true && ctrClean.contract.held === false &&
+        ctrClean.contract.flags === null,
+        JSON.stringify([ctrHeld.contract && ctrHeld.contract.held,
+          ctrClean.contract && ctrClean.contract.held]));
+      const ctrFinal = await ctrs.finalize({ id: ctrHeldId }, ctrBuyer);
+      const ctrSha = ctrFinal.contract.sha256;
+      const ctrReviewBuyer = await ctrs.review({ id: ctrHeldId, decision: "release" }, ctrBuyer);
+      const ctrRejectNoReason = await ctrs.review({ id: ctrHeldId, decision: "reject" }, ctrOwner);
+      const ctrReleased = await ctrs.review({ id: ctrHeldId, decision: "release" }, ctrOwner);
+      const ctrAgain = await ctrs.review({ id: ctrHeldId, decision: "release" }, ctrOwner);
+      ok("a held contract is released once by the owner, the manager or compliance, and its digest never moves",
+        ctrFinal.ok === true && ctrSha.length === 64 &&
+        ctrReviewBuyer.status === 403 && ctrRejectNoReason.status === 400 &&
+        ctrReleased.ok === true && ctrReleased.contract.held === false &&
+        ctrReleased.contract.review.decision === "release" &&
+        ctrReleased.contract.sha256 === ctrSha &&
+        ctrReleased.contract.frozen.amount === 1000 &&
+        ctrAgain.conflict === true,
+        JSON.stringify([ctrReviewBuyer.status, ctrReleased.contract && ctrReleased.contract.held]));
+    } catch (err) {
+      ok("the contract review rules failed (" + err.message + ")", false);
+    }
+  })();
+
+  /* ---- round 41: the disclosure rule, with the case handed in ---- */
+  (async function () {
+    try {
+      const discRules = require("../server/disclosure.js");
+      const discOwner = { id: "owner", role: "owner" };
+      const discSales = { id: "USR-DISC-A", role: "sales" };
+      const discOther = { id: "USR-DISC-B", role: "sales" };
+      const discCase = { id: "REQ-DISC-1", ownerId: "USR-DISC-A", product: "Saffron",
+        qty: 5, unit: "kg", deliveryPlace: "Tehran, call +98 912 111 2233",
+        buyerMessage: "a private note to the buyer", buyer: "Disc Buyer" };
+      const markByOther = await discRules.mark({ subjectKind: "request",
+        subjectId: "REQ-DISC-1", cases: [discCase], fields: ["product"],
+        recipient: "Bank X", purpose: "trade finance" }, discOther);
+      const markOutside = await discRules.mark({ subjectKind: "request",
+        subjectId: "REQ-DISC-1", cases: [discCase], fields: ["buyerMessage"],
+        recipient: "Bank X", purpose: "trade finance" }, discOwner);
+      const markMissing = await discRules.mark({ subjectKind: "request",
+        subjectId: "REQ-DISC-1", cases: [discCase], fields: ["payment"],
+        recipient: "Bank X", purpose: "trade finance" }, discOwner);
+      const markUnknown = await discRules.mark({ subjectKind: "party",
+        subjectId: "PTY-NONE", fields: ["company"], recipient: "Bank X",
+        purpose: "trade finance" }, discOwner);
+      const marked = await discRules.mark({ subjectKind: "request",
+        subjectId: "REQ-DISC-1", cases: [discCase], fields: ["product", "deliveryPlace"],
+        recipient: "Bank X", purpose: "trade finance check" }, discSales);
+      const discId = String((marked.disclosure && marked.disclosure.id) || "");
+      ok("a disclosure names a case, allow-listed fields it carries, a recipient and a purpose",
+        marked.ok === true && marked.held === true &&
+        marked.disclosure.flags.phone === true &&
+        markByOther.status === 403 && markOutside.status === 400 &&
+        markMissing.status === 400 && markUnknown.status === 404,
+        JSON.stringify([markByOther.status, markOutside.status, markMissing.status,
+          markUnknown.status]));
+      const heldRead = await discRules.read({ id: discId, subject: discCase, who: discOwner });
+      const releaseBySales = await discRules.release({ id: discId,
+        decision: "release" }, discSales);
+      const releaseByOwner = await discRules.release({ id: discId,
+        decision: "release" }, discOwner);
+      const releasedRead = await discRules.read({ id: discId, subject: discCase, who: discOwner });
+      const readByStranger = await discRules.read({ id: discId, subject: discCase, who: discOther });
+      const readBySales = await discRules.read({ id: discId, subject: discCase, who: discSales });
+      const listed = await discRules.read({ who: discOwner });
+      ok("nothing leaves while a disclosure is held, then only the named fields leave",
+        heldRead.ok === true && heldRead.held === true && heldRead.released === null &&
+        releaseBySales.status === 403 && releaseByOwner.ok === true &&
+        releasedRead.ok === true && releasedRead.held === false &&
+        releasedRead.released.product === "Saffron" &&
+        releasedRead.released.deliveryPlace.indexOf("912") > 0 &&
+        releasedRead.released.qty === undefined &&
+        releasedRead.released.buyer === undefined &&
+        releasedRead.released.buyerMessage === undefined &&
+        readByStranger.status === 403 && readBySales.ok === true &&
+        readBySales.released !== null &&
+        listed.ok === true && listed.disclosures.some(function (one) {
+          return one.id === discId;
+        }) &&
+        discRules.project({ held: false, review: { decision: "reject" }, fields: ["product"] },
+          { product: "Saffron" }) === null,
+        JSON.stringify([heldRead.released, readByStranger.status]));
+    } catch (err) {
+      ok("the disclosure rules failed (" + err.message + ")", false);
+    }
+  })();
+
+  /* ---- round 41: the supplier hold is carried on a negotiation and a contract ---- */
+  (async function () {
+    try {
+      const sanctionsRules = require("../server/sanctions.js");
+      const negotiationsRules = require("../server/negotiations.js");
+      const contractsRules = require("../server/contracts.js");
+      const holdOwner = { id: "owner", role: "owner" };
+      const holdCase = { id: "REQ-HOLD-1", ownerId: "USR-HO", suppliers: [
+        { id: "SUP-HOLD", status: "invited" }] };
+      const holdCase2 = { id: "REQ-HOLD-2", ownerId: "USR-HO", suppliers: [
+        { id: "SUP-HOLD", status: "invited" }] };
+      const addedHold = await sanctionsRules.add({ name: "Hold Supplier Company",
+        list: "Test list", country: "IR" }, holdOwner);
+      const screened = await sanctionsRules.screen({ name: "Hold Supplier Company",
+        subjectKind: "supplier", subjectId: "SUP-HOLD", country: "IR" }, holdOwner);
+      const heldOpen = await negotiationsRules.open({ requestId: "REQ-HOLD-1",
+        supplierId: "SUP-HOLD", cases: [holdCase] }, holdOwner);
+      const heldContract = await contractsRules.create({ requestId: "REQ-HOLD-1",
+        supplierId: "SUP-HOLD", kind: "contract", title: "Held supplier contract",
+        terms: ["FOB Bandar Abbas"], cases: [holdCase] }, holdOwner);
+      const clearedHold = await sanctionsRules.clearFlag({ kind: "supplier",
+        subjectId: "SUP-HOLD", reason: "not the listed company" }, holdOwner);
+      const freeOpen = await negotiationsRules.open({ requestId: "REQ-HOLD-2",
+        supplierId: "SUP-HOLD", cases: [holdCase2] }, holdOwner);
+      ok("a negotiation and a contract with a supplier held by a sanction flag carry the hold, and a cleared flag no longer holds",
+        addedHold.ok === true && screened.ok === true && screened.hit === true &&
+        heldOpen.ok === true && heldOpen.sanctionHold === true &&
+        heldOpen.negotiation.sanctionHold === true &&
+        heldOpen.negotiation.sanctionFlag.indexOf("SUP-HOLD") > 0 &&
+        heldContract.ok === true && heldContract.contract.sanctionHold === true &&
+        clearedHold.ok === true && clearedHold.flag.held === false &&
+        freeOpen.ok === true && freeOpen.sanctionHold === false &&
+        freeOpen.negotiation.sanctionHold === false,
+        JSON.stringify([screened.hit, heldOpen.sanctionHold, heldContract.contract &&
+          heldContract.contract.sanctionHold, freeOpen.sanctionHold]));
+    } catch (err) {
+      ok("the sanction hold paths failed (" + err.message + ")", false);
+    }
+  })();
+
+  /* ---- round 41: the periodic finance summary on a period with no record ---- */
+  (async function () {
+    try {
+      const finRules = require("../server/finance.js");
+      const finOwner = { id: "owner", role: "owner" };
+      const finSales = { id: "USR-FIN-A", role: "sales" };
+      const refused = await finRules.summary({ who: finSales });
+      const empty = await finRules.summary({ from: "2019-01-01", to: "2019-01-02",
+        who: finOwner });
+      const badDay = await finRules.summary({ from: "2026-02-30", to: "2026-03-01",
+        who: finOwner });
+      const reversed = await finRules.summary({ from: "2030-01-02", to: "2030-01-01",
+        who: finOwner });
+      const tooLong = await finRules.summary({ from: "2020-01-01", to: "2023-01-01",
+        who: finOwner });
+      ok("the periodic finance summary refuses a role without cost:read and a period that is not two real days",
+        refused.status === 403 && empty.ok === true &&
+        empty.currencies.length === 0 && empty.counts.events === 0 &&
+        empty.counts.invoices === 0 && empty.days === 2 &&
+        badDay.status === 400 && reversed.status === 400 && tooLong.status === 400,
+        JSON.stringify([refused.status, badDay.status, reversed.status, tooLong.status,
+          empty.currencies.length]));
+    } catch (err) {
+      ok("the finance summary rules failed (" + err.message + ")", false);
+    }
+  })();
+
 })();
 
 if (failures.length) {

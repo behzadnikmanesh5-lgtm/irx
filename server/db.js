@@ -4,6 +4,7 @@
 
 const { irxSeedState } = require("../irx-data.js");
 const registry = require("./registry.js");
+const paymentterms = require("./paymentterms.js");
 
 const SCHEMA = [
   "create table if not exists meta (key text primary key, value text not null)",
@@ -154,6 +155,33 @@ function requestFromRow(row) {
     updatedAt: Number(source.updated_ms || payload.updatedAt || 0),
     ownerId: source.owner_id || payload.ownerId || ""
   });
+}
+
+/* The structured payment term of an offer travels in its existing free text
+   column under a versioned marker: no column is added, and a plain text term
+   written by an older row is still read exactly as it was. */
+const OFFER_PAY_PREFIX = "IRX_PAY_V1:";
+
+function offerPayText(offer) {
+  if (offer && offer.payment && typeof offer.payment === "object") {
+    const one = paymentterms.view(offer.payment);
+    if (one) return OFFER_PAY_PREFIX + JSON.stringify(one);
+  }
+  return offer && offer.paymentTerms ? String(offer.paymentTerms) : null;
+}
+
+function offerPaid(raw) {
+  const value = String(raw || "");
+  if (value.indexOf(OFFER_PAY_PREFIX) !== 0) {
+    return { payment: null, text: value };
+  }
+  try {
+    const payment = paymentterms.view(JSON.parse(value.slice(OFFER_PAY_PREFIX.length)));
+    if (!payment) return { payment: null, text: value };
+    return { payment: payment, text: paymentterms.line(payment) };
+  } catch (err) {
+    return { payment: null, text: value };
+  }
 }
 
 function requestSqlDate(value) {
@@ -641,7 +669,7 @@ async function write(client, doc, full, audit) {
           Number.isFinite(Number(offer.readyDays)) ? Number(offer.readyDays) : null,
           Number.isFinite(Number(offer.transitDays)) ? Number(offer.transitDays) : null,
           offer.validUntil || null,
-          offer.paymentTerms || null,
+          offerPayText(offer),
           offer.documents || null,
           Number(offer.extraCost || 0),
           String(offer.status || "received"),
@@ -1438,6 +1466,7 @@ async function read(pool) {
   doc.requests = trade ? trade[0].rows.map(requestFromRow) : [];
 
   doc.offers = trade ? trade[1].rows.map(function (row) {
+    const paid = offerPaid(row.payment_terms);
     return {
       id: row.id, no: row.offer_no, requestId: row.request_id,
       supplierId: row.supplier_id || "", side: row.side, price: money(row.price),
@@ -1445,7 +1474,7 @@ async function read(pool) {
       specs: row.specs || "", quality: row.quality || "", packing: row.packing || "",
       incoterm: row.incoterm || "", readyDays: row.ready_days,
       transitDays: row.transit_days, validUntil: day(row.valid_until),
-      paymentTerms: row.payment_terms || "", documents: row.documents || "",
+      paymentTerms: paid.text, payment: paid.payment, documents: row.documents || "",
       extraCost: money(row.extra_cost) || 0, status: row.status,
       /* The cost lines beside the price: a line the supplier did not give is not
          in this object, so the comparison names it missing. */

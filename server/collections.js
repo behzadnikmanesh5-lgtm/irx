@@ -85,6 +85,27 @@ async function load(dealId) {
   }
 }
 
+/* Every ledger, for the periodic finance summary and for nothing that writes:
+   the summary is a reading of the records, and a ledger read once is the same
+   record the page reads. */
+async function every() {
+  if (!pool) return Array.from(ledgers.values());
+  try {
+    const rows = await db.readMeta(pool, PREFIX);
+    const out = [];
+    rows.forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (record && record.dealId) { ledgers.set(record.dealId, record); out.push(record); }
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+    return out;
+  } catch (err) {
+    console.error("[irx] the collection ledgers could not be read:", err.message);
+    return Array.from(ledgers.values());
+  }
+}
+
 async function save(record, audit) {
   ledgers.set(record.dealId, record);
   if (pool) await db.writeMetaAudited(pool, PREFIX + record.dealId, JSON.stringify(record), audit);
@@ -416,6 +437,7 @@ module.exports = {
   mode: mode,
   attach: attach,
   load: load,
+  every: every,
   view: view,
   totals: totals,
   due: due,

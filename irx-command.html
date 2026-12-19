@@ -1039,6 +1039,95 @@
       contactEdit: "جزئیات مخاطب", contactEditHint: "هر فیلد این مخاطب را تغییر بده و ذخیره کن؛ بقیه همان‌طور می‌ماند."
     }
   };
+  Object.assign(MORE.en, {
+    heldForOwner: "held for the owner", sanctionHold: "held by a sanction flag",
+    days: "Days", available: "available", withheld: "withheld", value: "Value",
+    negotiations: "Negotiation room",
+    negHint: "One thread per case and supplier. A message that carries an email, a phone, a link, a handle or a QR code is held for the owner until it is released; the server decides every rule.",
+    negOpen: "Open a thread", negCase: "Case id", negSupplier: "Supplier id",
+    negSide: "Side", negAccount: "Channel account", negChannel: "Channel",
+    negText: "Message", negPost: "Post the message", negClose: "Close the thread",
+    negReason: "Reason", negReview: "Review", negRelease: "Release", negReject: "Reject",
+    negHeld: "held for the owner", negEvents: "Messages", negId: "Thread id",
+    contracts: "Contract room",
+    ctrHint: "One contract, proforma, invoice or certificate per case and supplier. A draft is edited and finalised into a frozen snapshot with its own sha256; each side accepts a final version once; a held text is released by the owner, the manager or compliance.",
+    ctrCreate: "Make a contract", ctrCase: "Case id", ctrSupplier: "Supplier id",
+    ctrKind: "Kind", ctrTitle: "Title", ctrAmount: "Amount", ctrCurrency: "Currency",
+    ctrTerms: "Terms (one per line)", ctrText: "Text", ctrId: "Contract id",
+    ctrAct: "Action", ctrSide: "Side", ctrHeld: "held for the owner", ctrDigest: "sha256",
+    ctrBuyer: "buyer", ctrSupplierSide: "supplier", ctrLang: "Language",
+    sanctions: "Sanctions register",
+    sanHint: "The owner's own register of a named public source and the reading of a name against it. Only the owner adds or takes off an entry; the owner, the manager or compliance screens a name; a hit raises a held flag until the owner or compliance clears it with a reason. A reading, never a legal clearance.",
+    sanAdd: "Add an entry", sanRemove: "Take off an entry", sanScreen: "Screen a name",
+    sanName: "Name", sanListName: "List", sanSource: "Source page (https)",
+    sanCountry: "Country (ISO2)", sanAliases: "Aliases (with commas)",
+    sanSubjectKind: "Subject kind", sanSubjectId: "Subject id", sanEntryId: "Entry id",
+    sanId: "Id", sanClear: "Clear the flag", sanFlags: "Held flags",
+    sanFlagReason: "Reason for clearing", sanEntries: "Entries",
+    sanNoFlags: "No flag is held.",
+    market: "Market data",
+    mktHint: "A CSV price import is read line by line and held for review; nothing is recorded until the owner approves. The public view shows a reference price only.",
+    mktCsv: "CSV rows", mktImport: "Import the CSV", mktApprove: "Approve",
+    mktReject: "Reject", mktReason: "Reason for rejecting", mktReviews: "Imports for review",
+    mktPrices: "Recorded prices", mktPublic: "Public view", mktCount: "Count",
+    disclosure: "Disclosure control",
+    dscHint: "A few allow-listed fields of a case or a company released to one named recipient for one purpose. A text that carries a way to reach someone round IRX is held until the owner or the manager releases it, and nothing leaves while it is held.",
+    dscMark: "Mark a disclosure", dscSubjectKind: "Subject kind (request or party)",
+    dscSubjectId: "Subject id", dscFields: "Fields (with commas)",
+    dscRecipient: "Recipient", dscPurpose: "Purpose", dscNote: "Note",
+    dscRelease: "Release for disclosure", dscList: "Disclosures", dscId: "Disclosure id",
+    dscRead: "Read it", dscReleased: "Released fields",
+    finSummary: "Periodic finance summary",
+    finHint: "A reading of the ledgers, the invoices and the commission payments for one period, by currency. Nothing is paid and no record is changed.",
+    finFrom: "From (YYYY-MM-DD)", finTo: "To (YYYY-MM-DD)", finLoad: "Read the period",
+    finReceived: "Received", finOutstanding: "Outstanding", finInvoiced: "Invoiced",
+    finPaidOut: "Paid out"
+  });
+  Object.assign(MORE.fa, {
+    heldForOwner: "کنار گذاشته برای مالک", sanctionHold: "نگه‌داشته با نشان تحریم",
+    days: "روز", available: "در دسترس", withheld: "نگه‌داشته", value: "مقدار",
+    negotiations: "اتاق مذاکره",
+    negHint: "برای هر پرونده و تأمین‌کننده یک رشتهٔ گفت‌وگو. پیامی که ایمیل، تلفن، پیوند، شناسهٔ پیام‌رسان یا کد QR داشته باشد تا آزادشدن توسط مالک کنار گذاشته می‌شود؛ هر قاعده را سرور تعیین می‌کند.",
+    negOpen: "گشودن رشته", negCase: "شناسهٔ پرونده", negSupplier: "شناسهٔ تأمین‌کننده",
+    negSide: "طرف", negAccount: "حساب کانال", negChannel: "کانال", negText: "پیام",
+    negPost: "ثبت پیام", negClose: "بستن رشته", negReason: "دلیل", negReview: "بازبینی",
+    negRelease: "آزادسازی", negReject: "رد", negHeld: "کنار گذاشته برای مالک",
+    negEvents: "پیام‌ها", negId: "شناسهٔ رشته",
+    contracts: "اتاق قرارداد",
+    ctrHint: "برای هر پرونده و تأمین‌کننده یک قرارداد، پیش‌فاکتور، صورتحساب یا گواهی. پیش‌نویس ویرایش و سپس با نسخهٔ منجمد و sha256 خود نهایی می‌شود؛ هر طرف نسخهٔ نهایی را یک بار می‌پذیرد؛ متن کنارگذاشته را مالک، مدیر یا انطباق آزاد می‌کند.",
+    ctrCreate: "ساخت قرارداد", ctrCase: "شناسهٔ پرونده", ctrSupplier: "شناسهٔ تأمین‌کننده",
+    ctrKind: "نوع", ctrTitle: "عنوان", ctrAmount: "مبلغ", ctrCurrency: "ارز",
+    ctrTerms: "شرایط (هر خط یک شرط)", ctrText: "متن", ctrId: "شناسهٔ قرارداد",
+    ctrAct: "اقدام", ctrSide: "طرف", ctrHeld: "کنار گذاشته برای مالک",
+    ctrDigest: "sha256", ctrBuyer: "خریدار", ctrSupplierSide: "تأمین‌کننده",
+    ctrLang: "زبان",
+    sanctions: "دفتر تحریم‌ها",
+    sanHint: "دفتر خود مالک از یک منبع عمومی نام‌برده و خواندن یک نام در برابر آن. فقط مالک ورودی می‌افزاید یا برمی‌دارد؛ مالک، مدیر یا انطباق نام را غربال می‌کند؛ برخورد یک نشان نگه‌داشته می‌سازد تا مالک یا انطباق آن را با دلیل بردارد. یک خوانش است، نه تأییدیهٔ حقوقی.",
+    sanAdd: "افزودن ورودی", sanRemove: "برداشتن ورودی", sanScreen: "غربال یک نام",
+    sanName: "نام", sanListName: "فهرست", sanSource: "صفحهٔ منبع (https)",
+    sanCountry: "کشور (ISO2)", sanAliases: "نام‌های دیگر (با ویرگول)",
+    sanSubjectKind: "نوع موضوع", sanSubjectId: "شناسهٔ موضوع", sanEntryId: "شناسهٔ ورودی",
+    sanId: "شناسه", sanClear: "برداشتن نشان", sanFlags: "نشان‌های نگه‌داشته",
+    sanFlagReason: "دلیل برداشتن نشان", sanEntries: "ورودی‌ها",
+    sanNoFlags: "هیچ نشانی نگه‌داشته نیست.",
+    market: "دادهٔ بازار",
+    mktHint: "ورود CSV قیمت خط‌به‌خط خوانده و برای بررسی نگه داشته می‌شود؛ تا تأیید مالک چیزی ثبت نمی‌شود. نمای عمومی فقط قیمت مرجع را نشان می‌دهد.",
+    mktCsv: "سطرهای CSV", mktImport: "ورود CSV", mktApprove: "تأیید", mktReject: "رد",
+    mktReason: "دلیل رد", mktReviews: "ورودهای در انتظار بررسی",
+    mktPrices: "قیمت‌های ثبت‌شده", mktPublic: "نمای عمومی", mktCount: "شمار",
+    disclosure: "کنترل افشا",
+    dscHint: "چند فیلد از فهرست مجاز یک پرونده یا شرکت برای یک گیرندهٔ نام‌برده و یک هدف آزاد می‌شود. متنی که راه تماس دور از IRX داشته باشد تا آزادشدن توسط مالک یا مدیر کنار گذاشته می‌شود و تا آن زمان چیزی بیرون نمی‌رود.",
+    dscMark: "ثبت افشا", dscSubjectKind: "نوع موضوع (request یا party)",
+    dscSubjectId: "شناسهٔ موضوع", dscFields: "فیلدها (با ویرگول)",
+    dscRecipient: "گیرنده", dscPurpose: "هدف", dscNote: "یادداشت",
+    dscRelease: "آزادسازی افشا", dscList: "افشاها", dscId: "شناسهٔ افشا",
+    dscRead: "خواندن", dscReleased: "فیلدهای آزادشده",
+    finSummary: "خلاصهٔ دوره‌ای مالی",
+    finHint: "خوانشی از دفترهای وصول، صورتحساب‌ها و پرداخت‌های کمیسیون برای یک دوره، به تفکیک ارز. چیزی پرداخت نمی‌شود و رکوردی تغییر نمی‌کند.",
+    finFrom: "از (YYYY-MM-DD)", finTo: "تا (YYYY-MM-DD)", finLoad: "خواندن دوره",
+    finReceived: "دریافتی", finOutstanding: "باقی‌مانده", finInvoiced: "صورتحساب‌شده",
+    finPaidOut: "پرداخت‌شده"
+  });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
   });
@@ -1617,14 +1706,15 @@
     ["gCommand", [["dashboard", 0], ["today", 0], ["map", 0], ["aiStatus", 0]]],
     ["gDealPipeline", [["deals", 0]]],
     ["gBuyer", [["buyers", 0], ["parties", 0]]],
-    ["gSupplier", [["suppliers", 0]]],
+    ["gSupplier", [["suppliers", 0], ["sanctions", 0]]],
     ["gRfq", [["rfqs", 0], ["matching", 0]]],
     ["gLogistics", [["logistics", 0], ["freight", 4], ["shipments", 5], ["risk", 0]]],
-    ["gContracts", [["contracts", 5], ["documents", 5]]],
+    ["gContracts", [["contracts", 0], ["negotiations", 0], ["disclosure", 0],
+      ["documents", 5]]],
     ["gComms", [["messaging", 0], ["contacts", 0], ["emailMgmt", 5], ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
-    ["gProduct", [["products", 0], ["globalResearch", 4], ["opportunities", 0],
-      ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
+    ["gProduct", [["products", 0], ["market", 0], ["globalResearch", 4],
+      ["opportunities", 0], ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
     ["gRegions", [["users", 2]]],
     ["gFinance", [["finance", 0], ["collections", 0], ["exportCost", 0]]],
     ["gReports", [["reports", 0], ["audit", 0]]],
@@ -2994,7 +3084,20 @@
       "<p class='err' id='payErr'></p>" +
       "<button class='btn gold wide' type='submit'>" +
       esc(pick({ fa: "ثبت واریز", en: "Record deposit" })) + "</button>" +
-      "</form></section>";
+      "</form></section>" +
+      /* The periodic finance summary: a reading of the ledgers, the invoices
+         and the commission payments for one period, by currency, from
+         /api/finance-summary. Nothing is paid and no record is changed. */
+      "<section class='panel'><div class='head'><h2>" + esc(t("finSummary")) +
+      "</h2></div><p class='mut'>" + esc(t("finHint")) + "</p>" +
+      "<form id='finSumForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("finFrom")) + "</span>" +
+      "<input id='finFrom' type='date' /></label>" +
+      "<label class='field'><span>" + esc(t("finTo")) + "</span>" +
+      "<input id='finTo' type='date' /></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("finLoad")) + "</button></div></form>" +
+      "<div id='finSumOut'>" + finSummaryOut() + "</div></section>";
   };
 
   /* ---- the collection ledger: the server's own record of the money IRX keeps
@@ -3558,6 +3661,16 @@
       }).catch(function () {});
     invoiceLoad();
     wirePayouts();
+    var sumForm = document.getElementById("finSumForm");
+    if (sumForm) sumForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var query = "";
+      var from = ledgerValue("finFrom");
+      var to = ledgerValue("finTo");
+      if (from) query += "from=" + encodeURIComponent(from) + "&";
+      if (to) query += "to=" + encodeURIComponent(to);
+      roomLoad("financeSummary", "/api/finance-summary" + (query ? "?" + query : ""));
+    });
   }
 
   function wireParties() {
@@ -5608,6 +5721,537 @@
     render();
   }
 
+  /* ---- the round-41 rooms: the negotiation room, the contract room, the
+     sanctions register, the market data store and disclosure control. Each page
+     is a view and a form over its own route; the server decides every rule and
+     who may change a record, so the page offers only what it can read and shows
+     the answer it was given. A held text stays marked until the server says it
+     was released. ---- */
+  var ROOM = { data: {}, error: {}, busy: {}, clicked: false };
+
+  function roomLoad(name, url) {
+    ROOM.busy[name] = true;
+    ROOM.error[name] = "";
+    fetch(url, { headers: { "Accept": "application/json" } }).then(readJSON)
+      .then(function (data) {
+        ROOM.busy[name] = false;
+        if (data && data.ok) { ROOM.data[name] = data; ROOM.error[name] = ""; }
+        else ROOM.error[name] = String((data && (data.error || data.why)) || t("notReachable"));
+        render();
+      }).catch(function () {
+        ROOM.busy[name] = false;
+        ROOM.error[name] = t("notReachable");
+        render();
+      });
+  }
+
+  function roomSend(name, url, body) {
+    ROOM.busy[name] = true;
+    ROOM.error[name] = "";
+    fetch(url, { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+      ROOM.busy[name] = false;
+      if (data && data.ok) { ROOM.data[name + ".last"] = data; ROOM.error[name] = ""; }
+      else ROOM.error[name] = String((data && (data.error || data.why)) || t("notReachable"));
+      render();
+    }).catch(function () {
+      ROOM.busy[name] = false;
+      ROOM.error[name] = t("notReachable");
+      render();
+    });
+  }
+
+  function roomNote(name) {
+    if (ROOM.busy[name]) return "<p class='mut'>" + esc(t("checking")) + "</p>";
+    if (ROOM.error[name]) return "<p class='err'>" + esc(ROOM.error[name]) + "</p>";
+    return "";
+  }
+
+  function roomField(id, label, extra) {
+    return "<label class='field'><span>" + esc(t(label)) + "</span>" +
+      "<input id='" + id + "' autocomplete='off'" + (extra || "") + " /></label>";
+  }
+
+  function roomLoadButton(kind, label) {
+    return "<button class='btn' type='button' data-room-act='" + kind + "'>" +
+      esc(t(label)) + "</button>";
+  }
+
+  function roomClick(act) {
+    if (act === "neg-load") { roomLoad("negotiations", "/api/negotiations"); return; }
+    if (act === "ctr-load") { roomLoad("contracts", "/api/contracts"); return; }
+    if (act === "san-load") { roomLoad("sanctions", "/api/sanctions"); return; }
+    if (act === "san-flags") {
+      roomSend("sanctions", "/api/sanctions", { action: "flags" });
+      return;
+    }
+    if (act === "mkt-load") { roomLoad("market", "/api/market?reviews=1"); return; }
+    if (act === "mkt-public") { roomLoad("marketPublic", "/api/market?public=1"); return; }
+    if (act === "dsc-load") { roomLoad("disclosure", "/api/disclosure"); return; }
+    if (act === "dsc-read") {
+      roomLoad("disclosureRead", "/api/disclosure?id=" +
+        encodeURIComponent(ledgerValue("dscReadId")));
+      return;
+    }
+    var bits = String(act || "").split("|");
+    if (bits[0] === "neg-review") {
+      var negBody = { action: "review", id: bits[1], eventId: bits[2], decision: bits[3] };
+      if (bits[3] === "reject") negBody.reason = ledgerValue("negReason");
+      roomSend("negotiations", "/api/negotiations", negBody);
+      return;
+    }
+    if (bits[0] === "ctr-review") {
+      var ctrBody = { action: "review", id: bits[1], decision: bits[2] };
+      if (bits[2] === "reject") ctrBody.reason = ledgerValue("ctrReason");
+      roomSend("contracts", "/api/contracts", ctrBody);
+      return;
+    }
+    if (bits[0] === "san-clear") {
+      roomSend("sanctions", "/api/sanctions", { action: "clear", kind: bits[1],
+        subjectId: bits[2], reason: ledgerValue("sanFlagReason") });
+      return;
+    }
+    if (bits[0] === "mkt-approve") {
+      roomSend("market", "/api/market", { action: "approve", id: bits[1] });
+      return;
+    }
+    if (bits[0] === "mkt-reject") {
+      roomSend("market", "/api/market", { action: "reject", id: bits[1],
+        reason: ledgerValue("mktReason") });
+      return;
+    }
+    if (bits[0] === "dsc-release") {
+      var dscBody = { action: "release", id: bits[1], decision: bits[2] };
+      if (bits[2] === "reject") dscBody.reason = ledgerValue("dscReason");
+      roomSend("disclosure", "/api/disclosure", dscBody);
+      return;
+    }
+  }
+
+  function heldBadge(held, flags) {
+    if (!held) return "";
+    var names = [];
+    ["email", "phone", "link", "handle", "qr"].forEach(function (key) {
+      if (flags && flags[key]) names.push(key);
+    });
+    return "<span class='tag warn'>" + esc(t("heldForOwner")) +
+      (names.length ? " · " + esc(names.join(", ")) : "") + "</span>";
+  }
+
+  VIEWS.negotiations = function () {
+    var d = ROOM.data.negotiations;
+    var rows = "";
+    if (d && Array.isArray(d.negotiations)) {
+      rows = d.negotiations.map(function (one) {
+        var evs = (one.events || []).map(function (ev) {
+          var mark = ev.held
+            ? heldBadge(true, ev.flags) + " " +
+              "<button class='btn mini' type='button' data-room-act='neg-review|" +
+              esc(one.id) + "|" + esc(ev.id) + "|release'>" + esc(t("negRelease")) + "</button> " +
+              "<button class='btn mini' type='button' data-room-act='neg-review|" +
+              esc(one.id) + "|" + esc(ev.id) + "|reject'>" + esc(t("negReject")) + "</button>"
+            : "<span class='tag good'>" + esc(String(ev.decision || "open")) + "</span>";
+          return "<li><b>" + esc(ev.side) + "</b> · " + esc(ev.channel) + " · " +
+            esc(ev.account) + " · " + esc(ev.text) + " " + mark + "</li>";
+        }).join("");
+        return "<section class='panel'><div class='head'><h2>" + esc(one.id) + " · " +
+          esc(one.requestId) + " · " + esc(one.supplierId) + "</h2><span class='tag " +
+          (one.status === "closed" ? "" : "good") + "'>" + esc(one.status) + "</span></div>" +
+          (one.sanctionHold ? "<p class='err'>" + esc(t("sanctionHold")) + "</p>" : "") +
+          "<ul class='feed'>" + (evs || "<li><div><b>—</b></div></li>") + "</ul></section>";
+      }).join("");
+    }
+    return pageHead("negotiations") +
+      "<p class='mut'>" + esc(t("negHint")) + "</p>" + roomNote("negotiations") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("negEvents")) + "</h2>" +
+      roomLoadButton("neg-load", "ledgerLoad") + "</div>" +
+      (rows || "<p class='mut'>" + esc(t("emptyTitle")) + "</p>") + "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("negOpen")) + "</h2></div>" +
+      "<form id='negOpenForm' class='calcgrid'>" +
+      roomField("negCase", "negCase") + roomField("negSupplier", "negSupplier") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("negOpen")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("negPost")) + "</h2></div>" +
+      "<form id='negPostForm' class='calcgrid'>" +
+      roomField("negId", "negId") +
+      "<label class='field'><span>" + esc(t("negSide")) + "</span><select id='negSide'>" +
+      "<option value='buyer'>buyer</option><option value='supplier'>supplier</option>" +
+      "</select></label>" + roomField("negAccount", "negAccount") +
+      "<label class='field'><span>" + esc(t("negChannel")) + "</span><select id='negChannel'>" +
+      ["telegram", "whatsapp", "instagram", "email", "internal"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" + roomField("negText", "negText") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("negPost")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("negClose")) +
+      " · " + esc(t("negReview")) + "</h2></div>" +
+      "<form id='negCloseForm' class='calcgrid'>" + roomField("negCloseId", "negId") +
+      roomField("negReason", "negReason") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("negClose")) + "</button></div></form></section>";
+  };
+
+  VIEWS.contracts = function () {
+    var d = ROOM.data.contracts;
+    var rows = "";
+    if (d && Array.isArray(d.contracts)) {
+      rows = d.contracts.map(function (one) {
+        var mark = one.held
+          ? heldBadge(true, one.flags) + " " +
+            "<button class='btn mini' type='button' data-room-act='ctr-review|" +
+            esc(one.id) + "|release'>" + esc(t("negRelease")) + "</button> " +
+            "<button class='btn mini' type='button' data-room-act='ctr-review|" +
+            esc(one.id) + "|reject'>" + esc(t("negReject")) + "</button>"
+          : (one.review ? "<span class='tag'>" + esc(String(one.review.decision)) + "</span>"
+            : "<span class='tag good'>" + esc(String(one.status)) + "</span>");
+        return "<section class='panel'><div class='head'><h2>" + esc(one.title) + " · " +
+          esc(one.id) + "</h2>" + mark + "</div>" +
+          "<p class='mut'>" + esc(one.kind) + " · v" + num(one.version) + " · " +
+          esc(String(one.status)) + " · " + esc(one.currency) + " " + num(one.amount) +
+          (one.sha256 ? " · " + esc(t("ctrDigest")) + " " + esc(String(one.sha256).slice(0, 12)) : "") +
+          "</p>" +
+          (one.sanctionHold ? "<p class='err'>" + esc(t("sanctionHold")) + "</p>" : "") +
+          "<p class='mut'>" + esc(one.requestId) + " · " + esc(one.supplierId) + " · " +
+          esc(t("ctrAccept")) + ": " + esc(t("ctrBuyer")) + " " +
+          (one.accepted && one.accepted.buyer ? "✓" : "—") + " · " +
+          esc(t("ctrSupplierSide")) + " " + (one.accepted && one.accepted.supplier ? "✓" : "—") +
+          "</p><p class='mut'>" + esc((one.terms || []).join(" · ").slice(0, 300)) + "</p></section>";
+      }).join("");
+    }
+    return pageHead("contracts") +
+      "<p class='mut'>" + esc(t("ctrHint")) + "</p>" + roomNote("contracts") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("contracts")) + "</h2>" +
+      roomLoadButton("ctr-load", "ledgerLoad") + "</div>" +
+      (rows || "<p class='mut'>" + esc(t("emptyTitle")) + "</p>") + "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ctrCreate")) + "</h2></div>" +
+      "<form id='ctrCreateForm' class='calcgrid'>" +
+      roomField("ctrCase", "ctrCase") + roomField("ctrSup", "ctrSupplier") +
+      "<label class='field'><span>" + esc(t("ctrKind")) + "</span><select id='ctrKind'>" +
+      ["contract", "proforma", "invoice", "certificate"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("ctrTitle", "ctrTitle") +
+      roomField("ctrAmount", "ctrAmount", " inputmode='decimal'") +
+      roomField("ctrCurrency", "ctrCurrency", " maxlength='3'") +
+      "<label class='field'><span>" + esc(t("ctrTerms")) + "</span>" +
+      "<textarea id='ctrTerms' rows='3'></textarea></label>" +
+      roomField("ctrText", "ctrText") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("ctrCreate")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("ctrAct")) +
+      " · " + esc(t("negReview")) + "</h2></div>" +
+      "<form id='ctrActionForm' class='calcgrid'>" +
+      roomField("ctrId", "ctrId") +
+      "<label class='field'><span>" + esc(t("ctrAct")) + "</span><select id='ctrAct'>" +
+      ["finalize", "accept", "revise", "archive", "edit"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label>" +
+      "<label class='field'><span>" + esc(t("ctrSide")) + "</span><select id='ctrSide'>" +
+      "<option value='buyer'>buyer</option><option value='supplier'>supplier</option>" +
+      "</select></label>" + roomField("ctrReason", "negReason") +
+      roomField("ctrEditTitle", "ctrTitle") +
+      roomField("ctrEditAmount", "ctrAmount", " inputmode='decimal'") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("ctrAct")) + "</button></div></form></section>";
+  };
+
+  VIEWS.sanctions = function () {
+    var d = ROOM.data.sanctions;
+    var entries = "";
+    var flags = "";
+    if (d && Array.isArray(d.entries)) {
+      entries = d.entries.map(function (one) {
+        return "<tr><td><b>" + esc(one.name) + "</b><br><small>" +
+          esc((one.aliases || []).join(", ")) + "</small></td><td>" + esc(one.list) +
+          "</td><td>" + esc(one.country || "—") + "</td><td>" + esc(one.id) +
+          "</td></tr>";
+      }).join("");
+    }
+    if (d && Array.isArray(d.screenings)) {
+      flags = d.screenings.slice(0, 5).map(function (one) {
+        return "<tr><td>" + esc(one.id) + "</td><td>" + esc(one.subject && one.subject.name) +
+          "</td><td>" + esc(one.hit ? "hit" : "no hit") + "</td><td>" +
+          esc((one.matchesDetail || []).map(function (one2) { return one2.list; }).join(", ")) +
+          "</td><td>" + esc(one.note) + "</td></tr>";
+      }).join("");
+    }
+    var held = "";
+    if (d && Array.isArray(d.flags)) {
+      held = d.flags.map(function (one) {
+        return "<tr><td>" + esc(one.kind) + "</td><td>" + esc(one.subjectId) + "</td><td>" +
+          esc(one.name) + "</td><td>" + esc((one.lists || []).join(", ")) + "</td><td>" +
+          "<button class='btn mini' type='button' data-room-act='san-clear|" +
+          esc(one.kind) + "|" + esc(one.subjectId) + "'>" + esc(t("sanClear")) +
+          "</button></td></tr>";
+      }).join("");
+    }
+    return pageHead("sanctions") +
+      "<p class='mut'>" + esc(t("sanHint")) + "</p>" + roomNote("sanctions") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("sanEntries")) + "</h2>" +
+      roomLoadButton("san-load", "ledgerLoad") + " " +
+      roomLoadButton("san-flags", "sanFlags") + "</div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("sanName")) +
+      "</th><th>" + esc(t("sanListName")) + "</th><th>" + esc(t("sanCountry")) +
+      "</th><th>" + esc(t("sanId")) + "</th></tr></thead><tbody>" +
+      (entries || "<tr><td colspan='4'><div class='empty'>" + esc(t("emptyTitle")) +
+        "</div></td></tr>") + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("sanFlags")) +
+      "</h2></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("sanSubjectKind")) +
+      "</th><th>" + esc(t("sanSubjectId")) + "</th><th>" + esc(t("sanName")) +
+      "</th><th>" + esc(t("sanListName")) + "</th><th></th></tr></thead><tbody>" +
+      (held || "<tr><td colspan='5'><div class='empty'>" + esc(t("sanNoFlags")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      roomField("sanFlagReason", "sanFlagReason") + "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("sanAdd")) + "</h2></div>" +
+      "<form id='sanAddForm' class='calcgrid'>" +
+      roomField("sanName", "sanName") + roomField("sanList", "sanListName") +
+      roomField("sanSource", "sanSource") + roomField("sanCountry", "sanCountry", " maxlength='2'") +
+      roomField("sanAliases", "sanAliases") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("sanAdd")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("sanRemove")) + " · " +
+      esc(t("sanScreen")) + "</h2></div>" +
+      "<form id='sanRemoveForm' class='calcgrid'>" + roomField("sanEntryId", "sanEntryId") +
+      "<div class='actions'><button class='btn' type='submit'>" + esc(t("sanRemove")) +
+      "</button></div></form>" +
+      "<form id='sanScreenForm' class='calcgrid'>" + roomField("sanScreenName", "sanName") +
+      "<label class='field'><span>" + esc(t("sanSubjectKind")) + "</span>" +
+      "<select id='sanSubjectKind'><option value='party'>party</option>" +
+      "<option value='supplier'>supplier</option><option value='request'>request</option>" +
+      "</select></label>" + roomField("sanSubjectId", "sanSubjectId") +
+      "<div class='actions'><button class='btn' type='submit'>" + esc(t("sanScreen")) +
+      "</button></div></form></section>" +
+      (flags ? "<section class='panel'><div class='head'><h2>" + esc(t("sanScreen")) +
+        "</h2></div><div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("sanId")) + "</th><th>" + esc(t("sanName")) + "</th><th>" +
+        esc(t("status")) + "</th><th>" + esc(t("sanListName")) + "</th><th></th></tr></thead>" +
+        "<tbody>" + flags + "</tbody></table></div></section>" : "");
+  };
+
+  VIEWS.market = function () {
+    var d = ROOM.data.market;
+    var pub = ROOM.data.marketPublic;
+    var reviews = "";
+    if (d && Array.isArray(d.reviews)) {
+      reviews = d.reviews.map(function (one) {
+        var counts = one.counts || {};
+        return "<tr><td>" + esc(one.id) + "</td><td>" + esc(String(one.status)) + "</td><td>" +
+          num(counts.lines) + " / " + num(counts.good) + " / " + num(counts.bad) + " / " +
+          num(counts.skipped) + "</td><td>" +
+          (one.status === "pending"
+            ? "<button class='btn mini' type='button' data-room-act='mkt-approve|" +
+              esc(one.id) + "'>" + esc(t("mktApprove")) + "</button> " +
+              "<button class='btn mini' type='button' data-room-act='mkt-reject|" +
+              esc(one.id) + "'>" + esc(t("mktReject")) + "</button>"
+            : esc(String(one.rejectReason || one.reviewedBy || ""))) + "</td></tr>";
+      }).join("");
+    }
+    var prices = "";
+    if (pub && Array.isArray(pub.prices)) {
+      prices = pub.prices.map(function (one) {
+        return "<tr><td>" + esc(one.product) + "</td><td>" + esc(one.kindClass) + "</td><td>" +
+          esc(String(one.value === undefined ? "—" : one.value)) + " " +
+          esc(one.currency || "") + "</td><td>" +
+          esc(one.available ? t("available") : t("withheld")) + "</td></tr>";
+      }).join("");
+    }
+    return pageHead("market") +
+      "<p class='mut'>" + esc(t("mktHint")) + "</p>" + roomNote("market") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mktReviews")) + "</h2>" +
+      roomLoadButton("mkt-load", "ledgerLoad") + " " +
+      roomLoadButton("mkt-public", "mktPublic") + "</div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("sanId")) +
+      "</th><th>" + esc(t("status")) + "</th><th>lines / good / bad / skipped</th><th></th>" +
+      "</tr></thead><tbody>" + (reviews || "<tr><td colspan='4'><div class='empty'>" +
+        esc(t("emptyTitle")) + "</div></td></tr>") + "</tbody></table></div>" +
+      roomField("mktReason", "mktReason") + "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mktImport")) + "</h2></div>" +
+      "<form id='mktImportForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("mktCsv")) + "</span>" +
+      "<textarea id='mktCsv' rows='6'></textarea></label>" +
+      roomField("mktSourceName", "sanListName") + roomField("mktSourceUrl", "sanSource") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("mktImport")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mktPublic")) + "</h2>" +
+      (pub && Array.isArray(pub.prices) ? "<span class='tag'>" + num(pub.count) + "</span>" : "") +
+      "</div>" + (prices ? "<div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("product")) + "</th><th>kind</th><th>" + esc(t("value")) + "</th><th>" +
+        esc(t("status")) + "</th></tr></thead><tbody>" + prices + "</tbody></table></div>"
+        : "<p class='mut'>" + esc(t("ledgerHint")) + "</p>") + "</section>";
+  };
+
+  VIEWS.disclosure = function () {
+    var d = ROOM.data.disclosure;
+    var one = ROOM.data.disclosureRead;
+    var rows = "";
+    if (d && Array.isArray(d.disclosures)) {
+      rows = d.disclosures.map(function (row) {
+        var mark = row.held
+          ? heldBadge(true, row.flags) + " " +
+            "<button class='btn mini' type='button' data-room-act='dsc-release|" +
+            esc(row.id) + "|release'>" + esc(t("dscRelease")) + "</button> " +
+            "<button class='btn mini' type='button' data-room-act='dsc-release|" +
+            esc(row.id) + "|reject'>" + esc(t("negReject")) + "</button>"
+          : (row.review ? "<span class='tag'>" + esc(String(row.review.decision)) + "</span>"
+            : "<span class='tag good'>released</span>");
+        return "<tr><td><b>" + esc(row.id) + "</b><br><small>" + esc(row.subjectKind) + " · " +
+          esc(row.subjectId) + "</small></td><td>" + esc((row.fields || []).join(", ")) +
+          "</td><td>" + esc(row.recipient) + "</td><td>" + esc(row.purpose) + "</td><td>" +
+          mark + "</td></tr>";
+      }).join("");
+    }
+    var readOut = "";
+    if (one && one.ok && one.disclosure) {
+      readOut = "<p class='mut'>" + esc(one.disclosure.id) + " · " +
+        esc(t("dscReleased")) + ": <b>" +
+        esc(JSON.stringify(one.released === null ? null : one.released).slice(0, 500)) +
+        "</b></p><p class='mut'>" + esc(one.note || "") + "</p>";
+    } else if (one && !one.ok) {
+      readOut = "<p class='err'>" + esc(String(one.error || "")) + "</p>";
+    }
+    return pageHead("disclosure") +
+      "<p class='mut'>" + esc(t("dscHint")) + "</p>" + roomNote("disclosure") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("dscList")) + "</h2>" +
+      roomLoadButton("dsc-load", "ledgerLoad") + "</div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("dscId")) +
+      "</th><th>" + esc(t("dscFields")) + "</th><th>" + esc(t("dscRecipient")) +
+      "</th><th>" + esc(t("dscPurpose")) + "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='5'><div class='empty'>" + esc(t("emptyTitle")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      "</section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("dscMark")) + "</h2></div>" +
+      "<form id='dscMarkForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("dscSubjectKind")) + "</span>" +
+      "<select id='dscKind'><option value='request'>request</option>" +
+      "<option value='party'>party</option></select></label>" +
+      roomField("dscSubject", "dscSubjectId") + roomField("dscFields", "dscFields") +
+      roomField("dscRecipient", "dscRecipient") + roomField("dscPurpose", "dscPurpose") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("dscMark")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("dscRelease")) +
+      "</h2></div><form id='dscReadForm' class='actions'>" +
+      roomField("dscReadId", "dscId") + roomField("dscReason", "negReason") +
+      "<button class='btn' type='submit'>" + esc(t("dscRead")) + "</button></form>" +
+      readOut + "</section>";
+  };
+
+  /* The periodic finance summary panel on the finance page: a reading of the
+     ledgers, the invoices and the payments for one period, by currency. */
+  function finSummaryOut() {
+    var d = ROOM.data.financeSummary;
+    var note = roomNote("financeSum");
+    if (!d) return note;
+    var rows = (d.currencies || []).map(function (one) {
+      return "<tr><td><b>" + esc(one.currency) + "</b></td><td>" + num(one.received) +
+        "</td><td>" + num(one.outstanding) + "</td><td>" + num(one.invoiced) +
+        "</td><td>" + num(one.paidOut) + "</td></tr>";
+    }).join("");
+    return note + "<p class='mut'>" + esc(d.from) + " → " + esc(d.to) + " · " +
+      esc(t("days")) + ": " + num(d.days) + "</p>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("ledgerCurrency")) +
+      "</th><th>" + esc(t("finReceived")) + "</th><th>" + esc(t("finOutstanding")) +
+      "</th><th>" + esc(t("finInvoiced")) + "</th><th>" + esc(t("finPaidOut")) +
+      "</th></tr></thead><tbody>" + (rows || "<tr><td colspan='5'><div class='empty'>" +
+        esc(t("emptyTitle")) + "</div></td></tr>") + "</tbody></table></div>" +
+      "<p class='mut'>" + esc(d.note || "") + "</p>";
+  }
+
+  function wireRooms(view) {
+    if (!ROOM.clicked) {
+      ROOM.clicked = true;
+      document.addEventListener("click", function (event) {
+        var box = event.target && event.target.closest
+          ? event.target.closest("[data-room-act]") : null;
+        if (box) roomClick(String(box.getAttribute("data-room-act") || ""));
+      });
+    }
+    var negOpen = document.getElementById("negOpenForm");
+    if (negOpen) negOpen.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("negotiations", "/api/negotiations", { action: "open",
+        requestId: ledgerValue("negCase"), supplierId: ledgerValue("negSupplier") });
+    });
+    var negPost = document.getElementById("negPostForm");
+    if (negPost) negPost.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("negotiations", "/api/negotiations", { action: "post",
+        id: ledgerValue("negId"), side: ledgerValue("negSide"),
+        account: ledgerValue("negAccount"), channel: ledgerValue("negChannel"),
+        text: ledgerValue("negText"), requestId: "page-" + Date.now() });
+    });
+    var negClose = document.getElementById("negCloseForm");
+    if (negClose) negClose.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("negotiations", "/api/negotiations", { action: "close",
+        id: ledgerValue("negCloseId"), reason: ledgerValue("negReason") });
+    });
+    var ctrCreate = document.getElementById("ctrCreateForm");
+    if (ctrCreate) ctrCreate.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("contracts", "/api/contracts", { action: "create",
+        requestId: ledgerValue("ctrCase"), supplierId: ledgerValue("ctrSup"),
+        kind: ledgerValue("ctrKind"), title: ledgerValue("ctrTitle"),
+        amount: ledgerValue("ctrAmount"), currency: ledgerValue("ctrCurrency"),
+        terms: ledgerValue("ctrTerms").split("\n"), text: ledgerValue("ctrText") });
+    });
+    var ctrAct = document.getElementById("ctrActionForm");
+    if (ctrAct) ctrAct.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var act = ledgerValue("ctrAct");
+      var body = { action: act, id: ledgerValue("ctrId") };
+      if (act === "accept") body.side = ledgerValue("ctrSide");
+      if (act === "archive") body.reason = ledgerValue("ctrReason");
+      if (act === "edit") {
+        if (ledgerValue("ctrEditTitle")) body.title = ledgerValue("ctrEditTitle");
+        if (ledgerValue("ctrEditAmount")) body.amount = Number(ledgerValue("ctrEditAmount"));
+      }
+      roomSend("contracts", "/api/contracts", body);
+    });
+    var sanAdd = document.getElementById("sanAddForm");
+    if (sanAdd) sanAdd.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("sanctions", "/api/sanctions", { action: "add",
+        name: ledgerValue("sanName"), list: ledgerValue("sanList"),
+        sourceUrl: ledgerValue("sanSource"), country: ledgerValue("sanCountry"),
+        aliases: ledgerValue("sanAliases") });
+    });
+    var sanRemove = document.getElementById("sanRemoveForm");
+    if (sanRemove) sanRemove.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("sanctions", "/api/sanctions", { action: "remove",
+        id: ledgerValue("sanEntryId") });
+    });
+    var sanScreen = document.getElementById("sanScreenForm");
+    if (sanScreen) sanScreen.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("sanctions", "/api/sanctions", { action: "screen",
+        name: ledgerValue("sanScreenName"), subjectKind: ledgerValue("sanSubjectKind"),
+        subjectId: ledgerValue("sanSubjectId"), country: ledgerValue("sanCountry") });
+    });
+    var mktImport = document.getElementById("mktImportForm");
+    if (mktImport) mktImport.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("market", "/api/market", { action: "import", csv: ledgerValue("mktCsv"),
+        sourceName: ledgerValue("mktSourceName"), sourceUrl: ledgerValue("mktSourceUrl") });
+    });
+    var dscMark = document.getElementById("dscMarkForm");
+    if (dscMark) dscMark.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("disclosure", "/api/disclosure", { action: "mark",
+        subjectKind: ledgerValue("dscKind"), subjectId: ledgerValue("dscSubject"),
+        fields: ledgerValue("dscFields"), recipient: ledgerValue("dscRecipient"),
+        purpose: ledgerValue("dscPurpose") });
+    });
+    var dscRead = document.getElementById("dscReadForm");
+    if (dscRead) dscRead.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("disclosureRead", "/api/disclosure?id=" +
+        encodeURIComponent(ledgerValue("dscReadId")));
+    });
+  }
+
   function go(view) {
     if (location.hash === "#/" + view) render();
     else location.hash = "#/" + view;
@@ -5755,6 +6399,8 @@
     }
     if (view === "parties") wireParties();
     if (view === "discovery") wireDiscovery();
+    if (view === "negotiations" || view === "contracts" || view === "sanctions" ||
+        view === "market" || view === "disclosure") wireRooms(view);
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {

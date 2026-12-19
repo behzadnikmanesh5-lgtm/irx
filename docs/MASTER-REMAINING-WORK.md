@@ -136,14 +136,17 @@
 | ۱٫۱۷ گزارش اجرایی کامل | **نیمه** | گزارش و CSV آزمون‌شده (`http-test` 217-256)؛ «کامل» تعریف نشده |
 | ۱٫۱۹ ایمنی پیام اول | **انجام شد (قانون)** | assert نام‌دار روی متن `assistant.SYSTEM` در `selftest`؛ رفتار مدل واقعی باز (کلید/هزینه) |
 | ۱٫۳، ۱٫۵ چند تأمین‌کننده و برداشتن پیوند | **انجام شد** | CI-HTTP و CI-PG بخش ۵؛ `supplier-remove` با دلیل، حفظ پیشنهاد، توقف مکاتبه؛ دو تأمین‌کننده و دو رشته |
-| ۱٫۱۲/۱٫۱۳ فیلتر پیام و پاک‌سازی متادیتا | **انجام شد** | `showcase.signs` روی پیام (held/flags/صف)؛ `documents.stripMetadata` (JPEG/PNG)؛ CI-PG/HTTP/SELFTEST |
-| ۱٫۱۴ تحریم | **انجام شد (دفتر مالک)** | `server/sanctions.js`؛ CI-PG/HTTP/SELFTEST؛ منبع رسمی و تأیید حقوقی تصمیم مالک |
+| ۱٫۱۲/۱٫۱۳ فیلتر پیام و پاک‌سازی متادیتا | **انجام شد (دور ۴۱)** | `showcase.signs` روی پیام؛ روی متن اتاق مذاکره و متن قرارداد با `held`/`flags` و `review`؛ `documents.stripMetadata` برای JPEG/PNG/WebP/GIF؛ CI-PG/HTTP/SELFTEST/STORE |
+| ۱٫۱۴ تحریم | **انجام شد (دفتر مالک)** | `server/sanctions.js`؛ `sanctionHold` روی `partyCreate`، `requestOpen`، `partyLink`، `acqPromote`، `negotiations.open`، `contracts.create`؛ CI-PG/HTTP/SELFTEST/STORE؛ منبع رسمی و تأیید حقوقی تصمیم مالک |
 | ۲٫۵/۲٫۶ چند حساب کانال و آیکون گفتگو | **انجام شد** | CI-PG/HTTP/CHROME؛ دکمهٔ `data-openchat` و باز شدن `#/messaging` |
-| ۲٫۹ اتاق مذاکره | **انجام شد** | `server/negotiations.js`؛ CI-PG/HTTP/SELFTEST |
+| ۲٫۹ اتاق مذاکره | **انجام شد (فیلتر متن و بازبینی، دور ۴۱)** | `server/negotiations.js` (`post` با `showcase.signs`، `review`)؛ نما در `irx-command.html`؛ CI-PG/HTTP/SELFTEST/STORE/CHROME |
 | ۲٫۱۰/۲٫۱۱ لجستیک و مالی روی PG | **انجام شد** | بخش 6g در `stage-b-pg-test.js`؛ فاکتور، دفتر دریافت، نرخ، محموله، جلسه، تیکت، نشست + Restart |
-| ۲٫۱۲ اتاق قرارداد | **انجام شد (متن حقوقی باز)** | `server/contracts.js`؛ CI-PG/HTTP/SELFTEST؛ متن حقوقی تصمیم مالک |
-| ۲٫۱۳ CSV بازار | **انجام شد (منبع زنده باز)** | `server/marketstore.js`؛ CI-PG/HTTP/SELFTEST؛ منبع داده تصمیم مالک |
+| ۲٫۱۲ اتاق قرارداد | **انجام شد (متن حقوقی باز؛ فیلتر متن و بازبینی، دور ۴۱)** | `server/contracts.js` (`held`/`flags`/`review`)؛ نما در `irx-command.html`؛ CI-PG/HTTP/SELFTEST/STORE/CHROME؛ متن حقوقی تصمیم مالک |
+| ۲٫۱۳ CSV بازار | **انجام شد (منبع زنده باز)** | `server/marketstore.js`؛ نما در `irx-command.html`؛ CI-PG/HTTP/SELFTEST/CHROME؛ منبع داده تصمیم مالک |
 | ۲٫۱۴ برچسب نمونه | **انجام شد** | `sample:true` در همهٔ seed، نمایش در PostgreSQL، برچسب «Sample/نمونه» هر ردیف؛ CI-PG/CHROME/SELFTEST |
+| G27/G31 — شرایط پرداخت ساخت‌یافته/چک و خلاصهٔ مالی دوره‌ای | **انجام شد (دور ۴۱)** | `server/paymentterms.js`؛ روی پرونده/پیشنهاد و در ستون `payment_terms` با نشان `IRX_PAY_V1:`؛ `server/finance.js` و `/api/finance-summary`؛ CI-PG/HTTP/SELFTEST/STORE/CHROME |
+| G22 — کنترل افشا | **انجام شد (دور ۴۱)** | `server/disclosure.js` و `/api/disclosure`؛ فیلدهای مجاز به تفکیک موضوع، `held` با `showcase.signs`، `review` مالک/مدیر/انطباق؛ CI-PG/HTTP/SELFTEST/STORE/CHROME |
+| G19/G23/G24 — نماهای اتاق‌ها و خلاصهٔ مالی در صفحهٔ فرمان | **انجام شد (دور ۴۱)** | `irx-command.html`: مذاکره، قرارداد، تحریم، بازار، افشا و فرم خلاصهٔ مالی؛ CI-CHROME در هر دو viewport و هر دو زبان |
 
 هر گامی که در این جدول نیست، همان‌گونه که در جدول‌های بالا آمده باز است. شاهد
 این ردیف‌ها commit کد `cbd7007` و run `50352841752` (job `155334350287`،

@@ -260,5 +260,5 @@ function forget() {
 }
 
 module.exports = { PREFIX: PREFIX, STATUSES: STATUSES, mode: mode, attach: attach,
-  load: load, view: view, create: create, issue: issue, pay: pay,
+  load: load, every: every, view: view, create: create, issue: issue, pay: pay,
   voidInvoice: voidInvoice, list: list, statusOf: statusOf, forget: forget };

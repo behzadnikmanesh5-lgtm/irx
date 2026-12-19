@@ -12,6 +12,8 @@
 
 /* The seventeen steps of the cycle the owner works through. A case moves
    forward, one step at a time; it never jumps over a step. */
+const paymentterms = require("./paymentterms.js");
+
 const STEPS = ["received", "buyer_check", "validated", "sourcing", "supplier_check",
   "quotes", "offer_prepared", "negotiating", "agreed", "risk_documents", "contract",
   "inspection", "logistics", "delivery", "result", "commission", "closed"];
@@ -54,6 +56,9 @@ const EDITABLE = {
   targetPrice: { field: "targetPrice", max: 80 },
   budget: { field: "budget", max: 80 },
   paymentTerms: { field: "paymentTerms", max: 120 },
+  /* The structured payment terms and the cheque: method, due date, cheque
+     number and bank, with the same rule an offer uses. */
+  payment: { field: "payment", structured: true },
   path: { field: "path", max: 20, lower: true },
   buyerMessage: { field: "buyerMessage", max: 1200 },
   documents: { field: "documents", list: true }
@@ -91,6 +96,11 @@ function create(input, seq, now) {
   if (path && PATHS.indexOf(path) === -1) {
     return { ok: false, error: "the trade path is one of: " + PATHS.join(", ") };
   }
+  /* A structured payment term (method, due date, cheque number, bank) is kept
+     beside the free text: an invalid one refuses the case, and a case that sent
+     only the structured terms gets their one short line as its text. */
+  const paid = paymentterms.parse(body.payment);
+  if (!paid.ok) return { ok: false, error: paid.error };
 
   const at = num(now) || Date.now();
   return {
@@ -123,7 +133,9 @@ function create(input, seq, now) {
       specs: clean(body.specs, 300),
       targetPrice: clean(body.targetPrice, 80),
       budget: clean(body.budget, 80),
-      paymentTerms: clean(body.paymentTerms, 120),
+      paymentTerms: clean(body.paymentTerms, 120) ||
+        (paid.payment ? paymentterms.line(paid.payment) : ""),
+      payment: paid.payment ? paymentterms.view(paid.payment) : null,
       documents: (Array.isArray(body.documents) ? body.documents : [])
         .map(function (one) { return clean(one, 60); }).filter(Boolean),
       source: clean(body.source, 40) || "website",
@@ -399,6 +411,10 @@ function addOffer(record, offer, now) {
   const price = num(String(body.price).replace(/[^0-9.\-]/g, ""));
   if (price === null || price <= 0) return { ok: false, error: "an offer needs its price" };
   if (!clean(body.currency, 8)) return { ok: false, error: "an offer needs its currency" };
+  /* The structured payment term and the cheque of an offer: the same rule a
+     case uses; an invalid one refuses the offer. */
+  const paid = paymentterms.parse(body.payment);
+  if (!paid.ok) return { ok: false, error: paid.error };
 
   const at = num(now) || Date.now();
   const version = record.offers.filter(function (one) {
@@ -415,6 +431,9 @@ function addOffer(record, offer, now) {
     unit: clean(body.unit, 20),
     incoterm: clean(body.incoterm, 20).toUpperCase(),
     validUntil: num(body.validUntil),
+    paymentTerms: clean(body.paymentTerms, 120) ||
+      (paid.payment ? paymentterms.line(paid.payment) : ""),
+    payment: paid.payment ? paymentterms.view(paid.payment) : null,
     note: clean(body.note, 300)
   };
   record.offers.push(made);
@@ -451,7 +470,14 @@ function edit(record, patch, who, now) {
     if (value === undefined) return;
     const spec = EDITABLE[key];
     let cleaned = "";
-    if (spec.list) {
+    if (spec.structured) {
+      const made = paymentterms.parse(value);
+      if (!made.ok) {
+        updates.push({ key: key, error: made.error });
+        return;
+      }
+      cleaned = made.payment ? paymentterms.view(made.payment) : null;
+    } else if (spec.list) {
       const rows = Array.isArray(value) ? value : String(value || "").split(/[,;]/);
       cleaned = rows.map(function (one) { return clean(one, 60); })
         .filter(Boolean).slice(0, 40);
@@ -472,7 +498,9 @@ function edit(record, patch, who, now) {
     }
     const fields = spec.fields || [spec.field];
     const beforeValue = record[fields[0]];
-    if (spec.list) {
+    if (spec.structured) {
+      if (JSON.stringify(beforeValue || null) === JSON.stringify(cleaned || null)) return;
+    } else if (spec.list) {
       if (JSON.stringify(beforeValue || []) === JSON.stringify(cleaned)) return;
     } else if (String(beforeValue === null || beforeValue === undefined ? "" : beforeValue) ===
         String(cleaned)) {
@@ -494,6 +522,10 @@ function edit(record, patch, who, now) {
     one.fields.forEach(function (field) { record[field] = one.value; });
   });
   const note = "changed: " + updates.map(function (one) {
+    if (one.key === "payment") {
+      return "payment " + (one.before ? paymentterms.line(one.before) : "none") + " → " +
+        (one.value ? paymentterms.line(one.value) : "none");
+    }
     return one.key + " " + String(one.before === undefined ? "" : one.before) + " → " +
       String(one.value);
   }).join(", ");

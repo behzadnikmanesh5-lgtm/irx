@@ -31,6 +31,8 @@ const negotiations = require("./negotiations.js");
 const sanctions = require("./sanctions.js");
 const contracts = require("./contracts.js");
 const marketstore = require("./marketstore.js");
+const disclosure = require("./disclosure.js");
+const finance = require("./finance.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
@@ -214,6 +216,7 @@ async function init() {
       await sanctions.attach(pool);
       await contracts.attach(pool);
       await marketstore.attach(pool);
+      await disclosure.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -297,6 +300,7 @@ async function init() {
   if (!pool) await sanctions.attach(null);
   if (!pool) await contracts.attach(null);
   if (!pool) await marketstore.attach(null);
+  if (!pool) await disclosure.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1366,6 +1370,11 @@ async function requestOpen(input) {
       const party = await parties.find(partyId);
       if (!party) return { ok: false, status: 404, error: "unknown party: " + partyId };
     }
+    /* A case opened for a company held by a sanction flag carries the hold on
+       its record: nothing is blocked automatically, and the owner or compliance
+       clears the flag by name. */
+    const heldParty = partyId ? await sanctions.flagOf("party", partyId) : null;
+    const partyHeld = Boolean(heldParty && heldParty.held);
     const namedBuyer = String(body.buyerId || "").trim();
     const change = await changeWith(function (draft) {
       if (!Array.isArray(draft.requests)) draft.requests = [];
@@ -1407,6 +1416,7 @@ async function requestOpen(input) {
         targetPrice: body.targetPrice,
         budget: body.budget,
         paymentTerms: body.paymentTerms,
+        payment: body.payment,
         documents: body.documents,
         buyerMessage: body.buyerMessage || body.message || "",
         path: body.path,
@@ -1417,6 +1427,12 @@ async function requestOpen(input) {
       if (!made.ok) return { ok: false, status: 400, error: made.error };
       made.record.ownerId = String(who.id || "");
       if (partyId) made.record.partyId = partyId;
+      /* A company held by a sanction flag is carried on the case itself: the
+         hold is in the record the page reads and is kept after a restart. */
+      if (partyHeld) {
+        made.record.sanctionHold = true;
+        made.record.sanctionFlag = heldParty.id;
+      }
       if (!draft.seq) draft.seq = {};
       draft.seq.req = seq;
       draft.requests.unshift(made.record);
@@ -1425,14 +1441,17 @@ async function requestOpen(input) {
         audit: [{ action: "request.open", recordTable: "requests",
           recordId: made.record.id, actor: String(who.id || ""), role: who.role,
           after: { product: made.record.product, qty: made.record.qty,
-            path: made.record.path || "", partyId: partyId },
-          note: "a request was opened by the account" }] };
+            path: made.record.path || "", partyId: partyId,
+            sanctionHold: partyHeld },
+          note: partyHeld ? "a request was opened by the account; the party is held " +
+            "by a sanction flag" : "a request was opened by the account" }] };
     });
     if (!change.saved) return change.result;
     if (partyId) await parties.link({ id: partyId, requestId: change.result.id,
       who: who }, who);
     return { ok: true, id: change.result.id, request: change.result.request,
-      version: version, storage: mode };
+      version: version, storage: mode, sanctionHold: partyHeld,
+      sanctionFlag: partyHeld ? heldParty.id : "" };
   });
 }
 
@@ -1737,6 +1756,13 @@ async function acqPromote(input) {
     const linked = await parties.link({ id: made.party.id, requestId: requestId,
       who: who }, who);
     if (linked.ok) party = linked.party;
+  }
+  /* A company held by a sanction flag is carried on the promoted company's
+     answer: the hold the lead was screened under never looks cleared by the
+     promotion. Nothing is blocked automatically. */
+  const flagged = await sanctions.flagOf("party", made.party.id);
+  if (flagged && flagged.held) {
+    party = Object.assign({}, party, { sanctionHold: true, sanctionFlag: flagged.id });
   }
   return { ok: true, lead: marked.lead, party: party, requestId: requestId,
     storage: mode };
@@ -2154,6 +2180,45 @@ async function contractArchive(input) {
   return contracts.archive(body, body.who || {});
 }
 
+/* A version held for the owner is released or rejected by the owner, the
+   manager or compliance: the frozen snapshot and its digest stay as they are. */
+async function contractReview(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.review(body, body.who || {});
+}
+
+/* A negotiation message held for the owner is released or rejected by the
+   owner or the manager: the message stays in the thread with its words. */
+async function negotiationReview(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return negotiations.review(body, body.who || {});
+}
+
+/* ---- disclosure control: a few allow-listed fields of a case or a company
+   released to one named recipient, held when their words carry a way to reach
+   someone round IRX. Every rule is server/disclosure.js. ---- */
+async function disclosureMark(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return disclosure.mark(body, body.who || {});
+}
+
+async function disclosureRelease(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return disclosure.release(body, body.who || {});
+}
+
+async function disclosureRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return disclosure.read(body, body.who || {});
+}
+
+/* ---- the periodic finance summary: a reading of the ledgers, the invoices
+   and the commission payments for one period, by currency. ---- */
+async function financeSummary(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return finance.summary(body, body.who || {});
+}
+
 /* ---- the market data store: price records and the review of a CSV import,
    held for the owner's approval before anything is recorded. Every rule is in
    server/marketstore.js and the price record's own rules in server/market.js. ---- */
@@ -2219,7 +2284,22 @@ async function partyProduct(input) {
 
 async function partyLink(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.link(body, body.who || {});
+  const made = await parties.link(body, body.who || {});
+  if (!made || !made.ok) return made;
+  /* A company or case held by a sanction flag is named on the answer, so the
+     link never looks clear of the hold; nothing is blocked automatically. */
+  const flagged = body.id ? await sanctions.flagOf("party", body.id) : null;
+  if (flagged && flagged.held && made.party) {
+    made.party = Object.assign({}, made.party, { sanctionHold: true, sanctionFlag: flagged.id });
+  }
+  const requestId = String(body.requestId || "").trim();
+  if (requestId) {
+    const requestFlag = await sanctions.flagOf("request", requestId);
+    if (requestFlag && requestFlag.held) {
+      made.requestHold = { id: requestFlag.id, kind: "request", subjectId: requestId };
+    }
+  }
+  return made;
 }
 
 /* ---- the service-provider registry (server/providers.js): a forwarder, a
@@ -2458,6 +2538,7 @@ module.exports = {
   negotiationOpen: guarded(negotiationOpen),
   negotiationPost: guarded(negotiationPost),
   negotiationClose: guarded(negotiationClose),
+  negotiationReview: guarded(negotiationReview),
   negotiationRead: negotiationRead,
   sanctionList: sanctionList,
   sanctionAdd: guarded(sanctionAdd),
@@ -2472,6 +2553,11 @@ module.exports = {
   contractRevise: guarded(contractRevise),
   contractAccept: guarded(contractAccept),
   contractArchive: guarded(contractArchive),
+  contractReview: guarded(contractReview),
+  disclosureMark: guarded(disclosureMark),
+  disclosureRelease: guarded(disclosureRelease),
+  disclosureRead: disclosureRead,
+  financeSummary: financeSummary,
   marketList: marketList,
   marketImport: guarded(marketImport),
   marketApprove: guarded(marketApprove),

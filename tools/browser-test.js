@@ -682,6 +682,84 @@ async function commandScenario(page, viewport, contactData) {
   await cleanErrors(page, label);
 }
 
+/* The round-41 rooms in the command page: the negotiation room, the contract
+   room, the sanctions register, the market data store and disclosure control
+   open on the server's answer, and the periodic summary form is on the finance
+   page. Each is measured in the real browser for overflow and for the answer
+   the page was given, never for a rule the page decides itself. */
+async function roomsScenario(page, viewport) {
+  const label = "rooms/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-command.html");
+  ok(label + ": the command page loads for the rooms", opened &&
+    await page.waitFor("document.getElementById('p') !== null", 8000));
+  await wait(150);
+  page.errors.length = 0;
+  await page.setValue("#p", OWNER_PASS);
+  await page.submit("#f");
+  const ready = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
+  ok(label + ": the owner signs in before the rooms", ready);
+  if (!ready) return;
+  const rooms = [
+    ["negotiations", "#negOpenForm", "negotiations"],
+    ["contracts", "#ctrCreateForm", "contracts"],
+    ["sanctions", "#sanAddForm", "sanctions"],
+    ["market", "#mktImportForm", "market"],
+    ["disclosure", "#dscMarkForm", "disclosure"]
+  ];
+  for (const room of rooms) {
+    await page.ev("location.hash = '#/" + room[0] + "'");
+    const shown = await page.waitFor("document.querySelector('" + room[1] + "') !== null && " +
+      "document.getElementById('view').textContent.length > 100", 8000);
+    const shape = await page.ev("(function(){var v=document.getElementById('view');" +
+      "var forms=v.querySelectorAll('form').length;" +
+      "var buttons=v.querySelectorAll('button').length;" +
+      "var fields=v.querySelectorAll('input,select,textarea').length;" +
+      "return {width:document.documentElement.scrollWidth,inner:window.innerWidth," +
+      "bodyW:document.body.scrollWidth,forms:forms,buttons:buttons,fields:fields," +
+      "lang:document.documentElement.lang,dir:document.documentElement.dir};})()");
+    ok(label + ": the " + room[2] + " room renders its forms with no horizontal overflow",
+      shown && shape && shape.forms >= 1 && shape.buttons >= 1 && shape.fields >= 1 &&
+      shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
+      JSON.stringify(shape));
+  }
+  /* the sanctions register reads the server's answer: the load button fetches
+     the list and the page shows it (empty or with entries), never an error */
+  await page.ev("location.hash = '#/sanctions'");
+  await page.waitFor("document.querySelector(\"[data-room-act='san-load']\") !== null", 8000);
+  await page.click("[data-room-act='san-load']");
+  const loaded = await page.waitFor("document.getElementById('view').textContent.indexOf('Entries') >= 0 || " +
+    "document.getElementById('view').textContent.indexOf('ورودی') >= 0", 8000);
+  const loadedOut = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the sanctions list is read from the server with no error shown",
+    loaded && loadedOut && loadedOut.err === "" &&
+    loadedOut.width <= loadedOut.inner + 1, JSON.stringify(loadedOut));
+  /* the finance page holds the periodic summary form */
+  await page.ev("location.hash = '#/finance'");
+  const finReady = await page.waitFor("document.getElementById('finSumForm') !== null && " +
+    "document.getElementById('finSumOut') !== null", 8000);
+  ok(label + ": the finance page holds the periodic summary form and its answer area",
+    finReady);
+  await page.ev("location.hash = '#/negotiations'");
+  await page.waitFor("document.querySelector('#negOpenForm') !== null", 8000);
+  await page.click("#lang [data-lang='fa']");
+  const faReady = await page.waitFor("document.documentElement.lang === 'fa' && " +
+    "document.documentElement.dir === 'rtl'", 5000);
+  const faShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {title:String((v.querySelector('.title h1')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth," +
+    "bodyW:document.body.scrollWidth};})()");
+  ok(label + ": the negotiation room is RTL in Persian and has no horizontal overflow",
+    faReady && faShape && faShape.title.length > 0 &&
+    faShape.width <= faShape.inner + 1 && faShape.bodyW <= faShape.inner + 1,
+    JSON.stringify(faShape));
+  await page.shot("rooms-" + viewport.name);
+  await cleanErrors(page, label);
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -842,6 +920,10 @@ async function main() {
       try {
         await commandScenario(pageFour, viewport, contactData);
       } finally { await pageFour.dispose(); }
+      const pageFive = await openPage(cdp, viewport);
+      try {
+        await roomsScenario(pageFive, viewport);
+      } finally { await pageFive.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();

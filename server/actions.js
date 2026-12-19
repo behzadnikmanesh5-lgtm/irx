@@ -13,6 +13,8 @@ const auctionEngine = require("./auction.js");
    here takes its first step and its status from it, so no second list of steps lives
    in this file. */
 const requestEngine = require("./request.js");
+/* Structured payment terms and a cheque: one rule for a case and an offer. */
+const paymentterms = require("./paymentterms.js");
 const outbox = require("./outbox.js");
 const scope = require("./scope.js");
 const rbac = require("./rbac.js");
@@ -163,6 +165,7 @@ function applyAction(doc, action) {
       destCountry: cleanText(action && (action.destCountry || action.country), 80),
       incoterm: cleanText(action && action.incoterm, 20).toUpperCase(),
       paymentTerms: cleanText(action && action.paymentTerms, 120),
+      payment: action && action.payment !== undefined ? action.payment : undefined,
       source: "action",
       owner: cleanText(person && person.id, 80) || "owner",
       ownerRole: cleanText(person && person.role, 40) || "owner"
@@ -976,6 +979,11 @@ function applyAction(doc, action) {
       if (!request) return fail("the case for this request could not be opened");
     }
     const at = Date.now();
+    /* The structured payment term and the cheque of an offer: the same rule a
+       case uses. An invalid one refuses the offer; a supplier that sent only the
+       structured terms gets their one short line as its text. */
+    const paid = paymentterms.parse(action && action.payment);
+    if (!paid.ok) return fail(paid.error);
     const record = {
       id: nextId(doc, "offer", "OFF"),
       requestId: request.id,
@@ -993,7 +1001,9 @@ function applyAction(doc, action) {
       readyDays: numberOf(action && action.readyDays),
       transitDays: numberOf(action && action.transitDays),
       validUntil: cleanText(action && action.validUntil, 10),
-      paymentTerms: cleanText(action && action.paymentTerms, 120),
+      paymentTerms: cleanText(action && action.paymentTerms, 120) ||
+        (paid.payment ? paymentterms.line(paid.payment) : ""),
+      payment: paid.payment ? paymentterms.view(paid.payment) : null,
       documents: cleanText(action && action.documents, 300),
       extraCost: amountOf(action && action.extraCost) || 0,
       /* The cost lines beside the price, as the supplier gives them: a line it
@@ -1035,6 +1045,16 @@ function applyAction(doc, action) {
     ["unit", "qty", "quality", "packing", "incoterm", "paymentTerms", "documents", "validUntil"].forEach(function (field) {
       if (action && action[field] !== undefined) offer[field] = cleanText(action[field], 300);
     });
+    /* A revised structured payment term replaces the old one; a supplier that
+       sends only the structured terms gets their one short line as its text. */
+    if (action && action.payment !== undefined) {
+      const paid = paymentterms.parse(action.payment);
+      if (!paid.ok) return fail(paid.error);
+      offer.payment = paid.payment ? paymentterms.view(paid.payment) : null;
+      if (action.paymentTerms === undefined) {
+        offer.paymentTerms = paid.payment ? paymentterms.line(paid.payment) : "";
+      }
+    }
     if (action && action.extraCost !== undefined) offer.extraCost = amountOf(action.extraCost) || 0;
     if (action && action.cost !== undefined) offer.cost = costLines(action.cost);
     offer.version = (Number(offer.version) || 1) + 1;

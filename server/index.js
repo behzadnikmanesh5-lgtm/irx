@@ -1444,8 +1444,8 @@ async function handler(req, res) {
       return;
     }
     const negAction = String((negBody && negBody.action) || "");
-    if (["open", "post", "close"].indexOf(negAction) === -1) {
-      sendJSON(res, 400, { ok: false, error: "action must be open, post or close" });
+    if (["open", "post", "close", "review"].indexOf(negAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be open, post, close or review" });
       return;
     }
     const negShared = Object.assign({}, negBody, { who: negWho });
@@ -1453,6 +1453,7 @@ async function handler(req, res) {
       let made = null;
       if (negAction === "open") made = await store.negotiationOpen(negShared);
       else if (negAction === "post") made = await store.negotiationPost(negShared);
+      else if (negAction === "review") made = await store.negotiationReview(negShared);
       else made = await store.negotiationClose(negShared);
       sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
     } catch (err) {
@@ -1559,9 +1560,9 @@ async function handler(req, res) {
       return;
     }
     const ctrAction = String((ctrBody && ctrBody.action) || "");
-    if (["create", "edit", "finalize", "revise", "accept", "archive"].indexOf(ctrAction) === -1) {
+    if (["create", "edit", "finalize", "revise", "accept", "archive", "review"].indexOf(ctrAction) === -1) {
       sendJSON(res, 400, { ok: false,
-        error: "action must be create, edit, finalize, revise, accept or archive" });
+        error: "action must be create, edit, finalize, revise, accept, archive or review" });
       return;
     }
     const ctrShared = Object.assign({}, ctrBody, { who: ctrWho });
@@ -1572,11 +1573,100 @@ async function handler(req, res) {
       else if (ctrAction === "finalize") made = await store.contractFinalize(ctrShared);
       else if (ctrAction === "revise") made = await store.contractRevise(ctrShared);
       else if (ctrAction === "accept") made = await store.contractAccept(ctrShared);
+      else if (ctrAction === "review") made = await store.contractReview(ctrShared);
       else made = await store.contractArchive(ctrShared);
       sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
     } catch (err) {
       console.error("[irx] the contract could not be changed:", err.message);
       sendJSON(res, 500, { ok: false, error: "the contract could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- disclosure control: a few allow-listed fields of a case or a company
+     released to one named recipient. The words of the released fields are read
+     by the one bypass filter: a text that carries a way to reach someone round
+     IRX is held until the owner, the manager or compliance releases it, and
+     nothing leaves while it is held. The module decides every role; the page
+     only offers what the answer allows. ---- */
+  if (pathname === "/api/disclosure") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const dscWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.disclosureRead({
+          id: String(url.searchParams.get("id") || "").trim(),
+          subjectKind: String(url.searchParams.get("subjectKind") ||
+            url.searchParams.get("kind") || "").trim(),
+          subjectId: String(url.searchParams.get("subjectId") ||
+            url.searchParams.get("subject") || "").trim(),
+          who: dscWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the disclosures could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the disclosures could not be read" });
+      }
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    let dscBody = null;
+    try {
+      const rawDsc = await readBody(req);
+      dscBody = rawDsc ? JSON.parse(rawDsc) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const dscAction = String((dscBody && dscBody.action) || "");
+    if (["mark", "release"].indexOf(dscAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be mark or release" });
+      return;
+    }
+    const dscShared = Object.assign({}, dscBody, { who: dscWho });
+    try {
+      const made = dscAction === "mark" ? await store.disclosureMark(dscShared)
+        : await store.disclosureRelease(dscShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the disclosure could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the disclosure could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the periodic finance summary: a reading of the ledgers, the invoices
+     and the commission payments for one period, by currency. Nothing is paid
+     and no record is changed. ---- */
+  if (pathname === "/api/finance-summary") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "cost:read")) return;
+    try {
+      const summed = await store.financeSummary({
+        from: String(url.searchParams.get("from") || "").trim(),
+        to: String(url.searchParams.get("to") || "").trim(),
+        who: personOf(req) });
+      sendJSON(res, summed.ok ? 200 : (summed.status || 403), summed);
+    } catch (err) {
+      console.error("[irx] the finance summary could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the finance summary could not be read" });
     }
     return;
   }
