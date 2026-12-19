@@ -163,19 +163,41 @@ const ROOMS = [
    actions are buttons, so a form count is not the measure of them. */
 const NO_FORM_ROOMS = ["emailMgmt", "security", "readiness"];
 
-async function pageSuite(port, session, label, width, height) {
+async function pageSuite(port, session, label, width, height, wanted) {
   await drive(port, "POST", "/session/" + session + "/window/rect",
     { width: width, height: height, x: 0, y: 0 });
-  await drive(port, "POST", "/session/" + session + "/url", { url: BASE + "/irx-command.html" });
+  /* Every suite loads the page anew, not a hash move inside the page that ran
+     before: the query makes the navigation a real document load. */
+  await drive(port, "POST", "/session/" + session + "/url",
+    { url: BASE + "/irx-command.html?run=" + label + "-" + Date.now() });
   const gate = await waitFor(port, session, "!!document.getElementById('p')", 15000);
   const gateShape = await run(port, session,
     "(function(){return {lang:document.documentElement.lang,dir:document.documentElement.dir," +
     "width:document.documentElement.scrollWidth,inner:window.innerWidth," +
+    "height:window.innerHeight," +
     "hasPassword:!!document.querySelector('input[type=password]')};})()");
   ok(label + ": the owner gate is served, RTL and fits the window",
     gate && gateShape && gateShape.hasPassword === true &&
     gateShape.lang === "fa" && gateShape.dir === "rtl" &&
     gateShape.width <= gateShape.inner + 1, JSON.stringify(gateShape));
+
+  /* The layout is chosen by the viewport the window really has, not by the size
+     that was requested: the headless Firefox on this runner keeps a minimum
+     window width (a 430 px request is measured at 500 px). The page's own
+     breakpoint is 760 px, so the measured width decides mobile or desktop, and
+     the measured size is printed so no reader mistakes the two. */
+  const mobile = Boolean(gateShape && gateShape.inner <= 760);
+  console.log("[irx] firefox test: " + label + " window requested " + width + "x" + height +
+    ", measured inner " + (gateShape && gateShape.inner) + "x" +
+    (gateShape && gateShape.height) + " (" + (mobile ? "mobile" : "desktop") + " layout" +
+    (gateShape && gateShape.inner !== width
+      ? "; the headless runner keeps a minimum window width" : "") + ")");
+  ok(label + ": the window really is at the " + (wanted === "phone" ? "phone" : "desktop") +
+    " layout by its measured width",
+    gateShape && (wanted === "phone"
+      ? mobile === true && gateShape.inner <= 760
+      : mobile === false && gateShape.inner > 760),
+    JSON.stringify(gateShape));
 
   /* The sign-in form is filled and submitted through the DOM, the way a person
      does it; the server's answer is the session cookie. */
@@ -190,14 +212,16 @@ async function pageSuite(port, session, label, width, height) {
   if (!ready) return;
 
   const m = await run(port, session, MEASURE);
-  console.log("[irx] firefox test: dashboard " + label + " screens=" + (m && m.screens) +
+  console.log("[irx] firefox test: dashboard " + label + " inner=" + (m && m.inner) +
+    " screens=" + (m && m.screens) +
     " panels=" + (m && m.panels) + " kpiCols=" + (m && m.kpiCols));
   ok(label + ": no horizontal overflow on the dashboard",
     m && m.inner > 0 && m.width <= m.inner + 1 && m.bodyW <= m.inner + 1, JSON.stringify(m));
   ok(label + ": the page declares its language, direction and viewport",
     m && m.viewport === true && Boolean(m.title) && m.lang === "en" && m.dir === "ltr",
     JSON.stringify(m));
-  if (height <= 1000) {
+  const phoneLayout = Boolean(m && m.inner <= 760);
+  if (phoneLayout) {
     ok(label + ": the phone dashboard fits two screens and two panels",
       m && m.screens <= 2 && m.panels <= 2 && m.kpiCols <= 2,
       "screens " + (m && m.screens) + " panels " + (m && m.panels));
@@ -234,7 +258,7 @@ async function pageSuite(port, session, label, width, height) {
   ok(label + ": the Persian switch makes the page RTL without overflow",
     faReady && faM && faM.dir === "rtl" && faM.width <= faM.inner + 1 &&
     faM.bodyW <= faM.inner + 1, JSON.stringify(faM));
-  if (height <= 1000) {
+  if (phoneLayout) {
     ok(label + ": the Persian phone dashboard still fits two screens and two panels",
       faM && faM.screens <= 2 && faM.panels <= 2,
       "screens " + (faM && faM.screens) + " panels " + (faM && faM.panels));
@@ -299,13 +323,17 @@ async function pageSuite(port, session, label, width, height) {
       ranked && rankedOut && rankedOut.err === "", JSON.stringify(rankedOut));
   }
 
-  /* Signing out takes the session away and the gate comes back. */
-  await run(port, session, "location.hash='#/';true");
-  await waitFor(port, session, "!!document.getElementById('out')", 8000);
+  /* Signing out takes the session away and the server sends its own sign-in
+     gate again: the sign-out button sits on the settings view and is clicked
+     like a person does; the route ends the session and the page reloads. */
+  await run(port, session, "location.hash='#/settings';true");
+  const outReady = await waitFor(port, session,
+    "!!document.querySelector(\"[data-signout]\")", 10000);
   await run(port, session,
-    "(function(){var b=document.getElementById('out');if(b)b.click();return true;})()");
+    "(function(){var b=document.querySelector(\"[data-signout]\");" +
+    "if(b)b.click();return true;})()");
   const gatedAgain = await waitFor(port, session, "!!document.getElementById('p')", 10000);
-  ok(label + ": signing out brings the gate back", gatedAgain);
+  ok(label + ": signing out brings the server gate back", outReady && gatedAgain);
 }
 
 async function main() {
@@ -378,14 +406,26 @@ async function main() {
     session = String((made && made.sessionId) || "");
     ok("firefox test: the browser opens a session", Boolean(session));
     if (!session) throw new Error("no session: " + JSON.stringify(made).slice(0, 200));
-    const version = await drive(driverPort, "GET", "/session/" + session + "/capabilities");
-    const engine = (version && version.browserVersion) || "";
+    /* The W3C "Get Session Capabilities" call answers with the capabilities
+       themselves (the session's own browserVersion); the user agent of the
+       engine is the second way to ask it, never a guess. */
+    const version = await drive(driverPort, "GET", "/session/" + session);
+    let engine = String((version && (version.browserVersion ||
+      (version.capabilities && version.capabilities.browserVersion))) || "");
+    if (!engine) {
+      try {
+        const ua = String(await run(driverPort, session,
+          "String(navigator.userAgent || '')") || "");
+        const found = ua.match(/Firefox\/([0-9.]+)/);
+        if (found) engine = found[1];
+      } catch (err) { /* the second way to ask the engine */ }
+    }
     console.log("[irx] firefox test: Firefox " + engine + " headless, geckodriver " +
       String(geckoPath()));
     ok("firefox test: the engine reports its own version", engine.length > 0, engine);
 
-    await pageSuite(driverPort, session, "desktop", 1280, 800);
-    await pageSuite(driverPort, session, "phone", 430, 932);
+    await pageSuite(driverPort, session, "desktop", 1280, 800, "desktop");
+    await pageSuite(driverPort, session, "phone", 430, 932, "phone");
   } catch (err) {
     ok("firefox test completes", false, (err && err.message) || String(err));
   } finally {

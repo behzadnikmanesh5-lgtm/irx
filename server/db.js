@@ -474,7 +474,14 @@ async function writeDeal(client, deal) {
       status: deal.status || "",
       lostReason: deal.lostReason || "",
       qualified: Boolean(deal.qualified),
-      history: Array.isArray(deal.history) ? deal.history : []
+      history: Array.isArray(deal.history) ? deal.history : [],
+      /* The offer the deal was made on and the supplier behind it: two relations
+         the eight columns do not hold, kept in the road's own JSON beside its
+         state, so a deal read back after a restart is still the deal of its offer
+         and its supplier (and a supplier's own account still reads its shipments).
+         A row saved before these keys existed reads as "" — no relation guessed. */
+      offerId: deal.offerId || "",
+      supplierId: deal.supplierId || ""
     }));
   }
   const marks = values.map(function (_, at) { return "$" + (at + 1); });
@@ -1361,6 +1368,10 @@ async function read(pool) {
         product: row.product || "",
         buyerCompany: row.buyer_company || "",
         supplierName: row.supplier_name || "",
+        /* The offer and the supplier the deal was made on come back from the
+           road's payload; an older row without them reads as "" (no guess). */
+        offerId: road.offerId || "",
+        supplierId: road.supplierId || "",
         value: row.value,
         commission: row.commission,
         fee: row.fee,

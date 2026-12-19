@@ -3286,7 +3286,8 @@ async function handler(req, res) {
            a file that goes round IRX before approving it. */
         flags: item.flags || showcase.signs([item.description, item.category, item.product].join(" ")),
         history: item.history || [],
-        private: item.private || {}
+        private: item.private || {},
+        answers: item.answers || []
       };
     });
     sendJSON(res, 200, { ok: true, statuses: showcase.STATUSES, items: items });

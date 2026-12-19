@@ -121,9 +121,10 @@ async function inviteAndSignIn(port, ownerCookie, name, email, role, extra) {
 }
 
 /* The audit line each step of the chain must leave, in the names the modules
-   actually write: `document.verified` is the status itself, and a payment is
+   actually write: the offer of the case is made by `offer-create` and leaves
+   `offer.create`; `document.verified` is the status itself, and a payment is
    `invoice.payment`, not `invoice.pay`. */
-const CHAIN_ACTIONS = ["deal.create", "request.supplierAdd", "request.offerAdd",
+const CHAIN_ACTIONS = ["deal.create", "request.supplierAdd", "offer.create",
   "negotiation.open", "negotiation.post", "negotiation.release",
   "contract.create", "contract.finalize",
   "contract.accept", "contract.agreed", "contract.archive",
@@ -761,6 +762,24 @@ async function main() {
       supShip.body.shipments[0].id === shipId,
       JSON.stringify([supShip.status,
         (supShip.body && (supShip.body.shipments || []).length)]).slice(0, 180));
+
+    /* The answers of the file are read by the owner's queue (above) and by the
+       supplier on its own file; the queue itself is refused to the supplier,
+       whose role has no `intake:read`. */
+    const supOwnFile = await ask(port2, "/api/supplier-file",
+      { headers: { cookie: supplierAgain.cookie } });
+    const supIntake = await ask(port2, "/api/intake",
+      { headers: { cookie: supplierAgain.cookie } });
+    ok("pg-flow: the supplier reads its own answer on its own file and is refused the owner's queue of answers",
+      supOwnFile.status === 200 && supOwnFile.body.file &&
+      supOwnFile.body.file.id === fileRow.id &&
+      Array.isArray(supOwnFile.body.file.answers) &&
+      supOwnFile.body.file.answers.length === 1 &&
+      supOwnFile.body.file.answers[0].text === "The certificate is attached" &&
+      supIntake.status === 403,
+      JSON.stringify([supOwnFile.status, supIntake.status,
+        supOwnFile.body && supOwnFile.body.file &&
+        (supOwnFile.body.file.answers || []).length]).slice(0, 220));
 
     const salesRoster = await ask(port2, "/api/accounts",
       { headers: { cookie: sales.cookie } });
