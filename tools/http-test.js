@@ -2611,13 +2611,13 @@ async function round43Test() {
     const fileQuestion = await act("intake-move", { id: fileRow.id, status: "needs_info",
       requestId: "round43-intake-question" });
     const supplier = await account("Round 43 Supplier", "round43.supplier@example.com",
-      "supplier", { supplierId: "SUP-1", intakeId: fileRow.id });
+      "supplier", { supplierId: "SUP-000002", intakeId: fileRow.id });
     ok("the supplier account is invited for the file and signs in linked to it",
       fileQuestion.status === 200 && supplier.invited.status === 200 &&
       supplier.accepted.status === 200 && supplier.signed.status === 200 &&
       supplier.signed.body.role === "supplier" &&
       supplier.signed.body.account.intakeId === fileRow.id &&
-      supplier.signed.body.account.supplierId === "SUP-1",
+      supplier.signed.body.account.supplierId === "SUP-000002",
       JSON.stringify([fileQuestion.status, supplier.invited.status,
         supplier.accepted.status, supplier.signed.status]).slice(0, 160));
     const ownFile = await ask43("/api/supplier-file", { headers: { cookie: supplier.cookie } });
@@ -2671,9 +2671,9 @@ async function round43Test() {
       payCase.body.request.payment.chequeNo === "CH-R43-1",
       JSON.stringify([payCase.status, caseId]).slice(0, 120));
     const addSup = await ask43("/api/requests", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "supplier-add", id: caseId, supplierId: "SUP-1" }) });
+      body: JSON.stringify({ action: "supplier-add", id: caseId, supplierId: "SUP-000002" }) });
     const offer = await act("offer-create", { caseId: caseId, side: "supplier",
-      supplierId: "SUP-1", price: 42000, currency: "USD",
+      supplierId: "SUP-000002", price: 42000, currency: "USD",
       payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" },
       requestId: "round43-offer" });
     const offerId = String((offer.body && offer.body.id) || "");
@@ -2760,7 +2760,8 @@ async function round43Test() {
       svcQueued.status === 200 && Boolean(svcQueued.body.request.outboxId) &&
       svcSent.status === 200 && svcSent.body.request.status === "sent" &&
       svcAnswer.status === 200 && svcAnswerTwo.status === 200 &&
-      svcAnswer.body.request.responses.length === 2 &&
+      svcAnswer.body.request.responses.length === 1 &&
+      svcAnswerTwo.body.request.responses.length === 2 &&
       svcCompare.status === 200 && svcCompare.body.offers.length === 2 &&
       svcCompare.body.choice === null && svcNoReason.status === 400 &&
       svcAward.status === 200 && svcAward.body.request.status === "awarded",
@@ -2780,7 +2781,7 @@ async function round43Test() {
 
     /* ---- 4. the negotiation: a held message and its release ---- */
     const negOpen = await ask43("/api/negotiations", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "open", requestId: caseId, supplierId: "SUP-1" }) });
+      body: JSON.stringify({ action: "open", requestId: caseId, supplierId: "SUP-000002" }) });
     const negId = String((negOpen.body && negOpen.body.negotiation &&
       negOpen.body.negotiation.id) || "");
     const negPlain = await ask43("/api/negotiations", { method: "POST", headers: owner,
@@ -2805,7 +2806,7 @@ async function round43Test() {
 
     /* ---- 5. the contract: frozen, accepted by both sides, agreed and archived ---- */
     const contract = await ask43("/api/contracts", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-1",
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-000002",
         kind: "contract", title: "Round 43 pilot contract", amount: 42000,
         currency: "USD", terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
         text: "Goods: 20 t pistachio kernels. Delivery to Hamburg." }) });

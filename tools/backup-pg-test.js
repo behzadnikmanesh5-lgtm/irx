@@ -32,6 +32,27 @@ function ok(name, condition, detail) {
   failures.push(name + (detail ? " (" + String(detail).slice(0, 160) + ")" : ""));
 }
 
+/* A connection that is closed by the server or by the end of its pool can
+   raise an event of its own after the last await of this script. A concise
+   line at the end of the step says what it was; a dump of the socket and the
+   client says nothing a reader can use. */
+function brief(value) {
+  if (value && value.stack) return String(value.stack).slice(0, 300);
+  if (value && value.message) return String(value.message).slice(0, 300);
+  if (value && value.constructor && value.constructor.name) {
+    return value.constructor.name;
+  }
+  return String(value).slice(0, 300);
+}
+process.on("unhandledRejection", function (reason) {
+  console.error("[irx] backup-pg: an unhandled rejection: " + brief(reason));
+  process.exit(1);
+});
+process.on("uncaughtException", function (err) {
+  console.error("[irx] backup-pg: an uncaught error: " + brief(err));
+  process.exit(1);
+});
+
 /* A local database only, and never the live string itself: this test creates
    two databases on the server it is given. A remote host is refused rather than
    written to. */
@@ -105,17 +126,30 @@ async function main() {
 
   let maintenance = null;
 
+  /* A pool or a client with no 'error' listener turns an idle connection's
+     error into an uncaught exception of the whole process; every connection
+     this test holds gets its listener, so a closed socket is an event and not
+     a crash. */
+  function quiet(one) {
+    if (one && typeof one.on === "function") one.on("error", function () {});
+    return one;
+  }
+
   async function dropDb(name) {
     try {
       await maintenance.query(
         "select pg_terminate_backend(pid) from pg_stat_activity " +
         "where datname = $1 and pid <> pg_backend_pid()", [name]);
     } catch (err) { /* nothing left to terminate */ }
-    await maintenance.query("drop database if exists " + name);
+    try {
+      await maintenance.query("drop database if exists " + name + " with (force)");
+    } catch (err) {
+      await maintenance.query("drop database if exists " + name);
+    }
   }
 
   try {
-    maintenance = new Client({ connectionString: URL_, ssl: false });
+    maintenance = quiet(new Client({ connectionString: URL_, ssl: false }));
     await maintenance.connect();
     await dropDb(LIVE_DB);
     await maintenance.query("create database " + LIVE_DB);
@@ -125,7 +159,7 @@ async function main() {
 
     /* The live database of this run: the base schema and one sentinel row, so
        "untouched" is a number and a row, not a promise. */
-    const liveSetup = new Pool({ connectionString: liveUrl, ssl: false, max: 2 });
+    const liveSetup = quiet(new Pool({ connectionString: liveUrl, ssl: false, max: 2 }));
     try {
       await db.ensure(liveSetup);
       await liveSetup.query(
@@ -145,6 +179,8 @@ async function main() {
     ok("the development connection is accepted beside the live one and its schema is ready",
       paired.ok === true && paired.dev && paired.dev.database === DEV_DB &&
       String(paired.dev.host).length > 0, JSON.stringify(paired).slice(0, 200));
+    quiet(backup.live());
+    quiet(backup.dev());
 
     const pair = backup.separate();
     const proof = await backup.apart();
@@ -254,7 +290,7 @@ async function main() {
 
     /* A new connection, not the pool this process kept: what a restart would
        read is in the database itself. */
-    const reader = new Client({ connectionString: devUrl, ssl: false });
+    const reader = quiet(new Client({ connectionString: devUrl, ssl: false }));
     await reader.connect();
     try {
       const keptRows = await reader.query("select id, name from contacts where id = $1",
