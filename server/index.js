@@ -4,6 +4,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const store = require("./store.js");
 const telegram = require("./telegram.js");
 const translate = require("./translate.js");
@@ -323,8 +324,33 @@ function tooManyRoomWrites(address) {
   return list.length > 240;
 }
 
+/* ---- the request id and the structured failure line ----
+   Every answer carries an id in `x-irx-request-id`, and a failed JSON answer
+   names the same id in its body (`requestId`): the id is random and ordered by
+   time only, so it names this request and nothing else — no account, no address,
+   no record, no header and no body. A page can show the id beside the error and
+   the owner finds the one line in the server log with the same id; the line has
+   the method, the path without its query string (a search or a token in a query
+   never reaches the log), the status and the time. A successful answer keeps
+   its body as the route wrote it; a failed one only gains that one field. ---- */
+function nextRequestId() {
+  return "RQ-" + Date.now().toString(36).toUpperCase() + "-" +
+    crypto.randomBytes(3).toString("hex").toUpperCase();
+}
+
+function logPath(url) {
+  return String(url || "").split("?")[0].slice(0, 120);
+}
+
 function sendJSON(res, status, body) {
-  const text = JSON.stringify(body);
+  let out = body;
+  if (status >= 400 && body && typeof body === "object" && !Array.isArray(body) &&
+      !body.requestId) {
+    let rid = "";
+    try { rid = String(res.getHeader("x-irx-request-id") || ""); } catch (err) {}
+    if (rid) out = Object.assign({}, body, { requestId: rid });
+  }
+  const text = JSON.stringify(out);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
@@ -700,11 +726,39 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the dependency block of the health line: what this process needs to
+     keep the company's records and whether it has it. No host, no user and no
+     string: one word for the storage and booleans. A live process needs its
+     database — it never keeps its records in memory — so a missing or broken
+     database makes the health line 503; a preview process documents its memory
+     fallback and still answers 200. A dependency that is not required still
+     says whether it is there. Nothing else is a dependency today. ---- */
+  function dependencies(snap, env) {
+    const stored = Boolean(snap) && snap.storage === "postgres";
+    return {
+      database: {
+        required: Boolean(env && env.production),
+        ok: stored,
+        storage: (snap && snap.storage) || "memory",
+        reason: stored ? "" : String((snap && snap.reason) || "").slice(0, 160)
+      }
+    };
+  }
+  function dependenciesReady(deps) {
+    return Object.keys(deps).every(function (name) {
+      const one = deps[name] || {};
+      return one.ok === true || one.required !== true;
+    });
+  }
+
   if (pathname === "/api/health") {
     const snap = store.snapshot();
     const env = store.environment();
-    sendJSON(res, 200, {
-      ok: true,
+    const deps = dependencies(snap, env);
+    const ready = dependenciesReady(deps);
+    sendJSON(res, ready ? 200 : 503, {
+      ok: ready,
+      dependencies: deps,
       storage: snap.storage,
       version: snap.version,
       auth: auth.enabled(),
@@ -3856,6 +3910,25 @@ async function main() {
 
   const server = http
     .createServer(function (req, res) {
+      /* Every answer carries the id of this request, and every failed API answer
+         writes one structured line with that same id: the owner can quote the id,
+         the line names the method, the path without its query, the status and
+         the time, and never a record, a header, a body or a stack. Nothing the
+         caller sent is written into the line, so no search and no address in a
+         query reaches the log. */
+      const rid = nextRequestId();
+      const began = Date.now();
+      try {
+        req.irxId = rid;
+        res.setHeader("x-irx-request-id", rid);
+      } catch (err) {}
+      res.on("finish", function () {
+        const cut = logPath(req.url);
+        const status = Number(res.statusCode) || 0;
+        if (cut.indexOf("/api/") !== 0 || status < 400) return;
+        console.error("[irx] request id=" + rid + " method=" + String(req.method || "GET") +
+          " path=" + cut + " status=" + status + " ms=" + (Date.now() - began));
+      });
       /* Past the ceiling an API request is told to try again, while a page is
          still served: a slow model or a slow upload does not make the public
          site go dark. */
@@ -3867,10 +3940,10 @@ async function main() {
       inFlight += 1;
       res.on("close", function () { inFlight -= 1; });
       handler(req, res).catch(function (err) {
-        console.error("[irx] request failed:", err.message);
+        console.error("[irx] request id=" + rid + " failed: " +
+          String((err && err.message) || err).slice(0, 200));
         if (!res.headersSent) {
-          res.writeHead(500, { "content-type": "application/json; charset=utf-8" });
-          res.end('{"ok":false,"error":"server error"}');
+          sendJSON(res, 500, { ok: false, error: "server error" });
         }
       });
     });

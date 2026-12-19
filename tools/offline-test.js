@@ -96,6 +96,11 @@ async function main() {
       "status " + health.status);
     ok("it reports the memory it fell back to", health.text.indexOf('"storage":"memory"') >= 0,
       health.text.slice(0, 100));
+    ok("its dependency block says the database is not there and is not required in a preview",
+      health.text.indexOf('"dependencies":{"database":{"required":false,"ok":false') >= 0 &&
+      health.headers.get("x-irx-request-id") !== null &&
+      health.text.indexOf("postgresql://") === -1,
+      health.text.slice(0, 180));
 
     /* 2. It names the reason, and not the string. */
     const wrong = await ask("/api/auth/login", {

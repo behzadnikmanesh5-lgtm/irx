@@ -151,7 +151,11 @@ async function productionOpenTest() {
   try {
     for (let i = 0; i < 60; i += 1) {
       try {
-        if ((await askOpen("/api/health")).status === 200) { up = true; break; }
+        /* The health line answers 503 when a required dependency — the database
+           of a live process — is not there, so the process being up is an answer
+           with the dependency block, not only a 200. */
+        const res = await askOpen("/api/health");
+        if (res.status === 200 || res.status === 503) { up = true; break; }
       } catch (err) {}
       await wait(250);
     }
@@ -165,6 +169,18 @@ async function productionOpenTest() {
     try { healthBody = JSON.parse(health.text); } catch (err) {}
     ok("the live process without an identity says it is open", healthBody.auth === false,
       health.text.slice(0, 120));
+    ok("a live process with no database answers its health 503 and names the missing dependency",
+      health.status === 503 && healthBody.ok === false &&
+      healthBody.dependencies && healthBody.dependencies.database &&
+      healthBody.dependencies.database.required === true &&
+      healthBody.dependencies.database.ok === false &&
+      healthBody.dependencies.database.storage === "memory",
+      "status " + health.status + " " + health.text.slice(0, 160));
+    ok("the failed health answer carries its request id and no connection string",
+      /^RQ-/.test(String(health.headers.get("x-irx-request-id") || "")) &&
+      healthBody.requestId === health.headers.get("x-irx-request-id") &&
+      health.text.indexOf("postgresql://") === -1,
+      health.text.slice(0, 140));
 
     const home = await askOpen("/");
     ok("the public catalogue still answers", home.status === 200, "status " + home.status);
@@ -336,7 +352,10 @@ async function productionNoDbTest() {
   let up = false;
   for (let i = 0; i < 60; i += 1) {
     try {
-      if ((await askLive("/api/health")).status === 200) { up = true; break; }
+      /* A live process with no database is up and answers 503 on its health
+         line, naming the required database it does not have. */
+      const res = await askLive("/api/health");
+      if (res.status === 200 || res.status === 503) { up = true; break; }
     } catch (err) {}
     await wait(250);
   }
@@ -350,6 +369,17 @@ async function productionNoDbTest() {
     ok("the live process without a database says where its records are",
       health.text.indexOf('"storage":"memory"') >= 0 &&
       health.text.indexOf('"pool":false') >= 0, health.text.slice(0, 160));
+    let healthBody = {};
+    try { healthBody = JSON.parse(health.text); } catch (err) {}
+    ok("the live process without a database answers 503 with its dependency block",
+      health.status === 503 && healthBody.ok === false &&
+      healthBody.dependencies && healthBody.dependencies.database &&
+      healthBody.dependencies.database.required === true &&
+      healthBody.dependencies.database.ok === false &&
+      healthBody.dependencies.database.storage === "memory" &&
+      Boolean(healthBody.requestId) &&
+      healthBody.requestId === health.headers.get("x-irx-request-id"),
+      "status " + health.status + " " + health.text.slice(0, 180));
     const login = await askLive("/api/auth/login", { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify({ password: PASSWORD }) });
@@ -402,6 +432,127 @@ async function productionNoDbTest() {
       String(versionBefore) + " to " + String(versionAfter));
   } catch (err) {
     ok("the live process without a database test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Errors are traceable without exposing information: every answer carries a
+   request id, a failed API answer names the same id in its body and writes one
+   structured line in the server log — the method, the path without its query,
+   the status and the time — and the health line has a dependency block that
+   answers 503 when a required database is missing. This runs a preview process
+   in memory with the password set (so a read without a session is a 401) and a
+   request whose query carries a marker: the marker must not reach the log and
+   no stack or connection string may reach the answer. */
+async function traceableErrorTest() {
+  const port = 8116;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function askTrace(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      if ((await askTrace("/api/health")).status === 200) { up = true; break; }
+    } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the traceable-error server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const health = await askTrace("/api/health");
+    const healthId = String(health.headers.get("x-irx-request-id") || "");
+    ok("a preview on memory answers its health 200 with a dependency block that is not required",
+      health.status === 200 && health.body && health.body.ok === true &&
+      health.body.dependencies && health.body.dependencies.database &&
+      health.body.dependencies.database.required === false &&
+      health.body.dependencies.database.ok === false &&
+      health.body.dependencies.database.storage === "memory" &&
+      health.text.indexOf("postgresql://") === -1,
+      "status " + health.status + " " + health.text.slice(0, 160));
+    ok("a successful answer carries the request id in its header and not in its body",
+      /^RQ-/.test(healthId) && health.body && health.body.requestId === undefined,
+      healthId);
+
+    const first = await askTrace("/api/state?secret=marker-value-1&token=abc");
+    const firstHeader = String(first.headers.get("x-irx-request-id") || "");
+    ok("a refused read carries its request id in the header and the body, and no stack or string",
+      first.status === 401 && /^RQ-/.test(firstHeader) && first.body &&
+      first.body.requestId === firstHeader &&
+      first.text.indexOf("marker-value-1") === -1 &&
+      first.text.indexOf("postgresql://") === -1 &&
+      first.text.indexOf("\"stack\"") === -1 &&
+      first.text.indexOf(" at ") === -1,
+      "status " + first.status + " " + first.text.slice(0, 140));
+
+    const second = await askTrace("/api/state");
+    const secondHeader = String(second.headers.get("x-irx-request-id") || "");
+    ok("two answers carry two different request ids",
+      second.status === 401 && /^RQ-/.test(secondHeader) &&
+      secondHeader !== firstHeader, firstHeader + " / " + secondHeader);
+
+    const unknown = await askTrace("/api/not-a-route");
+    const unknownHeader = String(unknown.headers.get("x-irx-request-id") || "");
+    ok("an unknown endpoint is a 404 with its request id",
+      unknown.status === 404 && unknown.body && unknown.body.requestId === unknownHeader &&
+      /^RQ-/.test(unknownHeader), "status " + unknown.status + " " + unknown.text.slice(0, 120));
+
+    /* The structured line is written for the failed answer, with the same id,
+       and the marker that was sent in the query never reaches the log. */
+    await wait(150);
+    const line = "[irx] request id=" + firstHeader +
+      " method=GET path=/api/state status=401 ms=";
+    ok("the failed answer writes one structured log line with its id, method, path and status",
+      log.indexOf(line) >= 0, log.slice(-240));
+    ok("the query string never reaches the log line",
+      log.indexOf("marker-value-1") === -1 && log.indexOf("token=abc") === -1,
+      log.slice(-240));
+    ok("the log carries no record, no stack and no connection string",
+      log.indexOf("postgresql://") === -1 && log.indexOf(" at Object.") === -1);
+
+    const signin = await askTrace("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: "not-the-password" }) });
+    const signinHeader = String(signin.headers.get("x-irx-request-id") || "");
+    ok("a refused sign-in carries its request id and names no password",
+      signin.status === 401 && /^RQ-/.test(signinHeader) && signin.body &&
+      signin.body.requestId === signinHeader &&
+      signin.text.indexOf(PASSWORD) === -1,
+      "status " + signin.status + " " + signin.text.slice(0, 140));
+    await wait(150);
+    ok("the refused sign-in writes its own structured line with its id",
+      log.indexOf("[irx] request id=" + signinHeader +
+        " method=POST path=/api/auth/login status=401 ms=") >= 0,
+      log.slice(-200));
+  } catch (err) {
+    ok("the traceable-error test completes", false, err.message);
   } finally {
     child.kill("SIGKILL");
   }
@@ -4663,6 +4814,7 @@ async function main() {
   await productionOpenTest();
   await productionCutTest();
   await productionNoDbTest();
+  await traceableErrorTest();
   await collectionLedgerTest();
   await ownerListsTest();
   await tradeCoreTest();

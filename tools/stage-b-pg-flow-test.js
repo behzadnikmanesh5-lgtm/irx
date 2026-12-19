@@ -870,7 +870,11 @@ async function main() {
     server2 = await startServer(port2, URL_);
     ok("pg-flow: the server starts again on the same PostgreSQL",
       server2.up === true && server2.health && server2.health.storage === "postgres" &&
-      server2.health.trade === true,
+      server2.health.trade === true &&
+      server2.health.dependencies && server2.health.dependencies.database &&
+      server2.health.dependencies.database.ok === true &&
+      server2.health.dependencies.database.storage === "postgres" &&
+      server2.health.dependencies.database.required === false,
       JSON.stringify(server2.health || server2.log().slice(0, 240)).slice(0, 240));
     if (!server2.up) return;
 
