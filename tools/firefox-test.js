@@ -211,6 +211,15 @@ async function pageSuite(port, session, label, width, height, wanted) {
   ok(label + ": the owner signs in and the dashboard renders", ready);
   if (!ready) return;
 
+  /* The page remembers the language it was left in (a switch from the suite
+     before is still in this browser's storage), so English is asked for on
+     purpose here: the LTR check of this viewport is then a real check, and
+     the Persian RTL check follows it on the same window. */
+  await run(port, session,
+    "(function(){var b=document.querySelector(\"#lang [data-lang='en']\");" +
+    "if(b)b.click();return true;})()");
+  await waitFor(port, session, "document.documentElement.lang === 'en'", 8000);
+
   const m = await run(port, session, MEASURE);
   console.log("[irx] firefox test: dashboard " + label + " inner=" + (m && m.inner) +
     " screens=" + (m && m.screens) +
