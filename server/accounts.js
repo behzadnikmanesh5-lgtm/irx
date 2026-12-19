@@ -349,7 +349,7 @@ async function signin(input) {
     return { ok: false, status: 401, error: "wrong address or password" };
   }
   if (record.mfaSecret) {
-    const checked = mfa.verify(record.mfaSecret, body.code, nowMs(), "acc:" + record.id);
+    const checked = await mfa.verifyStored(record.mfaSecret, body.code, nowMs(), "acc:" + record.id);
     if (!checked.ok) {
       return { ok: false, status: 401, mfa: true, error: checked.error };
     }

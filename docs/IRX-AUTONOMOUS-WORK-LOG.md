@@ -768,6 +768,21 @@ All changes below are in the working tree, **uncommitted and not run** (no shell
 | 141 | G35 (D2-11, H9) | **Denial and export audit**: `store.recordEvent` writes one trail line through `db.appendAudit` (or the memory trail); `refuses()` writes `access.denied` with role and path (no query, no body, no record); `GET /api/report?format=csv` writes `report.export` with the row count. | `server/store.js`, `server/index.js` |
 | 142 | TLS (D2 store) | **Database TLS verified**: remote hosts use `rejectUnauthorized: true`; a self-signed local proxy needs `IRX_DB_TLS_INSECURE=1` explicitly. Local test hosts stay without TLS. | `server/store.js`, `server/backup.js` |
 | 143 | G37 (D3-01) | **No startup DDL by default**: `db.ensure` reads `information_schema.tables` first; a database with no tables gets the base schema once; a database with tables performs no DDL and fails closed naming any missing expected table (`err.missing`), which `store.init` rethrows even in preview. `IRX_SCHEMA_INIT=1` keeps the old create-if-missing path. New names documented. | `server/db.js`, `server/store.js`, `docs/ENV-INVENTORY.md` |
-| 144 | tests (unrun) | `http-test`: CSP enforced + `frame-ancestors`, XFO SAMEORIGIN, HSTS only on https; session CSRF token issued at sign-in; cross-site write refused; `access.denied` line in the trail after a 403. `standin-pg.js` answers the table-list query. | `tools/http-test.js`, `tools/standin-pg.js` |
+| 144 | tests (unrun) | `http-test`: CSP enforced + `frame-ancestors`, XFO SAMEORIGIN, HSTS only on https; session CSRF token issued at sign-in; cross-site write refused; `access.denied` line in the trail after a 403; sanction-hit flag raised, cleared once with reason (403/400/200/409). `standin-pg.js` answers the table-list query. | `tools/http-test.js`, `tools/standin-pg.js` |
 
 Not done in this round (recorded so they stay visible): persistent TOTP step and persistent rate-limit windows; negotiation/contract text bypass filter and sanction-hit gateway; disclosure record; structured payment terms and period finance summary; command-center views for negotiations/contracts/sanctions/market; role pages; Safari desktop/Firefox/Android tests; Preview 404 (awaiting publish permission). CI has not run for any of #139–#144.
+
+
+
+## 35. Round 41 continued — durable sign-in window and TOTP step, sanction-hit flag, D3-02 (working tree, unrun)
+
+All Code Inspected only; the CI run for this change is recorded below once green.
+
+| # | Register row | Change | File |
+|---|---|---|---|
+| 145 | G33 (D2-09) | **TOTP step kept in the database**: `mfa.verifyStored` reads `irx:totp:<scope>` from `meta` before verifying and writes the accepted step after; the in-memory `verify` remains the fallback. Wired in `store.init` (`mfa.attach`) and used by owner and account sign-in. | `server/mfa.js`, `server/store.js`, `server/auth.js`, `server/accounts.js`, `server/index.js` |
+| 146 | G34 (D2-10, D2-14) | **Sign-in window kept in the database**: `auth` loads and writes `irx:rate:login:<address>` from `meta` (read on every check and merged with the process memory), cleared on success; `login` is now awaited. | `server/auth.js`, `server/store.js`, `server/index.js` |
+| 147 | G29 — sanction-hit flag | A hit on a named subject raises a flag under `irx:sanctionflag:<kind>:<id>`, held until the owner or compliance clears it with a reason (once); `POST /api/sanctions` gains `clear` and `flags`; a new party that matches a held flag carries `sanctionHold:true` (nothing blocked automatically). | `server/sanctions.js`, `server/store.js`, `server/index.js` |
+| 148 | G21 — image metadata (open) | **Still JPEG/PNG only**: the MIME allow-list is PDF, PNG, JPEG and text, so WebP and GIF cannot be uploaded and are not claimed stripped; the image-facing view (held until the owner looks) is not built. | `server/documents.js` |
+| 149 | D3-02 — no window prune, truncated flag | **A row outside the read window is kept**: `dropMissing` deletes only a row the document no longer holds (no `order by … limit` prune); a capped list is read one row past its cap and the page is told with `truncated:[list]` when the window cut it. | `server/db.js`, `tools/store-test.js`, `tools/selftest.js` |
+| 150 | G23 — CSRF cross-site refusal | **A cross-site write with a session cookie is refused over HTTP** (`sec-fetch-site: cross-site` + foreign Origin with the constant header answers 403); the session-bound token still works. | `server/auth.js`, `tools/http-test.js` |

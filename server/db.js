@@ -403,11 +403,12 @@ async function dropMissing(client, table, keys) {
     await client.query("delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[])", held);
     return;
   }
+  /* Only a row the document no longer holds is deleted: a capped list keeps the
+     rows older than its read window but inside the cap, so a write never prunes
+     a row nobody asked to remove. A list past its cap is named as truncated by
+     the read, not emptied by the next write. */
   await client.query(
-    "delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[]) and " +
-      window.on + " >= (select coalesce(min(w." + window.on + "), 0) from (select " +
-      window.on + " from " + sqlTable + " order by " + window.on + " desc limit " +
-      window.cap + ") w)", held);
+    "delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[])", held);
 }
 
 /* The cost lines beside a price, as one plain object: a line that is a number is
@@ -1157,25 +1158,43 @@ async function read(pool) {
     if (record && seedIds[list][String(record.id)] === true) record.sample = true;
     return record;
   }
+  /* A capped list is read one row past its cap and the extra row is dropped:
+     the page is told the list is a window, not the whole table (D3-10). No
+     row is deleted for being outside the window (D3-02). */
+  const over = function (list) { return WINDOW[list].cap + 1; };
   const results = await Promise.all([
     pool.query("select * from units order by id"),
     pool.query("select * from buyers order by id"),
     pool.query("select * from suppliers order by id"),
     pool.query("select * from rfqs order by id"),
-    pool.query("select * from messages order by at_ms desc limit 80"),
+    pool.query("select * from messages order by at_ms desc limit " + over("messages")),
     pool.query("select * from deals order by id"),
     pool.query("select * from tasks order by id"),
     pool.query("select * from alerts order by id"),
     pool.query("select * from products order by ord"),
     pool.query("select * from channels order by id"),
-    pool.query("select * from activity order by at_ms desc limit 200"),
-    pool.query("select * from trash order by at_ms desc limit 120"),
+    pool.query("select * from activity order by at_ms desc limit 201"),
+    pool.query("select * from trash order by at_ms desc limit " + over("trash")),
     pool.query("select * from seq"),
-    pool.query("select * from contacts order by at_ms desc limit 500"),
-    pool.query("select * from suppliers_intake order by at_ms desc limit 500")
+    pool.query("select * from contacts order by at_ms desc limit " + over("contacts")),
+    pool.query("select * from suppliers_intake order by at_ms desc limit " + over("suppliers_intake"))
   ]);
 
   const mapped = readResultSets(results);
+  const truncated = [];
+  const capAt = function (list, rows) {
+    if (rows.length <= WINDOW[list].cap) return rows;
+    if (truncated.indexOf(list) === -1) truncated.push(list);
+    return rows.slice(0, WINDOW[list].cap);
+  };
+  mapped.messages = capAt("messages", mapped.messages);
+  mapped.trash = capAt("trash", mapped.trash);
+  mapped.contacts = capAt("contacts", mapped.contacts);
+  mapped.intake = capAt("suppliers_intake", mapped.intake);
+  if (mapped.activity.length > 200) {
+    mapped.activity = mapped.activity.slice(0, 200);
+    truncated.push("activity");
+  }
   /* P1: the owner payload of the four lists, read with the document. */
   const owners = await readOwnerIndex(pool);
   /* P1: the rest of every contact's card, read with the same document. */
@@ -1205,15 +1224,24 @@ async function read(pool) {
   let trade = null;
   if (tradeReady) {
     trade = await Promise.all([
-      pool.query("select * from requests order by updated_ms desc limit 500"),
-      pool.query("select * from offers order by updated_ms desc limit 500"),
-      pool.query("select * from auctions order by updated_ms desc limit 200"),
-      pool.query("select * from auction_participants order by updated_ms desc limit 2000"),
-      pool.query("select * from auction_bids order by at_ms desc limit 1000"),
+      pool.query("select * from requests order by updated_ms desc limit " + (TRADE.requests.cap + 1)),
+      pool.query("select * from offers order by updated_ms desc limit " + (TRADE.offers.cap + 1)),
+      pool.query("select * from auctions order by updated_ms desc limit " + (TRADE.auctions.cap + 1)),
+      pool.query("select * from auction_participants order by updated_ms desc limit " + (TRADE.participants.cap + 1)),
+      pool.query("select * from auction_bids order by at_ms desc limit " + (TRADE.bids.cap + 1)),
       /* The newest of the outbox, with the status of each: the queue the owner
          reads and the relay works from. An older row is still in the table. */
-      pool.query("select * from outbox order by at_ms desc limit 200")
+      pool.query("select * from outbox order by at_ms desc limit 201")
     ]);
+    const tradeCap = { requests: TRADE.requests.cap, offers: TRADE.offers.cap,
+      auctions: TRADE.auctions.cap, participants: TRADE.participants.cap,
+      bids: TRADE.bids.cap, outbox: 200 };
+    Object.keys(tradeCap).forEach(function (list, at) {
+      if (trade[at].rows.length > tradeCap[list]) {
+        trade[at].rows = trade[at].rows.slice(0, tradeCap[list]);
+        if (truncated.indexOf(list) === -1) truncated.push(list);
+      }
+    });
   }
 
   const doc = {
@@ -1489,6 +1517,10 @@ async function read(pool) {
 
   if (!Object.keys(doc.seq).length) doc.seq = Object.assign({}, seedDoc.seq);
   if (!doc.products.length) doc.products = seedDoc.products;
+
+  /* A list read inside a window says so: the page knows it is looking at the
+     newest rows and not the whole table (D3-10). */
+  if (truncated.length) doc.truncated = truncated.slice();
 
   return doc;
 }

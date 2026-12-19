@@ -116,7 +116,7 @@ function forget(scope) {
 
 /* One answer shape, so a caller cannot read "wrong code" as "not configured":
    a mistyped code and a missing key are different problems with different fixes. */
-function verify(secret, token, at, scope) {
+function verify(secret, token, at, scope, storedLast) {
   const key = keyOf(secret);
   if (!key) {
     return { ok: false, configured: false,
@@ -126,7 +126,7 @@ function verify(secret, token, at, scope) {
   if (!/^[0-9]{6}$/.test(value)) return { ok: false, configured: true, error: "a six-digit code is required" };
   const now = stepAt(at);
   const where = String(scope || "owner");
-  const last = Number(used.get(where) || 0);
+  const last = Math.max(Number(used.get(where) || 0), Number(storedLast) || 0);
   for (let drift = -SKEW; drift <= SKEW; drift += 1) {
     const step = now + drift;
     if (!same(codeOfStep(key, step), value)) continue;
@@ -176,13 +176,50 @@ function enrol(name) {
   };
 }
 
+/* The same check with the last accepted step kept in the database as well as in
+   memory: a restart or a second instance still refuses the code that was just
+   used. Without a database the in-memory rule of `verify` stands. */
+async function verifyStored(secret, token, at, scope) {
+  const where = String(scope || "owner");
+  let last = 0;
+  if (pool) {
+    try {
+      const rows = await db.readMeta(pool, LAST + where);
+      const found = rows.filter(function (row) { return row.key === LAST + where; })[0];
+      if (found) last = Number(found.value) || 0;
+    } catch (err) {
+      console.error("[irx] the TOTP step could not be read:", err.message);
+    }
+  }
+  const checked = verify(secret, token, at, where, last);
+  if (checked.ok && pool) {
+    try {
+      await db.writeMeta(pool, LAST + where, String(checked.step));
+    } catch (err) {
+      console.error("[irx] the TOTP step could not be saved:", err.message);
+    }
+  }
+  return checked;
+}
+
+let pool = null;
+const db = require("./db.js");
+const LAST = "irx:totp:";
+
+async function attach(connection) {
+  pool = connection || null;
+}
+
 module.exports = {
   configured: configured,
   verify: verify,
+  verifyStored: verifyStored,
+  attach: attach,
   code: code,
   label: label,
   forget: forget,
   enrol: enrol,
+  SECRET: SECRET,
   STEP: STEP_SECONDS,
   DIGITS: DIGITS
 };

@@ -831,7 +831,7 @@ async function handler(req, res) {
       return;
     }
 
-    const result = auth.login(body && body.password, address, body && body.code);
+    const result = await auth.login(body && body.password, address, body && body.code);
     if (!result.ok) {
       sendJSON(res, result.status || 401, { ok: false, mfa: Boolean(result.mfa),
         error: result.error });
@@ -1497,8 +1497,8 @@ async function handler(req, res) {
       return;
     }
     const sanAction = String((sanBody && sanBody.action) || "");
-    if (["add", "remove", "screen"].indexOf(sanAction) === -1) {
-      sendJSON(res, 400, { ok: false, error: "action must be add, remove or screen" });
+    if (["add", "remove", "screen", "clear", "flags"].indexOf(sanAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be add, remove, screen, clear or flags" });
       return;
     }
     const sanShared = Object.assign({}, sanBody, { who: sanWho });
@@ -1506,7 +1506,9 @@ async function handler(req, res) {
       let made = null;
       if (sanAction === "add") made = await store.sanctionAdd(sanShared);
       else if (sanAction === "remove") made = await store.sanctionRemove(sanShared);
-      else made = await store.sanctionScreen(sanShared);
+      else if (sanAction === "screen") made = await store.sanctionScreen(sanShared);
+      else if (sanAction === "clear") made = await store.sanctionClear(sanShared);
+      else made = await store.sanctionFlags(sanShared);
       sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
     } catch (err) {
       console.error("[irx] the sanctions register could not be changed:", err.message);

@@ -34,6 +34,8 @@ const marketstore = require("./marketstore.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const db = require("./db.js");
+const auth = require("./auth.js");
+const mfa = require("./mfa.js");
 
 let mode = "memory";
 let doc = null;
@@ -181,6 +183,8 @@ async function init() {
          serves: a restart keeps every account and every open session, so a deploy
          does not sign the whole company out. */
       await accounts.attach(pool);
+      await auth.attach(pool);
+      await mfa.attach(pool);
 
       /* The cost files and the rates are read on demand from the same database, so
          a number that was verified is still there after a restart. */
@@ -274,6 +278,8 @@ async function init() {
   /* No database: the identity records live in this process, and the health line and
      the accounts page say so instead of letting a restart be the surprise. */
   if (!pool) await accounts.attach(null);
+  if (!pool) await auth.attach(null);
+  if (!pool) await mfa.attach(null);
   if (!pool) await costs.attach(null);
   if (!pool) await reps.attach(null);
   if (!pool) await services.attach(null);
@@ -2097,6 +2103,16 @@ async function sanctionScreen(input) {
   return sanctions.screen(body, body.who || {});
 }
 
+async function sanctionFlags(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return sanctions.flagsList(body, body.who || {});
+}
+
+async function sanctionClear(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return sanctions.clearFlag(body, body.who || {});
+}
+
 /* ---- the contract room: one commercial paper of one case and one supplier,
    made from the case, versioned and accepted by both sides. Every rule (the
    case, the supplier still on it, the frozen digest of a final version,
@@ -2178,7 +2194,17 @@ async function partyCheck(input) {
 
 async function partyCreate(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.create(body, body.who || {});
+  const made = await parties.create(body, body.who || {});
+  /* A company that matches a held sanction flag is carried with the hold on its
+     record; nothing is blocked automatically and the owner clears it by name. */
+  if (made && made.ok && made.party && made.party.id) {
+    const flagged = await sanctions.flagOf("party", made.party.id);
+    if (flagged && flagged.held) {
+      made.party.sanctionHold = true;
+      made.party.sanctionFlag = flagged.id;
+    }
+  }
+  return made;
 }
 
 async function partyMove(input) {
@@ -2437,6 +2463,8 @@ module.exports = {
   sanctionAdd: guarded(sanctionAdd),
   sanctionRemove: guarded(sanctionRemove),
   sanctionScreen: guarded(sanctionScreen),
+  sanctionFlags: sanctionFlags,
+  sanctionClear: guarded(sanctionClear),
   contractList: contractList,
   contractCreate: guarded(contractCreate),
   contractEdit: guarded(contractEdit),

@@ -418,21 +418,27 @@ async function main() {
     "every seeded channel carries its id");
 
   assert.deepStrictEqual(db.windowOf("messages"), { on: "at_ms", cap: 80 },
-    "the message list is pruned inside its window");
+    "the message list is read inside its window");
   assert.deepStrictEqual(db.windowOf("trash"), { on: "at_ms", cap: 120 },
-    "the trash is pruned inside its window");
-  assert.strictEqual(db.windowOf("buyers"), null, "a list without a cap is pruned whole");
+    "the trash is read inside its window");
+  assert.strictEqual(db.windowOf("buyers"), null, "a list without a cap is read whole");
 
   /* The document's short names must resolve to real trade tables on every write.
-     Capture SQL without opening a database or executing a DELETE. */
+     Capture SQL without opening a database or executing a DELETE. A row outside
+     the read window is kept (D3-02): only the row the document no longer holds
+     is deleted. */
   const statements = [];
   const recorder = { query: async function (sql) { statements.push(sql); } };
   await db.dropMissing(recorder, "participants", ["PART-test"]);
   await db.dropMissing(recorder, "bids", ["BID-test"]);
   assert.ok(statements[0].startsWith("delete from auction_participants where id"));
-  assert.ok(statements[0].includes("from auction_participants order by updated_ms"));
+  assert.ok(statements[0].includes("<> all($1::text[])"));
+  assert.ok(statements[0].indexOf("order by updated_ms") === -1,
+    "the prune never cuts at the read window");
   assert.ok(statements[1].startsWith("delete from auction_bids where id"));
-  assert.ok(statements[1].includes("from auction_bids order by at_ms"));
+  assert.ok(statements[1].includes("<> all($1::text[])"));
+  assert.ok(statements[1].indexOf("order by at_ms") === -1,
+    "the prune never cuts at the read window");
 
   /* Session reads use a metadata stand-in: no database connection is opened. It lets
      the test rehydrate a session, simulate a second instance ending it or changing its

@@ -27,6 +27,7 @@ const rbac = require("./rbac.js");
 
 const PREFIX = "irx:sanction:";
 const SCREEN_PREFIX = "irx:sanctionscreen:";
+const FLAG_PREFIX = "irx:sanctionflag:";
 const ADDERS = ["owner"];
 const SCREENERS = ["owner", "manager", "compliance"];
 const KEEP = 2000;
@@ -35,6 +36,7 @@ const KEEP_SCREENS = 500;
 let pool = null;
 const entries = new Map();
 const screens = new Map();
+const flags = new Map();
 
 function mode() {
   return pool ? "postgres" : "memory";
@@ -84,6 +86,7 @@ async function attach(connection) {
   pool = connection || null;
   entries.clear();
   screens.clear();
+  flags.clear();
 }
 
 async function load(key, map, prefix) {
@@ -238,11 +241,77 @@ async function screen(input, who) {
     matchesDetail: found, listSize: all.length,
     note: text(body.note, 300) ||
       "a reading of the owner's sanctions register, not a legal clearance" };
-  const audit = [entry("sanction.screen", record, { note: record.hit
+    const audit = [entry("sanction.screen", record, { note: record.hit
     ? ("hit: " + found.map(function (one) { return one.list; }).join(", ")) : "no hit" })];
   await save(record, screens, SCREEN_PREFIX, audit);
+  /* A hit on a known subject raises a flag and holds it until the owner or
+     compliance takes it off with a reason: nothing is blocked automatically. */
+  if (record.hit && record.subject.id) {
+    const key = text(record.subject.id, 80);
+    const markId = FLAG_PREFIX + record.subject.kind + ":" + key;
+    const mark = { id: markId, kind: text(record.subject.kind, 20) || "party",
+      subjectId: key, name: name, screeningId: record.id,
+      lists: found.map(function (one) { return one.list; }), at: at,
+      by: text(actor.id, 80) || "compliance", held: true, clearedBy: "",
+      clearedAt: 0, reason: "" };
+    flags.set(mark.id, mark);
+    const flagAudit = entry("sanction.flag", record,
+      { note: "hit for " + mark.kind + " " + key });
+    if (pool) await db.writeMetaAudited(pool, mark.id, JSON.stringify(mark), [flagAudit]);
+    audit.push(flagAudit);
+  }
   return { ok: true, screening: record, hit: record.hit, matches: found,
     storage: mode(), audit: audit };
+}
+
+/* The flag of one subject, or null: it is what holds a party or a case until
+   the owner or compliance clears it. */
+async function flagOf(kind, id) {
+  const key = FLAG_PREFIX + text(kind, 20) + ":" + text(id, 80);
+  if (!pool) return flags.has(key) ? flags.get(key) : null;
+  try {
+    const rows = await db.readMeta(pool, key);
+    const found = rows.filter(function (row) { return row.key === key; })[0];
+    if (!found) return null;
+    return JSON.parse(found.value);
+  } catch (err) {
+    return flags.has(key) ? flags.get(key) : null;
+  }
+}
+
+/* The owner or compliance takes a flag off, with its reason, once. */
+async function clearFlag(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (["owner", "compliance"].indexOf(String(actor.role || "")) === -1) {
+    return denied("only the owner or compliance clears a sanction flag");
+  }
+  const kind = text(body.kind, 20) || "party";
+  const id = text(body.subjectId || body.id, 80);
+  if (!id) return { ok: false, status: 400, error: "clearing a flag names its subject id" };
+  const record = await flagOf(kind, id);
+  if (!record) return { ok: false, status: 404, error: "unknown sanction flag" };
+  if (!record.held) return { ok: false, conflict: true, error: "this flag is already cleared" };
+  const reason = text(body.reason || body.why, 300);
+  if (!reason) return { ok: false, status: 400, error: "clearing a flag needs its reason" };
+  record.held = false;
+  record.clearedBy = text(actor.id, 80) || "owner";
+  record.clearedAt = nowMs();
+  record.reason = reason;
+  flags.set(record.id, record);
+  const audit = [entry("sanction.clear", record, { note: reason })];
+  if (pool) await db.writeMetaAudited(pool, record.id, JSON.stringify(record), audit);
+  return { ok: true, flag: record, storage: mode(), audit: audit };
+}
+
+async function flagsList(input, who) {
+  const actor = who || (input && input.who) || {};
+  if (!actor.id && !actor.role) return denied("flags are read by a signed-in account");
+  const all = await every(flags, FLAG_PREFIX);
+  return { ok: true, storage: mode(),
+    flags: all.filter(function (one) {
+      return one.held !== false || SCREENERS.indexOf(String(actor.role || "")) !== -1;
+    }).slice(-KEEP) };
 }
 
 /* The list is read by any signed-in role; the screening records are read only
@@ -269,11 +338,14 @@ async function read(input, who) {
 function forget() {
   entries.clear();
   screens.clear();
+  flags.clear();
 }
 
 module.exports = {
-  PREFIX: PREFIX, SCREEN_PREFIX: SCREEN_PREFIX, ADDERS: ADDERS, SCREENERS: SCREENERS,
+  PREFIX: PREFIX, SCREEN_PREFIX: SCREEN_PREFIX, FLAG_PREFIX: FLAG_PREFIX,
+  ADDERS: ADDERS, SCREENERS: SCREENERS,
   mode: mode, normal: normal, namesOf: namesOf, match: match, view: view,
   attach: attach, load: load, every: every, add: add, remove: remove,
-  screen: screen, read: read, forget: forget
+  screen: screen, read: read, flagOf: flagOf, clearFlag: clearFlag,
+  flagsList: flagsList, forget: forget
 };

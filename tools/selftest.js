@@ -1796,12 +1796,13 @@ ok("every seeded product and channel carries an id",
   seedText.indexOf('channel.id = channel.id || "c"') > 0 &&
   seedText.indexOf('product.id = product.id || "p"') > 0);
 
-/* A list the page only carries the newest of is pruned inside that window:
-   a row older than every row the document holds is kept, because no copy ever
-   showed it, so a read cap can never delete a record. */
-ok("a capped list is pruned only inside the window the page reads",
+/* A list is read inside its window and a row outside the window is kept:
+   only a row the document no longer holds is deleted, so a read cap can never
+   delete a record it did not show (D3-02). */
+ok("a capped list is read inside its window and kept past it",
   dbText.indexOf("const WINDOW = { messages:") > 0 &&
-  dbText.indexOf("order by \" + window.on + \" desc limit") > 0);
+  dbText.indexOf("never cuts at the read window") === -1 &&
+  dbText.indexOf("where \" + KEY[table] + \" <> all($1::text[])") > 0);
 ok("writes are queued one after another",
   storeText.indexOf("queue.then(") > 0);
 

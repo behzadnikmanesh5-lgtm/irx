@@ -179,6 +179,11 @@ async function setDev(raw) {
     await trial.query("select 1");
     await db.ensure(trial);
   } catch (err) {
+    if (String(err && err.missing || "").length) {
+      try { await trial.end(); } catch (closeErr) {}
+      return { ok: false, error: "the database schema is not ready: " +
+        String((err && err.message) || "").slice(0, 120) };
+    }
     try { await trial.end(); } catch (closeErr) {}
     return { ok: false, error: "the connection failed: " + String((err && err.message) || "").slice(0, 120) };
   }

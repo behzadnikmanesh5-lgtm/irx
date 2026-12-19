@@ -1835,6 +1835,30 @@ async function round40Test() {
       }),
       JSON.stringify([sanGone.status, (sanAfter.body.entries || []).length]).slice(0, 140));
 
+    /* A hit on a known subject raises a flag held until the owner clears it. */
+    const sanFlags = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "flags" }) });
+    const sanFlag = (sanFlags.body && sanFlags.body.flags || []).filter(function (one) {
+      return one && one.subjectId === "SUP-1" && one.held === true;
+    })[0];
+    ok("a hit raises a held flag for its subject", sanFlags.status === 200 &&
+      Boolean(sanFlag) && sanFlag.kind === "supplier", sanFlags.text.slice(0, 140));
+    const sanClearSales = await askR("/api/sanctions", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "clear", kind: "supplier", id: "SUP-1", reason: "x" }) });
+    const sanClearNoReason = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "clear", kind: "supplier", id: "SUP-1" }) });
+    const sanClear = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "clear", kind: "supplier", id: "SUP-1",
+        reason: "not the sanctioned party" }) });
+    const sanClearTwice = await askR("/api/sanctions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "clear", kind: "supplier", id: "SUP-1", reason: "again" }) });
+    ok("only the owner or compliance clears a flag once, with its reason",
+      sanClearSales.status === 403 && sanClearNoReason.status === 400 &&
+      sanClear.status === 200 && sanClear.body.flag &&
+      sanClear.body.flag.held === false && sanClearTwice.status === 409,
+      JSON.stringify([sanClearSales.status, sanClearNoReason.status, sanClear.status,
+        sanClearTwice.status]));
+
     /* ---- the contract room: draft, frozen version, both-side acceptance, archive ---- */
     const invitedSup = await askR("/api/accounts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "invite", name: "Round 40 Supplier",

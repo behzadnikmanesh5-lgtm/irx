@@ -166,23 +166,59 @@ function sidOf(req) {
   }
 }
 
-/* Five attempts per address per ten minutes, and the sixth waits. */
+/* Five attempts per address per ten minutes, and the sixth waits. The window is
+   also kept in the database when there is one: a restart or a second instance
+   reads the same failed attempts instead of starting again at zero. */
 const tries = new Map();
+const RATE_PREFIX = "irx:rate:login:";
 
-function allowed(address) {
+function recentTries(address) {
   const now = Date.now();
-  const list = (tries.get(address) || []).filter(function (at) {
-    return now - at < WINDOW;
-  });
-  tries.set(address, list);
-  if (tries.size > 2000) tries.clear();
+  return (tries.get(address) || []).filter(function (at) { return now - at < WINDOW; });
+}
+
+async function loadTries(address) {
+  const local = recentTries(address);
+  tries.set(address, local);
+  if (!pool) return local;
+  try {
+    const rows = await db.readMeta(pool, RATE_PREFIX + address);
+    const found = rows.filter(function (row) { return row.key === RATE_PREFIX + address; })[0];
+    if (!found) return local;
+    const stored = JSON.parse(found.value);
+    const list = (Array.isArray(stored) ? stored : []).map(Number).filter(function (at) {
+      return isFinite(at) && Date.now() - at < WINDOW;
+    });
+    const merged = Array.from(new Set(local.concat(list))).sort(function (a, b) { return a - b; });
+    tries.set(address, merged);
+    return merged;
+  } catch (err) {
+    console.error("[irx] the sign-in window could not be read:", err.message);
+    return local;
+  }
+}
+
+async function allowed(address) {
+  const list = await loadTries(address);
   return list.length < MAX_TRIES;
 }
 
-function failed(address) {
-  const list = tries.get(address) || [];
+async function failed(address) {
+  const list = await loadTries(address);
   list.push(Date.now());
   tries.set(address, list);
+  if (!pool) return;
+  try {
+    await db.writeMeta(pool, RATE_PREFIX + address, JSON.stringify(list.slice(-MAX_TRIES)));
+  } catch (err) {
+    console.error("[irx] the sign-in window could not be saved:", err.message);
+  }
+}
+
+async function clearTries(address) {
+  tries.delete(address);
+  if (!pool) return;
+  try { await db.deleteMeta(pool, RATE_PREFIX + address); } catch (err) {}
 }
 
 /* The last sign-in attempts, for the audit page. */
@@ -201,28 +237,28 @@ function recent() {
 /* The password, then the code when a second factor is set. A wrong password and a
    wrong code are both a failed attempt, and a wrong code does not say whether the
    password was right: a caller learns one thing at a time. */
-function login(password, address, code) {
+async function login(password, address, code) {
   if (!enabled()) {
     return { ok: false, status: 400, error: "sign-in is not configured" };
   }
-  if (!allowed(address)) {
+  if (!(await allowed(address))) {
     note("blocked", address);
     return { ok: false, status: 429, error: "too many attempts; wait ten minutes" };
   }
   if (!same(hashOf(password, salt), digest)) {
-    failed(address);
+    await failed(address);
     note("wrong password", address);
     return { ok: false, status: 401, error: "wrong password" };
   }
   if (mfa.configured()) {
-    const checked = mfa.verify(undefined, code, Date.now(), "owner");
+    const checked = await mfa.verifyStored(undefined, code, Date.now(), "owner");
     if (!checked.ok) {
-      failed(address);
+      await failed(address);
       note("wrong code", address);
       return { ok: false, status: 401, mfa: true, error: checked.error };
     }
   }
-  tries.delete(address);
+  await clearTries(address);
   note("signed in", address);
   return { ok: true, user: USER, role: "owner", mfa: mfa.configured() };
 }
@@ -326,10 +362,17 @@ function strong(req) {
   return Boolean(who && who.mfa);
 }
 
+let pool = null;
+
+async function attach(connection) {
+  pool = connection || null;
+}
+
 prepare();
 
 module.exports = {
   enabled: enabled,
+  attach: attach,
   session: session,
   sidOf: sidOf,
   login: login,
