@@ -2686,8 +2686,9 @@ async function round43Test() {
     const dealId = String((deal.body && deal.body.id) || "");
     ok("the deal is made on the case and its chosen offer",
       deal.status === 200 && dealId.indexOf("DEAL-") === 0 &&
-      deal.body.stage === "offer_evaluation",
-      JSON.stringify([deal.status, dealId, deal.body && deal.body.stage]).slice(0, 140));
+      deal.body.answer && deal.body.answer.stage === "offer_evaluation",
+      JSON.stringify([deal.status, dealId,
+        deal.body && deal.body.answer && deal.body.answer.stage]).slice(0, 140));
 
     /* ---- 3b. the service request: opened by the manager, approved by the owner ---- */
     const mfaRule = require("../server/mfa.js");
