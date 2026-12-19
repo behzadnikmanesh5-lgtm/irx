@@ -1666,9 +1666,9 @@ async function main() {
         payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-07-01" } }) });
     ok("an offer with a structured letter of credit is kept on the case in Postgres",
       r41SuppA.status === 200 && r41Offer.status === 200 &&
-      r41Offer.body.offer.payment.bank === "Bank Saderat" &&
-      r41Offer.body.offer.payment.method === "lc" &&
-      r41Offer.body.offer.paymentTerms.indexOf("Bank Saderat") >= 0,
+      r41Offer.body.answer.offer.payment.bank === "Bank Saderat" &&
+      r41Offer.body.answer.offer.payment.method === "lc" &&
+      r41Offer.body.answer.offer.paymentTerms.indexOf("Bank Saderat") >= 0,
       JSON.stringify([r41SuppA.status, r41Offer.status]).slice(0, 140));
     const r41Neg = await ask(port, "/api/negotiations", { method: "POST",
       headers: headers(b.cookie),
@@ -1753,7 +1753,8 @@ async function main() {
     const r41HeldCaseId = String((r41HeldCase.body && r41HeldCase.body.id) || "");
     const r41Link = await ask(port, "/api/parties", { method: "POST",
       headers: headers(ownerCookie),
-      body: JSON.stringify({ action: "link", id: r41PartyId, requestId: r41HeldCaseId }) });
+      body: JSON.stringify({ action: "link", id: r41PartyId,
+        account: "USR-PG-R41-HOLD-LINK" }) });
     await ask(port, "/api/sanctions", { method: "POST", headers: headers(ownerCookie),
       body: JSON.stringify({ action: "clear", kind: "party", subjectId: r41PartyId,
         reason: "PG not the listed company" }) });
@@ -1869,7 +1870,7 @@ async function main() {
         Buffer.from([0])]);
     };
     const r41GifImage = Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9, 0),
-      Buffer.from([2, 0]), r41GifSub("pg-pixels"), Buffer.from([0])]);
+      Buffer.from([2]), r41GifSub("pg-pixels")]);
     const r41Gif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.alloc(7, 0),
       Buffer.from([0x21, 0xfe]), r41GifSub("pg comment block"), r41GifImage,
       Buffer.from([0x3b])]);

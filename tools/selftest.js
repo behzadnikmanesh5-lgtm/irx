@@ -7411,7 +7411,7 @@ ok("the audit trail can be read, and only read",
     return Buffer.concat([Buffer.from([data.length]), Buffer.from(data, "latin1"), Buffer.from([0])]);
   };
   const gifImage = Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9, 0),
-    Buffer.from([2, 0]), gifSub("pixels"), Buffer.from([0])]);
+    Buffer.from([2]), gifSub("pixels")]);
   const gif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.alloc(7, 0),
     Buffer.from([0x21, 0xfe]), gifSub("comment by the camera app"), gifImage, Buffer.from([0x3b])]);
   const gifClean = docs.stripMetadata(gif, "image/gif");
@@ -7421,7 +7421,7 @@ ok("the audit trail can be read, and only read",
     gifClean.indexOf(gifImage) >= 0 &&
     gifClean.length === gif.length - (2 + gifSub("comment by the camera app").length) &&
     gifClean[gifClean.length - 1] === 0x3b &&
-    docs.stripMetadata(Buffer.from("not a gif at all", "latin1"), "image/gif").length === 18,
+    docs.stripMetadata(Buffer.from("not a gif at all", "latin1"), "image/gif").length === 16,
     JSON.stringify([gif.length, gifClean.length]));
 
   /* ---- round 41: the disclosure allow-list and the bypass filter ---- */
@@ -7430,11 +7430,12 @@ ok("the audit trail can be read, and only read",
   const discPartyPick = discRules.fieldsOf("party", "company,contact,country");
   ok("the disclosure fields are an allow-list per subject kind, and a private detail is not one by default",
     discPick.fields.indexOf("product") !== -1 && discPick.fields.indexOf("qty") !== -1 &&
-    discPick.fields.indexOf("buyerMessage") === -1 &&
+    discPick.allowed.indexOf("product") !== -1 && discPick.allowed.indexOf("qty") !== -1 &&
+    discPick.allowed.indexOf("buyerMessage") === -1 &&
     discRules.KIND_FIELDS.request.indexOf("buyerMessage") === -1 &&
     discRules.KIND_FIELDS.request.indexOf("payment") !== -1 &&
-    discPartyPick.fields.indexOf("company") !== -1 &&
-    discPartyPick.fields.indexOf("contact") === -1 &&
+    discPartyPick.allowed.indexOf("company") !== -1 &&
+    discPartyPick.allowed.indexOf("contact") === -1 &&
     discRules.KIND_FIELDS.party.indexOf("contact") === -1 &&
     discRules.scanOf({ deliveryPlace: "Tehran, call +98 912 111 2233" },
       ["deliveryPlace"]).held === true &&

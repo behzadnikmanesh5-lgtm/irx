@@ -2165,18 +2165,20 @@ async function round41Test() {
       body: JSON.stringify({ action: "offer-add", id: payCaseId, supplierId: "SUP-1",
         price: 1200, currency: "USD",
         payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-07-01" } }) });
+    const paySup2 = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "supplier-add", id: payCaseId, supplierId: "SUP-2" }) });
     const payOfferBad = await askH("/api/requests", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "offer-add", id: payCaseId, supplierId: "SUP-1",
+      body: JSON.stringify({ action: "offer-add", id: payCaseId, supplierId: "SUP-2",
         price: 1190, currency: "USD",
         payment: { method: "cheque", chequeNo: "CH-2" } }) });
     const payEdit = await askH("/api/requests", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "edit", id: payCaseId,
         payment: { method: "instalment", dueDate: "2026-08-01", count: 3 } }) });
     ok("an offer with a structured letter of credit is recorded over HTTP and the structured term is edited",
-      paySup.status === 200 && payOffer.status === 200 &&
-      payOffer.body.offer.payment.bank === "Bank Saderat" &&
-      payOffer.body.offer.payment.method === "lc" &&
-      payOffer.body.offer.paymentTerms.indexOf("Bank Saderat") >= 0 &&
+      paySup.status === 200 && paySup2.status === 200 && payOffer.status === 200 &&
+      payOffer.body.answer.offer.payment.bank === "Bank Saderat" &&
+      payOffer.body.answer.offer.payment.method === "lc" &&
+      payOffer.body.answer.offer.paymentTerms.indexOf("Bank Saderat") >= 0 &&
       payOfferBad.status === 400 && payEdit.status === 200 &&
       payEdit.body.after.payment.count === 3,
       JSON.stringify([payOffer.status, payOfferBad.status, payEdit.status]).slice(0, 140));
@@ -2198,7 +2200,8 @@ async function round41Test() {
         partyId: holdPartyId }) });
     const holdCaseId = String((holdCase.body && holdCase.body.id) || "");
     const holdLink = await askH("/api/parties", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "link", id: holdPartyId, requestId: holdCaseId }) });
+      body: JSON.stringify({ action: "link", id: holdPartyId,
+        account: "USR-HTTP-HOLD-LINK" }) });
     const holdClear = await askH("/api/sanctions", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "clear", kind: "party", subjectId: holdPartyId,
         reason: "not the listed company" }) });
@@ -2377,7 +2380,7 @@ async function round41Test() {
         Buffer.from([0])]);
     };
     const gifImage = Buffer.concat([Buffer.from([0x2c]), Buffer.alloc(9, 0),
-      Buffer.from([2, 0]), gifSub("http-pixels"), Buffer.from([0])]);
+      Buffer.from([2]), gifSub("http-pixels")]);
     const gif = Buffer.concat([Buffer.from("GIF89a", "ascii"), Buffer.alloc(7, 0),
       Buffer.from([0x21, 0xfe]), gifSub("http comment block"), gifImage,
       Buffer.from([0x3b])]);

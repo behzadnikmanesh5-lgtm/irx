@@ -378,7 +378,7 @@ async function main() {
     payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-07-01" },
     person: payWho });
   assert.strictEqual(paidOffer.ok, true, "an offer with a structured letter of credit is recorded");
-  assert.strictEqual(paidOffer.offer.payment.bank, "Bank Saderat",
+  assert.strictEqual(paidOffer.answer.offer.payment.bank, "Bank Saderat",
     "the structured payment is kept on the offer");
   const offeredCase = (store.snapshot().data.requests || []).filter(function (one) {
     return one.id === paidCase.id;
@@ -410,7 +410,7 @@ async function main() {
   assert.strictEqual(heldCase.sanctionHold, true, "the case opened for a held company carries the hold");
   assert.strictEqual(heldCase.request.sanctionHold, true, "the hold is written on the case itself");
   const heldLink = await store.partyLink({ id: holdParty.party.id,
-    requestId: heldCase.id, who: payWho });
+    account: "USR-STORE-HOLD-LINK", who: payWho });
   assert.strictEqual(heldLink.party.sanctionHold, true, "a link carries the hold on the company");
   const heldSearch = await store.partyList({ who: payWho });
   assert.strictEqual(heldSearch.ok, true, "the company list is read");
