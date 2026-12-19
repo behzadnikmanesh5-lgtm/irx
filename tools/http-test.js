@@ -2996,6 +2996,306 @@ async function round43Test() {
   }
 }
 
+/* Round 46 — the product listings and My Lists over HTTP on a real server (no
+   database, memory mode): a supplier account's listing with its trade path and
+   its terms, the draft → published → archived flow, another account refused it,
+   the public view with no account or contact detail, one view per customer per
+   day, the inquiry, the search and the rank, and a customer's saved list that
+   only its own account reads and changes. */
+async function round46Test() {
+  const port = 8150;
+  const base = "http://127.0.0.1:" + port;
+  const env = Object.assign({}, process.env, {
+    PORT: String(port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", DATABASE_URL: "",
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  async function ask46(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = {};
+    try { body = JSON.parse(text); } catch (err) { body = {}; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+  let up = false;
+  for (let i = 0; i < 60; i += 1) {
+    try { if ((await ask46("/api/health")).status === 200) { up = true; break; } } catch (err) {}
+    await wait(250);
+  }
+  if (!up) {
+    ok("the round 46 server starts", false, log);
+    child.kill("SIGKILL");
+    return;
+  }
+  try {
+    const login = await ask46("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    async function account(name, email, role, extra) {
+      const invited = await ask46("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify(Object.assign({ action: "invite", name: name, email: email,
+          role: role }, extra || {})) });
+      const accepted = await ask46("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: invited.body.token, password: "round46-pass-9" }) });
+      const signed = await ask46("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: email, password: "round46-pass-9" }) });
+      const cookie = String(signed.headers.get("set-cookie") || "").split(";")[0];
+      return { invited: invited, accepted: accepted, signed: signed, cookie: cookie,
+        headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie } };
+    }
+    const supplierA = await account("Round 46 Supplier A", "round46.supplier.a@example.com",
+      "supplier", { supplierId: "SUP-000002" });
+    const supplierB = await account("Round 46 Supplier B", "round46.supplier.b@example.com",
+      "supplier", { supplierId: "SUP-000003" });
+    const buyerA = await account("Round 46 Buyer A", "round46.buyer.a@example.com", "sales");
+    const buyerB = await account("Round 46 Buyer B", "round46.buyer.b@example.com", "sales");
+    ok("round 46: the two supplier accounts and the two customer accounts are invited and sign in",
+      supplierA.signed.status === 200 && supplierB.signed.status === 200 &&
+      buyerA.signed.status === 200 && buyerB.signed.status === 200 &&
+      supplierA.signed.body.role === "supplier" && buyerA.signed.body.role === "sales",
+      JSON.stringify([supplierA.signed.status, supplierB.signed.status,
+        buyerA.signed.status, buyerB.signed.status]).slice(0, 160));
+
+    /* ---- 1. a supplier registers its listing as a draft ---- */
+    const badPath = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "create", product: "Round 46 pistachio kernels",
+        country: "IR", path: "teleport" }) });
+    const created = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "create", product: "Round 46 pistachio kernels",
+        country: "IR", category: "Nuts", path: "export", moq: "20 t", unit: "t",
+        description: "Packed in 25 kg bags. Contact seller46@example.com",
+        conditions: "FOB Bandar Abbas",
+        specs: [["Grade", "Akbari"], ["Packing", "25 kg bags"]],
+        levels: ["CIF", "FOB"] }) });
+    const lstId = String((created.body && created.body.listing &&
+      created.body.listing.id) || "");
+    const ownList = await ask46("/api/listings?mine=1",
+      { headers: { cookie: supplierA.cookie } });
+    ok("round 46: a supplier account registers its listing as a draft with its trade path and its terms",
+      badPath.status === 400 && created.status === 200 && lstId.indexOf("LST-") === 0 &&
+      created.body.listing.status === "draft" &&
+      Boolean(created.body.listing.ownerId) &&
+      created.body.listing.path === "export" && created.body.listing.moq === "20 t" &&
+      created.body.listing.specs.length === 2 &&
+      created.body.listing.levels.join(",") === "CIF,FOB" &&
+      created.body.listing.flags.email === true &&
+      ownList.status === 200 && ownList.body.listings.some(function (one) {
+        return one.id === lstId && one.status === "draft";
+      }),
+      JSON.stringify([badPath.status, created.status, lstId]).slice(0, 160));
+
+    /* ---- 2. another supplier is refused the draft and the publish ---- */
+    const otherDraft = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: supplierB.cookie } });
+    const ownerDraft = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: owner.cookie } });
+    const otherPublish = await ask46("/api/listings", { method: "POST",
+      headers: supplierB.headers, body: JSON.stringify({ action: "publish", id: lstId }) });
+    ok("round 46: another supplier is refused the draft and the publish; the owner reads it whole",
+      otherDraft.status === 403 && ownerDraft.status === 200 &&
+      ownerDraft.body.listing.status === "draft" && otherPublish.status === 403 &&
+      otherPublish.body.permission === "records:own",
+      JSON.stringify([otherDraft.status, ownerDraft.status, otherPublish.status]).slice(0, 160));
+
+    /* ---- 3. publish once; the public view; one view per customer per day ---- */
+    const published = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "publish", id: lstId }) });
+    const publishedTwice = await ask46("/api/listings", { method: "POST",
+      headers: supplierA.headers, body: JSON.stringify({ action: "publish", id: lstId }) });
+    const buyerRead = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: buyerA.cookie } });
+    const buyerAgain = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: buyerA.cookie } });
+    const buyerBRead = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: buyerB.cookie } });
+    const ownRead = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: supplierA.cookie } });
+    ok("round 46: publishing is once, two customers add two views once each, and the public view hides the account and the e-mail",
+      published.status === 200 && published.body.listing.status === "published" &&
+      published.body.listing.publishedAt > 0 &&
+      publishedTwice.status === 409 &&
+      buyerRead.status === 200 && buyerRead.body.listing.views === 1 &&
+      buyerRead.body.listing.description.indexOf("seller46@example.com") === -1 &&
+      buyerRead.body.listing.ownerId === undefined &&
+      buyerAgain.body.listing.views === 1 &&
+      buyerBRead.body.listing.views === 2 &&
+      ownRead.body.listing.views === 2 && ownRead.body.listing.flags.email === true,
+      JSON.stringify([published.status, publishedTwice.status,
+        buyerRead.body && buyerRead.body.listing && buyerRead.body.listing.views,
+        buyerBRead.body && buyerBRead.body.listing && buyerBRead.body.listing.views])
+        .slice(0, 200));
+
+    /* ---- 4. an inquiry is one per requestId and counted ---- */
+    const inquiry = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "inquire", id: lstId,
+        text: "Please quote 5 t CIF Hamburg", requestId: "round46-inq-1" }) });
+    const inquiryTwice = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "inquire", id: lstId,
+        text: "Please quote 5 t CIF Hamburg", requestId: "round46-inq-1" }) });
+    const selfInquiry = await ask46("/api/listings", { method: "POST",
+      headers: supplierA.headers,
+      body: JSON.stringify({ action: "inquire", id: lstId, text: "My own listing" }) });
+    const afterInquiry = await ask46("/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: supplierA.cookie } });
+    ok("round 46: the customer's inquiry is counted once per requestId, and the listing's own account cannot inquire on it",
+      inquiry.status === 200 && inquiry.body.ok === true && inquiry.body.repeated === false &&
+      inquiryTwice.body.repeated === true && selfInquiry.status === 400 &&
+      afterInquiry.body.listing.inquiries === 1 &&
+      afterInquiry.body.listing.inquiriesLog.length === 1 &&
+      afterInquiry.body.listing.inquiriesLog[0].text === "Please quote 5 t CIF Hamburg",
+      JSON.stringify([inquiry.status, selfInquiry.status,
+        afterInquiry.body && afterInquiry.body.listing &&
+        afterInquiry.body.listing.inquiries]).slice(0, 200));
+
+    /* ---- 5. the catalogue: search, path filter and the rank from real signals ---- */
+    const bare = await ask46("/api/listings", { method: "POST", headers: supplierB.headers,
+      body: JSON.stringify({ action: "create", product: "Round 46 bare walnuts",
+        country: "IR", path: "export" }) });
+    const bareId = String((bare.body && bare.body.listing && bare.body.listing.id) || "");
+    await ask46("/api/listings", { method: "POST", headers: supplierB.headers,
+      body: JSON.stringify({ action: "publish", id: bareId }) });
+    const found = await ask46("/api/listings?q=pistachio&path=export",
+      { headers: { cookie: buyerA.cookie } });
+    const noDomestic = await ask46("/api/listings?path=domestic",
+      { headers: { cookie: buyerA.cookie } });
+    const catalogue = await ask46("/api/listings?path=export",
+      { headers: { cookie: buyerA.cookie } });
+    ok("round 46: the catalogue searches and filters by trade path, and ranks the complete listing above the bare one",
+      bare.status === 200 && bareId.indexOf("LST-") === 0 &&
+      found.status === 200 && found.body.count === 1 &&
+      found.body.listings[0].id === lstId &&
+      noDomestic.body.count === 0 &&
+      catalogue.body.count === 2 && catalogue.body.listings[0].id === lstId &&
+      catalogue.body.listings[0].rank > catalogue.body.listings[1].rank &&
+      String(catalogue.body.rankNote).indexOf("no paid place") > 0,
+      JSON.stringify([found.body && found.body.count, noDomestic.body && noDomestic.body.count,
+        catalogue.body && catalogue.body.count]).slice(0, 200));
+
+    /* ---- 6. archive: no edit until back in draft; out of the catalogue ---- */
+    const archived = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "archive", id: lstId, reason: "season over" }) });
+    const locked = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "update", id: lstId, moq: "10 t" }) });
+    const backDraft = await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "draft", id: lstId }) });
+    const afterArchive = await ask46("/api/listings?q=pistachio",
+      { headers: { cookie: buyerA.cookie } });
+    ok("round 46: an archived listing takes no edit and leaves the catalogue until it is back in draft",
+      archived.status === 200 && archived.body.listing.status === "archived" &&
+      locked.status === 409 && backDraft.status === 200 &&
+      backDraft.body.listing.status === "draft" && afterArchive.body.count === 0,
+      JSON.stringify([archived.status, locked.status, backDraft.status,
+        afterArchive.body && afterArchive.body.count]).slice(0, 180));
+    await ask46("/api/listings", { method: "POST", headers: supplierA.headers,
+      body: JSON.stringify({ action: "publish", id: lstId }) });
+
+    /* ---- 7. another supplier's draft stays out; the owner reads it ---- */
+    const draftB = await ask46("/api/listings", { method: "POST", headers: supplierB.headers,
+      body: JSON.stringify({ action: "create", product: "Round 46 secret draft",
+        country: "IR", path: "domestic" }) });
+    const draftBId = String((draftB.body && draftB.body.listing &&
+      draftB.body.listing.id) || "");
+    const draftsA = await ask46("/api/listings?status=draft",
+      { headers: { cookie: supplierA.cookie } });
+    const draftsOwner = await ask46("/api/listings?status=draft",
+      { headers: { cookie: owner.cookie } });
+    ok("round 46: another supplier's draft stays out of the catalogue and the owner reads it",
+      draftB.status === 200 && draftBId.indexOf("LST-") === 0 &&
+      draftsA.status === 200 && draftsA.body.listings.every(function (one) {
+        return one.id !== draftBId;
+      }) &&
+      draftsOwner.status === 200 && draftsOwner.body.listings.some(function (one) {
+        return one.id === draftBId;
+      }),
+      JSON.stringify([draftB.status, draftsA.body && draftsA.body.count,
+        draftsOwner.body && draftsOwner.body.count]).slice(0, 160));
+
+    /* ---- 8. My Lists: only its own account reads and changes it ---- */
+    const ml = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-create", name: "Round 46 Hamburg nuts" }) });
+    const mlId = String((ml.body && ml.body.myList && ml.body.myList.id) || "");
+    const mlTwin = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-create", name: "Round 46 Hamburg nuts" }) });
+    const mlAdd = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-add", id: mlId, listingId: lstId }) });
+    const mlAddTwice = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-add", id: mlId, listingId: lstId }) });
+    const mlMissing = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-add", id: mlId, listingId: "LST-NOPE" }) });
+    const mlList = await ask46("/api/listings?kind=mylists&id=" + encodeURIComponent(mlId),
+      { headers: { cookie: buyerA.cookie } });
+    ok("round 46: a saved list is created, the same listing twice is one item, and a missing listing is refused",
+      ml.status === 200 && mlId.indexOf("MLST-") === 0 && mlTwin.status === 409 &&
+      mlAdd.status === 200 && mlAdd.body.myList.items.length === 1 &&
+      mlAddTwice.body.repeated === true && mlAddTwice.body.myList.items.length === 1 &&
+      mlMissing.status === 404 &&
+      mlList.status === 200 && mlList.body.myList.items.length === 1 &&
+      mlList.body.myList.items[0].product === "Round 46 pistachio kernels" &&
+      mlList.body.myList.items[0].available === true,
+      JSON.stringify([ml.status, mlTwin.status, mlAdd.status, mlMissing.status])
+        .slice(0, 200));
+    const mlOtherAdd = await ask46("/api/listings", { method: "POST", headers: buyerB.headers,
+      body: JSON.stringify({ action: "list-add", id: mlId, listingId: lstId }) });
+    const mlOtherRead = await ask46("/api/listings?kind=mylists&id=" + encodeURIComponent(mlId),
+      { headers: { cookie: buyerB.cookie } });
+    const mlOtherList = await ask46("/api/listings?kind=mylists",
+      { headers: { cookie: buyerB.cookie } });
+    const mlOwnerList = await ask46("/api/listings?kind=mylists",
+      { headers: { cookie: buyerA.cookie } });
+    ok("round 46: another customer is refused the saved list and sees none of it; the owner reads its own list with its item",
+      mlOtherAdd.status === 403 && mlOtherRead.status === 403 &&
+      mlOtherList.status === 200 && mlOtherList.body.count === 0 &&
+      mlOwnerList.status === 200 && mlOwnerList.body.count === 1 &&
+      mlOwnerList.body.myLists[0].id === mlId &&
+      mlOwnerList.body.myLists[0].items.length === 1,
+      JSON.stringify([mlOtherAdd.status, mlOtherRead.status,
+        mlOtherList.body && mlOtherList.body.count,
+        mlOwnerList.body && mlOwnerList.body.count]).slice(0, 200));
+    const mlRename = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-rename", id: mlId, name: "Round 46 list renamed" }) });
+    const mlRemove = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-remove", id: mlId, listingId: lstId }) });
+    const mlDelete = await ask46("/api/listings", { method: "POST", headers: buyerA.headers,
+      body: JSON.stringify({ action: "list-delete", id: mlId }) });
+    const mlGone = await ask46("/api/listings?kind=mylists&id=" + encodeURIComponent(mlId),
+      { headers: { cookie: buyerA.cookie } });
+    ok("round 46: the saved list is renamed, its item removed and the list deleted, and a deleted list is not read",
+      mlRename.status === 200 && mlRename.body.myList.name === "Round 46 list renamed" &&
+      mlRemove.status === 200 && mlRemove.body.myList.items.length === 0 &&
+      mlDelete.status === 200 && mlDelete.body.deleted === mlId && mlGone.status === 404,
+      JSON.stringify([mlRename.status, mlRemove.status, mlDelete.status,
+        mlGone.status]).slice(0, 160));
+
+    /* ---- 9. the audit trail holds the listing's and the list's own lines ---- */
+    const audit = await ask46("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
+    const trail = (audit.body && audit.body.trail) || [];
+    ok("round 46: the audit trail holds the listing's and the saved list's own lines",
+      audit.status === 200 && trail.length > 0 &&
+      trail.some(function (one) { return one.action === "listing.create" && one.recordId === lstId; }) &&
+      trail.some(function (one) { return one.action === "listing.publish" && one.recordId === lstId; }) &&
+      trail.some(function (one) { return one.action === "listing.inquire" && one.recordId === lstId; }) &&
+      trail.some(function (one) { return one.action === "mylist.create" && one.recordId === mlId; }) &&
+      trail.some(function (one) { return one.action === "mylist.add" && one.recordId === mlId; }) &&
+      trail.some(function (one) { return one.action === "mylist.delete" && one.recordId === mlId; }),
+      JSON.stringify([audit.status, trail.length]).slice(0, 120));
+  } catch (err) {
+    ok("the round 46 HTTP test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
 async function main() {
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: Object.assign({}, process.env, {
@@ -4261,6 +4561,7 @@ async function main() {
   await round41Test();
   await round42Test();
   await round43Test();
+  await round46Test();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));

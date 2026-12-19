@@ -156,7 +156,8 @@ const ROOMS = [
   ["logistics", "#shipCreateForm", "logistics"],
   ["negotiations", "#negOpenForm", "negotiations"],
   ["contracts", "#ctrCreateForm", "contracts"],
-  ["market", "#mktImportForm", "market"]
+  ["market", "#mktImportForm", "market"],
+  ["listings", "#listingCreateForm", "listings"]
 ];
 
 /* The rooms that render buttons and no form: their page is read and their

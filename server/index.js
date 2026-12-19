@@ -1814,6 +1814,81 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- product listings and My Lists: a supplier's listing with its trade
+     path, its stats and its display rank, the searchable catalogue, and a
+     customer's own saved lists. Every rule — the draft → published → archived
+     flow, who may change a listing, the public allow-list, one view per account
+     per day, the rank, whose saved list it is — is in server/listings.js and
+     never in a page. A supplier account (records:own) and the company roles
+     (records:write / records:all) reach the route; the answer names the right
+     that is missing. ---- */
+  if (pathname === "/api/listings") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const lstWho = personOf(req);
+    const lstRole = roleOf(req);
+    if (req.method === "GET") {
+      if (!rbac.allows(lstRole, "records:own") && !rbac.allows(lstRole, "records:all")) {
+        if (refuses(req, res, "records:own")) return;
+      }
+      try {
+        const kind = String(url.searchParams.get("kind") || "").trim().toLowerCase();
+        const filters = {
+          id: String(url.searchParams.get("id") || "").trim(),
+          q: String(url.searchParams.get("q") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          category: String(url.searchParams.get("category") || "").trim(),
+          path: String(url.searchParams.get("path") || "").trim(),
+          status: String(url.searchParams.get("status") || "").trim(),
+          mine: url.searchParams.get("mine") === "1",
+          who: lstWho
+        };
+        const listed = kind === "mylists" ? await store.myListRead(filters)
+          : await store.listingRead(filters);
+        sendJSON(res, listed.ok ? 200 : (listed.permission ? 403 : (listed.status || 400)), listed);
+      } catch (err) {
+        console.error("[irx] the listings could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the listings could not be read" });
+      }
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    if (!rbac.allows(lstRole, "records:write") && !rbac.allows(lstRole, "records:own")) {
+      if (refuses(req, res, "records:write")) return;
+    }
+    let lstBody = null;
+    try {
+      const rawLst = await readBody(req);
+      lstBody = rawLst ? JSON.parse(rawLst) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const lstShared = Object.assign({}, lstBody, { who: lstWho });
+    try {
+      const made = await store.listingAct(lstShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 :
+        (made.permission ? 403 : (made.status || 400))), made);
+    } catch (err) {
+      console.error("[irx] the listing could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the listing could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the representative's commission payment: what a representative is owed
      and the real deposit that settles it (server/payments.js). A representative
      reads its own rows and its own receipt; the company roles that read money

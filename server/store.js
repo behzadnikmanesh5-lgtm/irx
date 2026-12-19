@@ -32,6 +32,7 @@ const sanctions = require("./sanctions.js");
 const contracts = require("./contracts.js");
 const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
+const listings = require("./listings.js");
 const finance = require("./finance.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
@@ -218,6 +219,7 @@ async function init() {
       await contracts.attach(pool);
       await marketstore.attach(pool);
       await disclosure.attach(pool);
+      await listings.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -302,6 +304,7 @@ async function init() {
   if (!pool) await contracts.attach(null);
   if (!pool) await marketstore.attach(null);
   if (!pool) await disclosure.attach(null);
+  if (!pool) await listings.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -2213,6 +2216,33 @@ async function disclosureRead(input) {
   return disclosure.read(body, body.who || {});
 }
 
+/* ---- the product listings and My Lists: a supplier's listing with its trade
+   path, its stats and its display rank, and a customer's own saved lists. Every
+   rule (the draft → published → archived flow, who may change a listing, the
+   public allow-list, one view per account per day, the rank, whose saved list
+   it is) is in server/listings.js; this file only hands it the caller. ---- */
+async function listingRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return listings.read(body, body.who || {});
+}
+
+async function listingAct(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await listings.act(body, body.who || {});
+  /* On PostgreSQL the module writes its audit line in the same transaction as
+     the record; in the process-only copy the same line goes onto the one trail
+     the owner's audit page reads, so a listing's line is not missing there. */
+  if (!pool && made && made.ok && Array.isArray(made.audit) && made.audit.length) {
+    remember_audit(made.audit);
+  }
+  return made;
+}
+
+async function myListRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return listings.readLists(body, body.who || {});
+}
+
 /* ---- the periodic finance summary: a reading of the ledgers, the invoices
    and the commission payments for one period, by currency. ---- */
 async function financeSummary(input) {
@@ -2566,6 +2596,9 @@ module.exports = {
   disclosureMark: guarded(disclosureMark),
   disclosureRelease: guarded(disclosureRelease),
   disclosureRead: disclosureRead,
+  listingRead: listingRead,
+  listingAct: guarded(listingAct),
+  myListRead: myListRead,
   financeSummary: financeSummary,
   readinessRead: readinessRead,
   marketList: marketList,

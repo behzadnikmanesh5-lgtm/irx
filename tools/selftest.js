@@ -7667,6 +7667,165 @@ ok("the audit trail can be read, and only read",
     }
   })();
 
+  /* ---- round 46: product listings, their rank and My Lists (server/listings.js):
+     the draft → published → archived flow, the public allow-list, one view per
+     account per day, the inquiry, the rank from real signals, and a saved list
+     that only its own account reads and changes. In memory only: no database and
+     no server. ---- */
+  (async function () {
+    try {
+      const listingsRules = require("../server/listings.js");
+      listingsRules.forget();
+      await listingsRules.attach(null);
+      const lstSupplier = { id: "USR-LST-SUP", role: "supplier", supplierId: "SUP-LST-1" };
+      const lstOther = { id: "USR-LST-OTHER", role: "supplier", supplierId: "SUP-LST-2" };
+      const lstBuyer = { id: "USR-LST-BUYER", role: "sales" };
+      const lstOwner = { id: "USR-LST-OWNER", role: "owner" };
+      const badPath = await listingsRules.create({ product: "Pistachio kernels",
+        country: "IR", path: "teleport" }, lstSupplier);
+      const made = await listingsRules.create({ product: "Pistachio kernels",
+        country: "IR", category: "Nuts", path: "export", moq: "20 t", unit: "t",
+        description: "Packed in 25 kg bags. Write to seller@example.com",
+        conditions: "FOB Bandar Abbas", specs: [["Grade", "Akbari"]],
+        levels: ["CIF", "FOB"] }, lstSupplier);
+      const lstId = String((made.listing && made.listing.id) || "");
+      ok("a listing is created as a draft owned by its account, with its trade path and its terms",
+        badPath.ok === false && made.ok === true && lstId.indexOf("LST-") === 0 &&
+        made.listing.status === "draft" && made.listing.ownerId === "USR-LST-SUP" &&
+        made.listing.path === "export" && made.listing.moq === "20 t" &&
+        made.listing.specs.length === 1 && made.listing.levels.join(",") === "CIF,FOB" &&
+        made.listing.flags.email === true &&
+        made.audit[0].action === "listing.create",
+        JSON.stringify([badPath.ok, made.ok, made.listing && made.listing.status]));
+      const otherDraft = await listingsRules.read({ id: lstId }, lstOther);
+      const ownerDraft = await listingsRules.read({ id: lstId }, lstOwner);
+      const otherPublish = await listingsRules.publish({ id: lstId }, lstOther);
+      const published = await listingsRules.publish({ id: lstId }, lstSupplier);
+      const publishedTwice = await listingsRules.publish({ id: lstId }, lstSupplier);
+      ok("only the listing's own account (or a company role) publishes it; another account is refused it",
+        otherDraft.status === 403 && ownerDraft.ok === true &&
+        ownerDraft.listing.status === "draft" &&
+        otherPublish.status === 403 && published.ok === true &&
+        published.listing.status === "published" && published.listing.publishedAt > 0 &&
+        publishedTwice.conflict === true,
+        JSON.stringify([otherDraft.status, ownerDraft.ok, otherPublish.status,
+          publishedTwice.status]));
+      const buyerRead = await listingsRules.read({ id: lstId }, lstBuyer);
+      const buyerAgain = await listingsRules.read({ id: lstId }, lstBuyer);
+      const ownRead = await listingsRules.read({ id: lstId }, lstSupplier);
+      ok("a view is counted once per customer per day, the owner's reads add none, and the public view leaks no account",
+        buyerRead.ok === true && buyerRead.listing.views === 1 &&
+        buyerRead.listing.description.indexOf("seller@example.com") === -1 &&
+        buyerRead.listing.ownerId === undefined &&
+        buyerRead.listing.supplierId === undefined &&
+        buyerAgain.listing.views === 1 &&
+        ownRead.ok === true && ownRead.listing.views === 1 &&
+        ownRead.listing.ownerId === "USR-LST-SUP",
+        JSON.stringify([buyerRead.listing && buyerRead.listing.views,
+          ownRead.listing && ownRead.listing.views]));
+      const inquiry = await listingsRules.inquire({ id: lstId, text: "Quote 5 t CIF Hamburg",
+        requestId: "lst-sel-inq-1" }, lstBuyer);
+      const inquiryAgain = await listingsRules.inquire({ id: lstId, text: "Quote 5 t",
+        requestId: "lst-sel-inq-1" }, lstBuyer);
+      const ownInquiry = await listingsRules.inquire({ id: lstId, text: "Self" }, lstSupplier);
+      const afterInquiry = await listingsRules.read({ id: lstId }, lstSupplier);
+      ok("an inquiry is kept on the listing once per requestId and counted; the listing's own account does not inquire on it",
+        inquiry.ok === true && inquiry.repeated === false &&
+        inquiryAgain.repeated === true && ownInquiry.ok === false &&
+        afterInquiry.listing.inquiries === 1 &&
+        afterInquiry.listing.inquiriesLog.length === 1 &&
+        afterInquiry.listing.inquiriesLog[0].text === "Quote 5 t CIF Hamburg",
+        JSON.stringify([inquiry.ok, inquiryAgain.repeated, ownInquiry.ok,
+          afterInquiry.listing && afterInquiry.listing.inquiries]));
+      const bare = await listingsRules.create({ product: "Bare walnuts", country: "IR",
+        path: "export" }, lstOther);
+      await listingsRules.publish({ id: bare.listing.id }, lstOther);
+      const search = await listingsRules.read({ q: "kernels", path: "export" }, lstBuyer);
+      const domestic = await listingsRules.read({ path: "domestic" }, lstBuyer);
+      const draftSearch = await listingsRules.read({ status: "draft" }, lstOther);
+      ok("the catalogue searches its published listings and filters by trade path; another account's draft stays out",
+        search.ok === true && search.count === 1 && search.listings[0].id === lstId &&
+        search.listings[0].rank > 0 &&
+        domestic.ok === true && domestic.count === 0 &&
+        draftSearch.ok === true && draftSearch.listings.every(function (one) {
+          return one.id !== lstId;
+        }) &&
+        listingsRules.rankOf(afterInquiry.listing, Date.now()) > 0 &&
+        listingsRules.completeness(afterInquiry.listing) >= 6,
+        JSON.stringify([search.count, domestic.count, draftSearch.count]));
+      const ranked = await listingsRules.read({ path: "export" }, lstBuyer);
+      ok("the complete fresh listing with an inquiry ranks above a bare listing",
+        ranked.count === 2 && ranked.listings[0].id === lstId &&
+        ranked.listings[0].rank > ranked.listings[1].rank &&
+        String(ranked.rankNote).indexOf("no paid place") > 0,
+        JSON.stringify(ranked.listings.map(function (one) { return [one.id, one.rank]; })));
+      const archived = await listingsRules.archive({ id: lstId, reason: "season over" }, lstSupplier);
+      const lockedUpdate = await listingsRules.update({ id: lstId, moq: "10 t" }, lstSupplier);
+      const backDraft = await listingsRules.draft({ id: lstId }, lstSupplier);
+      const archivedSearch = await listingsRules.read({ q: "kernels" }, lstBuyer);
+      ok("an archived listing takes no edit until it is back in draft, and leaves the catalogue meanwhile",
+        archived.ok === true && archived.listing.status === "archived" &&
+        lockedUpdate.conflict === true && backDraft.ok === true &&
+        backDraft.listing.status === "draft" && archivedSearch.count === 0,
+        JSON.stringify([archived.ok, lockedUpdate.status, backDraft.ok, archivedSearch.count]));
+      await listingsRules.publish({ id: lstId }, lstSupplier);
+      const ml = await listingsRules.act({ action: "list-create", name: "Hamburg nuts" }, lstBuyer);
+      const mlId = String((ml.myList && ml.myList.id) || "");
+      const mlTwin = await listingsRules.act({ action: "list-create", name: "Hamburg nuts" }, lstBuyer);
+      const mlAdd = await listingsRules.act({ action: "list-add", id: mlId, listingId: lstId }, lstBuyer);
+      const mlAddAgain = await listingsRules.act({ action: "list-add", id: mlId, listingId: lstId }, lstBuyer);
+      const mlNoDraft = await listingsRules.act({ action: "list-add", id: mlId, listingId: "" }, lstBuyer);
+      ok("My Lists: a saved list is created per account, the same listing twice is one item and a missing id is refused",
+        ml.ok === true && mlId.indexOf("MLST-") === 0 && mlTwin.conflict === true &&
+        mlAdd.ok === true && mlAdd.myList.items.length === 1 &&
+        mlAddAgain.repeated === true && mlAddAgain.myList.items.length === 1 &&
+        mlNoDraft.ok === false,
+        JSON.stringify([ml.ok, mlTwin.status, mlAdd.myList && mlAdd.myList.items.length]));
+      const mlOtherRead = await listingsRules.act({ action: "list-add", id: mlId, listingId: lstId }, lstOther);
+      const mlOtherDelete = await listingsRules.act({ action: "list-delete", id: mlId }, lstOther);
+      const mlOwnerRead = await listingsRules.readLists({}, lstBuyer);
+      const mlOtherList = await listingsRules.readLists({}, lstOther);
+      ok("only the account that made a saved list reads or changes it",
+        mlOtherRead.status === 403 && mlOtherDelete.status === 403 &&
+        mlOwnerRead.ok === true && mlOwnerRead.myLists.length === 1 &&
+        mlOwnerRead.myLists[0].items[0].product === "Pistachio kernels" &&
+        mlOtherList.ok === true && mlOtherList.myLists.length === 0,
+        JSON.stringify([mlOtherRead.status, mlOwnerRead.myLists && mlOwnerRead.myLists.length,
+          mlOtherList.myLists && mlOtherList.myLists.length]));
+      const mlRename = await listingsRules.act({ action: "list-rename", id: mlId,
+        name: "Hamburg nuts 2026" }, lstBuyer);
+      const mlRemove = await listingsRules.act({ action: "list-remove", id: mlId, listingId: lstId }, lstBuyer);
+      const mlDelete = await listingsRules.act({ action: "list-delete", id: mlId }, lstBuyer);
+      const mlGone = await listingsRules.readLists({ id: mlId }, lstBuyer);
+      ok("a saved list is renamed, an item removed and the list deleted; a deleted list is not read",
+        mlRename.ok === true && mlRename.myList.name === "Hamburg nuts 2026" &&
+        mlRemove.ok === true && mlRemove.myList.items.length === 0 &&
+        mlDelete.ok === true && mlGone.status === 404,
+        JSON.stringify([mlRename.ok, mlRemove.ok, mlDelete.ok, mlGone.status]));
+      const readPage = function (file) {
+        return require("fs").readFileSync(
+          require("path").join(__dirname, "..", file), "utf8");
+      };
+      const commandPage = readPage("irx-command.html");
+      const portalPage = readPage("irx-portal.html");
+      ok("the command page has the listings room and the portal has the listings and My Lists panels",
+        commandPage.indexOf('"/api/listings"') > 0 &&
+        commandPage.indexOf("listingCreateForm") > 0 &&
+        commandPage.indexOf("mlCreateForm") > 0 &&
+        commandPage.indexOf("VIEWS.listings") > 0 &&
+        portalPage.indexOf('"/api/listings"') > 0 &&
+        portalPage.indexOf("listingsBlock") > 0 &&
+        portalPage.indexOf("myListsBlock") > 0);
+      ok("the listings route is in the permission table and the store hands it the caller",
+        require("../server/rbac.js").permissionFor("POST", "/api/listings") === "records:own" &&
+        readPage("server/index.js").indexOf('pathname === "/api/listings"') > 0 &&
+        readPage("server/store.js").indexOf("listings.attach(pool)") > 0);
+      listingsRules.forget();
+    } catch (err) {
+      ok("the listings and My Lists rules failed (" + err.message + ")", false);
+    }
+  })();
+
 })();
 
 if (failures.length) {

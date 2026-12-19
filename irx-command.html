@@ -1268,6 +1268,58 @@
     oppCompany: "شرکت", oppCountry: "کشور", oppNone: "هیچ نامزدی برای این پرونده نام برده نشد و موتور کسی را انتخاب نمی‌کند.",
     oppRequest: "پرونده‌ای که با آن سنجیده شد", oppNote: "یادداشت خود موتور"
   });
+  Object.assign(MORE.en, {
+    listings: "Product listings",
+    lstHint: "A supplier's own product list: its trade path (domestic, export, import or service), country, category, MOQ, specifications and delivery levels. Publishing puts it in the catalogue; an archived listing takes no edit until it is back in draft. The rank is computed from the listing's own signals — there is no paid place in the catalogue.",
+    lstLoad: "Read the listings", lstCreate: "Register a listing",
+    lstProduct: "Product", lstCountry: "Country", lstCategory: "Category",
+    lstPath: "Trade path", lstMoq: "MOQ", lstUnit: "Unit", lstDesc: "Description",
+    lstSpecs: "Specifications (one per line: label: value)",
+    lstLevels: "Delivery levels (comma separated, e.g. CIF, FOB)",
+    lstSearch: "Search", lstSearchQ: "Search the catalogue (product, country, category)",
+    lstAllPaths: "All trade paths", lstSearchGo: "Search",
+    lstList: "Listings", lstNoList: "No listing is loaded yet.",
+    lstStatus: "Status", lstRank: "Rank", lstViews: "Views", lstInquiries: "Inquiries",
+    lstManage: "Publish, archive or take back to draft", lstId: "Listing id",
+    lstAct: "Move", lstReason: "Reason or note",
+    lstInquire: "Send an inquiry", lstInquireText: "Inquiry message",
+    lstActPublish: "Publish", lstActArchive: "Archive", lstActDraft: "Back to draft",
+    lstLoaded: "loaded",
+    mlTitle: "My Lists", mlHint: "A customer's own saved lists: only the account that made a list changes or deletes it, the same listing twice is one item, and an item whose listing left the catalogue is shown as unavailable, not silently dropped.",
+    mlLoad: "Read My Lists",
+    mlCreate: "Create a list", mlName: "List name", mlList: "Saved lists",
+    mlNoList: "No saved list is loaded yet.", mlItems: "items",
+    mlAdd: "Add to a list", mlAddId: "List id", mlAddListing: "Listing id",
+    mlRemove: "Remove", mlDelete: "Delete the list", mlUnavailable: "not in the catalogue",
+    lstPathDomestic: "Domestic", lstPathExport: "Export", lstPathImport: "Import",
+    lstPathService: "Service", lstNoPath: "Not stated", lstRankNote: "Rank from real signals"
+  });
+  Object.assign(MORE.fa, {
+    listings: "فهرست کالاها",
+    lstHint: "فهرست کالای خود تأمین‌کننده: مسیر تجارت (داخلی، صادرات، واردات یا خدمات)، کشور، دسته، حداقل سفارش، مشخصات و سطوح تحویل. انتشار، آن را به کاتالوگ می‌آورد؛ فهرست بایگانی‌شده تا بازگشت به پیش‌نویس ویرایش نمی‌پذیرد. رتبه از نشانه‌های خود فهرست محاسبه می‌شود — هیچ جای پولی در کاتالوگ نیست.",
+    lstLoad: "خواندن فهرست‌ها", lstCreate: "ثبت فهرست کالا",
+    lstProduct: "محصول", lstCountry: "کشور", lstCategory: "دسته",
+    lstPath: "مسیر تجارت", lstMoq: "حداقل سفارش", lstUnit: "واحد", lstDesc: "توضیح",
+    lstSpecs: "مشخصات (هر خط: برچسب: مقدار)",
+    lstLevels: "سطوح تحویل (با ویرگول، مثلاً CIF، FOB)",
+    lstSearch: "جست‌وجو", lstSearchQ: "جست‌وجو در کاتالوگ (محصول، کشور، دسته)",
+    lstAllPaths: "همهٔ مسیرهای تجارت", lstSearchGo: "جست‌وجو",
+    lstList: "فهرست‌ها", lstNoList: "هنوز فهرستی خوانده نشده.",
+    lstStatus: "وضعیت", lstRank: "رتبه", lstViews: "بازدید", lstInquiries: "استعلام",
+    lstManage: "انتشار، بایگانی یا بازگشت به پیش‌نویس", lstId: "شناسهٔ فهرست",
+    lstAct: "حرکت", lstReason: "دلیل یا یادداشت",
+    lstInquire: "ارسال استعلام", lstInquireText: "متن استعلام",
+    lstActPublish: "انتشار", lstActArchive: "بایگانی", lstActDraft: "بازگشت به پیش‌نویس",
+    lstLoaded: "خوانده‌شده",
+    mlTitle: "فهرست‌های من", mlHint: "فهرست‌های ذخیره‌شدهٔ خود مشتری: فقط حسابی که فهرست را ساخته آن را تغییر می‌دهد یا حذف می‌کند، یک کالا دو بار یک قلم است و قلمی که کالایش از کاتالوگ بیرون رفته ناموجود نشان داده می‌شود، نه پنهان.",
+    mlLoad: "خواندن فهرست‌های من",
+    mlCreate: "ایجاد فهرست", mlName: "نام فهرست", mlList: "فهرست‌های ذخیره‌شده",
+    mlNoList: "هنوز فهرستی خوانده نشده.", mlItems: "قلم",
+    mlAdd: "افزودن به فهرست", mlAddId: "شناسهٔ فهرست", mlAddListing: "شناسهٔ کالا",
+    mlRemove: "برداشتن", mlDelete: "حذف فهرست", mlUnavailable: "در کاتالوگ نیست",
+    lstPathDomestic: "داخلی", lstPathExport: "صادرات", lstPathImport: "واردات",
+    lstPathService: "خدمات", lstNoPath: "تعیین‌نشده", lstRankNote: "رتبه از نشانه‌های واقعی"
+  });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
   });
@@ -1854,7 +1906,7 @@
     ["gComms", [["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 0],
       ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
-    ["gProduct", [["products", 0], ["market", 0], ["globalResearch", 4],
+    ["gProduct", [["products", 0], ["listings", 0], ["market", 0], ["globalResearch", 4],
       ["opportunities", 0], ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
     ["gRegions", [["users", 0]]],
     ["gFinance", [["finance", 0], ["collections", 0], ["exportCost", 0]]],
@@ -6403,7 +6455,134 @@
       "</div></section>";
   };
 
+  /* The product listings and My Lists: a supplier's own list of its products
+     (server/listings.js, /api/listings). The page reads what the account may
+     read, sends what a person typed, and decides no rule itself: the publish
+     flow, the rank and whose saved list it is are the server's. */
+  function lstPathName(value) {
+    var key = { domestic: "lstPathDomestic", export: "lstPathExport",
+      import: "lstPathImport", service: "lstPathService" }[String(value || "")];
+    return key ? t(key) : (value ? String(value) : t("lstNoPath"));
+  }
+
+  VIEWS.listings = function () {
+    var d = ROOM.data.listings;
+    var rows = "";
+    if (d && d.ok && Array.isArray(d.listings)) {
+      rows = d.listings.map(function (one) {
+        var kind = one.status === "published" ? "good"
+          : (one.status === "archived" ? "bad" : "warn");
+        return "<tr><td><b>" + esc(one.product || "") + "</b><br><small>" + esc(one.id || "") +
+          (one.ownerId ? " · " + esc(one.ownerId) : "") + "</small></td><td>" +
+          esc(one.country || "") + "<br><small>" + esc(one.category || "—") +
+          "</small></td><td>" + esc(lstPathName(one.path)) + "</td><td>" +
+          esc(one.moq || "—") + (one.unit ? " " + esc(one.unit) : "") +
+          "</td><td><span class='tag " + kind + "'>" + esc(one.status || "") +
+          "</span></td><td><b>" + num(one.rank) + "</b></td><td>" + num(one.views) + " / " +
+          num(one.inquiries) + "</td></tr>";
+      }).join("");
+    }
+    var mine = ROOM.data.myLists;
+    var listOut = "";
+    if (mine && mine.ok && Array.isArray(mine.myLists)) {
+      listOut = mine.myLists.map(function (one) {
+        var items = (one.items || []).map(function (item) {
+          return "<li><b>" + esc(item.product || item.listingId) + "</b>" +
+            (item.available ? " · " + esc(item.country || "") + " · " +
+              esc(lstPathName(item.path)) + " · " + esc(item.status || "")
+              : " · <span class='tag warn'>" + esc(t("mlUnavailable")) + "</span>") +
+            " <button class='btn mini' type='button' data-room-act='ml-remove|" +
+            esc(one.id) + "|" + esc(item.listingId) + "'>" + esc(t("mlRemove")) +
+            "</button></li>";
+        }).join("");
+        return "<div class='panel'><div class='head'><h2>" + esc(one.name) + "</h2>" +
+          "<small>" + esc(one.id) + " · " + num(one.count) + " " + esc(t("mlItems")) +
+          "</small></div>" + (items ? "<ul class='feed'>" + items + "</ul>" :
+            "<div class='empty'>" + esc(t("mlNoList")) + "</div>") +
+          "<div class='actions'><button class='btn mini' type='button' data-room-act='ml-del|" +
+          esc(one.id) + "'>" + esc(t("mlDelete")) + "</button></div></div>";
+      }).join("");
+    }
+    var status = d && d.ok
+      ? "<p class='mut'>" + esc(String(d.rankNote || t("lstRankNote"))) +
+        (d.count !== undefined ? " · " + num(d.count) + " " + esc(t("lstList")) : "") + "</p>"
+      : "";
+    return pageHead("listings") +
+      "<p class='mut'>" + esc(t("lstHint")) + "</p>" +
+      roomNote("listings") + roomNote("myLists") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("lstSearch")) + "</h2>" +
+      roomLoadButton("lst-load", "lstLoad") + "</div>" +
+      "<form id='lstSearchForm' class='calcgrid'>" +
+      roomField("lstSearchQ", "lstSearchQ") +
+      "<label class='field'><span>" + esc(t("lstPath")) + "</span><select id='lstSearchPath'>" +
+      "<option value=''>" + esc(t("lstAllPaths")) + "</option>" +
+      ["domestic", "export", "import", "service"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(lstPathName(one)) + "</option>";
+      }).join("") + "</select></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("lstSearchGo")) + "</button></div></form>" + status +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("lstProduct")) +
+      "</th><th>" + esc(t("lstCountry")) + "</th><th>" + esc(t("lstPath")) + "</th><th>" +
+      esc(t("lstMoq")) + "</th><th>" + esc(t("lstStatus")) + "</th><th>" +
+      esc(t("lstRank")) + "</th><th>" + esc(t("lstViews")) + " / " + esc(t("lstInquiries")) +
+      "</th></tr></thead><tbody>" + (rows || "<tr><td colspan='7'><div class='empty'>" +
+        esc(t("lstNoList")) + "</div></td></tr>") + "</tbody></table></div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("lstCreate")) + "</h2></div>" +
+      "<form id='listingCreateForm' class='calcgrid'>" +
+      roomField("lstProductIn", "lstProduct") + roomField("lstCountryIn", "lstCountry") +
+      roomField("lstCategoryIn", "lstCategory") +
+      "<label class='field'><span>" + esc(t("lstPath")) + "</span><select id='lstPathIn'>" +
+      ["domestic", "export", "import", "service"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(lstPathName(one)) + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("lstMoqIn", "lstMoq") + roomField("lstUnitIn", "lstUnit") +
+      roomField("lstDescIn", "lstDesc") + roomField("lstSpecsIn", "lstSpecs") +
+      roomField("lstLevelsIn", "lstLevels") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("lstCreate")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("lstManage")) + "</h2></div>" +
+      "<form id='listingActForm' class='calcgrid'>" +
+      roomField("lstIdIn", "lstId") +
+      "<label class='field'><span>" + esc(t("lstAct")) + "</span><select id='lstActIn'>" +
+      "<option value='publish'>" + esc(t("lstActPublish")) + "</option>" +
+      "<option value='archive'>" + esc(t("lstActArchive")) + "</option>" +
+      "<option value='draft'>" + esc(t("lstActDraft")) + "</option>" +
+      "</select></label>" + roomField("lstReasonIn", "lstReason") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("lstAct")) + "</button></div></form>" +
+      "<form id='lstInquireForm' class='calcgrid'>" +
+      roomField("lstInqId", "lstId") + roomField("lstInqText", "lstInquireText") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("lstInquire")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("mlTitle")) + "</h2>" +
+      roomLoadButton("ml-load", "mlLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("mlHint")) + "</p>" +
+      (listOut || "<div class='empty'>" + esc(t("mlNoList")) + "</div>") +
+      "<form id='mlCreateForm' class='calcgrid'>" +
+      roomField("mlNameIn", "mlName") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("mlCreate")) + "</button></div></form>" +
+      "<form id='mlAddForm' class='calcgrid'>" +
+      roomField("mlAddIdIn", "mlAddId") + roomField("mlAddListingIn", "mlAddListing") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("mlAdd")) + "</button></div></form></section>";
+  };
+
   function roomClick(act) {
+    if (act === "lst-load") { roomLoad("listings", "/api/listings"); return; }
+    if (act === "ml-load") { roomLoad("myLists", "/api/listings?kind=mylists"); return; }
+    if (String(act || "").indexOf("ml-remove|") === 0) {
+      var rmBits = String(act || "").split("|");
+      roomSend("myLists", "/api/listings", { action: "list-remove", id: rmBits[1],
+        listingId: rmBits[2] }, "/api/listings?kind=mylists");
+      return;
+    }
+    if (String(act || "").indexOf("ml-del|") === 0) {
+      var delBits = String(act || "").split("|");
+      roomSend("myLists", "/api/listings", { action: "list-delete", id: delBits[1] },
+        "/api/listings?kind=mylists");
+      return;
+    }
     if (act === "doc-load") { roomLoad("documents", "/api/documents"); return; }
     if (act === "mail-load") { roomLoad("mailInbox", "/api/messages"); return; }
     if (act === "mail-queue") { roomLoad("mailQueue", "/api/outbox"); return; }
@@ -6850,6 +7029,54 @@
         if (box) roomClick(String(box.getAttribute("data-room-act") || ""));
       });
     }
+    var lstSearch = document.getElementById("lstSearchForm");
+    if (lstSearch) lstSearch.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("listings", "/api/listings?q=" +
+        encodeURIComponent(ledgerValue("lstSearchQ")) + "&path=" +
+        encodeURIComponent(ledgerValue("lstSearchPath")));
+    });
+    var lstCreateForm = document.getElementById("listingCreateForm");
+    if (lstCreateForm) lstCreateForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var specRows = ledgerValue("lstSpecsIn").split("\n").map(function (line) {
+        var at = line.indexOf(":");
+        if (at < 1) return null;
+        return [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+      }).filter(function (one) { return Boolean(one) && Boolean(one[0]) && Boolean(one[1]); });
+      roomSend("listings", "/api/listings", { action: "create",
+        product: ledgerValue("lstProductIn"), country: ledgerValue("lstCountryIn"),
+        category: ledgerValue("lstCategoryIn"), path: ledgerValue("lstPathIn"),
+        moq: ledgerValue("lstMoqIn"), unit: ledgerValue("lstUnitIn"),
+        description: ledgerValue("lstDescIn"), specs: specRows,
+        levels: ledgerValue("lstLevelsIn") }, "/api/listings");
+    });
+    var lstActForm = document.getElementById("listingActForm");
+    if (lstActForm) lstActForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("listings", "/api/listings", { action: ledgerValue("lstActIn"),
+        id: ledgerValue("lstIdIn"), reason: ledgerValue("lstReasonIn") }, "/api/listings");
+    });
+    var lstInquireForm = document.getElementById("lstInquireForm");
+    if (lstInquireForm) lstInquireForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("listings", "/api/listings", { action: "inquire",
+        id: ledgerValue("lstInqId"), text: ledgerValue("lstInqText"),
+        requestId: "page-" + Date.now() }, "/api/listings");
+    });
+    var mlCreateForm = document.getElementById("mlCreateForm");
+    if (mlCreateForm) mlCreateForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("myLists", "/api/listings", { action: "list-create",
+        name: ledgerValue("mlNameIn") }, "/api/listings?kind=mylists");
+    });
+    var mlAddForm = document.getElementById("mlAddForm");
+    if (mlAddForm) mlAddForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("myLists", "/api/listings", { action: "list-add",
+        id: ledgerValue("mlAddIdIn"), listingId: ledgerValue("mlAddListingIn") },
+        "/api/listings?kind=mylists");
+    });
     var negOpen = document.getElementById("negOpenForm");
     if (negOpen) negOpen.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -7203,7 +7430,8 @@
         view === "market" || view === "disclosure" || view === "documents" ||
         view === "tickets" || view === "logistics" || view === "readiness" ||
         view === "users" || view === "services" || view === "security" ||
-        view === "emailMgmt" || view === "opportunities") wireRooms(view);
+        view === "emailMgmt" || view === "opportunities" ||
+        view === "listings") wireRooms(view);
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {

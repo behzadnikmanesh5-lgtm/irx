@@ -60,8 +60,10 @@ async function read() {
       auth.mfa() ? "a sign-in code is asked for" : "OWNER_MFA_SECRET is not set"),
     check("outboxDurable", "Outbox rows kept in a table", ADVISORY,
       Boolean(outbox.durable),
-      outbox.durable ? "outbox rows are written to the database"
-        : "outbox rows are kept in this process only"),
+      outbox.durable ? "outbox rows are written to the database: the PostgreSQL " +
+          "suites read a queued row back after a real restart and try it without losing it"
+        : "outbox rows are kept in this process only: DATABASE_URL (with the trade " +
+          "tables of the migrations) is what makes them durable"),
     check("backupSigning", "Signed backup key", ADVISORY, Boolean(backup.signing()),
       backup.signing() ? "a backup can be signed with BACKUP_SIGNING_KEY"
         : "BACKUP_SIGNING_KEY is not set: no backup is made and no restore runs"),

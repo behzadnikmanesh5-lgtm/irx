@@ -236,6 +236,11 @@ const ROUTES = [
   ["POST", "/api/reps", "rep:write"],
   ["GET", "/api/services", "service:read"],
   ["POST", "/api/services", "service:write"],
+  /* A listing and a saved list reach the supplier account through records:own
+     (its own rows, and the published catalogue) and the company roles through
+     their own rights; the route asks both and names the right that is missing. */
+  ["GET", "/api/listings", "records:own"],
+  ["POST", "/api/listings", "records:own"],
   ["GET", "/api/supplier-file", "records:own"],
   ["POST", "/api/supplier-file", "records:own"],
   ["GET", "/api/providers", "service:read"],

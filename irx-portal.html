@@ -89,7 +89,20 @@
       tickets: "Support tickets", ticketSubject: "Subject", ticketMessage: "Message",
       ticketOpen: "Open a ticket", ticketReply: "Reply", ticketSend: "Send",
       ticketClose: "Close", ticketReplyHint: "Answer the ticket",
-      ticketThread: "Conversation", ticketClosed: "Closed", ticketNoTickets: "No ticket yet."
+      ticketThread: "Conversation", ticketClosed: "Closed", ticketNoTickets: "No ticket yet.",
+      listings: "Product listings",
+      lstHint: "The published listings of the suppliers: each with its trade path, country, category and MOQ. The rank is computed from the listing's own signals; there is no paid place.",
+      lstSearch: "Search the listings", lstSearchHint: "Product, country or category",
+      lstPathAll: "All trade paths", lstRank: "Rank", lstViews: "Views",
+      lstInquiries: "Inquiries", lstNone: "No listing is published yet.",
+      lstInquire: "Inquire", lstInquireHint: "Your question about this listing",
+      lstSend: "Send the inquiry", lstSent: "The inquiry was sent.",
+      lstAdd: "Listing", myLists: "My Lists",
+      mlHint: "Your own saved lists: only you change or delete them.",
+      mlCreate: "Create a list", mlName: "List name", mlNone: "No saved list yet.",
+      mlEmpty: "Nothing is saved in this list yet.", mlRemove: "Remove",
+      mlDelete: "Delete the list", mlUnavailable: "not in the catalogue",
+      mlItem: "item", mlAdd: "Add to a list"
     },
     fa: {
       title: "درگاه خریدار و تأمین‌کننده", signIn: "ورود", email: "ایمیل", password: "رمز عبور",
@@ -106,10 +119,24 @@
       tickets: "تیکت‌های پشتیبانی", ticketSubject: "موضوع", ticketMessage: "پیام",
       ticketOpen: "ثبت تیکت", ticketReply: "پاسخ", ticketSend: "ارسال",
       ticketClose: "بستن", ticketReplyHint: "پاسخ به تیکت",
-      ticketThread: "گفت‌وگو", ticketClosed: "بسته‌شده", ticketNoTickets: "هنوز تیکتی نیست."
+      ticketThread: "گفت‌وگو", ticketClosed: "بسته‌شده", ticketNoTickets: "هنوز تیکتی نیست.",
+      listings: "فهرست کالاها",
+      lstHint: "فهرست‌های منتشرشدهٔ تأمین‌کنندگان: هر کدام با مسیر تجارت، کشور، دسته و حداقل سفارش. رتبه از نشانه‌های خود فهرست محاسبه می‌شود؛ هیچ جای پولی نیست.",
+      lstSearch: "جست‌وجوی فهرست‌ها", lstSearchHint: "محصول، کشور یا دسته",
+      lstPathAll: "همهٔ مسیرهای تجارت", lstRank: "رتبه", lstViews: "بازدید",
+      lstInquiries: "استعلام", lstNone: "هنوز فهرستی منتشر نشده.",
+      lstInquire: "استعلام", lstInquireHint: "پرسش شما دربارهٔ این فهرست",
+      lstSend: "ارسال استعلام", lstSent: "استعلام ارسال شد.",
+      lstAdd: "کالا", myLists: "فهرست‌های من",
+      mlHint: "فهرست‌های ذخیره‌شدهٔ خودتان: فقط شما آن‌ها را تغییر می‌دهید یا حذف می‌کنید.",
+      mlCreate: "ایجاد فهرست", mlName: "نام فهرست", mlNone: "هنوز فهرستی نیست.",
+      mlEmpty: "هنوز چیزی در این فهرست ذخیره نشده.", mlRemove: "برداشتن",
+      mlDelete: "حذف فهرست", mlUnavailable: "در کاتالوگ نیست",
+      mlItem: "قلم", mlAdd: "افزودن به فهرست"
     }
   };
   var S = { lang: "en", me: null, requests: null, data: null, tickets: null,
+    listings: null, myLists: null, ask: "",
     ticket: "", pathFilter: "", error: "", note: "" };
   try { S.lang = localStorage.getItem("irx.portal.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
@@ -255,6 +282,135 @@
       "</form></section>";
   }
 
+  /* The published listings of the suppliers (server/listings.js): the account
+     reads what it may read and the server decides the rank and every rule. The
+     inquiry sends the listing id and the words; nothing is published here. */
+  function listingsBlock() {
+    var rights = (S.me && S.me.rights) || [];
+    if (rights.indexOf("records:own") === -1 && rights.indexOf("records:all") === -1) return "";
+    var rows = (S.listings || []).map(function (one) {
+      return "<tr><td><b>" + esc(one.product || "") + "</b><br><small>" + esc(one.id || "") +
+        "</small></td><td>" + esc(one.country || "") + "<br><small>" + esc(one.category || "") +
+        "</small></td><td>" + esc(pathLabel(one.path)) + "</td><td>" + esc(one.moq || "—") +
+        (one.unit ? " " + esc(one.unit) : "") + "</td><td><b>" + esc(one.rank) + "</b></td><td>" +
+        esc(one.views) + " / " + esc(one.inquiries) + "</td><td>" +
+        "<button class='btn' type='button' data-ask='" + esc(one.id) + "'>" +
+        esc(t("lstInquire")) + "</button></td></tr>";
+    }).join("");
+    return "<section class='panel'><h2>" + esc(t("listings")) + "</h2>" +
+      "<p class='mut'>" + esc(t("lstHint")) + "</p>" +
+      "<form id='lstSearch'>" +
+      "<label class='field'><span>" + esc(t("lstSearch")) + "</span>" +
+      "<input id='lstQ' placeholder='" + esc(t("lstSearchHint")) + "' /></label>" +
+      "<label class='field'><span>" + esc(t("filter")) + "</span><select id='lstPath'>" +
+      "<option value=''>" + esc(t("lstPathAll")) + "</option>" +
+      ["domestic", "export", "import", "service"].map(function (key) {
+        return "<option value='" + key + "'>" + esc(pathLabel(key)) + "</option>";
+      }).join("") + "</select></label>" +
+      "<button class='btn wide' type='submit'>" + esc(t("lstSearch")) + "</button></form>" +
+      "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("product")) +
+      "</th><th scope='col'>" + esc(t("dest")) + "</th><th scope='col'>" + esc(t("path")) +
+      "</th><th scope='col'>" + esc(t("qty")) + "</th><th scope='col'>" + esc(t("lstRank")) +
+      "</th><th scope='col'>" + esc(t("lstViews")) + " / " + esc(t("lstInquiries")) +
+      "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='7'><div class='empty'>" + esc(t("lstNone")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      (S.ask ? "<form id='lstAskForm'>" +
+        "<p class='mut'>" + esc(t("lstInquireHint")) + ": " + esc(S.ask) + "</p>" +
+        "<label class='field'><span>" + esc(t("lstInquireHint")) + "</span>" +
+        "<input id='lstAskText' required /></label>" +
+        "<p class='err' id='lstErr' role='alert'></p>" +
+        "<button class='btn gold wide' type='submit'>" + esc(t("lstSend")) + "</button></form>" : "") +
+      "<p class='mut'>" + esc(S.note || "") + "</p></section>";
+  }
+
+  /* My Lists: the customer's own saved lists, read and changed through the same
+     route; only the account that made a list changes or deletes it. */
+  function myListsBlock() {
+    var rights = (S.me && S.me.rights) || [];
+    if (rights.indexOf("records:own") === -1 && rights.indexOf("records:all") === -1) return "";
+    var lists = S.myLists || [];
+    var body = lists.map(function (one) {
+      var items = (one.items || []).map(function (item) {
+        return "<li><b>" + esc(item.product || item.listingId) + "</b>" +
+          (item.available ? " · " + esc(item.country || "") + " · " + esc(pathLabel(item.path))
+            : " · <span class='tag'>" + esc(t("mlUnavailable")) + "</span>") +
+          " <button class='btn' type='button' data-mlremove='" + esc(one.id) + "|" +
+          esc(item.listingId) + "'>" + esc(t("mlRemove")) + "</button></li>";
+      }).join("");
+      return "<div class='panel'><h2>" + esc(one.name) + " <span class='tag'>" +
+        esc(one.count) + " " + esc(t("mlItem")) + "</span></h2>" +
+        (items ? "<ul>" + items + "</ul>" : "<div class='empty'>" + esc(t("mlEmpty")) + "</div>") +
+        "<button class='btn' type='button' data-mldel='" + esc(one.id) + "'>" +
+        esc(t("mlDelete")) + "</button></div>";
+    }).join("");
+    return "<section class='panel'><h2>" + esc(t("myLists")) + "</h2>" +
+      "<p class='mut'>" + esc(t("mlHint")) + "</p>" +
+      (body || "<div class='empty'>" + esc(t("mlNone")) + "</div>") +
+      "<form id='mlForm'>" +
+      "<label class='field'><span>" + esc(t("mlName")) + "</span>" +
+      "<input id='mlName' required /></label>" +
+      "<button class='btn gold wide' type='submit'>" + esc(t("mlCreate")) + "</button></form>" +
+      (lists.length && (S.listings || []).length ? "<form id='mlAddForm'>" +
+        "<label class='field'><span>" + esc(t("myLists")) + "</span><select id='mlPick'>" +
+        lists.map(function (one) {
+          return "<option value='" + esc(one.id) + "'>" + esc(one.name) + "</option>";
+        }).join("") + "</select></label>" +
+        "<label class='field'><span>" + esc(t("lstAdd")) + "</span><select id='mlListing'>" +
+        (S.listings || []).map(function (one) {
+          return "<option value='" + esc(one.id) + "'>" + esc(one.product) + "</option>";
+        }).join("") + "</select></label>" +
+        "<button class='btn wide' type='submit'>" + esc(t("mlAdd")) + "</button></form>" : "") +
+      "<p class='mut'>" + esc(S.note || "") + "</p></section>";
+  }
+
+  function wireListings() {
+    var search = node("lstSearch");
+    if (search) search.addEventListener("submit", function (event) {
+      event.preventDefault();
+      api("/api/listings?q=" + encodeURIComponent(val("lstQ")) + "&path=" +
+        encodeURIComponent(val("lstPath"))).then(function (out) {
+        S.listings = out.status === 200 && Array.isArray(out.body.listings)
+          ? out.body.listings : [];
+        render();
+      }).catch(function () { S.listings = []; render(); });
+    });
+    var askForm = node("lstAskForm");
+    if (askForm) askForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = node("lstErr");
+      if (err) err.textContent = "";
+      api("/api/listings", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "inquire", id: S.ask, text: val("lstAskText"),
+          requestId: "portal-" + Date.now() }) }).then(function (out) {
+        if (out.status !== 200 || !out.body.ok) {
+          if (err) err.textContent = String(out.body.error || t("noReach"));
+          return;
+        }
+        S.ask = "";
+        S.note = t("lstSent");
+        loadAll();
+      }).catch(function () { if (err) err.textContent = t("noReach"); });
+    });
+    var mlForm = node("mlForm");
+    if (mlForm) mlForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      api("/api/listings", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "list-create", name: val("mlName") }) })
+        .then(function () { loadAll(); });
+    });
+    var addForm = node("mlAddForm");
+    if (addForm) addForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      api("/api/listings", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "list-add", id: val("mlPick"),
+          listingId: val("mlListing") }) }).then(function () { loadAll(); });
+    });
+  }
+
   function render() {
     paintShell();
     var app = node("app");
@@ -283,7 +439,8 @@
       "<p class='mut'>" + esc(S.note || "") + "</p>" +
       (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>"
         : pathPicker() + requestRows()) +
-      "</section>" + offerRows() + openForm() + ticketsBlock();
+      "</section>" + offerRows() + openForm() + ticketsBlock() +
+      listingsBlock() + myListsBlock();
     var refine = node("refine");
     if (refine) refine.addEventListener("click", loadAll);
     var pathPick = node("pathPick");
@@ -293,6 +450,7 @@
     });
     wireRequest();
     wireTickets();
+    wireListings();
     Array.prototype.forEach.call(document.querySelectorAll("[data-treply]"),
       function (button) {
         button.addEventListener("click", function () {
@@ -421,7 +579,13 @@
       var p3 = api("/api/tickets").then(function (r) {
         S.tickets = r.status === 200 && Array.isArray(r.body.tickets) ? r.body.tickets : [];
       }).catch(function () { S.tickets = []; });
-      return Promise.all([p1, p2, p3]).then(function () { render(); });
+      var p4 = api("/api/listings").then(function (r) {
+        S.listings = r.status === 200 && Array.isArray(r.body.listings) ? r.body.listings : [];
+      }).catch(function () { S.listings = []; });
+      var p5 = api("/api/listings?kind=mylists").then(function (r) {
+        S.myLists = r.status === 200 && Array.isArray(r.body.myLists) ? r.body.myLists : [];
+      }).catch(function () { S.myLists = []; });
+      return Promise.all([p1, p2, p3, p4, p5]).then(function () { render(); });
     });
   }
 
@@ -447,7 +611,32 @@
     if (out) {
       api("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
         .then(function () { S.me = null; S.requests = null; S.data = null;
+          S.listings = null; S.myLists = null; S.ask = "";
           S.pathFilter = ""; S.ticket = ""; boot(); });
+      return;
+    }
+    var ask = event.target && event.target.closest ? event.target.closest("[data-ask]") : null;
+    if (ask) {
+      S.ask = String(ask.getAttribute("data-ask") || "");
+      render();
+      return;
+    }
+    var rm = event.target && event.target.closest ? event.target.closest("[data-mlremove]") : null;
+    if (rm) {
+      var bits = String(rm.getAttribute("data-mlremove") || "").split("|");
+      api("/api/listings", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "list-remove", id: bits[0], listingId: bits[1] }) })
+        .then(function () { loadAll(); });
+      return;
+    }
+    var del = event.target && event.target.closest ? event.target.closest("[data-mldel]") : null;
+    if (del) {
+      api("/api/listings", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "list-delete",
+          id: String(del.getAttribute("data-mldel") || "") }) })
+        .then(function () { loadAll(); });
     }
   });
 

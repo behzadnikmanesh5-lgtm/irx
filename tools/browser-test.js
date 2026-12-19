@@ -715,7 +715,8 @@ async function roomsScenario(page, viewport) {
     ["security", "[data-room-act=sec-load]", "security"],
     ["readiness", "[data-room-act=ready-load]", "readiness"],
     ["emailMgmt", "[data-room-act=mail-load]", "emailMgmt"],
-    ["opportunities", "#oppLoadForm", "opportunities"]
+    ["opportunities", "#oppLoadForm", "opportunities"],
+    ["listings", "#listingCreateForm", "listings"]
   ];
   for (const room of rooms) {
     await page.ev("location.hash = '#/" + room[0] + "'");

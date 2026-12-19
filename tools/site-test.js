@@ -177,6 +177,24 @@ const homePriced = products.filter(function (product) {
 ok("the home page carries no product price", homePriced.length === 0,
   homePriced.map(function (product) { return slug(product.name); }).join(", "));
 
+/* The home page explains the model and its limits of responsibility in plain
+   words: what IRX is and is not, who is responsible, that it does not guarantee
+   the performance of a third party, and that the written offer and the contract
+   carry the terms. It is linked from the page itself. The words are read with
+   their spacing made one, so a line break in the page is not a different
+   sentence. */
+const homeText = home.replace(/\s+/g, " ");
+ok("the home page explains the model and what IRX is not",
+  home.indexOf("id=\"model\"") >= 0 &&
+  homeText.indexOf("IRX is not the owner or the seller of the goods") >= 0 &&
+  homeText.indexOf("Who is responsible") >= 0 &&
+  homeText.indexOf("The rules of a case") >= 0);
+ok("the home page says IRX does not guarantee a third party and names where the terms are",
+  homeText.indexOf("IRX does not guarantee the performance of a third party") >= 0 &&
+  homeText.indexOf("the contract its parties sign") >= 0 &&
+  homeText.indexOf("Every case runs on one of the four trade paths") >= 0 &&
+  home.indexOf("href=\"#model\"") >= 0);
+
 /* One page for every product, and no two products sharing a page. */
 const slugs = products.map(function (product) { return slug(product.name); });
 ok("two products do not share one page", new Set(slugs).size === slugs.length);

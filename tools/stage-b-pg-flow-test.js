@@ -520,6 +520,55 @@ async function main() {
     ok("pg-flow: the version moved with the writes", Number.isFinite(versionBefore) &&
       versionBefore > 0, versionBefore + "");
 
+    /* ---- 10b. The listing, the saved list and the outbox row: written before
+       the restart and read back after it. Nothing leaves the process: the outbox
+       row is the owner's own internal test row, never handed to a person. ---- */
+    const lstCreate = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "create", product: "PG flow pistachio kernels",
+        country: "IR", category: "Nuts", path: "export", moq: "20 t", unit: "t",
+        description: "PG flow listing: 25 kg bags, packing list with every lot.",
+        conditions: "FOB Bandar Abbas", specs: [["Grade", "Akbari"]],
+        levels: ["CIF"] }) });
+    const lstId = String((lstCreate.body && lstCreate.body.listing &&
+      lstCreate.body.listing.id) || "");
+    const lstPublish = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "publish", id: lstId }) });
+    const mlCreate = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "list-create", name: "PG flow saved list" }) });
+    const mlId = String((mlCreate.body && mlCreate.body.myList &&
+      mlCreate.body.myList.id) || "");
+    const mlAdd = await ask(port1, "/api/listings", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "list-add", id: mlId, listingId: lstId }) });
+    ok("pg-flow: a listing is created and published and a saved list holds it",
+      lstCreate.status === 200 && lstId.indexOf("LST-") === 0 &&
+      lstPublish.status === 200 && lstPublish.body.listing.status === "published" &&
+      lstPublish.body.listing.publishedAt > 0 &&
+      mlCreate.status === 200 && mlId.indexOf("MLST-") === 0 &&
+      mlAdd.status === 200 && mlAdd.body.myList.items.length === 1,
+      JSON.stringify([lstCreate.status, lstPublish.status, mlCreate.status,
+        mlAdd.status]).slice(0, 200));
+    const outboxQueued = await ask(port1, "/api/outbox", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "test" }) });
+    const outboxId = String((outboxQueued.body && outboxQueued.body.outbox) || "");
+    const outboxBefore = await ask(port1, "/api/outbox",
+      { headers: { cookie: owner.cookie } });
+    ok("pg-flow: the owner's internal outbox test row is queued in the database before the restart",
+      outboxQueued.status === 200 && outboxId.indexOf("OUT-") === 0 &&
+      outboxQueued.body.queued === true &&
+      outboxBefore.status === 200 && outboxBefore.body.durable === true &&
+      outboxBefore.body.storage === "postgres" &&
+      (outboxBefore.body.rows || []).some(function (one) {
+        return one && one.id === outboxId && one.status === "queued" &&
+          one.channel === "internal";
+      }),
+      JSON.stringify([outboxQueued.status, outboxId,
+        outboxBefore.body && outboxBefore.body.durable]).slice(0, 200));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -695,6 +744,35 @@ async function main() {
       "missing after restart: " + missingAfter.join(", ") +
         " (trail " + trailAfter.length + ")");
 
+    /* ---- 11b. The outbox row after the restart: read back from the table, a
+       relay with no channel makes no attempt and loses nothing ---- */
+    const outboxAfter = await ask(port2, "/api/outbox",
+      { headers: { cookie: owner2.cookie } });
+    const outboxRow = (outboxAfter.body && outboxAfter.body.rows || []).filter(function (one) {
+      return one && one.id === outboxId;
+    })[0] || {};
+    ok("pg-flow: the queued outbox row reads back from the database after the restart",
+      outboxAfter.status === 200 && outboxAfter.body.durable === true &&
+      outboxAfter.body.storage === "postgres" &&
+      outboxRow.id === outboxId && outboxRow.status === "queued" &&
+      outboxRow.channel === "internal" && Number(outboxRow.attempts || 0) === 0,
+      JSON.stringify([outboxAfter.status, outboxRow.id, outboxRow.status,
+        outboxRow.channel]).slice(0, 220));
+    const relayed = await ask(port2, "/api/outbox/relay", { method: "POST",
+      headers: headers(owner2.cookie) });
+    const outboxRelayed = await ask(port2, "/api/outbox",
+      { headers: { cookie: owner2.cookie } });
+    const outboxRowAfter = (outboxRelayed.body && outboxRelayed.body.rows || [])
+      .filter(function (one) { return one && one.id === outboxId; })[0] || {};
+    ok("pg-flow: a relay with no channel configured makes no attempt and leaves the queued row in place",
+      relayed.status === 200 && relayed.body.ok === true &&
+      relayed.body.waiting >= 1 && relayed.body.sent === 0 &&
+      outboxRowAfter.id === outboxId && outboxRowAfter.status === "queued" &&
+      Number(outboxRowAfter.attempts || 0) === 0,
+      JSON.stringify([relayed.status, relayed.body && relayed.body.due,
+        relayed.body && relayed.body.waiting, outboxRowAfter.status,
+        outboxRowAfter.attempts]).slice(0, 220));
+
     const ready = await ask(port2, "/api/pilot-readiness",
       { headers: { cookie: owner2.cookie } });
     const allChecks = (ready.body && ready.body.checks) || [];
@@ -704,16 +782,20 @@ async function main() {
     const advisoryChecks = allChecks.filter(function (one) {
       return one && one.level !== "required";
     });
-    ok("pg-flow: the pilot readiness reading is ready on PostgreSQL after the restart",
+    const outboxCheck = advisoryChecks.filter(function (one) {
+      return one && one.key === "outboxDurable";
+    })[0] || {};
+    ok("pg-flow: the pilot readiness reading is ready on PostgreSQL after the restart and its outboxDurable advisory check is true",
       ready.status === 200 && ready.body.ready === true &&
       ready.body.storage === "postgres" &&
       ready.body.summary.required.passed === ready.body.summary.required.total &&
       requiredChecks.length >= 6 &&
       requiredChecks.every(function (one) { return one.ok === true; }) &&
+      outboxCheck.ok === true &&
       ready.body.counts.deals >= 1 && ready.body.counts.requests >= 1,
       JSON.stringify([ready.status, ready.body && ready.body.ready,
         ready.body && ready.body.summary, requiredChecks.length,
-        advisoryChecks.length]).slice(0, 260));
+        advisoryChecks.length, outboxCheck]).slice(0, 260));
     ok("pg-flow: the readiness reading carries no connection string, host or password",
       ready.text.indexOf("postgresql://") === -1 &&
       ready.text.indexOf("SI_SECRET") === -1,
@@ -737,6 +819,42 @@ async function main() {
       supplierAgain.status === 200 && Boolean(supplierAgain.cookie),
       supplierAgain.status + "");
     if (!supplierAgain.cookie) return;
+
+    /* ---- 11c. The listing and the saved list after the restart: the supplier's
+       own account reads them back as published, the item still resolved, and
+       the rows are meta rows of this database ---- */
+    const lstAfter = await ask(port2, "/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: supplierAgain.cookie } });
+    const mlAfter = await ask(port2, "/api/listings?kind=mylists&id=" +
+      encodeURIComponent(mlId), { headers: { cookie: supplierAgain.cookie } });
+    const lstMeta = await pool.query(
+      "select key from meta where key = $1 or key = $2",
+      ["irx:listing:" + lstId, "irx:mylist:" + mlId]);
+    ok("pg-flow: the listing and the saved list read back after the restart and are meta rows of this database",
+      lstAfter.status === 200 && lstAfter.body.listing.id === lstId &&
+      lstAfter.body.listing.status === "published" &&
+      lstAfter.body.listing.product === "PG flow pistachio kernels" &&
+      lstAfter.body.listing.path === "export" &&
+      mlAfter.status === 200 && mlAfter.body.myList.id === mlId &&
+      mlAfter.body.myList.items.length === 1 &&
+      mlAfter.body.myList.items[0].listingId === lstId &&
+      mlAfter.body.myList.items[0].available === true &&
+      mlAfter.body.myList.items[0].product === "PG flow pistachio kernels" &&
+      lstMeta.rows.length === 2,
+      JSON.stringify([lstAfter.status, lstAfter.body && lstAfter.body.listing &&
+        lstAfter.body.listing.status, mlAfter.status,
+        mlAfter.body && mlAfter.body.myList && mlAfter.body.myList.items &&
+        mlAfter.body.myList.items.length, lstMeta.rows.length]).slice(0, 260));
+    const lstAudit = await ask(port2, "/api/audit?limit=400",
+      { headers: { cookie: owner2.cookie } });
+    const lstTrail = (lstAudit.body && lstAudit.body.trail) || [];
+    ok("pg-flow: the audit trail keeps the listing's and the saved list's lines after the restart",
+      lstAudit.status === 200 &&
+      lstTrail.some(function (one) { return one.action === "listing.create" && one.recordId === lstId; }) &&
+      lstTrail.some(function (one) { return one.action === "listing.publish" && one.recordId === lstId; }) &&
+      lstTrail.some(function (one) { return one.action === "mylist.create" && one.recordId === mlId; }) &&
+      lstTrail.some(function (one) { return one.action === "mylist.add" && one.recordId === mlId; }),
+      JSON.stringify([lstAudit.status, lstTrail.length]).slice(0, 120));
 
     const supRoster = await ask(port2, "/api/accounts",
       { headers: { cookie: supplierAgain.cookie } });
