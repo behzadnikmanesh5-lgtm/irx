@@ -69,7 +69,7 @@ async function main() {
   const started = await store.init();
   const snap = store.snapshot();
   const out = { step: step, mode: started.mode, storage: snap.storage,
-    pool: snap.pool, trade: db.tradeReady(), snapshotTrade: snap.trade,
+    reason: started.reason || "", pool: snap.pool, trade: db.tradeReady(), snapshotTrade: snap.trade,
     version: snap.version, loaded: documentCounts(), db: counts() };
 
   if (step === "message" || step === "message-repeat") {

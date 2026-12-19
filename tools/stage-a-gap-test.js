@@ -83,7 +83,7 @@ function main() {
         opened.value.pool === true && opened.value.trade === true &&
         opened.value.snapshotTrade === true,
         JSON.stringify([opened.value.mode, opened.value.storage, opened.value.pool,
-          opened.value.trade]));
+          opened.value.trade, opened.value.reason]));
       ok("the first message writes the message, its outbox row and its audit line together",
         opened.value.call.ok === true && opened.value.call.repeated === false &&
         opened.value.call.writes > 0 && opened.value.call.reply &&
