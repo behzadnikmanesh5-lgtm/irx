@@ -1469,7 +1469,8 @@ async function main() {
         title: portalData.followup, dueDate: "2026-12-30",
         requestId: "browser-case-followup" }) });
     ok("a follow-up is added to the buyer's case for the portal",
-      browserFollowup.status === 200 && Boolean((browserFollowup.body || {}).task), 
+      browserFollowup.status === 200 && Boolean((browserFollowup.body || {}).answer) &&
+      Boolean(browserFollowup.body.answer.task),
       browserFollowup.text.slice(0, 160));
     const portalListingData = { supplierEmail: "browser.s1@example.com",
       otherSupplierEmail: "browser.s2@example.com",

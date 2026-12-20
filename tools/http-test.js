@@ -1717,11 +1717,12 @@ async function ownerListsTest() {
       body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
         title: "Ask the supplier for the mill certificate", dueDate: "2026-12-30",
         requestId: "case-task-owner-1" }) });
-    const caseTaskId = String((caseForA.body && caseForA.body.task &&
-      caseForA.body.task.id) || "");
+    const caseTaskId = String((caseForA.body && caseForA.body.answer &&
+      caseForA.body.answer.task && caseForA.body.answer.task.id) || "");
     ok("the owner adds a follow-up to the case of an account",
       caseForA.status === 200 && caseTaskId.indexOf("CT-") === 0 &&
-      caseForA.body.progress && caseForA.body.progress.tasks.open === 1,
+      caseForA.body.answer && caseForA.body.answer.progress &&
+      caseForA.body.answer.progress.tasks.open === 1,
       caseForA.text.slice(0, 160));
     const aCaseCopy = (await askL("/api/state", { headers: { cookie: a.cookie } }))
       .body.data.requests.filter(function (row) { return row.id === ownRequest2Id; })[0] || {};
@@ -1770,8 +1771,8 @@ async function ownerListsTest() {
       body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
         title: "Send the packing list", dueDate: "2026-12-31",
         requestId: "case-task-a-1" }) });
-    const aOwnTaskId = String((aOwnTask.body && aOwnTask.body.task &&
-      aOwnTask.body.task.id) || "");
+    const aOwnTaskId = String((aOwnTask.body && aOwnTask.body.answer &&
+      aOwnTask.body.answer.task && aOwnTask.body.answer.task.id) || "");
     ok("the account adds and closes a follow-up on its own case",
       aOwnTask.status === 200 && aOwnTaskId.indexOf("CT-") === 0 &&
       (await askL("/api/action", { method: "POST", headers: a,
@@ -1793,9 +1794,10 @@ async function ownerListsTest() {
         taskId: caseTaskId, reason: "the supplier sent it with the offer",
         requestId: "case-task-a-4" }) });
     ok("the account drops a follow-up of its own case with its reason",
-      aDroppedOk.status === 200 && aDroppedOk.body.task &&
-      aDroppedOk.body.task.status === "cancelled" &&
-      aDroppedOk.body.task.why === "the supplier sent it with the offer",
+      aDroppedOk.status === 200 && aDroppedOk.body.answer &&
+      aDroppedOk.body.answer.task &&
+      aDroppedOk.body.answer.task.status === "cancelled" &&
+      aDroppedOk.body.answer.task.why === "the supplier sent it with the offer",
       aDroppedOk.text.slice(0, 160));
 
 

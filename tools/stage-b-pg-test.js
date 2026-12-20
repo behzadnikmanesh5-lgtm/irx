@@ -553,14 +553,14 @@ async function main() {
       body: JSON.stringify({ type: "case-task-add", caseId: crudCaseId,
         title: "PG follow-up before the restart", dueDate: "2026-12-30",
         requestId: "pg-case-task-b" }) });
-    const pgTaskId = String((pgTaskAdd.body && pgTaskAdd.body.task &&
-      pgTaskAdd.body.task.id) || "");
+    const pgTaskId = String((pgTaskAdd.body && pgTaskAdd.body.answer &&
+      pgTaskAdd.body.answer.task && pgTaskAdd.body.answer.task.id) || "");
     const pgTaskTwo = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "case-task-add", caseId: crudCaseId,
         title: "PG dropped follow-up", requestId: "pg-case-task-b-2" }) });
-    const pgTaskTwoId = String((pgTaskTwo.body && pgTaskTwo.body.task &&
-      pgTaskTwo.body.task.id) || "");
+    const pgTaskTwoId = String((pgTaskTwo.body && pgTaskTwo.body.answer &&
+      pgTaskTwo.body.answer.task && pgTaskTwo.body.answer.task.id) || "");
     const pgTaskDone = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "case-task-done", caseId: crudCaseId,
@@ -573,10 +573,13 @@ async function main() {
     ok("a follow-up is added, closed and dropped on a case before the restart",
       pgTaskAdd.status === 200 && pgTaskId.indexOf("CT-") === 0 &&
       pgTaskTwo.status === 200 && pgTaskDone.status === 200 &&
-      pgTaskDone.body.task.status === "done" && pgTaskDrop.status === 200 &&
-      pgTaskDrop.body.task.status === "cancelled" &&
-      pgTaskDrop.body.progress.tasks.done === 1 &&
-      pgTaskDrop.body.progress.tasks.cancelled === 1,
+      pgTaskDone.body.answer && pgTaskDone.body.answer.task &&
+      pgTaskDone.body.answer.task.status === "done" &&
+      pgTaskDrop.status === 200 && pgTaskDrop.body.answer &&
+      pgTaskDrop.body.answer.task &&
+      pgTaskDrop.body.answer.task.status === "cancelled" &&
+      pgTaskDrop.body.answer.progress.tasks.done === 1 &&
+      pgTaskDrop.body.answer.progress.tasks.cancelled === 1,
       [pgTaskAdd.status, pgTaskDone.status, pgTaskDrop.status].join(","));
     ok("another account cannot add a follow-up to account B's case",
       (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
@@ -2202,20 +2205,40 @@ async function main() {
       { headers: { cookie: ownerCookie } });
     const ownerStillOutbox = (ownerForOutbox.body && ownerForOutbox.body.data &&
       ownerForOutbox.body.data.outbox) || [];
+    /* The suppliers, offers and threads of a case are the owner's file, not the
+       account's: account B reads its own case as a buyer (suppliers as letters,
+       no thread, no supplier id), while the owner's desk reads the whole record
+       with both suppliers, the offer and both threads. */
+    const ownerCaseBRow = ((ownerForOutbox.body && ownerForOutbox.body.data &&
+      ownerForOutbox.body.data.requests) || []).filter(function (one) {
+      return one && one.id === caseBId;
+    })[0] || {};
     ok("the case suppliers, offers, threads and the reviewed message survive the restart",
-      crudStillCaseB.suppliers && crudStillCaseB.suppliers.length === 2 &&
-      crudStillCaseB.offers && crudStillCaseB.offers.length === 1 &&
-      crudStillCaseB.threads && crudStillCaseB.threads["SUP-1"] &&
-      crudStillCaseB.threads["SUP-1"][0].text === "PG supplier A thread" &&
-      crudStillCaseB.threads["SUP-2"] &&
-      crudStillCaseB.threads["SUP-2"][0].text === "PG supplier B thread" &&
+      ownerCaseBRow.suppliers && ownerCaseBRow.suppliers.length === 2 &&
+      ownerCaseBRow.offers && ownerCaseBRow.offers.length === 1 &&
+      ownerCaseBRow.threads && ownerCaseBRow.threads["SUP-1"] &&
+      ownerCaseBRow.threads["SUP-1"][0].text === "PG supplier A thread" &&
+      ownerCaseBRow.threads["SUP-2"] &&
+      ownerCaseBRow.threads["SUP-2"][0].text === "PG supplier B thread" &&
+      ownerCaseBRow.progress && ownerCaseBRow.progress.total === 17 &&
       crudStillHeld.id === heldMessageId && crudStillHeld.held === false &&
       crudStillHeld.reviewDecision === "release" &&
       ownerStillOutbox.filter(function (one) {
         return one && one.messageId === heldMessageId;
       }).length === 1,
-      JSON.stringify([crudStillCaseB.id, crudStillHeld.id, ownerStillOutbox.length])
+      JSON.stringify([ownerCaseBRow.id, crudStillHeld.id, ownerStillOutbox.length])
         .slice(0, 180));
+    ok("the account reads its own case as a buyer: letters for suppliers and no thread",
+      crudStillCaseB.id === caseBId &&
+      Array.isArray(crudStillCaseB.suppliers) && crudStillCaseB.suppliers.length === 2 &&
+      crudStillCaseB.suppliers.every(function (one) { return typeof one === "string"; }) &&
+      crudStillCaseB.threads === undefined &&
+      crudStillCaseB.progress && crudStillCaseB.progress.total === 17 &&
+      (crudStillCaseB.offers || []).every(function (one) {
+        return one.supplierId === undefined;
+      }),
+      JSON.stringify([crudStillCaseB.suppliers, crudStillCaseB.threads,
+        crudStillCaseB.progress]).slice(0, 200));
     const negStill = await ask(port2, "/api/negotiations?id=" + encodeURIComponent(negId),
       { headers: { cookie: b.cookie } });
     ok("the negotiation thread, its two sides and its closing survive the restart",
