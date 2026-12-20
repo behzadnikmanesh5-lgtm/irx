@@ -406,34 +406,25 @@ async function meetingsScenario(page, viewport) {
     "t.indexOf('waiting for the owner')>=0;})()", 10000);
   ok(label + ": a sensitive meeting is created waiting for the owner", flagged && waiting);
   if (waiting) {
-    const refused = await page.ev("(function(){var bs=document.querySelectorAll('[data-open]');" +
-      "for(var i=0;i<bs.length;i++){var card=bs[i].closest('.card');" +
-      "if(card&&card.textContent.indexOf('Browser sensitive room')>=0){bs[i].click();return true;}}" +
-      "return false;})()");
-    const approve = await page.waitFor("document.querySelectorAll('[data-approve]').length > 0", 8000);
-    const whyNot = approve ? "" : await page.ev("(function(){var cards=document.querySelectorAll('#app .card');" +
+    /* The owner's act is beside the card: the page asks for the note, and the
+       answer is what the record keeps. */
+    const offered = await page.waitFor("document.querySelectorAll('[data-approve]').length > 0", 8000);
+    const whyNot = offered ? "" : await page.ev("(function(){var cards=document.querySelectorAll('#app .card');" +
       "var hit='';for(var i=0;i<cards.length;i++){if(cards[i].textContent.indexOf('Browser sensitive room')>=0)" +
       "{hit=String(cards[i].textContent||'').replace(/\\s+/g,' ').slice(0,140);}}" +
-      "return JSON.stringify({cards:cards.length,opened:[].filter.call(" +
-      "document.querySelectorAll('[data-open]'),function(b){return b.textContent.indexOf('close')>=0||" +
-      "b.textContent.indexOf('بستن')>=0;}).length,hit:hit});})()");
+      "return JSON.stringify({cards:cards.length,buttons:document.querySelectorAll('#app .card button').length," +
+      "hit:hit});})()");
     ok(label + ": the owner is offered the opening act on the waiting meeting",
-      refused === true && approve === true, String(whyNot).slice(0, 220));
-    const beforeRemind = await page.ev("(function(){var t=document.body.textContent||'';" +
-      "return t.indexOf('waiting for the owner')>=0;})()");
-    /* The page asks the owner for a note before it opens the meeting: the prompt
-       is answered here, and the answer is what the record keeps. */
+      offered === true, String(whyNot).slice(0, 220));
+    if (!offered) return;
     await page.ev("(function(){window.prompt=function(){return 'opened in the browser test';};" +
       "var b=document.querySelector('[data-approve]');if(b)b.click();return true;})()");
-    await page.waitFor("(function(){var t=document.body.textContent||'';" +
-      "return t.indexOf('opened by the owner')>=0;})()", 10000);
-    const openedNow = await page.ev("(function(){var t=document.body.textContent||'';" +
-      "return {opened:t.indexOf('opened by the owner')>=0," +
-      "waiting:t.indexOf('waiting for the owner')>=0," +
-      "approve:document.querySelectorAll('[data-approve]').length};})()");
+    const openedOk = await page.waitFor("(function(){var t=document.body.textContent||'';" +
+      "return t.indexOf('opened by the owner')>=0 && t.indexOf('waiting for the owner')<0;})()", 10000);
+    const openedNow = await page.ev("(function(){return {opened:document.body.textContent.indexOf(" +
+      "'opened by the owner')>=0,approve:document.querySelectorAll('[data-approve]').length};})()");
     ok(label + ": the owner opens the sensitive meeting and the waiting note is gone",
-      beforeRemind === true && openedNow && openedNow.opened === true &&
-      openedNow.approve === 0,
+      openedOk === true && openedNow && openedNow.opened === true && openedNow.approve === 0,
       JSON.stringify(openedNow).slice(0, 160));
     await layout(page, label + " sensitive meeting");
     await page.shot("meetings-" + viewport.name + "-sensitive");
