@@ -2180,7 +2180,7 @@ async function contractAccounting(dealId, who) {
 
 async function withContractAccounting(result, who) {
   if (!result || !result.ok) return result;
-  if (result.contract) result.accounting = await contractAccounting(result.contract.dealId, who);
+  if (result.contract) result.contract.accounting = await contractAccounting(result.contract.dealId, who);
   if (Array.isArray(result.contracts)) {
     for (let i = 0; i < result.contracts.length; i += 1) {
       result.contracts[i].accounting = await contractAccounting(result.contracts[i].dealId, who);
