@@ -6680,6 +6680,56 @@ async function identityTest() {
         body: JSON.stringify({ action: "active", id: "USR-OWNER", active: false }) })).status === 403,
       "status " + managerAccounts.status);
 
+    /* The other two roles that need a second factor: finance and compliance
+       activate with their own authenticator and sign in with password and code. */
+    for (const one of [
+      { role: "finance", name: "Neda Finance", email: "neda@example.com",
+        password: "cedar-ledger-9", right: "cost:verify", denied: "account:write" },
+      { role: "compliance", name: "Kian Compliance", email: "kian@example.com",
+        password: "amber-ledger-9", right: "doc:verify", denied: "records:write" }
+    ]) {
+      const inviteOne = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+        body: JSON.stringify({ action: "invite", name: one.name, email: one.email,
+          role: one.role }) });
+      const tokenOne = inviteOne.body && inviteOne.body.token;
+      const firstOne = await askI("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: tokenOne, password: one.password }) });
+      const secretOne = firstOne.body && firstOne.body.secret;
+      const wrongOne = await askI("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: tokenOne, password: one.password,
+          mfaSecret: secretOne, code: "000000" }) });
+      const doneOne = await askI("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: tokenOne, password: one.password,
+          mfaSecret: secretOne, code: mfa.code(secretOne, Date.now()) }) });
+      const aloneOne = await askI("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: one.email, password: one.password }) });
+      const loginOne = await askI("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ email: one.email, password: one.password,
+          code: mfa.code(secretOne, Date.now()) }) });
+      const cookieOne = String(loginOne.headers.get("set-cookie") || "").split(";")[0];
+      const meOne = await askI("/api/auth/me", { headers: { cookie: cookieOne } });
+      ok("the " + one.role + " role needs its own authenticator to activate and sign in",
+        inviteOne.status === 200 && firstOne.status === 428 &&
+        firstOne.body && firstOne.body.step === "mfa" && String(secretOne).length >= 10 &&
+        wrongOne.status === 401 &&
+        doneOne.status === 200 && doneOne.body && doneOne.body.account.active === true &&
+        doneOne.body.account.mfa === true && doneOne.body.account.mfaRequired === true &&
+        aloneOne.status === 401 && aloneOne.body && aloneOne.body.mfa === true &&
+        loginOne.status === 200 && loginOne.body && loginOne.body.role === one.role &&
+        loginOne.body.mfa === true,
+        "status " + loginOne.status + " " + loginOne.text.slice(0, 120));
+      ok("the " + one.role + " role carries its rights and not the others",
+        meOne.status === 200 && meOne.body && meOne.body.role === one.role &&
+        meOne.body.rights.indexOf(one.right) >= 0 &&
+        meOne.body.rights.indexOf(one.denied) === -1,
+        String(meOne.body && meOne.body.rights).slice(0, 160));
+    }
+
     /* A role that needs no second factor signs in with one, and is refused what it
        may not do — the table, not the page. */
     const salesInvite = await askI("/api/accounts", { method: "POST", headers: ownerWrite,

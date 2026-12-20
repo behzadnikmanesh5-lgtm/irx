@@ -2872,6 +2872,10 @@ ok("the audit trail can be read, and only read",
     rbacRules.needsSecondFactor("sales") === false &&
     rbacRules.needsSecondFactor("supplier") === false &&
     rbacRules.needsSecondFactor("auditor") === false);
+  ok("finance, compliance and the owner are on the second-factor list too",
+    rbacRules.needsSecondFactor("finance") === true &&
+    rbacRules.needsSecondFactor("compliance") === true &&
+    rbacRules.needsSecondFactor("owner") === true);
   const tradeInvite = await accounts.create({ name: "Nima Rahimi",
     email: "nima@example.com", role: "trade" }, "owner");
   const tradeFirst = await accounts.accept({ token: tradeInvite.token,
