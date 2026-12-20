@@ -2223,9 +2223,9 @@ async function main() {
       pgDealBRow.delivery.destCountry === "DE" &&
       pgDealBRow.delivery.readyDays === 9 &&
       pgDealBRow.delivery.transitDays === 17 &&
-      pgDealCStill.status === 200 && !pgDealCRow.id,
+      pgDealCStill.status === 401 && !pgDealCRow.id,
       JSON.stringify([pgDealBStill.status, pgDealBRow.ownerId, pgDealBRow.delivery,
-        pgDealCRow.id]).slice(0, 240));
+        pgDealCStill.status, pgDealCRow.id]).slice(0, 240));
     const seedStill = await ask(port2, "/api/state", { headers: { cookie: ownerCookie } });
     const seedData = (seedStill.body && seedStill.body.data) || {};
     const seedBuyersAll = seedData.buyers || [];

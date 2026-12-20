@@ -1679,7 +1679,7 @@ async function ownerListsTest() {
     const ownRequest2Id = String(ownRequest2.body.id || "");
     const ownerOffer = await askL("/api/action", { method: "POST", headers: owner,
       body: JSON.stringify({ type: "offer-create", caseId: ownRequest2Id,
-        side: "supplier", supplierId: "SUP-000001", price: "900", currency: "USD",
+        side: "supplier", supplierId: "SUP-000003", price: "900", currency: "USD",
         incoterm: "FOB", readyDays: 4, transitDays: 8,
         requestId: "lists-owner-offer-2" }) });
     const ownerOfferId = String((ownerOffer.body && ownerOffer.body.id) || "");
