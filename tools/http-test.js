@@ -1305,6 +1305,32 @@ async function collectionLedgerTest() {
       ownerTwo.role === "owner" &&
       ownerTwoId.indexOf("USR-") === 0 && ownerTwoId !== "USR-OWNER",
       "status " + ownerTwoLogin.status + " " + ownerTwoLogin.text.slice(0, 120));
+    /* A trade account at the stage gate: its role may write a cost but, at the
+       invoice's stage, only the owner voids. */
+    const tradeInvite = await askC("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Tara Trade",
+        email: "tara.trade@example.com", role: "trade" }) });
+    let tradeToken = "";
+    try { tradeToken = String(JSON.parse(tradeInvite.text).token || ""); } catch (err) {}
+    const tradeFirst = await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: tradeToken, password: "trade-check-9" }) });
+    let tradeSecret = "";
+    try { tradeSecret = String(JSON.parse(tradeFirst.text).secret || ""); } catch (err) {}
+    await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: tradeToken, password: "trade-check-9",
+        mfaSecret: tradeSecret, code: mfa.code(tradeSecret, Date.now()) }) });
+    const tradeLogin = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "tara.trade@example.com", password: "trade-check-9",
+        code: mfa.code(tradeSecret, Date.now()) }) });
+    const tradeCookie = String(tradeLogin.headers.get("set-cookie") || "").split(";")[0];
+    const tradeHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: tradeCookie };
+    ok("a trade account is active for the stage gate",
+      tradeInvite.status === 200 && tradeFirst.status === 428 && tradeLogin.status === 200 &&
+      Boolean(tradeCookie), "status " + tradeLogin.status);
     const tck = await askC("/api/tickets", { method: "POST", headers: salesHeaders,
       body: JSON.stringify({ action: "create", subject: "Question on a request",
         message: "When is the quote expected?" }) });
@@ -1405,6 +1431,32 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "issue", id: invId }) });
     ok("the invoice is issued", issuedInv.status === 200 &&
       issuedInv.text.indexOf('"status":"issued"') >= 0, issuedInv.text.slice(0, 120));
+    /* ---- the stage gate: a draft invoice takes no payment (400, naming the
+       stage), only the owner voids at its stage (403 with cost:final), and the
+       refusal is written in the audit trail with its stage and source ---- */
+    const invDraft = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 1000, dueDate: "2026-04-01" }) });
+    let invDraftId = "";
+    try { invDraftId = String(JSON.parse(invDraft.text).invoice.id || ""); } catch (err) {}
+    const payDraft = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invDraftId, paymentId: "I-DRAFT",
+        amount: 100, ref: "R-DRAFT", eventId: "H-DRAFT" }) });
+    ok("a payment on a draft invoice is refused by its stage and names the stage",
+      invDraft.status === 200 && payDraft.status === 400 &&
+      payDraft.text.indexOf('"stage":"draft"') >= 0 &&
+      payDraft.text.indexOf('"stageRefused":true') >= 0, payDraft.text.slice(0, 160));
+    const voidByTrade = await askC("/api/invoices", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "void", id: invId, reason: "not the owner" }) });
+    ok("only the owner voids an invoice at its stage: another role is refused with its right",
+      voidByTrade.status === 403 &&
+      voidByTrade.text.indexOf('"permission":"cost:final"') >= 0,
+      voidByTrade.text.slice(0, 160));
+    const stageAudit = await askC("/api/audit?limit=100", { headers: { cookie: cookie } });
+    ok("the stage refusal is written in the audit trail with its stage and source",
+      stageAudit.status === 200 && stageAudit.text.indexOf('"source":"stage"') >= 0 &&
+      stageAudit.text.indexOf("pay invoice in stage draft") >= 0,
+      stageAudit.text.slice(0, 200));
     ok("a seller cannot pay an invoice",
       (await askC("/api/invoices", { method: "POST", headers: salesHeaders,
         body: JSON.stringify({ action: "pay", id: invId, paymentId: "I-1", amount: 100,

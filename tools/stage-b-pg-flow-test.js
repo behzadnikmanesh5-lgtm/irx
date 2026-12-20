@@ -1114,6 +1114,25 @@ async function main() {
       ctrAfter.body.contract.archivedReason === "pilot flow done",
       ctrAfter.text.slice(0, 260));
 
+    /* The role and stage gate after the restart: the archived contract takes no
+       new version, the refusal names its stage, and the refusal is written in
+       the database audit trail with its source. */
+    const ctrStageRefused = await ask(port2, "/api/contracts", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "revise", id: ctrId }) });
+    ok("pg-flow: the stage gate refuses a new version of the archived contract after the restart",
+      ctrStageRefused.status === 400 &&
+      ctrStageRefused.text.indexOf('"stage":"archived"') >= 0 &&
+      ctrStageRefused.text.indexOf('"stageRefused":true') >= 0,
+      ctrStageRefused.text.slice(0, 200));
+    const stageTrailAfter = await ask(port2, "/api/audit?limit=100",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the stage refusal is written in the database audit trail with its stage and source",
+      stageTrailAfter.status === 200 &&
+      stageTrailAfter.text.indexOf('"source":"stage"') >= 0 &&
+      stageTrailAfter.text.indexOf("revise contract in stage archived") >= 0,
+      stageTrailAfter.text.slice(0, 260));
+
     const docAfter = await ask(port2, "/api/documents?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
     const docRawAfter = await ask(port2, "/api/documents?raw=" + encodeURIComponent(docId),

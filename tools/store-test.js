@@ -457,6 +457,72 @@ async function main() {
     decision: "release", who: payWho });
   assert.strictEqual(roomCtrAgain.conflict, true, "a reviewed contract takes no second review");
 
+  /* ---- round 65: role and stage access control (row 183) through the store ----
+     The stage table is asked before the module: a draft invoice takes no
+     payment (400) and names its stage; a role that may not act at that stage
+     is refused (403) with its permission; a draft contract is not accepted;
+     and each refusal is written in the audit trail with its stage. ---- */
+  const stageFinance = { id: "USR-STAGE-FIN", role: "finance" };
+  const stageComp = { id: "USR-STAGE-COMP", role: "compliance" };
+  const stagedInv = await store.invoiceCreate({ dealId: "DEAL-STAGE", currency: "USD",
+    amount: 900, dueDate: "2027-02-01", who: stageOwner });
+  assert.strictEqual(stagedInv.ok, true, "an invoice is drafted for the stage gate");
+  const stagePayDraft = await store.invoicePay({ id: stagedInv.invoice.id, paymentId: "STG-1",
+    amount: 100, ref: "STG-R1", eventId: "STG-E1", who: stageFinance });
+  assert.strictEqual(stagePayDraft.status, 400,
+    "a draft invoice takes no payment through the stage gate");
+  assert.strictEqual(stagePayDraft.stage, "draft", "the refusal names the stage it is in");
+  assert.strictEqual(stagePayDraft.stageRefused, true, "the refusal is the stage gate's");
+  const stageIssue = await store.invoiceIssue({ id: stagedInv.invoice.id, who: stageFinance });
+  assert.strictEqual(stageIssue.ok, true, "the draft invoice is issued through the stage gate");
+  const stageVoidOther = await store.invoiceVoid({ id: stagedInv.invoice.id,
+    reason: "stage gate", who: stageFinance });
+  assert.strictEqual(stageVoidOther.status, 403,
+    "a role that is not the owner is refused the void at its stage");
+  assert.strictEqual(stageVoidOther.permission, "cost:final",
+    "the stage refusal names the missing right");
+  const stagePay = await store.invoicePay({ id: stagedInv.invoice.id, paymentId: "STG-2",
+    amount: 100, ref: "STG-R2", eventId: "STG-E2", who: stageFinance });
+  assert.strictEqual(stagePay.ok, true, "an issued invoice takes the payment of a finance account");
+  const stageTrail = await store.auditTrail(60);
+  assert.ok((stageTrail.trail || []).some(function (one) {
+    return one.action === "access.denied" && one.source === "stage" &&
+      one.table === "invoice" && one.recordId === stagedInv.invoice.id &&
+      String(one.note || "").indexOf("pay invoice in stage draft") >= 0;
+  }), "the stage refusal is written in the audit trail with its stage");
+
+  const stageCtr = await store.contractCreate({ requestId: roomCase.id, supplierId: "SUP-2",
+    kind: "contract", title: "Stage gate contract", terms: ["FOB Bandar Abbas"],
+    who: payWho });
+  assert.strictEqual(stageCtr.ok, true, "the contract draft for the stage gate is made");
+  const stageAcceptDraft = await store.contractAccept({ id: stageCtr.contract.id,
+    side: "buyer", who: payWho });
+  assert.strictEqual(stageAcceptDraft.status, 400, "only a final contract is accepted");
+  assert.strictEqual(stageAcceptDraft.stage, "draft", "the refusal names the draft stage");
+  const stageEditComp = await store.contractEdit({ id: stageCtr.contract.id,
+    title: "Not the writer", who: stageComp });
+  assert.strictEqual(stageEditComp.status, 403,
+    "a role that may not write a document edits no draft at its stage");
+  assert.strictEqual(stageEditComp.permission, "doc:write",
+    "the edit refusal names the document right");
+
+  const stageTicket = await store.ticketCreate({ subject: "Stage gate ticket",
+    message: "A ticket for the stage gate", who: paySales });
+  assert.strictEqual(stageTicket.ok, true, "a ticket is opened for the stage gate");
+  const stageTicketId = stageTicket.ticket.id;
+  const stageClosed = await store.ticketClose({ id: stageTicketId,
+    reason: "closed for the stage gate", who: paySales });
+  assert.strictEqual(stageClosed.ok, true, "the ticket closes at its stage");
+  const stageReplyClosed = await store.ticketReply({ id: stageTicketId,
+    message: "A reply after it is closed", who: paySales });
+  assert.strictEqual(stageReplyClosed.status, 400,
+    "a closed ticket takes no reply through the stage gate");
+  assert.strictEqual(stageReplyClosed.stage, "closed", "the reply refusal names the closed stage");
+  const stageCloseTwice = await store.ticketClose({ id: stageTicketId,
+    reason: "again", who: paySales });
+  assert.strictEqual(stageCloseTwice.duplicate, true,
+    "closing a ticket twice stays the module's own conflict");
+
   /* disclosure control through the store: only the named fields leave */
   const discCase = await store.requestOpen({ product: "Saffron", qty: 5, unit: "kg",
     path: "export", deliveryPlace: "Tehran warehouse, call +98 912 111 2233",

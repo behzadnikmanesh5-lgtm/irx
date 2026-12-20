@@ -38,6 +38,7 @@ const finance = require("./finance.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
+const stage = require("./stage.js");
 const db = require("./db.js");
 const auth = require("./auth.js");
 const mfa = require("./mfa.js");
@@ -2583,6 +2584,30 @@ function guarded(fn) {
   };
 }
 
+/* A change judged by the stage table (server/stage.js) before its module runs:
+   a role that may not act at the record's stage is 403, a record in a stage
+   that does not take the change is 400. The refusal is written in the same
+   trail as the changes (access.denied, source "stage"), so an attempt to act
+   on a record at a stage the role may not act on is visible instead of silent. */
+function stageGate(family, action, fn) {
+  return async function (input) {
+    const body = input && typeof input === "object" ? input : {};
+    const who = body.who || {};
+    const gate = await stage.check(family, action, body);
+    if (!gate.ok) {
+      try {
+        await recordEvent({ action: "access.denied",
+          actor: who.id || who.role || "anonymous", role: who.role || "none",
+          result: "refused", recordTable: family, recordId: String(body.id || ""),
+          source: "stage",
+          note: action + " " + family + " in stage " + (gate.stage || "") + ": " + gate.error });
+      } catch (err) { /* the trail never blocks the refusal itself */ }
+      return gate;
+    }
+    return fn.apply(null, arguments);
+  };
+}
+
 module.exports = {
   init: init,
   environment: environment,
@@ -2671,13 +2696,13 @@ module.exports = {
   sanctionClear: guarded(sanctionClear),
   contractList: contractList,
   contractCreate: guarded(contractCreate),
-  contractEdit: guarded(contractEdit),
-  contractFinalize: guarded(contractFinalize),
-  contractRevise: guarded(contractRevise),
-  contractAccept: guarded(contractAccept),
-  contractObligation: guarded(contractObligation),
-  contractArchive: guarded(contractArchive),
-  contractReview: guarded(contractReview),
+  contractEdit: guarded(stageGate("contract", "edit", contractEdit)),
+  contractFinalize: guarded(stageGate("contract", "finalize", contractFinalize)),
+  contractRevise: guarded(stageGate("contract", "revise", contractRevise)),
+  contractAccept: guarded(stageGate("contract", "accept", contractAccept)),
+  contractObligation: guarded(stageGate("contract", "obligation", contractObligation)),
+  contractArchive: guarded(stageGate("contract", "archive", contractArchive)),
+  contractReview: guarded(stageGate("contract", "review", contractReview)),
   disclosureMark: guarded(disclosureMark),
   disclosureRelease: guarded(disclosureRelease),
   disclosureRead: disclosureRead,
@@ -2698,7 +2723,7 @@ module.exports = {
   partyLink: guarded(partyLink),
   documentList: documentList,
   documentCreate: guarded(documentCreate),
-  documentVerify: guarded(documentVerify),
+  documentVerify: guarded(stageGate("document", "verify", documentVerify)),
   documentFile: documentFile,
   matchRequest: matchRequest,
   acqList: acqList,
@@ -2730,20 +2755,20 @@ module.exports = {
   aiPolicyCheck: aiPolicyCheck,
   logisticList: logisticList,
   logisticCreate: guarded(logisticCreate),
-  logisticEvent: guarded(logisticEvent),
+  logisticEvent: guarded(stageGate("shipment", "event", logisticEvent)),
   ticketList: ticketList,
   ticketCreate: guarded(ticketCreate),
-  ticketReply: guarded(ticketReply),
-  ticketClose: guarded(ticketClose),
+  ticketReply: guarded(stageGate("ticket", "reply", ticketReply)),
+  ticketClose: guarded(stageGate("ticket", "close", ticketClose)),
   commissionTruth: commissionTruth,
   invoiceList: invoiceList,
   invoiceCreate: guarded(invoiceCreate),
-  invoiceIssue: guarded(invoiceIssue),
-  invoicePay: guarded(invoicePay),
-  invoiceChequeAdd: guarded(invoiceChequeAdd),
-  invoiceChequeClear: guarded(invoiceChequeClear),
-  invoiceChequeBounce: guarded(invoiceChequeBounce),
-  invoiceVoid: guarded(invoiceVoid),
+  invoiceIssue: guarded(stageGate("invoice", "issue", invoiceIssue)),
+  invoicePay: guarded(stageGate("invoice", "pay", invoicePay)),
+  invoiceChequeAdd: guarded(stageGate("invoice", "cheque-add", invoiceChequeAdd)),
+  invoiceChequeClear: guarded(stageGate("invoice", "cheque-clear", invoiceChequeClear)),
+  invoiceChequeBounce: guarded(stageGate("invoice", "cheque-bounce", invoiceChequeBounce)),
+  invoiceVoid: guarded(stageGate("invoice", "void", invoiceVoid)),
   sessionEnd: guarded(sessionEnd),
   sessionRevokeAll: guarded(sessionRevokeAll),
   sessionStart: ownerSessionStart,
