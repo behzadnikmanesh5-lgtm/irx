@@ -506,8 +506,8 @@ async function contractDealScenario(page, viewport) {
     body: JSON.stringify({ product: "Saffron deal " + key, qty: 5, unit: "kg",
       path: "export", destCountry: "DE" }) });
   const caseId = String((caseMade.body || {}).id || "");
-  const supplierAdded = await ask("/api/action", { method: "POST", headers: ownerH,
-    body: JSON.stringify({ type: "supplier-add", id: caseId, supplierId: supplierId }) });
+  const supplierAdded = await ask("/api/requests", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ action: "supplier-add", id: caseId, supplierId: supplierId }) });
   const offerMade = await ask("/api/action", { method: "POST", headers: ownerH,
     body: JSON.stringify({ type: "offer-create", caseId: caseId, side: "supplier",
       supplierId: supplierId, price: 4200, currency: "USD",
