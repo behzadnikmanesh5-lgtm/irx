@@ -885,6 +885,24 @@ async function main() {
       JSON.stringify([auctionRfqLater.status, laterBuyer.id,
         laterCase.buyerId]).slice(0, 200));
 
+    /* ---- 10e. The owner's AI policy is a record of this database: limited to
+       offers, it is written in meta before the restart, governs the assistant,
+       and is read back and still governs it after the restart. ---- */
+    const polBefore = await ask(port1, "/api/policy", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ mode: "limited", stages: ["offer"], note: "pg flow policy" }) });
+    const polMeta = await pool.query("select value from meta where key = $1", ["irx:policy:ai"]);
+    const asstBlockedBefore = await ask(port1, "/api/assistant", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ text: "hello", stage: "meeting" }) });
+    const asstOfferBefore = await ask(port1, "/api/assistant", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ text: "hello", stage: "offer" }) });
+    ok("pg-flow: the owner's AI policy is written to the database and limits the assistant to its stages",
+      polBefore.status === 200 && polBefore.body.policy.mode === "limited" &&
+      polMeta.rows.length === 1 &&
+      String(polMeta.rows[0].value).indexOf('"stages":["offer"]') >= 0 &&
+      asstBlockedBefore.status === 403 && asstOfferBefore.status === 200,
+      JSON.stringify([polBefore.status, polMeta.rows.length, asstBlockedBefore.status,
+        asstOfferBefore.status]).slice(0, 220));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -904,6 +922,21 @@ async function main() {
     ok("pg-flow: the owner signs in again after the restart",
       owner2.status === 200 && Boolean(owner2.cookie), owner2.status + "");
     if (!owner2.cookie) return;
+
+    /* The AI policy reads back from the database after the restart and still
+       limits the assistant to the stage the owner named. */
+    const polAfter = await ask(port2, "/api/policy", { headers: { cookie: owner2.cookie } });
+    const asstBlockedAfter = await ask(port2, "/api/assistant", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ text: "hello", stage: "meeting" }) });
+    ok("pg-flow: the AI policy reads back from the database after the restart and still limits the assistant",
+      polAfter.status === 200 && polAfter.body.policy.mode === "limited" &&
+      (polAfter.body.policy.stages || []).length === 1 &&
+      polAfter.body.policy.stages[0] === "offer" &&
+      polAfter.body.policy.note === "pg flow policy" &&
+      polAfter.body.policy.default === false && asstBlockedAfter.status === 403,
+      JSON.stringify([polAfter.status, polAfter.body && polAfter.body.policy,
+        asstBlockedAfter.status]).slice(0, 240));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */
@@ -1186,6 +1219,15 @@ async function main() {
       }),
       "missing after restart: " + missingAfter.join(", ") +
         " (trail " + trailAfter.length + ")");
+    ok("pg-flow: the owner's AI policy change is in the audit trail with its actor, source and note",
+      trailAfter.some(function (one) {
+        return one.action === "policy.ai.set" && one.recordId === "policy.ai" &&
+          one.role === "owner" && one.source === "policy" &&
+          String(one.note || "") === "pg flow policy";
+      }),
+      trailAfter.filter(function (one) { return one.action === "policy.ai.set"; })
+        .map(function (one) { return one.action + ":" + one.recordId + ":" + one.source; })
+        .join(", ").slice(0, 160));
 
     /* ---- 11b. The outbox row after the restart: read back from the table, a
        relay with no channel makes no attempt and loses nothing ---- */

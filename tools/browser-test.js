@@ -1549,6 +1549,32 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the security page reads the security checks from the server with no error",
     secShown && secOut && secOut.rows >= 4 && secOut.err === "" &&
     secOut.width <= secOut.inner + 1, JSON.stringify(secOut));
+  /* the owner's AI policy: saved from the security page, read back from the
+     server on the same page, and the assistant answers 403 at a stage the
+     policy leaves out; then the owner sets it back to allowed */
+  const polFormShown = await page.waitFor("document.getElementById('polForm') !== null", 8000);
+  await page.fillAndSubmit("#polForm", { polMode: "limited", polStages: "offer",
+    polNote: "browser policy check" });
+  const polShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('Current policy: limited to stages')>=0 && " +
+    "t.indexOf('Stages (comma separated): offer')>=0 && " +
+    "t.indexOf('browser policy check')>=0;})()", 8000);
+  const polBlocked = await page.ev("(async function(){var r=await fetch('/api/assistant'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({text:'hello',stage:'meeting'})});" +
+    "return {status:r.status};})()");
+  const polOffered = await page.ev("(async function(){var r=await fetch('/api/assistant'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({text:'hello',stage:'offer'})});" +
+    "return {status:r.status};})()");
+  ok(label + ": the owner's AI policy is saved from the page and blocks the assistant outside its stages",
+    polFormShown && polShown && polBlocked && polBlocked.status === 403 &&
+    polOffered && polOffered.status === 200,
+    JSON.stringify([polFormShown, polShown, polBlocked, polOffered]).slice(0, 200));
+  await page.fillAndSubmit("#polForm", { polMode: "allowed", polStages: "", polNote: "" });
+  const polBack = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;return (v.textContent||'').indexOf('Current policy: allowed')>=0;})()", 8000);
+  ok(label + ": the owner sets the AI policy back to allowed", polBack === true);
   /* the email management page reads the correspondence and the outbox from the
      server, and queues one internal test row that no channel can hand to a person */
   await page.ev("location.hash = '#/emailMgmt'");

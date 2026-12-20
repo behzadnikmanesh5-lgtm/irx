@@ -1196,6 +1196,20 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ text: "hello" }) });
     const assistantOffer = await askC("/api/assistant", { method: "POST", headers: owner,
       body: JSON.stringify({ text: "hello", stage: "offer" }) });
+    const policyAnon = await askC("/api/policy", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ mode: "allowed" }) });
+    const policyBySales = await askC("/api/policy", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ mode: "prohibited", note: "not the owner" }) });
+    const policyReadBySales = await askC("/api/policy", { headers: { cookie: salesCookie } });
+    ok("only the owner sets the AI policy: the change needs the session, a scoped account reads it and is refused the write",
+      policyAnon.status === 401 && policyBySales.status === 403 &&
+      policyBySales.text.indexOf('"permission":"policy:owner"') >= 0 &&
+      policyReadBySales.status === 200 &&
+      policyReadBySales.text.indexOf('"mode":"limited"') >= 0 &&
+      policyReadBySales.text.indexOf('"note":"offers only"') >= 0,
+      JSON.stringify([policyAnon.status, policyBySales.status,
+        policyReadBySales.status]).slice(0, 200));
     const policyAllowed = await askC("/api/policy", { method: "POST", headers: owner,
       body: JSON.stringify({ mode: "allowed", note: "all stages" }) });
     const assistantAllowed = await askC("/api/assistant", { method: "POST", headers: owner,
