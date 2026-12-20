@@ -478,7 +478,7 @@ async function meetingsScenario(page, viewport) {
    without a deal and edits it onto that deal, finalises and revises it so the
    new version keeps the link, and a supplier account without cost:read reads
    the contract with no accounting summary. ---- */
-async function contractDealScenario(page, viewport) {
+async function contractDealScenario(page, viewport, cdp) {
   const label = "contract-deal/" + viewport.name;
   const key = viewport.name + "-" + Date.now().toString(36);
   page.errors.length = 0;
@@ -624,17 +624,26 @@ async function contractDealScenario(page, viewport) {
       JSON.stringify([invite.status, accepted.status, supplierLogin.status]).slice(0, 160));
     return;
   }
-  await page.ev("document.cookie = " + JSON.stringify(supplierLogin.cookie + "; path=/") + ";");
-  await page.goto("/irx-command.html");
-  const supplierReady = await page.waitFor("document.getElementById('view') !== null", 10000);
-  await page.ev("location.hash = '#/contracts'");
-  await page.waitFor("document.querySelector('[data-room-act=ctr-load]') !== null", 8000);
-  await page.ev("(function(){var b=document.querySelector('[data-room-act=ctr-load]');" +
-    "if(b)b.click();return Boolean(b);})()");
-  const supplierSees = await page.waitFor("(function(){var v=document.getElementById('view');" +
-    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
-    JSON.stringify(withDealTitle) + ")>=0;})()", 10000);
-  const supplierText = await page.ev("String((document.getElementById('view')||{}).textContent||'')");
+  const supPage = await openPage(cdp, viewport);
+  let supplierReady = false;
+  let supplierSees = false;
+  let supplierText = "";
+  try {
+    await supPage.goto("/irx-command.html");
+    await supPage.ev("document.cookie = " + JSON.stringify(supplierLogin.cookie + "; path=/") + ";");
+    await supPage.goto("/irx-command.html");
+    supplierReady = await supPage.waitFor("document.getElementById('view') !== null", 10000);
+    supPage.errors.length = 0;
+    await supPage.ev("location.hash = '#/contracts'");
+    await supPage.waitFor("document.querySelector('[data-room-act=ctr-load]') !== null", 8000);
+    await supPage.ev("(function(){var b=document.querySelector('[data-room-act=ctr-load]');" +
+      "if(b)b.click();return Boolean(b);})()");
+    supplierSees = await supPage.waitFor("(function(){var v=document.getElementById('view');" +
+      "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
+      JSON.stringify(withDealTitle) + ")>=0;})()", 10000);
+    supplierText = await supPage.ev("String((document.getElementById('view')||{}).textContent||'')");
+    await cleanErrors(supPage, label + " supplier");
+  } finally { await supPage.dispose(); }
   const noAccounting = String(supplierText || "").indexOf("collected 30,000") === -1 &&
     String(supplierText || "").indexOf("invoiced 40,000") === -1 &&
     String(supplierText || "").indexOf("paid 0") === -1;
@@ -1826,7 +1835,7 @@ async function main() {
       } finally { await pageEight.dispose(); }
       const pageNine = await openPage(cdp, viewport);
       try {
-        await contractDealScenario(pageNine, viewport);
+        await contractDealScenario(pageNine, viewport, cdp);
       } finally { await pageNine.dispose(); }
     }
     await cdp.send("Browser.close", {});
