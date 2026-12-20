@@ -6794,7 +6794,7 @@
     if (bits[0] === "ctr-review") {
       var ctrBody = { action: "review", id: bits[1], decision: bits[2] };
       if (bits[2] === "reject") ctrBody.reason = ledgerValue("ctrReason");
-      roomSend("contracts", "/api/contracts", ctrBody);
+      roomSend("contracts", "/api/contracts", ctrBody, "/api/contracts");
       return;
     }
     if (bits[0] === "san-clear") {
@@ -7269,7 +7269,7 @@
         title: ledgerValue("ctrTitle"),
         amount: ledgerValue("ctrAmount"), currency: ledgerValue("ctrCurrency"),
         terms: ledgerValue("ctrTerms").split("\n"), text: ledgerValue("ctrText"),
-        obligations: ledgerValue("ctrObligations").split("\n") });
+        obligations: ledgerValue("ctrObligations").split("\n") }, "/api/contracts");
     });
     var ctrAct = document.getElementById("ctrActionForm");
     if (ctrAct) ctrAct.addEventListener("submit", function (event) {
@@ -7288,7 +7288,7 @@
         body.act = ledgerValue("ctrObligAct");
         body.note = ledgerValue("ctrObligNote");
       }
-      roomSend("contracts", "/api/contracts", body);
+      roomSend("contracts", "/api/contracts", body, "/api/contracts");
     });
     var sanAdd = document.getElementById("sanAddForm");
     if (sanAdd) sanAdd.addEventListener("submit", function (event) {
