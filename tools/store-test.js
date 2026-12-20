@@ -464,7 +464,9 @@ async function main() {
      and each refusal is written in the audit trail with its stage. ---- */
   const stageFinance = { id: "USR-STAGE-FIN", role: "finance" };
   const stageComp = { id: "USR-STAGE-COMP", role: "compliance" };
-  const stagedInv = await store.invoiceCreate({ dealId: "DEAL-STAGE", currency: "USD",
+  /* The stage invoice is kept in EUR, not USD: the day's USD finance summary
+     asserted further down names the one commission invoice it already knows. */
+  const stagedInv = await store.invoiceCreate({ dealId: "DEAL-STAGE", currency: "EUR",
     amount: 900, dueDate: "2027-02-01", who: stageOwner });
   assert.strictEqual(stagedInv.ok, true, "an invoice is drafted for the stage gate");
   const stagePayDraft = await store.invoicePay({ id: stagedInv.invoice.id, paymentId: "STG-1",

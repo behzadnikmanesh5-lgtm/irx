@@ -1306,23 +1306,29 @@ async function collectionLedgerTest() {
       ownerTwoId.indexOf("USR-") === 0 && ownerTwoId !== "USR-OWNER",
       "status " + ownerTwoLogin.status + " " + ownerTwoLogin.text.slice(0, 120));
     /* A trade account at the stage gate: its role may write a cost but, at the
-       invoice's stage, only the owner voids. */
+       invoice's stage, only the owner voids. The accept route shares one hourly
+       allowance of ten calls with the assistant, so this account proves its
+       authenticator from its own address: the calls of the accounts before it
+       keep their allowance. */
+    const tradeHead = { "content-type": "application/json",
+      "x-forwarded-for": "203.0.113.61" };
     const tradeInvite = await askC("/api/accounts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "invite", name: "Tara Trade",
         email: "tara.trade@example.com", role: "trade" }) });
     let tradeToken = "";
     try { tradeToken = String(JSON.parse(tradeInvite.text).token || ""); } catch (err) {}
     const tradeFirst = await askC("/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: tradeHead,
       body: JSON.stringify({ token: tradeToken, password: "trade-check-9" }) });
     let tradeSecret = "";
     try { tradeSecret = String(JSON.parse(tradeFirst.text).secret || ""); } catch (err) {}
     await askC("/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: tradeHead,
       body: JSON.stringify({ token: tradeToken, password: "trade-check-9",
         mfaSecret: tradeSecret, code: mfa.code(tradeSecret, Date.now()) }) });
     const tradeLogin = await askC("/api/auth/login", { method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        "x-forwarded-for": "203.0.113.61" },
       body: JSON.stringify({ email: "tara.trade@example.com", password: "trade-check-9",
         code: mfa.code(tradeSecret, Date.now()) }) });
     const tradeCookie = String(tradeLogin.headers.get("set-cookie") || "").split(";")[0];
