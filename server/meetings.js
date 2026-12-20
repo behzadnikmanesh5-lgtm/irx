@@ -17,8 +17,17 @@
    - joining, leaving, the answer, the minutes and the cancel are recorded with
      their time and the person; a cancelled meeting takes no join and no minutes;
    - a proposed slot is one where each participant's own local hour is inside the
-     agreed window; the local time is computed with the built-in time zone data
-     and nothing is fetched;
+     agreed window and, once a meeting or its people are named, it is clear of
+     their other active meetings in the company; the local time is computed with
+     the built-in time zone data and nothing is fetched;
+   - moving a meeting to a new time is refused when it overlaps another active
+     meeting of the same participants, with that meeting named and the next free
+     slots offered; creating a meeting never fails for an overlap — it reports
+     the overlapping meetings and the free slots beside the new meeting;
+   - a meeting keeps the documents of its record (minutes, agenda, decision or
+     attachment, as text): only the company roles that write add or remove one,
+     and the documents are read only through the meeting, which only the company
+     readers and its own participants may see;
    - translation is a free phrase glossary (fa/en) with its limits said plainly:
      it is a substitute for live interpretation, never claimed as a full
      automatic translation and it calls no paid service. */
@@ -36,6 +45,8 @@ const INVITE = ["invited", "accepted", "declined"];
 const MANDATORY_SUPPORTED = 10;
 const MAX_PARTICIPANTS = 50;
 const LANG = ["fa", "en"];
+const DOC_KINDS = ["minutes", "agenda", "decision", "attachment"];
+const MAX_DOCS = 20;
 const GLOSSARY = [
   ["hello", "سلام"], ["welcome", "خوش آمدید"], ["thank you", "متشکرم"],
   ["price", "قیمت"], ["quantity", "مقدار"], ["delivery", "تحویل"],
@@ -115,7 +126,9 @@ function view(record) {
   return { id: record.id, title: record.title, dealId: record.dealId || "",
     requestId: record.requestId || "", startsAt: record.startsAt, durationMin: record.durationMin,
     timezone: record.timezone, status: record.status, agenda: record.agenda || "",
-    minutes: record.minutes || "", sourceLang: record.sourceLang || "en",
+    minutes: record.minutes || "",
+    docs: (record.docs || []).map(function (one) { return Object.assign({}, one); }),
+    sourceLang: record.sourceLang || "en",
     targetLang: record.targetLang || "fa", createdBy: record.createdBy, created: record.created,
     updated: record.updated, cancelledReason: record.cancelledReason || "",
     /* A sensitive meeting is not a meeting until the owner has opened it: it is
@@ -162,9 +175,58 @@ function localHour(at, tz) {
   return p.hour ? Number(p.hour) : null;
 }
 
+/* The span and the people of a meeting, for the calendar checks: two meetings
+   clash when their spans overlap and at least one participant is the same
+   account (by account id) or the same named person with no account. */
+function spanOf(record) {
+  const start = Number(record && record.startsAt) || 0;
+  const minutes = Math.min(Math.max(Math.round(Number(record && record.durationMin) || 60), 15), 480);
+  return { start: start, end: start + minutes * 60000 };
+}
+
+function peopleKeys(record) {
+  return (record && Array.isArray(record.participants) ? record.participants : [])
+    .map(function (one) {
+      return one && one.accountId ? "a:" + String(one.accountId)
+        : "n:" + String(one && one.name || "").trim().toLowerCase();
+    }).filter(function (one) { return one !== "n:"; });
+}
+
+function sharedPeople(left, right) {
+  const mine = peopleKeys(left);
+  const theirs = peopleKeys(right);
+  return mine.some(function (one) { return theirs.indexOf(one) !== -1; });
+}
+
+function overlaps(left, right) {
+  const x = spanOf(left);
+  const y = spanOf(right);
+  return Boolean(x.start) && Boolean(y.start) && x.start < y.end && y.start < x.end;
+}
+
+/* The busy spans of the people named, taken from the company's other meetings
+   that are not cancelled; the meeting being moved or suggested is left out. */
+function calendarBusy(keys, rows, skipId) {
+  const out = [];
+  (rows || []).forEach(function (one) {
+    if (!one || one.status === "cancelled" || one.id === skipId) return;
+    const mine = peopleKeys(one);
+    if (!keys.some(function (key) { return mine.indexOf(key) !== -1; })) return;
+    const span = spanOf(one);
+    if (span.start && span.end > span.start) out.push(span);
+  });
+  return out;
+}
+
+function brief(record) {
+  return { id: record.id, title: record.title, startsAt: record.startsAt,
+    durationMin: record.durationMin, status: record.status };
+}
+
 /* A window of proposed slots over the next `days` days: every hour whose local
-   time for EVERY time zone given falls inside 08:00–19:00. Returns the earliest
-   slots first, with each zone's own local time beside the UTC slot. */
+   time for EVERY time zone given falls inside 08:00–19:00 and whose whole span
+   (the meeting's duration) is clear of the busy spans given. Returns the
+   earliest slots first, with each zone's own local time beside the UTC slot. */
 function propose(input) {
   const body = input && typeof input === "object" ? input : {};
   const zones = (Array.isArray(body.zones) ? body.zones : []).map(function (one) {
@@ -173,24 +235,67 @@ function propose(input) {
   const list = zones.length ? zones : ["UTC"];
   const from = Number(body.from) || nowMs();
   const days = Math.min(Math.max(Math.round(Number(body.days) || 3), 1), 14);
+  const durationMin = Math.min(Math.max(Math.round(Number(body.durationMin) || 60), 15), 480);
+  const busy = (Array.isArray(body.busy) ? body.busy : []).map(function (one) {
+    const start = Number(one && (one.start !== undefined ? one.start : one.startsAt)) || 0;
+    const end = Number(one && one.end) ||
+      (start + Math.min(Math.max(Math.round(Number(one && one.durationMin) || durationMin), 15), 480) * 60000);
+    return start && end > start ? { start: start, end: end } : null;
+  }).filter(Boolean);
   const slots = [];
   const start = new Date(from);
   start.setUTCMinutes(0, 0, 0);
   const first = start.getTime() + 3600 * 1000;
   for (let h = 0; h < days * 24 && slots.length < 8; h += 1) {
     const at = first + h * 3600 * 1000;
-    const ok = list.every(function (tz) {
+    const fits = list.every(function (tz) {
       const hour = localHour(at, tz);
       return hour !== null && hour >= 8 && hour < 19;
     });
-    if (!ok) continue;
+    if (!fits) continue;
+    const end = at + durationMin * 60000;
+    if (busy.some(function (one) { return at < one.end && one.start < end; })) continue;
     const locals = {};
     list.forEach(function (tz) { locals[tz] = localOf(at, tz); });
-    slots.push({ at: at, iso: new Date(at).toISOString(), locals: locals });
+    slots.push({ at: at, end: end, iso: new Date(at).toISOString(), locals: locals });
   }
-  return { ok: true, zones: list, slots: slots,
-    note: slots.length ? "slots inside 08:00–19:00 local for every participant"
-      : "no hour in the range fits every time zone: widen the days or the meeting is split" };
+  return { ok: true, zones: list, durationMin: durationMin, busy: busy.length, slots: slots,
+    note: slots.length ? "slots inside 08:00–19:00 local for every participant, clear of their other meetings"
+      : "no hour in the range fits every time zone and the busy times: widen the days or the meeting is split" };
+}
+
+/* Calendar-aware suggestions: the caller names a meeting (its people and their
+   zones, and the other meetings they attend) or people and zones directly; the
+   proposed slots are clear of every active meeting those people already have. */
+async function suggest(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const rows = await every();
+  const target = body.id ? await load(body.id) : null;
+  if (body.id && !target) return { ok: false, status: 404, error: "unknown meeting" };
+  if (target && body.who && !maySee(who, target)) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "this meeting is not available to this account" };
+  }
+  let people = target ? (target.participants || []) : [];
+  if (!target && Array.isArray(body.participants)) {
+    people = body.participants.map(function (one) {
+      const row = one && typeof one === "object" ? one : {};
+      return { name: text(row.name, 80), tz: text(row.tz, 60) || "UTC",
+        accountId: text(row.accountId, 80) };
+    }).filter(function (one) { return one.name || one.accountId; });
+  }
+  const keys = peopleKeys({ participants: people });
+  const asked = (Array.isArray(body.zones) ? body.zones : []).map(function (one) {
+    return tzValid(one) ? String(one) : "";
+  }).filter(Boolean);
+  const zones = asked.length ? asked
+    : people.map(function (one) { return one && one.tz; }).filter(tzValid);
+  const busy = keys.length ? calendarBusy(keys, rows, target ? target.id : "") : [];
+  const made = propose({ zones: zones.length ? zones : ["UTC"], from: body.from,
+    days: body.days, durationMin: body.durationMin, busy: busy });
+  return Object.assign({}, made, { meetingId: target ? target.id : "",
+    people: keys.length, busy: busy.length });
 }
 
 /* The free translation substitute: a phrase glossary and a word-by-word fallback,
@@ -300,6 +405,7 @@ async function create(input) {
   const record = { id: idOf(), title: title, dealId: text(body.dealId, 80),
     requestId: text(body.requestId, 80), startsAt: startsAt, durationMin: durationMin,
     timezone: tz, status: "scheduled", agenda: text(body.agenda, 1000), minutes: "",
+    docs: [],
     sourceLang: sourceLang, targetLang: targetLang, participants: participants,
     createdBy: by, created: at, updated: at, cancelledReason: "",
     /* A meeting anyone may join is scheduled at once. A sensitive one — a
@@ -315,12 +421,25 @@ async function create(input) {
     record.history.unshift({ at: at, by: by, what: "awaiting_owner",
       note: record.sensitiveReason || "a sensitive meeting waits for the owner" });
   }
+  /* Creating a meeting never fails because its people have another one at that
+     time: the overlapping meetings and the next free slots are reported beside
+     it, so the caller can move it. */
+  const existing = await every();
+  const keys = peopleKeys(record);
+  const busy = keys.length ? calendarBusy(keys, existing, "") : [];
+  const conflicts = existing.filter(function (one) {
+    return one && one.status !== "cancelled" && overlaps(record, one) &&
+      sharedPeople(record, one);
+  }).map(brief);
+  const fitting = propose({ zones: participants.map(function (one) { return one.tz; }),
+    from: startsAt, days: 7, durationMin: durationMin, busy: busy });
   const audit = [entry("meeting.create", record, { requestId: record.requestId,
     after: { title: title, dealId: record.dealId, startsAt: startsAt,
       participants: participants.length, timezone: tz,
       sensitive: record.sensitive, status: record.status }, note: title })];
   await save(record, audit);
-  return { ok: true, meeting: view(record), storage: mode(), audit: audit };
+  return { ok: true, meeting: view(record), conflicts: conflicts,
+    alternatives: fitting.slots.slice(0, 3), storage: mode(), audit: audit };
 }
 
 async function act(input) {
@@ -464,6 +583,92 @@ async function act(input) {
     await save(record, audit);
     return { ok: true, meeting: view(record), audit: audit };
   }
+  if (action === "reschedule") {
+    if (!company) return { ok: false, status: 403, permission: "records:write",
+      error: "only the company moves a meeting" };
+    if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
+    const nextStart = Number(body.startsAt !== undefined ? body.startsAt : body.at) || 0;
+    if (!nextStart) return { ok: false, error: "a new time is needed (startsAt, ms)" };
+    const nextMin = body.durationMin !== undefined
+      ? Math.min(Math.max(Math.round(Number(body.durationMin) || 60), 15), 480)
+      : (Number(record.durationMin) || 60);
+    const candidate = { startsAt: nextStart, durationMin: nextMin,
+      participants: record.participants };
+    const all = await every();
+    const clashes = all.filter(function (one) {
+      return one && one.id !== record.id && one.status !== "cancelled" &&
+        overlaps(candidate, one) && sharedPeople(candidate, one);
+    }).map(brief);
+    if (clashes.length) {
+      const busyTimes = calendarBusy(peopleKeys(record), all, record.id);
+      const fitting = propose({ zones: record.participants.map(function (one) { return one.tz; }),
+        from: nextStart, days: 7, durationMin: nextMin, busy: busyTimes });
+      return { ok: false, status: 409, duplicate: true, conflict: true,
+        conflicts: clashes, alternatives: fitting.slots.slice(0, 3),
+        error: "this time overlaps another meeting of the same participants" };
+    }
+    const priorStart = record.startsAt;
+    record.startsAt = nextStart;
+    record.durationMin = nextMin;
+    record.updated = at;
+    record.history.unshift({ at: at, by: by, what: "rescheduled", to: record.status,
+      note: new Date(nextStart).toISOString() });
+    const audit = [entry("meeting.reschedule", record, {
+      before: { startsAt: priorStart }, after: { startsAt: nextStart, durationMin: nextMin },
+      note: by })];
+    await save(record, audit);
+    return { ok: true, meeting: view(record), conflicts: [],
+      storage: mode(), audit: audit };
+  }
+  if (action === "doc-add") {
+    if (!company) return { ok: false, status: 403, permission: "records:write",
+      error: "only the company attaches a meeting document" };
+    if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
+    const title = text(body.title, 160);
+    if (title.length < 2) return { ok: false, error: "a meeting document needs its title" };
+    const kind = text(body.kind, 20).toLowerCase() || "attachment";
+    if (DOC_KINDS.indexOf(kind) === -1) {
+      return { ok: false, error: "the document kind is one of: " + DOC_KINDS.join(", ") };
+    }
+    const docText = text(body.text !== undefined ? body.text : body.body, 4000);
+    if (!docText) return { ok: false, error: "a meeting document needs its text" };
+    const docs = Array.isArray(record.docs) ? record.docs : [];
+    if (docs.length >= MAX_DOCS) {
+      return { ok: false, error: "a meeting keeps at most " + MAX_DOCS + " documents" };
+    }
+    let next = 1;
+    docs.forEach(function (one) {
+      const found = /^MDOC-(\d+)$/.exec(String(one && one.id || ""));
+      if (found && Number(found[1]) >= next) next = Number(found[1]) + 1;
+    });
+    const doc = { id: "MDOC-" + next, title: title, kind: kind, text: docText,
+      at: at, by: by };
+    record.docs = docs.concat([doc]);
+    record.updated = at;
+    record.history.unshift({ at: at, by: by, what: "document", to: record.status,
+      note: doc.id + " " + title });
+    const audit = [entry("meeting.docAdd", record, {
+      after: { id: doc.id, title: title, kind: kind }, note: title })];
+    await save(record, audit);
+    return { ok: true, meeting: view(record), document: doc, storage: mode(), audit: audit };
+  }
+  if (action === "doc-remove") {
+    if (!company) return { ok: false, status: 403, permission: "records:write",
+      error: "only the company removes a meeting document" };
+    if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
+    const docId = text(body.docId || body.documentId, 80);
+    const docs = Array.isArray(record.docs) ? record.docs : [];
+    const found = docs.filter(function (one) { return one && String(one.id) === docId; })[0];
+    if (!found) return { ok: false, status: 404, error: "unknown meeting document" };
+    record.docs = docs.filter(function (one) { return !one || String(one.id) !== docId; });
+    record.updated = at;
+    record.history.unshift({ at: at, by: by, what: "document removed", to: record.status,
+      note: docId + " " + found.title });
+    const audit = [entry("meeting.docRemove", record, {
+      before: { id: docId, title: found.title, kind: found.kind }, note: found.title })];
+    await save(record, audit);
+    return { ok: true, meeting: view(record), removed: docId, storage: mode(), audit: audit };
+  }
   if (action === "cancel") {
     if (!company) return { ok: false, status: 403, permission: "records:write",
       error: "only the company cancels a meeting" };
@@ -481,7 +686,7 @@ async function act(input) {
     return { ok: true, meeting: view(record), audit: audit };
   }
   return { ok: false, error: "action must be invite, remind, respond, join, leave, " +
-    "minutes, approve, cancel or propose" };
+    "minutes, approve, cancel, propose, reschedule, doc-add or doc-remove" };
 }
 
 function forget() { meetings.clear(); }
@@ -490,6 +695,8 @@ module.exports = {
   PREFIX: PREFIX,
   STATUSES: STATUSES,
   INVITE: INVITE,
+  DOC_KINDS: DOC_KINDS,
+  MAX_DOCS: MAX_DOCS,
   MANDATORY_SUPPORTED: MANDATORY_SUPPORTED,
   MAX_PARTICIPANTS: MAX_PARTICIPANTS,
   mode: mode,
@@ -501,9 +708,13 @@ module.exports = {
   create: create,
   act: act,
   propose: propose,
+  suggest: suggest,
   translate: translate,
   localOf: localOf,
   localHour: localHour,
   tzValid: tzValid,
+  overlaps: overlaps,
+  sharedPeople: sharedPeople,
+  spanOf: spanOf,
   forget: forget
 };

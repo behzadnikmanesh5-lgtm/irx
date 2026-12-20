@@ -1735,6 +1735,32 @@ async function main() {
       pgMeetCId.status === 403,
       JSON.stringify([pgMeet.status, pgMeetInvite.status, pgMeetPropose.status,
         pgMeetTranslate.status, pgMeetCId.status]).slice(0, 160));
+    const pgMeetDoc = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "doc-add", id: pgMeetId,
+        title: "PG minutes", kind: "minutes",
+        text: "The PG parties agreed on 20 t." }) });
+    const pgMeetDocBad = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "doc-add", id: pgMeetId, title: "Bad",
+        kind: "video", text: "x" }) });
+    const pgMeetMoveStart = Date.now() + 4 * 86400000;
+    const pgMeetMove = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "reschedule", id: pgMeetId,
+        startsAt: pgMeetMoveStart }) });
+    const pgMeetSuggest = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "propose", id: pgMeetId, from: Date.now(), days: 2 }) });
+    ok("a meeting document is kept in Postgres and a meeting moves to a free time with its calendar-aware slots",
+      pgMeetDoc.status === 200 && pgMeetDoc.body.document.id === "MDOC-1" &&
+      pgMeetDoc.body.meeting.docs.length === 1 &&
+      pgMeetDocBad.status === 400 &&
+      pgMeetMove.status === 200 && pgMeetMove.body.meeting.startsAt === pgMeetMoveStart &&
+      pgMeetSuggest.status === 200 && Array.isArray(pgMeetSuggest.body.slots) &&
+      pgMeetSuggest.body.slots.length > 0,
+      JSON.stringify([pgMeetDoc.status, pgMeetDocBad.status, pgMeetMove.status,
+        pgMeetSuggest.status]).slice(0, 180));
     const pgTicket = await ask(port, "/api/tickets", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "create", subject: "PG ticket",
@@ -1822,6 +1848,8 @@ async function main() {
       actions.indexOf("contract.finalize") >= 0 &&
       actions.indexOf("contract.obligation.done") >= 0 &&
       actions.indexOf("contract.archive") >= 0 &&
+      actions.indexOf("meeting.docAdd") >= 0 &&
+      actions.indexOf("meeting.reschedule") >= 0 &&
       actions.indexOf("market.import") >= 0 &&
       actions.indexOf("market.import.approve") >= 0 &&
       actions.indexOf("market.price") >= 0 &&
@@ -2429,6 +2457,18 @@ async function main() {
     const pgMeetStill = await ask(port2, "/api/meetings", { headers: { cookie: ownerCookie } });
     const pgMeetTenStill = await ask(port2, "/api/meetings?id=" + encodeURIComponent(pgMeetTenId),
       { headers: { cookie: ownerCookie } });
+    const pgMeetDocStill = await ask(port2, "/api/meetings?id=" + encodeURIComponent(pgMeetId),
+      { headers: { cookie: ownerCookie } });
+    ok("the meeting document and the moved time read back after the restart on PostgreSQL",
+      pgMeetDocStill.status === 200 && pgMeetDocStill.body.meeting &&
+      pgMeetDocStill.body.meeting.startsAt === pgMeetMoveStart &&
+      pgMeetDocStill.body.meeting.docs.length === 1 &&
+      pgMeetDocStill.body.meeting.docs[0].id === "MDOC-1" &&
+      pgMeetDocStill.body.meeting.docs[0].title === "PG minutes" &&
+      pgMeetDocStill.body.meeting.docs[0].kind === "minutes" &&
+      pgMeetDocStill.body.meeting.docs[0].text === "The PG parties agreed on 20 t.",
+      JSON.stringify([pgMeetDocStill.status, pgMeetDocStill.body &&
+        pgMeetDocStill.body.meeting && pgMeetDocStill.body.meeting.docs]).slice(0, 200));
     ok("the ten-person meeting room reads back after the restart with its eleven people on PostgreSQL",
       pgMeetTenStill.status === 200 && pgMeetTenStill.body.meeting &&
       pgMeetTenStill.body.meeting.id === pgMeetTenId &&

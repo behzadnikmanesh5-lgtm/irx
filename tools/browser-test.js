@@ -390,6 +390,37 @@ async function meetingsScenario(page, viewport) {
   await page.shot("meetings-" + viewport.name + "-ten-people");
   await cleanErrors(page, label + " room");
 
+  /* ---- the meeting's authorized document and its calendar-aware move, from the
+     page's own forms: the document is attached to the open room, then the room
+     is moved to a new UTC time and the card follows it. ---- */
+  const roomId = await page.ev("(function(){var b=document.querySelector('[data-open]');" +
+    "return b?String(b.getAttribute('data-open')||''):'';})()");
+  const docFormShown = await page.waitFor("document.getElementById('mDocForm') !== null && " +
+    "document.getElementById('mDocMeet') !== null && document.getElementById('mDocKind') !== null && " +
+    "document.getElementById('slMeet') !== null", 8000);
+  if (roomId && docFormShown) {
+    await page.setValue("#mDocMeet", roomId);
+    await page.setValue("#mDocTitle", "Browser meeting minutes");
+    await page.setValue("#mDocText", "The browser test recorded the parties' decision.");
+    await page.submit("#mDocForm");
+    const docShown = await page.waitFor("document.body.textContent.indexOf(" +
+      JSON.stringify("Browser meeting minutes") + ") >= 0 && " +
+      "document.body.textContent.indexOf(" +
+      JSON.stringify("The browser test recorded the parties' decision.") + ") >= 0", 10000);
+    ok(label + ": a meeting document is attached from the page and shown on the open room",
+      docShown === true);
+    await page.setValue("#rs-" + roomId, "2026-12-24T12:00");
+    await page.ev("(function(){var b=document.querySelector('[data-move]');" +
+      "if(b)b.click();return true;})()");
+    const moved = await page.waitFor("(function(){var t=document.body.textContent||'';" +
+      "return t.indexOf('2026-12-24 12:00 UTC')>=0;})()", 10000);
+    ok(label + ": the meeting moves to the new UTC time from the page", moved === true);
+    await layout(page, label + " moved meeting");
+  } else {
+    ok(label + ": the meeting document form and the calendar-aware slots field are shown", false,
+      JSON.stringify({ roomId: Boolean(roomId), docFormShown: Boolean(docFormShown) }));
+  }
+
   /* ---- a sensitive meeting waits for the owner, and the owner opens it from the
      page's own button: the card says it waits, the reminder is refused, and the
      opening act is offered to the owner alone. ---- */

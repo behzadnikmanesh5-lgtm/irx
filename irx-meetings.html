@@ -97,7 +97,11 @@
       sensitiveWait: "Sensitive — waiting for the owner's approval before anything is sent",
       sensitiveOk: "Sensitive — opened by the owner",
       approve: "Open the meeting", approveNote: "The owner's note (optional)",
-      propose: "Suggest times", zones: "Time zones (comma)", days: "Days",
+      propose: "Suggest times", meetingId: "Meeting id (optional calendar-aware slots)",
+      zones: "Time zones (comma)", days: "Days",
+      reschedule: "Move the meeting", rescheduleTo: "New start (UTC, YYYY-MM-DDTHH:MM)",
+      docsT: "Meeting documents", docId: "Doc id", docTitle: "Document title", docKind: "Document kind",
+      docText: "Document text", docSave: "Attach document", docRemove: "Remove",
       translateT: "Free phrase glossary", trText: "Text", trGo: "Substitute",
       trNote: "A free phrase glossary for meeting words — not a full automatic translation; no paid service is used.",
       participants: "Participants", name: "Name", role: "Role", local: "Local time",
@@ -120,7 +124,11 @@
       sensitiveWait: "حساس — تا تأیید مالک هیچ چیز فرستاده نمی‌شود",
       sensitiveOk: "حساس — با تأیید مالک باز شد",
       approve: "باز کردن جلسه", approveNote: "یادداشت مالک (اختیاری)",
-      propose: "پیشنهاد زمان", zones: "مناطق زمانی (با ویرگول)", days: "روزها",
+      propose: "پیشنهاد زمان", meetingId: "شناسهٔ جلسه (اختیاری برای زمان‌بندی تقویم‌محور)",
+      zones: "مناطق زمانی (با ویرگول)", days: "روزها",
+      reschedule: "جابه‌جایی جلسه", rescheduleTo: "شروع تازه (UTC، YYYY-MM-DDTHH:MM)",
+      docsT: "مستندات جلسه", docId: "شناسهٔ سند", docTitle: "عنوان سند", docKind: "نوع سند",
+      docText: "متن سند", docSave: "پیوست سند", docRemove: "حذف",
       translateT: "واژه‌نامهٔ رایگان ترجمه", trText: "متن", trGo: "ترجمهٔ جایگزین",
       trNote: "واژه‌نامهٔ رایگان برای واژه‌های جلسه — ترجمهٔ خودکار کامل نیست و هیچ سرویس پولی استفاده نمی‌شود.",
       participants: "شرکت‌کنندگان", name: "نام", role: "نقش", local: "وقت محلی",
@@ -224,6 +232,12 @@
         "</td></tr>";
     }).join("");
     var open = S.open === one.id;
+    var docs = (one.docs || []).map(function (doc) {
+      return "<tr><td>" + esc(doc.id) + "</td><td>" + esc(doc.title) + "</td><td>" +
+        esc(doc.kind) + "</td><td>" + esc(doc.text) + "</td><td>" +
+        "<button class='btn' type='button' data-doc-rm='" + esc(one.id) +
+        "' data-doc-id='" + esc(doc.id) + "'>" + esc(t("docRemove")) + "</button></td></tr>";
+    }).join("");
     /* A sensitive meeting is not opened by this page: it says it waits for the
        owner, and the owner alone is offered the act of opening it. */
     var owner = Boolean(S.me && S.me.role === "owner");
@@ -270,6 +284,18 @@
           esc(t("remind")) + "</button></div>" +
           (one.agenda ? "<p class='mut'>" + esc(t("agenda")) + ": " + esc(one.agenda) + "</p>" : "") +
           (one.minutes ? "<p class='mut'>" + esc(t("record")) + ": " + esc(one.minutes) + "</p>" : "") +
+          (one.docs && one.docs.length
+            ? "<p class='mut'>" + esc(t("docsT")) + "</p><div class='scroll'><table><thead><tr><th>" +
+              esc(t("docId")) + "</th><th>" + esc(t("docTitle")) + "</th><th>" +
+              esc(t("docKind")) + "</th><th>" +
+              esc(t("docText")) + "</th><th></th></tr></thead><tbody>" + docs +
+              "</tbody></table></div>"
+            : "") +
+          "<div class='row' style='margin-top:8px'><label class='field'><span>" +
+          esc(t("rescheduleTo")) + "</span><input id='rs-" + esc(one.id) +
+          "' placeholder='2026-12-21T09:00' /></label>" +
+          "<button class='btn' type='button' data-move='" + esc(one.id) + "'>" +
+          esc(t("reschedule")) + "</button></div>" +
           (one.cancelledReason ? "<p class='err'>" + esc(one.cancelledReason) + "</p>" : "")
         : "");
   }
@@ -306,14 +332,28 @@
       "<label class='field'><span>" + esc(t("sensitive")) + "</span>" +
       "<input id='mSensitive' type='checkbox' /></label>" +
       "<button class='btn gold wide' type='submit'>" + esc(t("save")) + "</button></form></section>" +
+      "<section class='panel'><h2>" + esc(t("docsT")) + "</h2><form id='mDocForm'>" +
+      "<label class='field'><span>" + esc(t("meetingId")) + "</span>" +
+      "<input id='mDocMeet' required /></label>" +
+      "<div class='row'><label class='field'><span>" + esc(t("docTitle")) + "</span>" +
+      "<input id='mDocTitle' required /></label>" +
+      "<label class='field'><span>" + esc(t("docKind")) + "</span>" +
+      "<select id='mDocKind'><option value='minutes'>minutes</option>" +
+      "<option value='agenda'>agenda</option><option value='decision'>decision</option>" +
+      "<option value='attachment'>attachment</option></select></label></div>" +
+      "<label class='field'><span>" + esc(t("docText")) + "</span>" +
+      "<textarea id='mDocText' required></textarea></label>" +
+      "<button class='btn wide' type='submit'>" + esc(t("docSave")) + "</button></form></section>" +
       "<section class='panel'><h2>" + esc(t("meetings")) + "</h2>" +
       "<p class='err' id='errLine'>" + esc(S.error || "") + "</p><p class='mut'>" + esc(S.note || "") + "</p>" +
       cards + "</section>" +
       "<section class='panel'><h2>" + esc(t("propose")) + "</h2><form id='sl'>" +
-      "<div class='row'><label class='field'><span>" + esc(t("zones")) + "</span>" +
-      "<input id='slZones' value='Asia/Tehran, Europe/Berlin' /></label>" +
+      "<div class='row'><label class='field'><span>" + esc(t("meetingId")) + "</span>" +
+      "<input id='slMeet' /></label>" +
+      "<label class='field'><span>" + esc(t("zones")) + "</span>" +
+      "<input id='slZones' value='Asia/Tehran, Europe/Berlin' /></label></div>" +
       "<label class='field'><span>" + esc(t("days")) + "</span>" +
-      "<input id='slDays' inputmode='numeric' value='2' /></label></div>" +
+      "<input id='slDays' inputmode='numeric' value='2' /></label>" +
       "<button class='btn wide' type='submit'>" + esc(t("propose")) + "</button>" +
       (S.slots
         ? "<div class='scroll'><table><thead><tr><th>UTC</th><th>" + esc(t("local")) +
@@ -376,12 +416,20 @@
         agenda: val("mAgenda"), sensitive: Boolean(node("mSensitive") && node("mSensitive").checked),
         participants: lines("mPeople") });
     });
+    var mdoc = node("mDocForm");
+    if (mdoc) mdoc.addEventListener("submit", function (event) {
+      event.preventDefault();
+      post({ action: "doc-add", id: val("mDocMeet"), title: val("mDocTitle"),
+        kind: val("mDocKind"), text: val("mDocText") });
+    });
     var sl = node("sl");
     if (sl) sl.addEventListener("submit", function (event) {
       event.preventDefault();
-      post({ action: "propose",
+      var slBody = { action: "propose",
         zones: val("slZones").split(",").map(function (one) { return one.trim(); }).filter(Boolean),
-        from: Date.now(), days: Number(val("slDays")) || 2 });
+        from: Date.now(), days: Number(val("slDays")) || 2 };
+      if (val("slMeet")) slBody.id = val("slMeet");
+      post(slBody);
     });
     var tr = node("tr");
     if (tr) tr.addEventListener("submit", function (event) {
@@ -452,6 +500,23 @@
       var openId = openBtn.getAttribute("data-approve");
       var openNote = window.prompt(t("approveNote")) || "";
       post({ action: "approve", id: openId, note: openNote });
+      return;
+    }
+    var docRm = target.closest("[data-doc-rm]");
+    if (docRm) {
+      post({ action: "doc-remove", id: docRm.getAttribute("data-doc-rm"),
+        docId: docRm.getAttribute("data-doc-id") });
+      return;
+    }
+    var moveBtn = target.closest("[data-move]");
+    if (moveBtn) {
+      var moveId = moveBtn.getAttribute("data-move");
+      var fieldEl = node("rs-" + moveId);
+      var rawMove = fieldEl ? String(fieldEl.value || "").trim() : "";
+      if (!rawMove) return;
+      var moveAt = new Date(/Z$/i.test(rawMove) ? rawMove : rawMove + "Z").getTime();
+      if (isNaN(moveAt)) return;
+      post({ action: "reschedule", id: moveId, startsAt: moveAt });
       return;
     }
     var actBtn = target.closest("[data-act]");

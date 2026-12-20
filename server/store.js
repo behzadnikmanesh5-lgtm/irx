@@ -2070,7 +2070,7 @@ async function meetingAct(input) {
 }
 
 async function meetingPropose(input) {
-  return meetings.propose(input);
+  return meetings.suggest(input);
 }
 
 async function meetingTranslate(input) {

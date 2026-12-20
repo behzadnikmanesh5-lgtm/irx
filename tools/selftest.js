@@ -4828,6 +4828,27 @@ ok("the audit trail can be read, and only read",
         return hour >= 8 && hour < 19;
       });
     }), String(slots.slots.length));
+  const firstBusy = meetings.propose({ zones: ["Asia/Tehran", "Europe/Berlin"],
+    from: Date.UTC(2026, 11, 16, 0, 0, 0), days: 2,
+    busy: [{ start: slots.slots[0].at, end: slots.slots[0].at + 3600000 }] });
+  ok("a busy span removes the slot it covers and keeps every other free",
+    firstBusy.ok === true && firstBusy.busy === 1 &&
+    firstBusy.slots.length > 0 &&
+    firstBusy.slots.every(function (one) {
+      return one.at >= slots.slots[0].at + 3600000 ||
+        one.at + 3600000 <= slots.slots[0].at;
+    }) && firstBusy.slots[0].at > slots.slots[0].at);
+  ok("two meetings overlap only when their spans share time, and documents name their kinds",
+    meetings.overlaps({ startsAt: Date.UTC(2026, 11, 16, 9, 0, 0), durationMin: 60 },
+      { startsAt: Date.UTC(2026, 11, 16, 9, 30, 0), durationMin: 60 }) === true &&
+    meetings.overlaps({ startsAt: Date.UTC(2026, 11, 16, 9, 0, 0), durationMin: 60 },
+      { startsAt: Date.UTC(2026, 11, 16, 10, 0, 0), durationMin: 60 }) === false &&
+    meetings.sharedPeople({ participants: [{ accountId: "USR-A" }, { name: "Guest" }] },
+      { participants: [{ accountId: "USR-B" }, { name: "guest" }] }) === true &&
+    meetings.sharedPeople({ participants: [{ name: "Guest One" }] },
+      { participants: [{ name: "Guest Two" }] }) === false &&
+    meetings.DOC_KINDS.join(",") === "minutes,agenda,decision,attachment" &&
+    meetings.MAX_DOCS === 20);
   ok("two zones on the same instant show their different local times",
     meetings.localOf(Date.UTC(2026, 11, 16, 12, 0, 0), "UTC") === "2026-12-16 12:00" &&
     meetings.localOf(Date.UTC(2026, 11, 16, 12, 0, 0), "Asia/Tehran") === "2026-12-16 15:30");
@@ -4907,6 +4928,112 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 61: calendar-aware meeting scheduling and its authorized documents.
+   A busy span of the same people removes a slot; moving onto another meeting of
+   the same people is refused with that meeting named and free slots offered;
+   only the company roles that write add or remove a document, the documents are
+   read only through the meeting by the company readers and its participants,
+   and a sensitive meeting that waits takes no document until the owner opens it. ---- */
+(async function () {
+  const meetings = require("../server/meetings.js");
+  try {
+    meetings.attach(null);
+    meetings.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const partner = { role: "supplier", id: "USR-P1", supplierId: "SUP-1" };
+    const stranger = { role: "supplier", id: "USR-P9", supplierId: "SUP-9" };
+    const at = Date.UTC(2026, 11, 20, 9, 0, 0);
+    const madeA = await meetings.create({ title: "Calendar A", startsAt: at,
+      timezone: "UTC", durationMin: 60, who: owner, participants: [
+        { name: "Partner One", tz: "Europe/Berlin", accountId: "USR-P1" }] }, owner);
+    const aId = String((madeA.meeting && madeA.meeting.id) || "");
+    const madeB = await meetings.create({ title: "Calendar B", startsAt: at,
+      timezone: "UTC", durationMin: 60, who: owner,
+      participants: [{ name: "Partner One", tz: "Europe/Berlin", accountId: "USR-P1" }] }, owner);
+    const bId = String((madeB.meeting && madeB.meeting.id) || "");
+    ok("a created meeting reports the other meeting of its people and the free slots beside it",
+      madeA.ok === true && madeB.ok === true &&
+      madeB.conflicts.length === 1 && madeB.conflicts[0].id === aId &&
+      madeB.alternatives.length > 0 &&
+      madeA.meeting.docs.length === 0 && madeB.meeting.docs.length === 0,
+      JSON.stringify([madeB.conflicts, madeB.alternatives.length]));
+    const suggested = await meetings.suggest({ id: aId, who: owner, days: 2,
+      from: at }, owner);
+    const suggestedOther = await meetings.suggest({ id: aId, who: stranger, days: 2,
+      from: at }, stranger);
+    const suggestedMissing = await meetings.suggest({ id: "MTG-NONE", who: owner }, owner);
+    ok("calendar-aware slots avoid the busy meeting of the same people and a stranger gets none",
+      suggested.ok === true && suggested.busy >= 1 && suggested.slots.length > 0 &&
+      suggested.slots.every(function (one) {
+        return one.at >= at + 3600000 || one.end <= at;
+      }) &&
+      suggestedOther.status === 403 && suggestedMissing.status === 404,
+      JSON.stringify([suggested.busy, suggested.slots.length, suggestedOther.status]));
+    const clash = await meetings.act({ action: "reschedule", id: bId,
+      startsAt: at + 1800000, durationMin: 60, who: owner }, owner);
+    const moved = await meetings.act({ action: "reschedule", id: bId,
+      startsAt: at + 3 * 3600000, durationMin: 60, who: owner }, owner);
+    const rescheduleGone = await meetings.act({ action: "reschedule", id: bId,
+      startsAt: at + 4 * 3600000, who: partner }, partner);
+    ok("moving a meeting onto another meeting of its people is refused with alternatives, and a free time moves it",
+      clash.ok === false && clash.status === 409 && clash.conflict === true &&
+      clash.conflicts.some(function (one) { return one.id === aId; }) &&
+      clash.alternatives.length > 0 &&
+      moved.ok === true && moved.meeting.startsAt === at + 3 * 3600000 &&
+      moved.meeting.durationMin === 60 && moved.meeting.startsAt !== at &&
+      rescheduleGone.status === 403,
+      JSON.stringify([clash.status, moved.ok, rescheduleGone.status]));
+    const docMade = await meetings.act({ action: "doc-add", id: aId, who: owner,
+      title: "Board minutes", kind: "minutes", text: "The parties agreed on 20 t." }, owner);
+    const docBadKind = await meetings.act({ action: "doc-add", id: aId, who: owner,
+      title: "Bad kind", kind: "video", text: "x" }, owner);
+    const docNoText = await meetings.act({ action: "doc-add", id: aId, who: owner,
+      title: "No text", kind: "note", text: "" }, owner);
+    const docNoTitle = await meetings.act({ action: "doc-add", id: aId, who: owner,
+      title: " ", kind: "minutes", text: "x" }, owner);
+    const docByPartner = await meetings.act({ action: "doc-add", id: aId, who: partner,
+      title: "Partner doc", kind: "attachment", text: "not allowed" }, partner);
+    const readPartner = await meetings.read({ id: aId, who: partner });
+    const readStranger = await meetings.read({ id: aId, who: stranger });
+    ok("only the company attaches a document, and the participant reads it through the meeting while a stranger reads none",
+      docMade.ok === true && docMade.document.id === "MDOC-1" &&
+      docMade.document.kind === "minutes" &&
+      docBadKind.status === 400 && docNoText.status === 400 && docNoTitle.status === 400 &&
+      docByPartner.status === 403 &&
+      readPartner.ok === true && readPartner.meeting.docs.length === 1 &&
+      readPartner.meeting.docs[0].title === "Board minutes" &&
+      readPartner.meeting.docs[0].text === "The parties agreed on 20 t." &&
+      readPartner.meeting.docs[0].by === "USR-OWNER" &&
+      readStranger.status === 403,
+      JSON.stringify([docMade.error, docBadKind.status, docByPartner.status,
+        readPartner.status, readStranger.status]).slice(0, 200));
+    const docRemoveByPartner = await meetings.act({ action: "doc-remove", id: aId,
+      docId: "MDOC-1", who: partner }, partner);
+    const docRemove = await meetings.act({ action: "doc-remove", id: aId,
+      docId: "MDOC-1", who: owner }, owner);
+    const docRemoveAgain = await meetings.act({ action: "doc-remove", id: aId,
+      docId: "MDOC-1", who: owner }, owner);
+    const waitingSensitive = await meetings.create({ title: "Waiting calendar",
+      startsAt: at + 6 * 3600000, timezone: "UTC", sensitive: true, who: owner }, owner);
+    const waitDoc = await meetings.act({ action: "doc-add", id: waitingSensitive.meeting.id,
+      title: "Early doc", kind: "attachment", text: "not yet", who: owner }, owner);
+    await meetings.act({ action: "approve", id: waitingSensitive.meeting.id, who: owner }, owner);
+    const openedDoc = await meetings.act({ action: "doc-add", id: waitingSensitive.meeting.id,
+      title: "Opened doc", kind: "decision", text: "the decision after opening", who: owner }, owner);
+    ok("a waiting sensitive meeting takes no document until the owner opens it, and a removed document is gone",
+      docRemoveByPartner.status === 403 && docRemove.ok === true &&
+      docRemove.meeting.docs.length === 0 && docRemoveAgain.status === 404 &&
+      waitDoc.status === 409 && waitDoc.awaitingOwner === true &&
+      openedDoc.ok === true && openedDoc.meeting.docs.length === 1 &&
+      openedDoc.meeting.docs[0].kind === "decision",
+      JSON.stringify([docRemoveByPartner.status, docRemove.status,
+        docRemoveAgain.status, waitDoc.status, openedDoc.status]));
+    meetings.forget();
+  } catch (err) {
+    ok("the meeting calendar and documents rules failed (" + err.message + ")", false);
+  }
+})();
+
 /* ---- P4: the meetings page over the real route: create, invite, answer, join
    and leave, remember, cancel with its reason, minutes, schedule and the free
    glossary with its limit said ---- */
@@ -4933,6 +5060,12 @@ ok("the audit trail can be read, and only read",
     page.indexOf("data-approve=") > 0 && page.indexOf('action: "approve"') > 0 &&
     page.indexOf("S.me.role === \"owner\"") > 0 &&
     page.indexOf("data-sensitive='1'") > 0);
+  ok("the meetings page attaches an authorized document, moves a meeting and names the meeting in the slots",
+    page.indexOf("mDocForm") > 0 && page.indexOf('action: "doc-add"') > 0 &&
+    page.indexOf('action: "doc-remove"') > 0 && page.indexOf('action: "reschedule"') > 0 &&
+    page.indexOf("data-doc-rm") > 0 && page.indexOf("data-move") > 0 &&
+    page.indexOf("slMeet") > 0 && page.indexOf("mDocKind") > 0 &&
+    page.indexOf("docsT") > 0 && page.indexOf("rescheduleTo") > 0);
 })();
 
 /* ---- the invoice register: draft → issued → paid, payments tied to the collection

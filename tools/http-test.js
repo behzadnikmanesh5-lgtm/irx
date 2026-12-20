@@ -1979,9 +1979,10 @@ async function ownerListsTest() {
     for (let i = 1; i <= 10; i += 1) {
       mtgPeople.push({ name: "Guest " + i, tz: i % 2 ? "Europe/Berlin" : "Asia/Tehran" });
     }
+    const mtgStart = Date.now() + 86400000;
     const mtgMade = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", title: "P4 room", dealId: "DEAL-000001",
-        startsAt: Date.now() + 86400000, timezone: "Asia/Tehran", sourceLang: "en",
+        startsAt: mtgStart, timezone: "Asia/Tehran", sourceLang: "en",
         targetLang: "fa", participants: mtgPeople }) });
     const mtgId = String((mtgMade.body.meeting || {}).id || "");
     ok("a meeting is created with at least ten participants, its time zone and its case",
@@ -2009,6 +2010,59 @@ async function ownerListsTest() {
     ok("the schedule proposes slots inside each participant's working hours",
       mtgSlots.status === 200 && Array.isArray(mtgSlots.body.slots) &&
       mtgSlots.body.slots.length > 0, mtgSlots.text.slice(0, 120));
+    const mtgClash = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "P4 clash room", startsAt: mtgStart,
+        timezone: "UTC", durationMin: 60, participants: mtgPeople.slice(0, 2) }) });
+    const mtgClashId = String((mtgClash.body.meeting || {}).id || "");
+    const mtgSuggest = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "propose", id: mtgId, from: Date.now(), days: 2 }) });
+    const mtgMoveClash = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reschedule", id: mtgClashId, startsAt: mtgStart }) });
+    const mtgMove = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "reschedule", id: mtgClashId,
+        startsAt: mtgStart + 14400000 }) });
+    ok("a created meeting reports its clash and free slots, moving onto a clash is refused, and a free time moves it",
+      mtgClash.status === 200 && mtgClashId.indexOf("MTG-") === 0 &&
+      mtgClash.body.conflicts.some(function (one) { return one.id === mtgId; }) &&
+      mtgClash.body.alternatives.length > 0 &&
+      mtgSuggest.status === 200 && mtgSuggest.body.busy >= 1 &&
+      mtgSuggest.body.slots.length > 0 &&
+      mtgSuggest.body.slots.every(function (one) {
+        return one.at >= mtgStart + 3600000 || one.end <= mtgStart;
+      }) &&
+      mtgMoveClash.status === 409 && mtgMoveClash.body.conflict === true &&
+      mtgMoveClash.body.conflicts.some(function (one) { return one.id === mtgId; }) &&
+      mtgMoveClash.body.alternatives.length > 0 &&
+      mtgMove.status === 200 && mtgMove.body.meeting.startsAt === mtgStart + 14400000,
+      JSON.stringify([mtgClash.status, mtgSuggest.body && mtgSuggest.body.busy,
+        mtgMoveClash.status, mtgMove.status]).slice(0, 180));
+    const mtgDoc = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "doc-add", id: mtgId, title: "P4 minutes",
+        kind: "minutes", text: "The parties agreed on the P4 price." }) });
+    const mtgDocBad = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "doc-add", id: mtgId, title: "Bad", kind: "video",
+        text: "x" }) });
+    const mtgDocSup = await askL("/api/meetings", { method: "POST", headers: sup,
+      body: JSON.stringify({ action: "doc-add", id: mtgId, title: "Supplier doc",
+        kind: "attachment", text: "not allowed" }) });
+    ok("a meeting document is attached by the company and refused to a supplier account",
+      mtgDoc.status === 200 && mtgDoc.body.document.id === "MDOC-1" &&
+      mtgDoc.body.document.kind === "minutes" &&
+      mtgDoc.body.meeting.docs.length === 1 &&
+      mtgDocBad.status === 400 && mtgDocSup.status === 403,
+      JSON.stringify([mtgDoc.status, mtgDocBad.status, mtgDocSup.status]).slice(0, 160));
+    const mtgReadDoc = await askL("/api/meetings?id=" + encodeURIComponent(mtgId),
+      { headers: { cookie: owner.cookie } });
+    ok("the attached meeting document reads back in the meeting",
+      mtgReadDoc.status === 200 && mtgReadDoc.body.meeting.docs.length === 1 &&
+      mtgReadDoc.body.meeting.docs[0].text === "The parties agreed on the P4 price.");
+    const mtgDocRemove = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "doc-remove", id: mtgId, docId: "MDOC-1" }) });
+    const mtgDocGone = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "doc-remove", id: mtgId, docId: "MDOC-1" }) });
+    ok("a meeting document is removed once by the company",
+      mtgDocRemove.status === 200 && mtgDocRemove.body.meeting.docs.length === 0 &&
+      mtgDocGone.status === 404);
     const mtgTr = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "translate", from: "en", to: "fa",
         text: "price and delivery" }) });
@@ -2024,12 +2078,16 @@ async function ownerListsTest() {
         sensitive: true, sensitiveReason: "a price is on the table",
         participants: [{ name: "Sensitive Guest", tz: "Europe/Berlin" }] }) });
     const sensitiveId = String((mtgSensitive.body.meeting || {}).id || "");
+    const sensitiveDocWait = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "doc-add", id: sensitiveId, title: "Early",
+        kind: "attachment", text: "not yet" }) });
     ok("a sensitive meeting is created waiting for the owner",
       mtgSensitive.status === 200 && sensitiveId.indexOf("MTG-") === 0 &&
       mtgSensitive.body.meeting.status === "awaiting_owner" &&
       mtgSensitive.body.meeting.sensitive === true &&
       mtgSensitive.body.meeting.awaitingOwner === true &&
-      mtgSensitive.body.meeting.approval === null,
+      mtgSensitive.body.meeting.approval === null &&
+      sensitiveDocWait.status === 409 && sensitiveDocWait.body.awaitingOwner === true,
       mtgSensitive.text.slice(0, 160));
     const sensitiveInvite = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "invite", id: sensitiveId,
@@ -2069,6 +2127,14 @@ async function ownerListsTest() {
     ok("once the owner has opened it, the meeting takes its invitation",
       sensitiveAfter.status === 200 && sensitiveAfter.body.added === 1,
       sensitiveAfter.text.slice(0, 140));
+    const sensitiveDoc = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "doc-add", id: sensitiveId,
+        title: "Opened decision", kind: "decision",
+        text: "the decision after opening" }) });
+    ok("once the owner has opened it, the sensitive meeting takes its document",
+      sensitiveDoc.status === 200 && sensitiveDoc.body.meeting.docs.length === 1 &&
+      sensitiveDoc.body.meeting.docs[0].kind === "decision",
+      sensitiveDoc.text.slice(0, 140));
     const plainMeeting = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", title: "Plain desk meeting",
         startsAt: Date.now() + 3 * 86400000, timezone: "UTC" }) });
