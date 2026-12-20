@@ -184,11 +184,13 @@ async function openPage(cdp, viewport) {
     session: attached.sessionId,
     context: context.browserContextId,
     errors: [],
+    loads: 0,
     width: viewport.width,
     label: viewport.name
   };
   cdp.on(function (msg) {
     if (msg.sessionId !== page.session) return;
+    if (msg.method === "Page.loadEventFired") page.loads += 1;
     if (msg.method === "Runtime.exceptionThrown") {
       const detail = msg.params.exceptionDetails || {};
       page.errors.push("exception: " +
@@ -225,12 +227,24 @@ async function openPage(cdp, viewport) {
     }
     return out.result ? out.result.value : undefined;
   };
+  /* Page.navigate answers when the browser starts the navigation, not when the
+     new document is there: waiting only for readyState would read the old
+     document (about:blank on a new page) and return before any script, cookie
+     or sign-in could run on the page asked for. So wait for this navigation's
+     own load event and the new document's address. */
   page.goto = async function (path) {
-    await cdp.send("Page.navigate", { url: BASE + path }, page.session);
+    const url = BASE + path;
+    const before = page.loads;
+    await cdp.send("Page.navigate", { url: url }, page.session);
     for (let i = 0; i < 120; i += 1) {
-      try {
-        if ((await page.ev("document.readyState")) === "complete") return true;
-      } catch (err) { /* the page is still loading */ }
+      if (page.loads > before) {
+        try {
+          const here = await page.ev("(function(){return {ready:document.readyState," +
+            "href:String(location.href)};})()");
+          if (here && here.ready === "complete" &&
+              here.href.indexOf(url) === 0) return true;
+        } catch (err) { /* the page is still loading */ }
+      }
       await wait(100);
     }
     return false;
@@ -649,7 +663,8 @@ async function contractDealScenario(page, viewport, cdp) {
     String(supplierText || "").indexOf("paid 0") === -1;
   ok(label + ": a supplier account without cost:read reads the contract with no accounting summary",
     supplierReady === true && supplierSees === true && noAccounting === true,
-    String(supplierText || "").slice(0, 180));
+    JSON.stringify([supplierReady, supplierSees, noAccounting]) + " " +
+      String(supplierText || "").slice(0, 120));
   await cleanErrors(page, label);
 }
 
