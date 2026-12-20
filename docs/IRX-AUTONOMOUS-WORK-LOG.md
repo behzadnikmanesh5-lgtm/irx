@@ -1280,3 +1280,33 @@ IRX_ERROR در دو اندازه: مرجع فهرست ردشده، کپی شنا
 |---|---|---|---|
 | 226 | بند ۱۷۴ — اتاق جلسه با حداقل ۱۰ شرکت‌کننده (G55) | ویژگی از پیش بود (API/PG/HTTP با ۱۱ نفر، دور ۴۶)؛ شاهد گمشده Restart واقعی روی PostgreSQL و مرورگر واقعی بود. اکنون در `stage-b-pg-test.js` جلسهٔ دوم با ۱۰ مدعو beside سازمان‌دهنده (۱۱ ردیف، counts.total=11) ساخته و پس از Restart با ۱۱ نفر (۱۰ attendee و «PG Guest 10») خوانده می‌شود؛ در `browser-test.js` سناریوی `meetingsScenario` در تلفن ۴۳۰×۹۳۲ و دسکتاپ ۱۲۸۰×۸۰۰ با حساب مالک از فرم خود صفحه «Browser ten-person room» با ۱۰ خط شرکت‌کننده می‌سازد، کارت را با `✓ 1 / ✗ 0 / 11` می‌بیند، اتاق را با ۱۱ ردیف و «Browser Guest 10» باز می‌کند، layout/accessibility/سوییچ فارسی RTL بدون سرریز/اسکرین‌شات/کنسول پاک را می‌سنجد. | `tools/stage-b-pg-test.js`، `tools/browser-test.js` |
 | 227 | CI روی `7ca3463` (این دور) | در لحظهٔ نوشتن این گزارش هنوز هیچ نتیجه‌ای گزارش نشده بود؛ ردیف ۱۷۴ فقط با نتیجهٔ سبز همان job به «کامل» می‌رود. جدول ۳۲۱ در این گزارش: **۲۰۶/۹۹/۱۳/۳**. | `docs/IRX-ROUND-55-REPORT.md` |
+
+
+---
+
+## ۴۹. دور ۵۶ — بستن بند ۱۷۴ (اتاق جلسهٔ ۱۰نفره) و رفع نقص مالکیت تیکت پشتیبانی
+
+### نتیجهٔ CI دور ۵۵ (commit `7ca3463`)
+
+run `50558112534`، job `156002110535` — **failure** در گام `Stage B browser suite (real Chrome, phone and desktop)`: `meetings/phone|desktop: a meeting room is created with ten participants (eleven people in the room)`. گام PostgreSQL همان job سبز بود: `stage-b-pg` ۱۵۵ بررسی (شامل ساخت «PG ten-person room» با ۱۰ مدعو، `counts.total=11` و خواندن ۱۱ نفر پس از Restart)، `backup-pg` ۱۵، `stage-b-pg-flow` ۶۹، `firefox-test` ۹۰، `outbox-test` ۱۵، `offline-test` ۱۴.
+
+### نقص‌های واقعی صفحهٔ `irx-meetings.html` و رفع آن‌ها
+
+- `loadAll()` پیش از `render()` تابع `wireForms()` را صدا می‌زد و `render()` با جای‌گزینی `#app.innerHTML` فرم‌های تازه می‌ساخت؛ شنونده‌های submit روی گره‌های قدیمی می‌ماندند و ارسال `#mk` یک GET مرورگر می‌شد. اکنون `wireForms()` در پایان `render()` و پس از markup تازه صدا زده می‌شود (**`d153dfd`**). جزئیات خطای اتاق در آزمون مرورگر هم چاپ می‌شود (خط `#errLine` و `location.search`).
+- job `156005574700` (run `50559184692`) روی `d153dfd` در `checkLanguageToggle` سرخ شد (`pressed:null`): دکمه‌های زبان صفحه `aria-pressed` نداشتند و صفحه favicon داده نداشت. هر دو رفع شد (**`2aef8d4`**): `aria-pressed="true|false"` مانند صفحه‌های شرکت/تأمین‌کننده/درگاه/فرمان و `<link rel="icon" href="data:," />`.
+
+### CI سبز روی `2aef8d4` (job `156007627515`)
+
+run `50559834898`، job `156007627515` — **success**: `offline-test` ۱۴، `stage-b-pg` **۱۵۵**، `backup-pg` **۱۵**، `stage-b-pg-flow` **۶۹**، `browser-test` **۳۲۷** (Chrome/159.0.8154.58، تلفن ۴۳۰×۹۳۲ و دسکتاپ ۱۲۸۰×۸۰۰)، `firefox-test` **۹۰**، `outbox-test` **۱۵**؛ Artifact `browser-shots`: ۲۲ فایل، 2,724,427 بایت، ID `17338477137`، SHA256 `67409ff0c2a32a114422646078225f11d70295f68b95e3a48fbb27bdc77c34e1`. گام Stage A در همان job سبز بود.
+
+### نقص مالکیت تیکت پشتیبانی
+
+در بازبینی جداسازی دادهٔ حساب‌ها، مسیر `/api/tickets` شناسهٔ مالک را از `actorName(req)` (نام نمایشی) می‌ساخت و `server/tickets.js` مالکیت را با `record.byId === who.id` می‌سنجد؛ دو حساب هم‌نام می‌توانستند تیکت یکدیگر را بخوانند. بستن (`close`) هم مالکیت را نمی‌سنجید و نقش `sales` می‌توانست تیکت دیگری را ببندد و در پاسخ بخواند. رفع در **`8b9233c`**: `/api/tickets` از `personOf(req)` استفاده می‌کند و شناسهٔ پایدار حساب (با fallback `USR-OWNER` وقتی نشستی پشت سر مدیر نیست، مثل write key یا سرور باز) کلید مالکیت است؛ `tickets.close` برای نقش بدون `records:all` فقط تیکت خودش را می‌پذیرد (۴۰۳ `records:own`).
+
+| # | مورد | چه شد | کجا |
+|---|---|---|---|
+| 228 | بند ۱۷۴ — اتاق جلسه با حداقل ۱۰ شرکت‌کننده (G55) | **جزئی ← کامل**. شاهد PostgreSQL/Restart: `stage-b-pg-test.js` (`pgMeetTen` با ۱۰ مدعو، ۱۱ نفر، ۱۰ attendee؛ `pgMeetTenStill` پس از Restart با ۱۱ نفر و «PG Guest 10»)؛ شاهد مرورگر: `browser-test.js` `meetingsScenario` در Chrome تلفن و دسکتاپ («Browser ten-person room»، کارت `✓ 1 / ✗ 0 / 11`، اتاق ۱۱ ردیفه با «Browser Guest 10»، layout/accessibility/RTL/کنسول پاک)؛ نقص واقعی صفحه هم در همین اجرا رفع شد. | `tools/stage-b-pg-test.js`، `tools/browser-test.js`، `irx-meetings.html` |
+| 229 | رفع نقص‌های `irx-meetings.html` | `wireForms()` به پایان `render()` منتقل شد (پیش‌تر روی گره‌های جای‌گزین‌شده بسته می‌شد و فرم ارسال نمی‌شد)؛ `aria-pressed` روی دکمه‌های زبان؛ favicon داده. | `irx-meetings.html` |
+| 230 | مالکیت تیکت پشتیبانی | `/api/tickets` مالک را از شناسهٔ پایدار حساب (`personOf`) می‌گیرد نه نام نمایشی؛ `tickets.close` مالکیت را می‌سنجد (۴۰۳ برای نقش بدون `records:all`). آزمون‌ها: `selftest` (+۱)، `http-test` `collectionLedgerTest` (+۵: `byId` حسابی، دو حساب هم‌نام «Sara Sales»، خواندن/پاسخ/بستن جدا، بستن تیکت خود با دلیل)، `stage-b-pg-test` (+۲: ساخت و جداسازی هم‌نام‌ها روی PostgreSQL و خواندن پس از Restart). | `server/index.js`، `server/tickets.js`، `tools/selftest.js`، `tools/http-test.js`، `tools/stage-b-pg-test.js` |
+| 231 | CI روی `8b9233c` (job `156009363506`) | run `50560383485` — **success**: `offline-test` ۱۴، `stage-b-pg` **۱۵۷** (از ۱۵۵؛ دو بررسی تازهٔ هم‌نام‌ها)، `backup-pg` ۱۵، `stage-b-pg-flow` ۶۹، `browser-test` ۳۲۷، `firefox-test` ۹۰، `outbox-test` ۱۵؛ Artifact ۲۲ فایل، 2,731,304 بایت، ID `17339141074`، SHA256 `1213f7fa93eef7297ed0a76bb21dd7215e29e1c65bbac97ffe10a02998dc507b`. Stage A در همان job سبز بود. | `docs/IRX-ROUND-56-REPORT.md` |
+| 232 | جدول ۳۲۱ | یک ردیف تغییر کرد: **۱۷۴** (جزئی ← کامل) → **۲۰۷/۹۸/۱۳/۳** (جمع ۳۲۱؛ جمع دقیق درصدها ۱۰۰٫۰، جمع یک‌رقمی ۹۹٫۹). ردیف‌های **۱۶۶** و **۲۴۸** جزئی ماندند و شاهدشان (رفع مالکیت تیکت) تقویت شد. هیچ بند بسته‌شده‌ای باز نشد؛ Acquisition متوقف؛ فایل‌های untracked دست‌نخورده. | `docs/IRX-ROUND-43-RECONCILIATION-321.md` |
