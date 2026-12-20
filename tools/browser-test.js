@@ -203,7 +203,8 @@ async function openPage(cdp, viewport) {
     }
     if (msg.method === "Log.entryAdded" && msg.params.entry &&
         msg.params.entry.level === "error") {
-      page.errors.push("log: " + String(msg.params.entry.text || ""));
+      page.errors.push("log: " + String(msg.params.entry.text || "").slice(0, 80) +
+        (msg.params.entry.url ? " [" + String(msg.params.entry.url).slice(0, 80) + "]" : ""));
     }
   });
   await cdp.send("Page.enable", {}, page.session);
@@ -272,6 +273,16 @@ async function openPage(cdp, viewport) {
   page.submit = function (selector) {
     return page.ev("(function(){var el=document.querySelector(" + JSON.stringify(selector) +
       ");if(!el)return false;el.requestSubmit();return true;})()");
+  };
+  /* Fill a form and submit it in one evaluation: a render between two
+     Runtime.evaluate calls would replace the form and drop what was typed. */
+  page.fillAndSubmit = function (selector, values) {
+    const sets = Object.keys(values || {}).map(function (id) {
+      return "var n=document.getElementById(" + JSON.stringify(id) + ");if(!n)return false;" +
+        "n.value=" + JSON.stringify(String(values[id] === undefined ? "" : values[id])) + ";";
+    }).join("");
+    return page.ev("(function(){var f=document.querySelector(" + JSON.stringify(selector) +
+      ");if(!f)return false;" + sets + "f.requestSubmit();return true;})()");
   };
   page.shot = async function (name) {
     try {
@@ -552,13 +563,9 @@ async function contractDealScenario(page, viewport, cdp) {
   const formShown = await page.waitFor("document.getElementById('ctrCreateForm') !== null && " +
     "document.getElementById('ctrDeal') !== null", 8000);
   if (!formShown) { ok(label + ": the contract form with the deal field is shown", false); return; }
-  await page.setValue("#ctrCase", caseId);
-  await page.setValue("#ctrSup", supplierId);
-  await page.setValue("#ctrDeal", dealId);
-  await page.setValue("#ctrTitle", withDealTitle);
-  await page.setValue("#ctrTerms", "FOB Bandar Abbas");
-  await page.setValue("#ctrText", "The browser contract with the deal of its case.");
-  await page.submit("#ctrCreateForm");
+  await page.fillAndSubmit("#ctrCreateForm", { ctrCase: caseId, ctrSup: supplierId,
+    ctrDeal: dealId, ctrTitle: withDealTitle, ctrTerms: "FOB Bandar Abbas",
+    ctrText: "The browser contract with the deal of its case." });
   const withDeal = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
     JSON.stringify(withDealTitle) + ")>=0 && t.indexOf(" + JSON.stringify(dealId) +
@@ -568,13 +575,9 @@ async function contractDealScenario(page, viewport, cdp) {
     withDeal === true);
 
   const secondTitle = "Browser moved-deal contract " + key;
-  await page.setValue("#ctrCase", caseId);
-  await page.setValue("#ctrSup", supplierId);
-  await page.setValue("#ctrDeal", "");
-  await page.setValue("#ctrTitle", secondTitle);
-  await page.setValue("#ctrTerms", "FOB Bandar Abbas");
-  await page.setValue("#ctrText", "The browser contract edited onto its case's deal.");
-  await page.submit("#ctrCreateForm");
+  await page.fillAndSubmit("#ctrCreateForm", { ctrCase: caseId, ctrSup: supplierId,
+    ctrDeal: "", ctrTitle: secondTitle, ctrTerms: "FOB Bandar Abbas",
+    ctrText: "The browser contract edited onto its case's deal." });
   const secondMade = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;return (v.textContent||'').indexOf(" +
     JSON.stringify(secondTitle) + ")>=0;})()", 10000);
@@ -584,10 +587,8 @@ async function contractDealScenario(page, viewport, cdp) {
     return one && one.title === secondTitle;
   })[0] || {};
   const secondId = String(second.id || "");
-  await page.setValue("#ctrId", secondId);
-  await page.setValue("#ctrAct", "edit");
-  await page.setValue("#ctrEditDeal", dealId);
-  await page.submit("#ctrActionForm");
+  await page.fillAndSubmit("#ctrActionForm", { ctrId: secondId, ctrAct: "edit",
+    ctrEditDeal: dealId });
   const movedDeal = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;var cards=v.querySelectorAll('section.panel');" +
     "for(var i=0;i<cards.length;i++){var t=cards[i].textContent||'';" +
@@ -598,17 +599,17 @@ async function contractDealScenario(page, viewport, cdp) {
     secondMade === true && secondId.indexOf("CTR-") === 0 && movedDeal === true,
     JSON.stringify([secondMade, secondId, movedDeal]).slice(0, 160));
 
-  await page.setValue("#ctrId", secondId);
-  await page.setValue("#ctrAct", "finalize");
-  await page.submit("#ctrActionForm");
+  await page.fillAndSubmit("#ctrActionForm", { ctrId: secondId, ctrAct: "finalize" });
   const finalized = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;var cards=v.querySelectorAll('section.panel');" +
     "for(var i=0;i<cards.length;i++){var t=cards[i].textContent||'';" +
     "if(t.indexOf(" + JSON.stringify(secondTitle) + ")>=0 && t.indexOf('v1')>=0 && " +
     "t.indexOf('final')>=0)return true;}return false;})()", 10000);
-  await page.setValue("#ctrId", secondId);
-  await page.setValue("#ctrAct", "revise");
-  await page.submit("#ctrActionForm");
+  const finalRead = await ask("/api/contracts?id=" + encodeURIComponent(secondId),
+    { headers: { cookie: owner.cookie } });
+  const finalStatus = String((finalRead.body && finalRead.body.contract &&
+    finalRead.body.contract.status) || "");
+  await page.fillAndSubmit("#ctrActionForm", { ctrId: secondId, ctrAct: "revise" });
   const revised = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;var cards=v.querySelectorAll('section.panel');" +
     "for(var i=0;i<cards.length;i++){var t=cards[i].textContent||'';" +
@@ -617,7 +618,8 @@ async function contractDealScenario(page, viewport, cdp) {
     "t.indexOf('collected 30,000')>=0)return true;}return false;})()", 10000);
   ok(label + ": the new contract version keeps the deal link and its accounting summary",
     finalized === true && revised === true,
-    JSON.stringify([finalized, revised]).slice(0, 160));
+    JSON.stringify([finalized, revised, finalStatus,
+      (finalRead.body && finalRead.body.error) || ""]).slice(0, 160));
 
   const supplierEmail = "browser.deal." + key + "@example.com";
   const supplierPass = "browser-supplier-9";
@@ -638,24 +640,26 @@ async function contractDealScenario(page, viewport, cdp) {
       JSON.stringify([invite.status, accepted.status, supplierLogin.status]).slice(0, 160));
     return;
   }
+  /* The supplier's own page is the page a supplier account may open: the owner's
+     command page is refused to it by the server (`page:owner`). The supplier
+     signs in there with its own address and password, reads the contract of its
+     case with its deal link, and sees no accounting summary. */
   const supPage = await openPage(cdp, viewport);
   let supplierReady = false;
   let supplierSees = false;
   let supplierText = "";
   try {
-    await supPage.goto("/irx-command.html");
-    await supPage.ev("document.cookie = " + JSON.stringify(supplierLogin.cookie + "; path=/") + ";");
-    await supPage.goto("/irx-command.html");
-    supplierReady = await supPage.waitFor("document.getElementById('view') !== null", 10000);
+    const supOpened = await supPage.goto("/irx-supplier.html");
+    ok(label + ": the supplier page loads for a signed-out visitor", supOpened &&
+      await supPage.waitFor("document.getElementById('in') !== null", 8000));
     supPage.errors.length = 0;
-    await supPage.ev("location.hash = '#/contracts'");
-    await supPage.waitFor("document.querySelector('[data-room-act=ctr-load]') !== null", 8000);
-    await supPage.ev("(function(){var b=document.querySelector('[data-room-act=ctr-load]');" +
-      "if(b)b.click();return Boolean(b);})()");
-    supplierSees = await supPage.waitFor("(function(){var v=document.getElementById('view');" +
-      "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
-      JSON.stringify(withDealTitle) + ")>=0;})()", 10000);
-    supplierText = await supPage.ev("String((document.getElementById('view')||{}).textContent||'')");
+    await signIn(supPage, supplierEmail, supplierPass);
+    supplierReady = await supPage.waitFor("document.getElementById('refine') !== null", 10000);
+    supplierSees = await supPage.waitFor("(function(){var a=document.getElementById('app');" +
+      "if(!a)return false;var t=a.textContent||'';return t.indexOf(" +
+      JSON.stringify(withDealTitle) + ")>=0 && t.indexOf(" + JSON.stringify(dealId) +
+      ")>=0;})()", 10000);
+    supplierText = await supPage.ev("String((document.getElementById('app')||{}).textContent||'')");
     await cleanErrors(supPage, label + " supplier");
   } finally { await supPage.dispose(); }
   const noAccounting = String(supplierText || "").indexOf("collected 30,000") === -1 &&
