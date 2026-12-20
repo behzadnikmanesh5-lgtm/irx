@@ -349,6 +349,13 @@ async function checkLanguageToggle(page, label) {
 /* ---- meetings: the room with ten participants in the real browser ---- */
 async function meetingsScenario(page, viewport) {
   const label = "meetings/" + viewport.name;
+  /* The two viewports share one memory server, so each names its own room,
+     document and moved time instead of reading the other viewport's rows. */
+  const roomTitle = "Browser ten-person room " + viewport.name;
+  const docTitle = "Browser " + viewport.name + " minutes";
+  const docText = "The browser test recorded the " + viewport.name + " decision.";
+  const sensitiveTitle = "Browser sensitive room " + viewport.name;
+  const moveAt = viewport.name === "desktop" ? "2026-12-25T12:00" : "2026-12-24T12:00";
   const guests = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (i) {
     return "Browser Guest " + i + " | " + (i % 2 ? "Europe/Berlin" : "UTC");
   }).join("\n");
@@ -362,14 +369,14 @@ async function meetingsScenario(page, viewport) {
     "document.getElementById('mPeople') !== null", 10000);
   ok(label + ": the owner signs in and the meeting form is shown", ready);
   if (!ready) return;
-  await page.setValue("#mTitle", "Browser ten-person room");
+  await page.setValue("#mTitle", roomTitle);
   await page.setValue("#mTz", "UTC");
   await page.setValue("#mWhen", "2026-12-22T10:00");
   await page.setValue("#mMin", "60");
   await page.setValue("#mPeople", guests);
   await page.submit("#mk");
   const created = await page.waitFor("document.body.textContent.indexOf(" +
-    JSON.stringify("Browser ten-person room") + ") >= 0 && " +
+    JSON.stringify(roomTitle) + ") >= 0 && " +
     "document.body.textContent.indexOf('✓ 1 / ✗ 0 / 11') >= 0", 10000);
   const meetWhy = created ? "" : await page.ev("(function(){var e=document.getElementById('errLine');" +
     "return String((e&&e.textContent)||'').slice(0,80)+' | '+String(location.search||'');})()");
@@ -400,20 +407,20 @@ async function meetingsScenario(page, viewport) {
     "document.getElementById('slMeet') !== null", 8000);
   if (roomId && docFormShown) {
     await page.setValue("#mDocMeet", roomId);
-    await page.setValue("#mDocTitle", "Browser meeting minutes");
-    await page.setValue("#mDocText", "The browser test recorded the parties' decision.");
+    await page.setValue("#mDocTitle", docTitle);
+    await page.setValue("#mDocText", docText);
     await page.submit("#mDocForm");
     const docShown = await page.waitFor("document.body.textContent.indexOf(" +
-      JSON.stringify("Browser meeting minutes") + ") >= 0 && " +
-      "document.body.textContent.indexOf(" +
-      JSON.stringify("The browser test recorded the parties' decision.") + ") >= 0", 10000);
+      JSON.stringify(docTitle) + ") >= 0 && " +
+      "document.body.textContent.indexOf(" + JSON.stringify(docText) + ") >= 0", 10000);
     ok(label + ": a meeting document is attached from the page and shown on the open room",
       docShown === true);
-    await page.setValue("#rs-" + roomId, "2026-12-24T12:00");
+    await page.setValue("#rs-" + roomId, moveAt);
     await page.ev("(function(){var b=document.querySelector('[data-move]');" +
       "if(b)b.click();return true;})()");
     const moved = await page.waitFor("(function(){var t=document.body.textContent||'';" +
-      "return t.indexOf('2026-12-24 12:00 UTC')>=0;})()", 10000);
+      "return t.indexOf(" + JSON.stringify(moveAt.replace("T", " ") + " UTC") +
+      ")>=0;})()", 10000);
     ok(label + ": the meeting moves to the new UTC time from the page", moved === true);
     await layout(page, label + " moved meeting");
   } else {
@@ -424,7 +431,7 @@ async function meetingsScenario(page, viewport) {
   /* ---- a sensitive meeting waits for the owner, and the owner opens it from the
      page's own button: the card says it waits, the reminder is refused, and the
      opening act is offered to the owner alone. ---- */
-  await page.setValue("#mTitle", "Browser sensitive room");
+  await page.setValue("#mTitle", sensitiveTitle);
   await page.setValue("#mTz", "UTC");
   await page.setValue("#mWhen", "2026-12-23T09:00");
   await page.setValue("#mMin", "45");
@@ -433,7 +440,7 @@ async function meetingsScenario(page, viewport) {
     "if(!b)return false;b.checked=true;return true;})()");
   await page.submit("#mk");
   const waiting = await page.waitFor("(function(){var t=document.body.textContent||'';" +
-    "return t.indexOf('Browser sensitive room')>=0 && " +
+    "return t.indexOf(" + JSON.stringify(sensitiveTitle) + ")>=0 && " +
     "t.indexOf('waiting for the owner')>=0;})()", 10000);
   ok(label + ": a sensitive meeting is created waiting for the owner", flagged && waiting);
   if (waiting) {
@@ -441,7 +448,8 @@ async function meetingsScenario(page, viewport) {
        answer is what the record keeps. */
     const offered = await page.waitFor("document.querySelectorAll('[data-approve]').length > 0", 8000);
     const whyNot = offered ? "" : await page.ev("(function(){var cards=document.querySelectorAll('#app .card');" +
-      "var hit='';for(var i=0;i<cards.length;i++){if(cards[i].textContent.indexOf('Browser sensitive room')>=0)" +
+      "var hit='';for(var i=0;i<cards.length;i++){if(cards[i].textContent.indexOf(" +
+      JSON.stringify(sensitiveTitle) + ")>=0)" +
       "{hit=String(cards[i].textContent||'').replace(/\\s+/g,' ').slice(0,140);}}" +
       "return JSON.stringify({cards:cards.length,buttons:document.querySelectorAll('#app .card button').length," +
       "hit:hit});})()");
