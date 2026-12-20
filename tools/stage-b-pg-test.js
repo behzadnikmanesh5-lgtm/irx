@@ -1553,7 +1553,7 @@ async function main() {
         pgInvVoid.status, pgInvVoidTwice.status]).slice(0, 160));
     const pgChqInv = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
-      body: JSON.stringify({ action: "create", dealId: "DEAL-000007", currency: "USD",
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000007", currency: "EUR",
         amount: 300000, dueDate: "2027-02-20" }) });
     const pgChqInvId = String((pgChqInv.body && pgChqInv.body.invoice &&
       pgChqInv.body.invoice.id) || "");
