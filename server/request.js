@@ -708,7 +708,7 @@ function view(record, role) {
       nextStep: road.next,
       tasks: (Array.isArray(record.tasks) ? record.tasks : []).slice(0, 20).map(function (one) {
         return { id: one.id, title: one.title, dueDate: one.dueDate, status: one.status,
-          at: one.at };
+          at: one.at, closedAt: Number(one.closedAt || 0), why: one.why || "" };
       }),
       /* The history the buyer reads names no supplier: a supplier is "a
          supplier" there, because a history line is not a place to leak one. */

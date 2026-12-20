@@ -1746,16 +1746,22 @@ async function ownerListsTest() {
       }),
       JSON.stringify([aCaseCopy.suppliers, aCaseCopy.ownerId,
         (aCaseCopy.offers || [])[0]]).slice(0, 220));
-    const ownerCaseRow = (await askL("/api/state", { headers: { cookie: owner.cookie } }))
-      .body.data.requests.filter(function (row) { return row.id === ownRequest2Id; })[0] || {};
-    ok("the owner reads the same case with its supplier offer and its follow-up",
+    const ownerFull = await askL("/api/state", { headers: { cookie: owner.cookie } });
+    const ownerCaseRow = ((ownerFull.body && ownerFull.body.data &&
+      ownerFull.body.data.requests) || []).filter(function (row) {
+      return row.id === ownRequest2Id;
+    })[0] || {};
+    ok("the owner reads the same case whole, with its follow-up and its progress",
       ownerCaseRow.id === ownRequest2Id &&
-      (ownerCaseRow.offers || []).some(function (one) {
-        return one.id === ownerOfferId && one.supplierId === "SUP-000003";
-      }) &&
-      (ownerCaseRow.tasks || []).some(function (one) { return one.id === caseTaskId; }),
-      JSON.stringify([(ownerCaseRow.offers || [])[0], (ownerCaseRow.tasks || []).length])
-        .slice(0, 200));
+      (ownerCaseRow.tasks || []).some(function (one) { return one.id === caseTaskId; }) &&
+      ownerCaseRow.progress && ownerCaseRow.progress.total === 17 &&
+      ownerCaseRow.progress.tasks.open >= 1 &&
+      ((ownerFull.body && ownerFull.body.data && ownerFull.body.data.offers) || [])
+        .some(function (one) {
+          return one.id === ownerOfferId && one.supplierId === "SUP-000003";
+        }),
+      JSON.stringify([(ownerCaseRow.tasks || []).length, ownerCaseRow.progress &&
+        ownerCaseRow.progress.tasks]).slice(0, 200));
     ok("another account cannot add a follow-up to a case that is not its own",
       (await askL("/api/action", { method: "POST", headers: b,
         body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
