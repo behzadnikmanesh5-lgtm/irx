@@ -473,6 +473,168 @@ async function meetingsScenario(page, viewport) {
   await cleanErrors(page, label + " sensitive");
 }
 
+/* ---- the contract room's deal link and accounting summary in the browser:
+   the owner creates a contract on the deal of its case, creates a second one
+   without a deal and edits it onto that deal, finalises and revises it so the
+   new version keeps the link, and a supplier account without cost:read reads
+   the contract with no accounting summary. ---- */
+async function contractDealScenario(page, viewport) {
+  const label = "contract-deal/" + viewport.name;
+  const key = viewport.name + "-" + Date.now().toString(36);
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-command.html");
+  await page.ev("(function(){try{localStorage.setItem('irx.lang','en');}catch(e){}})()");
+  await page.goto("/irx-command.html");
+  await page.waitFor("document.getElementById('in') !== null || " +
+    "document.getElementById('view') !== null", 8000);
+  if (await page.ev("Boolean(document.getElementById('out') && !document.getElementById('out').hidden)")) {
+    await page.click("#out");
+    await page.waitFor("document.getElementById('in') !== null", 5000);
+  }
+  await signIn(page, "owner@example.com", OWNER_PASS);
+  const ready = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.getElementById('view').textContent.length > 0", 10000);
+  ok(label + ": the owner signs in to the command page", ready);
+  if (!ready) return;
+  const owner = await login("owner@example.com", OWNER_PASS);
+  const ownerH = headers(owner.cookie);
+  const supplierMade = await ask("/api/action", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ type: "supplier-create", name: "Browser Deal Supplier " + key,
+      product: "Saffron", requestId: label + "-supplier-" + key }) });
+  const supplierId = String((supplierMade.body || {}).id || "");
+  const caseMade = await ask("/api/requests", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ product: "Saffron deal " + key, qty: 5, unit: "kg",
+      path: "export", destCountry: "DE" }) });
+  const caseId = String((caseMade.body || {}).id || "");
+  const offerMade = await ask("/api/action", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ type: "offer-create", caseId: caseId, side: "supplier",
+      supplierId: supplierId, price: 4200, currency: "USD",
+      requestId: label + "-offer-" + key }) });
+  const offerId = String((offerMade.body || {}).id || "");
+  const dealMade = await ask("/api/action", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ type: "deal-create", caseId: caseId, offerId: offerId,
+      requestId: label + "-deal-" + key }) });
+  const dealId = String((dealMade.body || {}).id || "");
+  const due = await ask("/api/collections", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ action: "due", dealId: dealId, currency: "USD", due: 50000 }) });
+  const collect = await ask("/api/collections", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ action: "collect", dealId: dealId, id: label + "-C1",
+      amount: 30000, ref: label + "-R1" }) });
+  const invoice = await ask("/api/invoices", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD",
+      amount: 40000, dueDate: "2027-01-31" }) });
+  const setupOk = Boolean(supplierId && caseId && offerId && dealId) &&
+    due.status === 200 && collect.status === 200 && invoice.status === 200;
+  ok(label + ": the case, its deal, its ledger and its invoice are made for the contract room",
+    setupOk, JSON.stringify([supplierMade.status, caseMade.status, offerMade.status,
+      dealMade.status, due.status, collect.status, invoice.status]).slice(0, 200));
+  if (!setupOk) return;
+
+  const withDealTitle = "Browser deal contract " + key;
+  await page.ev("location.hash = '#/contracts'");
+  const formShown = await page.waitFor("document.getElementById('ctrCreateForm') !== null && " +
+    "document.getElementById('ctrDeal') !== null", 8000);
+  if (!formShown) { ok(label + ": the contract form with the deal field is shown", false); return; }
+  await page.setValue("#ctrCase", caseId);
+  await page.setValue("#ctrSup", supplierId);
+  await page.setValue("#ctrDeal", dealId);
+  await page.setValue("#ctrTitle", withDealTitle);
+  await page.setValue("#ctrTerms", "FOB Bandar Abbas");
+  await page.setValue("#ctrText", "The browser contract with the deal of its case.");
+  await page.submit("#ctrCreateForm");
+  const withDeal = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
+    JSON.stringify(withDealTitle) + ")>=0 && t.indexOf(" + JSON.stringify(dealId) +
+    ")>=0 && t.indexOf('collected 30,000')>=0 && t.indexOf('invoiced 40,000')>=0 && " +
+    "t.indexOf('paid 0')>=0;})()", 10000);
+  ok(label + ": the contract is created on the deal of its case and its accounting summary is shown",
+    withDeal === true);
+
+  const secondTitle = "Browser moved-deal contract " + key;
+  await page.setValue("#ctrCase", caseId);
+  await page.setValue("#ctrSup", supplierId);
+  await page.setValue("#ctrDeal", "");
+  await page.setValue("#ctrTitle", secondTitle);
+  await page.setValue("#ctrTerms", "FOB Bandar Abbas");
+  await page.setValue("#ctrText", "The browser contract edited onto its case's deal.");
+  await page.submit("#ctrCreateForm");
+  const secondMade = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;return (v.textContent||'').indexOf(" +
+    JSON.stringify(secondTitle) + ")>=0;})()", 10000);
+  const listed = await ask("/api/contracts?case=" + encodeURIComponent(caseId),
+    { headers: { cookie: owner.cookie } });
+  const second = ((listed.body && listed.body.contracts) || []).filter(function (one) {
+    return one && one.title === secondTitle;
+  })[0] || {};
+  const secondId = String(second.id || "");
+  await page.setValue("#ctrId", secondId);
+  await page.setValue("#ctrAct", "edit");
+  await page.setValue("#ctrEditDeal", dealId);
+  await page.submit("#ctrActionForm");
+  const movedDeal = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var cards=v.querySelectorAll('section.panel');" +
+    "for(var i=0;i<cards.length;i++){var t=cards[i].textContent||'';" +
+    "if(t.indexOf(" + JSON.stringify(secondTitle) + ")>=0 && t.indexOf(" +
+    JSON.stringify(dealId) + ")>=0 && t.indexOf('collected 30,000')>=0 && " +
+    "t.indexOf('invoiced 40,000')>=0)return true;}return false;})()", 10000);
+  ok(label + ": the draft is edited onto its case's deal and the accounting summary follows",
+    secondMade === true && secondId.indexOf("CTR-") === 0 && movedDeal === true,
+    JSON.stringify([secondMade, secondId, movedDeal]).slice(0, 160));
+
+  await page.setValue("#ctrId", secondId);
+  await page.setValue("#ctrAct", "finalize");
+  await page.submit("#ctrActionForm");
+  const finalized = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var cards=v.querySelectorAll('section.panel');" +
+    "for(var i=0;i<cards.length;i++){var t=cards[i].textContent||'';" +
+    "if(t.indexOf(" + JSON.stringify(secondTitle) + ")>=0 && t.indexOf('v1')>=0 && " +
+    "t.indexOf('final')>=0)return true;}return false;})()", 10000);
+  await page.setValue("#ctrId", secondId);
+  await page.setValue("#ctrAct", "revise");
+  await page.submit("#ctrActionForm");
+  const revised = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var cards=v.querySelectorAll('section.panel');" +
+    "for(var i=0;i<cards.length;i++){var t=cards[i].textContent||'';" +
+    "if(t.indexOf(" + JSON.stringify(secondTitle) + ")>=0 && t.indexOf('v2')>=0 && " +
+    "t.indexOf(" + JSON.stringify(dealId) + ")>=0 && " +
+    "t.indexOf('collected 30,000')>=0)return true;}return false;})()", 10000);
+  ok(label + ": the new contract version keeps the deal link and its accounting summary",
+    finalized === true && revised === true,
+    JSON.stringify([finalized, revised]).slice(0, 160));
+
+  const supplierEmail = "browser.deal." + key + "@example.com";
+  const supplierPass = "browser-supplier-9";
+  const invite = await ask("/api/accounts", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ action: "invite", name: "Browser Deal Supplier Account " + key,
+      email: supplierEmail, role: "supplier", supplierId: supplierId }) });
+  const accepted = await ask("/api/accounts/accept", { method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: invite.body && invite.body.token, password: supplierPass }) });
+  if (accepted.status !== 200) {
+    ok(label + ": the supplier account is invited and accepts for the accounting check",
+      false, JSON.stringify([invite.status, accepted.status]).slice(0, 140));
+    return;
+  }
+  await page.click("#out");
+  await page.waitFor("document.getElementById('in') !== null", 5000);
+  await signIn(page, supplierEmail, supplierPass);
+  await page.waitFor("document.getElementById('view') !== null", 8000);
+  await page.ev("location.hash = '#/contracts'");
+  const supplierSees = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
+    JSON.stringify(withDealTitle) + ")>=0;})()", 10000);
+  const supplierText = await page.ev("String((document.getElementById('view')||{}).textContent||'')");
+  const noAccounting = String(supplierText || "").indexOf("collected 30,000") === -1 &&
+    String(supplierText || "").indexOf("invoiced 40,000") === -1 &&
+    String(supplierText || "").indexOf("paid 0") === -1;
+  ok(label + ": a supplier account without cost:read reads the contract with no accounting summary",
+    supplierSees === true && noAccounting === true,
+    String(supplierText || "").slice(0, 180));
+  await page.click("#out");
+  await page.waitFor("document.getElementById('in') !== null", 5000);
+  await cleanErrors(page, label);
+}
+
 async function companyScenario(page, viewport, data) {
   let started = 0;
   const label = "company/" + viewport.name;
@@ -1653,6 +1815,10 @@ async function main() {
       try {
         await meetingsScenario(pageEight, viewport);
       } finally { await pageEight.dispose(); }
+      const pageNine = await openPage(cdp, viewport);
+      try {
+        await contractDealScenario(pageNine, viewport);
+      } finally { await pageNine.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();
