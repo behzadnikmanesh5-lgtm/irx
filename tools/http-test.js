@@ -2049,14 +2049,20 @@ async function ownerListsTest() {
         note: "the owner read the price" }) });
     const sensitiveAgain = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "approve", id: sensitiveId }) });
+    const sensitiveMe = await askL("/api/auth/me", { headers: { cookie: owner.cookie } });
     ok("the owner opens it once, and the record keeps who and when",
       sensitiveOpen.status === 200 &&
       sensitiveOpen.body.meeting.status === "scheduled" &&
       sensitiveOpen.body.meeting.awaitingOwner === false &&
-      sensitiveOpen.body.meeting.approval.by === "USR-OWNER" &&
+      sensitiveOpen.body.meeting.approval &&
+      String(sensitiveOpen.body.meeting.approval.by || "").length > 0 &&
+      sensitiveOpen.body.meeting.approval.by === String((sensitiveMe.body || {}).user || "") &&
       sensitiveOpen.body.meeting.approval.note === "the owner read the price" &&
+      Number(sensitiveOpen.body.meeting.approval.at) > 0 &&
       sensitiveAgain.status === 409,
-      [sensitiveOpen.status, sensitiveAgain.status].join(","));
+      JSON.stringify([sensitiveOpen.status, sensitiveAgain.status,
+        sensitiveOpen.body.meeting.approval,
+        (sensitiveMe.body || {}).user]).slice(0, 200));
     const sensitiveAfter = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "invite", id: sensitiveId,
         participants: [{ name: "Second Guest", tz: "UTC" }] }) });
