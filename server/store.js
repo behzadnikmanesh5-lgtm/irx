@@ -2158,45 +2158,86 @@ async function sanctionClear(input) {
   return sanctions.clearFlag(body, body.who || {});
 }
 
+/* The deal's accounting read beside a contract: the collection ledger and the
+   invoices of the linked deal, only for a role that may read the cost. A
+   supplier or any other role without cost:read gets no accounting summary. */
+async function contractAccounting(dealId, who) {
+  if (!dealId || !rbac.allows(who && who.role, "cost:read")) return null;
+  const ledger = await collections.load(dealId);
+  const totals = ledger ? collections.totals(ledger) : null;
+  const rows = (await invoices.every()).filter(function (one) {
+    return one && one.dealId === dealId;
+  });
+  let invoiced = 0;
+  let paid = 0;
+  rows.forEach(function (one) {
+    invoiced += Number(one.amount || 0);
+    paid += Number(invoices.view(one).paid || 0);
+  });
+  return { dealId: dealId, collected: Number((totals && totals.collected) || 0),
+    invoices: rows.length, invoiced: invoiced, paid: paid };
+}
+
+async function withContractAccounting(result, who) {
+  if (!result || !result.ok) return result;
+  if (result.contract) result.accounting = await contractAccounting(result.contract.dealId, who);
+  if (Array.isArray(result.contracts)) {
+    for (let i = 0; i < result.contracts.length; i += 1) {
+      result.contracts[i].accounting = await contractAccounting(result.contracts[i].dealId, who);
+    }
+  }
+  return result;
+}
+
 /* ---- the contract room: one commercial paper of one case and one supplier,
    made from the case, versioned and accepted by both sides. Every rule (the
-   case, the supplier still on it, the frozen digest of a final version,
-   both-side acceptance and the archive) is in server/contracts.js; this file
-   only hands it the caller and the cases. ---- */
+   case, the supplier still on it, the deal of the case, the frozen digest of a
+   final version, both-side acceptance and the archive) is in
+   server/contracts.js; this file hands it the caller, the cases and the deals,
+   and adds the deal's accounting for a role that may read the cost. ---- */
 async function contractList(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.read(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.read(body, who), who);
 }
 
 async function contractCreate(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.create(Object.assign({}, body,
-    { cases: (doc && Array.isArray(doc.requests)) ? doc.requests : [] }), body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.create(Object.assign({}, body,
+    { cases: (doc && Array.isArray(doc.requests)) ? doc.requests : [],
+      deals: (doc && Array.isArray(doc.deals)) ? doc.deals : [] }), who), who);
 }
 
 async function contractEdit(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.edit(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.edit(Object.assign({}, body,
+    { deals: (doc && Array.isArray(doc.deals)) ? doc.deals : [] }), who), who);
 }
 
 async function contractFinalize(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.finalize(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.finalize(body, who), who);
 }
 
 async function contractRevise(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.revise(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.revise(body, who), who);
 }
 
 async function contractAccept(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.accept(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.accept(body, who), who);
 }
 
 async function contractArchive(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.archive(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.archive(body, who), who);
 }
 
 /* An obligation of an agreed contract is marked done by its side or waived by
@@ -2204,14 +2245,16 @@ async function contractArchive(input) {
    stay as they are. */
 async function contractObligation(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.obligation(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.obligation(body, who), who);
 }
 
 /* A version held for the owner is released or rejected by the owner, the
    manager or compliance: the frozen snapshot and its digest stay as they are. */
 async function contractReview(input) {
   const body = input && typeof input === "object" ? input : {};
-  return contracts.review(body, body.who || {});
+  const who = body.who || {};
+  return withContractAccounting(await contracts.review(body, who), who);
 }
 
 /* A negotiation message held for the owner is released or rejected by the

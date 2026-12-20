@@ -1056,6 +1056,8 @@
     ctrKind: "Kind", ctrTitle: "Title", ctrAmount: "Amount", ctrCurrency: "Currency",
     ctrTerms: "Terms (one per line)", ctrText: "Text", ctrId: "Contract id",
     ctrObligations: "Obligations (side | title | due YYYY-MM-DD | note, one per line)",
+    ctrDeal: "Deal id (optional)", ctrCollected: "collected", ctrInvoiced: "invoiced",
+    ctrPaid: "paid",
     ctrObligationsList: "Obligations", ctrObligationId: "Obligation id",
     ctrObligationAct: "Obligation action", ctrObligationNote: "Note / reason",
     ctrObligPending: "pending", ctrObligDone: "done", ctrObligWaived: "waived",
@@ -1111,6 +1113,8 @@
     ctrKind: "نوع", ctrTitle: "عنوان", ctrAmount: "مبلغ", ctrCurrency: "ارز",
     ctrTerms: "شرایط (هر خط یک شرط)", ctrText: "متن", ctrId: "شناسهٔ قرارداد",
     ctrObligations: "تعهدها (طرف | عنوان | سررسید YYYY-MM-DD | یادداشت، هر خط یکی)",
+    ctrDeal: "شناسهٔ معامله (اختیاری)", ctrCollected: "وصول‌شده", ctrInvoiced: "صورتحساب‌شده",
+    ctrPaid: "پرداخت‌شده",
     ctrObligationsList: "تعهدها", ctrObligationId: "شناسهٔ تعهد",
     ctrObligationAct: "اقدام تعهد", ctrObligationNote: "یادداشت / دلیل",
     ctrObligPending: "در انتظار", ctrObligDone: "انجام‌شده", ctrObligWaived: "اسقاط‌شده",
@@ -6919,7 +6923,12 @@
           esc(t("ctrAccept")) + ": " + esc(t("ctrBuyer")) + " " +
           (one.accepted && one.accepted.buyer ? "✓" : "—") + " · " +
           esc(t("ctrSupplierSide")) + " " + (one.accepted && one.accepted.supplier ? "✓" : "—") +
-          "</p><p class='mut'>" + esc((one.terms || []).join(" · ").slice(0, 300)) + "</p>" +
+          "</p>" +
+          (one.dealId ? "<p class='mut'>" + esc(t("ctrDeal")) + ": " + esc(one.dealId) +
+            (one.accounting ? " · " + esc(t("ctrCollected")) + " " + num(one.accounting.collected) +
+              " · " + esc(t("ctrInvoiced")) + " " + num(one.accounting.invoiced) +
+              " · " + esc(t("ctrPaid")) + " " + num(one.accounting.paid) : "") + "</p>" : "") +
+          "<p class='mut'>" + esc((one.terms || []).join(" · ").slice(0, 300)) + "</p>" +
           (obl ? "<p class='mut'>" + esc(t("ctrObligationsList")) + "</p><ul class='mut'>" +
             obl + "</ul>" : "") +
           (sigs ? "<p class='mut'>" + esc(t("ctrSignatures")) + ": " + sigs + "</p>" : "") +
@@ -6934,6 +6943,7 @@
       "<section class='panel'><div class='head'><h2>" + esc(t("ctrCreate")) + "</h2></div>" +
       "<form id='ctrCreateForm' class='calcgrid'>" +
       roomField("ctrCase", "ctrCase") + roomField("ctrSup", "ctrSupplier") +
+      roomField("ctrDeal", "ctrDeal") +
       "<label class='field'><span>" + esc(t("ctrKind")) + "</span><select id='ctrKind'>" +
       ["contract", "proforma", "invoice", "certificate"].map(function (one) {
         return "<option value='" + one + "'>" + one + "</option>";
@@ -6961,6 +6971,7 @@
       "</select></label>" + roomField("ctrReason", "negReason") +
       roomField("ctrEditTitle", "ctrTitle") +
       roomField("ctrEditAmount", "ctrAmount", " inputmode='decimal'") +
+      roomField("ctrEditDeal", "ctrDeal") +
       roomField("ctrObligId", "ctrObligationId") +
       "<label class='field'><span>" + esc(t("ctrObligationAct")) + "</span>" +
       "<select id='ctrObligAct'>" +
@@ -7254,7 +7265,8 @@
       event.preventDefault();
       roomSend("contracts", "/api/contracts", { action: "create",
         requestId: ledgerValue("ctrCase"), supplierId: ledgerValue("ctrSup"),
-        kind: ledgerValue("ctrKind"), title: ledgerValue("ctrTitle"),
+        dealId: ledgerValue("ctrDeal"), kind: ledgerValue("ctrKind"),
+        title: ledgerValue("ctrTitle"),
         amount: ledgerValue("ctrAmount"), currency: ledgerValue("ctrCurrency"),
         terms: ledgerValue("ctrTerms").split("\n"), text: ledgerValue("ctrText"),
         obligations: ledgerValue("ctrObligations").split("\n") });
@@ -7269,6 +7281,7 @@
       if (act === "edit") {
         if (ledgerValue("ctrEditTitle")) body.title = ledgerValue("ctrEditTitle");
         if (ledgerValue("ctrEditAmount")) body.amount = Number(ledgerValue("ctrEditAmount"));
+        if (ledgerValue("ctrEditDeal")) body.dealId = ledgerValue("ctrEditDeal");
       }
       if (act === "obligation") {
         body.obligationId = ledgerValue("ctrObligId");

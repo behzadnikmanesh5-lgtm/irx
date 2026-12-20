@@ -343,7 +343,7 @@ async function main() {
     /* ---- 5. The contract: frozen, accepted by both sides, archived ---- */
     const ctr = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "create", requestId: reqId, supplierId: "SUP-000002",
-        kind: "contract", title: "PG flow contract", amount: 42000, currency: "USD",
+        dealId: dealId, kind: "contract", title: "PG flow contract", amount: 42000, currency: "USD",
         terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
         text: "Goods: 20 t pistachio kernels, delivered to Hamburg.",
         obligations: ["buyer | Open the letter of credit | 2026-06-01",
@@ -1074,6 +1074,10 @@ async function main() {
       ctrAfter.body.contract.obligations[0].status === "done" &&
       ctrAfter.body.contract.obligations[1].status === "done" &&
       ctrAfter.body.contract.obligations[2].status === "waived" &&
+      ctrAfter.body.contract.dealId === dealId &&
+      ctrAfter.body.contract.accounting &&
+      ctrAfter.body.contract.accounting.dealId === dealId &&
+      typeof ctrAfter.body.contract.accounting.collected === "number" &&
       ctrAfter.body.contract.archivedReason === "pilot flow done",
       ctrAfter.text.slice(0, 260));
 

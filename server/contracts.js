@@ -36,7 +36,11 @@
      once, and an archived version is final: no edit, no new version, no
      acceptance, no second archive;
    - the legal text of a contract is the owner's: nothing here writes or
-     interprets a law, it keeps the terms the parties put into it. */
+     interprets a law, it keeps the terms the parties put into it;
+   - a contract may name the deal of its own case (`dealId`): the deal must
+     exist and belong to the same case, the link enters the frozen snapshot and
+     moves in a draft edit; the deal's accounting summary is read beside the
+     contract only for a role that may read the cost. */
 
 const crypto = require("crypto");
 const db = require("./db.js");
@@ -242,6 +246,7 @@ async function save(record, audit) {
    frozen snapshot and never moves the digest. */
 function contentOf(record) {
   return { requestId: record.requestId || "", supplierId: record.supplierId || "",
+    dealId: record.dealId || "",
     kind: record.kind || "", title: record.title || "",
     amount: record.amount === undefined ? null : record.amount,
     currency: record.currency || "", terms: termsOf(record.terms),
@@ -283,6 +288,7 @@ function denied(why, permission) {
 function view(record) {
   if (!record) return null;
   return { id: record.id, requestId: record.requestId, supplierId: record.supplierId,
+    dealId: record.dealId || "",
     kind: record.kind, title: record.title, version: record.version,
     replaces: record.replaces || "", supersededBy: record.supersededBy || "",
     status: record.status, amount: record.amount === undefined ? null : record.amount,
@@ -366,6 +372,19 @@ async function create(input, who) {
       return { ok: false, status: 404, error: "this supplier is not on the case" };
     }
   }
+  const dealId = text(body.dealId, 80);
+  if (dealId) {
+    const deals = Array.isArray(body.deals) ? body.deals : null;
+    const foundDeal = deals ? deals.filter(function (one) {
+      return one && String(one.id) === dealId;
+    })[0] : null;
+    if (deals && !foundDeal) {
+      return { ok: false, status: 404, error: "unknown deal: " + dealId };
+    }
+    if (foundDeal && foundDeal.requestId && String(foundDeal.requestId) !== requestId) {
+      return { ok: false, status: 400, error: "this deal belongs to another case" };
+    }
+  }
   const kind = text(body.kind, 20) || "contract";
   if (KINDS.indexOf(kind) === -1) {
     return { ok: false, status: 400, error: "the kind is one of: " + KINDS.join(", ") };
@@ -391,6 +410,7 @@ async function create(input, who) {
   const flagged = supplierId ? await sanctions.flagOf("supplier", supplierId) : null;
   const supplierHeld = Boolean(flagged && flagged.held);
   const record = { id: idOf(), requestId: requestId, supplierId: supplierId,
+    dealId: dealId,
     ownerId: foundCase ? text(foundCase.ownerId, 80) : by,
     kind: kind, title: title, version: 1, replaces: "", supersededBy: "",
     status: "draft", amount: amount, currency: currency, terms: terms,
@@ -424,8 +444,25 @@ async function edit(input, who) {
       error: "only a draft version is edited; make a new version from the " + record.status + " one" };
   }
   const before = contentOf(record);
-  const changed = { kind: false, title: false, amount: false, currency: false,
+  const changed = { dealId: false, kind: false, title: false, amount: false, currency: false,
     terms: false, text: false, obligations: false };
+  if (body.dealId !== undefined) {
+    const dealId = text(body.dealId, 80);
+    if (dealId) {
+      const deals = Array.isArray(body.deals) ? body.deals : null;
+      const foundDeal = deals ? deals.filter(function (one) {
+        return one && String(one.id) === dealId;
+      })[0] : null;
+      if (deals && !foundDeal) {
+        return { ok: false, status: 404, error: "unknown deal: " + dealId };
+      }
+      if (foundDeal && foundDeal.requestId && String(foundDeal.requestId) !== String(record.requestId || "")) {
+        return { ok: false, status: 400, error: "this deal belongs to another case" };
+      }
+    }
+    record.dealId = dealId;
+    changed.dealId = true;
+  }
   if (body.kind !== undefined) {
     const kind = text(body.kind, 20);
     if (KINDS.indexOf(kind) === -1) {
@@ -467,7 +504,7 @@ async function edit(input, who) {
     changed.obligations = true;
   }
   const after = contentOf(record);
-  const moved = ["kind", "title", "amount", "currency", "terms", "text", "obligations"].filter(function (field) {
+  const moved = ["dealId", "kind", "title", "amount", "currency", "terms", "text", "obligations"].filter(function (field) {
     return changed[field] && JSON.stringify(before[field]) !== JSON.stringify(after[field]);
   });
   if (!moved.length) {
@@ -553,6 +590,7 @@ async function revise(input, who) {
   const scan = scanOf({ title: old.title, terms: freshTerms, text: freshText,
     obligations: pendingObligations(old.obligations) });
   const fresh = { id: idOf(), requestId: old.requestId, supplierId: old.supplierId,
+    dealId: old.dealId || "",
     ownerId: old.ownerId || by, kind: old.kind, title: old.title,
     version: Number(old.version || 1) + 1, replaces: old.id, supersededBy: "",
     status: "draft", amount: old.amount === undefined ? null : old.amount,

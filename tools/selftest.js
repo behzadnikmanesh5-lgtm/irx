@@ -7958,6 +7958,33 @@ ok("the audit trail can be read, and only read",
         afterArchive.status === 400,
         JSON.stringify([newDone.status || 200, newArchive.status || 200,
           afterArchive.status]).slice(0, 160));
+      const dealCase = { id: "REQ-D1", ownerId: "USR-A", suppliers: [
+        { id: "SUP-1", status: "invited" }] };
+      const dealRow = { id: "DEAL-1", requestId: "REQ-D1" };
+      const otherDeal = { id: "DEAL-2", requestId: "REQ-OTHER" };
+      const badDeal = await contracts.create({ requestId: "REQ-D1", supplierId: "SUP-1",
+        dealId: "DEAL-9", kind: "contract", title: "Bad deal", terms: ["FOB"],
+        cases: [dealCase], deals: [dealRow, otherDeal] }, buyerO);
+      const wrongDeal = await contracts.create({ requestId: "REQ-D1", supplierId: "SUP-1",
+        dealId: "DEAL-2", kind: "contract", title: "Wrong deal", terms: ["FOB"],
+        cases: [dealCase], deals: [dealRow, otherDeal] }, buyerO);
+      const linked = await contracts.create({ requestId: "REQ-D1", supplierId: "SUP-1",
+        dealId: "DEAL-1", kind: "contract", title: "Linked contract", terms: ["FOB"],
+        cases: [dealCase], deals: [dealRow, otherDeal] }, buyerO);
+      const linkedId = String((linked.contract && linked.contract.id) || "");
+      const editWrongDeal = await contracts.edit({ id: linkedId, dealId: "DEAL-2",
+        deals: [dealRow, otherDeal] }, buyerO);
+      const frozenLink = await contracts.finalize({ id: linkedId }, buyerO);
+      const editLinked = await contracts.edit({ id: linkedId, dealId: "DEAL-2",
+        deals: [dealRow, otherDeal] }, buyerO);
+      ok("a contract names the deal of its own case, the wrong case or an unknown deal is refused, and the link is frozen",
+        badDeal.status === 404 && wrongDeal.status === 400 &&
+        linked.ok === true && linked.contract.dealId === "DEAL-1" &&
+        editWrongDeal.status === 400 &&
+        frozenLink.ok === true && frozenLink.contract.frozen.dealId === "DEAL-1" &&
+        editLinked.status === 400,
+        JSON.stringify([badDeal.status, wrongDeal.status, editWrongDeal.status,
+          editLinked.status]).slice(0, 160));
       contracts.forget();
     } catch (err) {
       ok("the contract obligations and signature rules failed (" + err.message + ")", false);

@@ -3499,7 +3499,7 @@ async function round43Test() {
     /* ---- 5. the contract: frozen, accepted by both sides, agreed and archived ---- */
     const contract = await ask43("/api/contracts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-000002",
-        kind: "contract", title: "Round 43 pilot contract", amount: 42000,
+        dealId: dealId, kind: "contract", title: "Round 43 pilot contract", amount: 42000,
         currency: "USD", terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
         text: "Goods: 20 t pistachio kernels. Delivery to Hamburg.",
         obligations: ["buyer | Open the letter of credit | 2026-06-01",
@@ -3507,6 +3507,10 @@ async function round43Test() {
           "buyer | Pay the balance | 2026-08-01"] }) });
     const contractId = String((contract.body && contract.body.contract &&
       contract.body.contract.id) || "");
+    const contractBadDeal = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-000002",
+        dealId: "DEAL-NOPE", kind: "contract", title: "No such deal",
+        terms: ["FOB Bandar Abbas"] }) });
     const contractFinal = await ask43("/api/contracts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "finalize", id: contractId }) });
     const digest = String((contractFinal.body && contractFinal.body.contract &&
@@ -3546,6 +3550,11 @@ async function round43Test() {
       { headers: { cookie: owner.cookie } });
     ok("the contract is frozen with its digest, accepted by both sides with signatures, its obligations settled and archived",
       contract.status === 200 && contractId.indexOf("CTR-") === 0 &&
+      contractBadDeal.status === 404 &&
+      contract.body.contract.dealId === dealId &&
+      contract.body.contract.accounting &&
+      contract.body.contract.accounting.dealId === dealId &&
+      typeof contract.body.contract.accounting.invoiced === "number" &&
       contractFinal.status === 200 && digest.length === 64 &&
       acceptBuyer.status === 200 && acceptBuyer.body.agreed === false &&
       acceptSupplier.status === 200 && acceptSupplier.body.agreed === true &&
