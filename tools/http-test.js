@@ -3410,13 +3410,13 @@ async function round43Test() {
     const oblNoNote = await ask43("/api/contracts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
         act: "done" }) });
-    const oblDone = await ask43("/api/contracts", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
-        act: "done", note: "bank opened the credit" }) });
     const oblWrongSide = await ask43("/api/contracts", { method: "POST",
       headers: supplier.headers,
       body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
         act: "done", note: "supplier on buyer side" }) });
+    const oblDone = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
+        act: "done", note: "bank opened the credit" }) });
     const oblSupDone = await ask43("/api/contracts", { method: "POST",
       headers: supplier.headers,
       body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-2",
