@@ -457,6 +457,23 @@ async function portalSuite(port, session, label, data) {
   ok(cardLabel + ": the buyer signs in at the portal in Firefox and the catalogue and My Lists are shown",
     buyerIn === true);
   if (!buyerIn) return;
+  /* The filter goes first and the search second, as in the Chrome suite: the
+     sign-in's own read already puts the just-published listing on the page, so
+     a search sent first would find its answer already on the page and the next
+     form would be filled while its request still runs. The portal builds its
+     answer from state, not from the form, so a late answer rebuilds the form
+     and loses what was filled. The wrong path hides a row that was there, so
+     only the filter's own answer hides it; the export search then brings it
+     back only with its own answer. */
+  await run(port, session, setValueScript("#lstQ", tag));
+  await run(port, session, setValueScript("#lstPath", "domestic"));
+  await run(port, session, submitScript("#lstSearch"));
+  const filteredOut = await waitFor(port, session,
+    "document.getElementById('lstSearch') !== null && " +
+    "document.getElementById('app').textContent.indexOf(" + JSON.stringify(tag) + ") === -1",
+    15000);
+  ok(cardLabel + ": the trade path filter hides the listing when the path does not match in Firefox",
+    filteredOut === true);
   await run(port, session, setValueScript("#lstQ", tag));
   await run(port, session, setValueScript("#lstPath", "export"));
   await run(port, session, submitScript("#lstSearch"));
