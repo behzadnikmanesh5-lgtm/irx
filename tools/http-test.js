@@ -1243,15 +1243,17 @@ async function collectionLedgerTest() {
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify({ email: "owner.two@example.com", password: "second-owner-9",
         code: mfa.code(ownerTwoSecret, Date.now()) }) });
-    const ownerTwoId = String((ownerTwoLogin.body && ownerTwoLogin.body.account &&
-      ownerTwoLogin.body.account.id) || "");
+    const ownerTwo = (function (out) {
+      try { return JSON.parse(out.text) || {}; } catch (err) { return {}; }
+    })(ownerTwoLogin);
+    const ownerTwoId = String((ownerTwo.account && ownerTwo.account.id) || "");
     const ownerTwoCookie = String(ownerTwoLogin.headers.get("set-cookie") || "").split(";")[0];
     const ownerTwoHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: ownerTwoCookie };
     ok("a second owner account is active with its own authenticator and its own id",
       ownerTwoInvite.status === 200 && ownerTwoFirst.status === 428 &&
       ownerTwoDone.status === 200 && ownerTwoLogin.status === 200 &&
-      ownerTwoLogin.body && ownerTwoLogin.body.role === "owner" &&
+      ownerTwo.role === "owner" &&
       ownerTwoId.indexOf("USR-") === 0 && ownerTwoId !== "USR-OWNER",
       "status " + ownerTwoLogin.status + " " + ownerTwoLogin.text.slice(0, 120));
     const tck = await askC("/api/tickets", { method: "POST", headers: salesHeaders,
@@ -1275,8 +1277,10 @@ async function collectionLedgerTest() {
     const ownerTwoTicket = await askC("/api/tickets", { method: "POST",
       headers: ownerTwoHeaders, body: JSON.stringify({ action: "create",
         subject: "Second owner ticket", message: "The second owner opens its own ticket." }) });
-    const ownerTwoTicketId = String((ownerTwoTicket.body && ownerTwoTicket.body.ticket &&
-      ownerTwoTicket.body.ticket.id) || "");
+    let ownerTwoTicketId = "";
+    try {
+      ownerTwoTicketId = String((JSON.parse(ownerTwoTicket.text).ticket || {}).id || "");
+    } catch (err) {}
     const salesAfter = await askC("/api/tickets", { headers: { cookie: salesCookie } });
     ok("a second owner's ticket carries its own id and stays out of a scoped account's list",
       ownerTwoTicket.status === 200 && ownerTwoTicketId.indexOf("TCK-") === 0 &&
@@ -1289,18 +1293,22 @@ async function collectionLedgerTest() {
     const ownerTwoReply = await askC("/api/tickets", { method: "POST",
       headers: ownerTwoHeaders, body: JSON.stringify({ action: "reply", id: ticketId,
         message: "Another owner answers." }) });
+    let ownerTwoReplyBody = {};
+    try { ownerTwoReplyBody = JSON.parse(ownerTwoReply.text) || {}; } catch (err) {}
     ok("a second owner reads and answers another account's ticket by records:all",
       ownerTwoList.status === 200 && ownerTwoList.text.indexOf(ticketId) >= 0 &&
       ownerTwoList.text.indexOf(ownerTwoTicketId) >= 0 &&
-      ownerTwoReply.status === 200 && ownerTwoReply.body &&
-      ownerTwoReply.body.ticket.status === "answered", ownerTwoReply.text.slice(0, 160));
+      ownerTwoReply.status === 200 && ownerTwoReplyBody.ticket &&
+      ownerTwoReplyBody.ticket.status === "answered", ownerTwoReply.text.slice(0, 160));
     const ownerCloseTwo = await askC("/api/tickets", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "close", id: ownerTwoTicketId,
         reason: "closed by the first owner" }) });
+    let ownerCloseTwoBody = {};
+    try { ownerCloseTwoBody = JSON.parse(ownerCloseTwo.text) || {}; } catch (err) {}
     ok("the first owner closes the second owner's ticket by records:all",
-      ownerCloseTwo.status === 200 && ownerCloseTwo.body &&
-      ownerCloseTwo.body.ticket.status === "closed" &&
-      ownerCloseTwo.body.ticket.closeReason === "closed by the first owner",
+      ownerCloseTwo.status === 200 && ownerCloseTwoBody.ticket &&
+      ownerCloseTwoBody.ticket.status === "closed" &&
+      ownerCloseTwoBody.ticket.closeReason === "closed by the first owner",
       ownerCloseTwo.text.slice(0, 160));
     const twinList = await askC("/api/tickets", { headers: { cookie: twinCookie } });
     ok("two accounts with the same name read their own tickets apart",
