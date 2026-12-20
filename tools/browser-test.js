@@ -1663,6 +1663,17 @@ async function roomsScenario(page, viewport) {
     faReady && faShape && faShape.title.length > 0 &&
     faShape.width <= faShape.inner + 1 && faShape.bodyW <= faShape.inner + 1,
     JSON.stringify(faShape));
+  /* the owner's AI policy panel carries its Persian labels and the policy the
+     server already sent this page, with no overflow in RTL */
+  await page.ev("location.hash = '#/security'");
+  const faPol = await page.waitFor("document.getElementById('view').textContent.indexOf('سیاست هوش مصنوعی') >= 0 && " +
+    "document.getElementById('view').textContent.indexOf('سیاست کنونی') >= 0 && " +
+    "document.getElementById('view').textContent.indexOf('مجاز') >= 0", 8000);
+  const faPolShape = await page.ev("(function(){return {width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth,bodyW:document.body.scrollWidth};})()");
+  ok(label + ": the AI policy panel is in Persian with no horizontal overflow",
+    faPol && faPolShape && faPolShape.width <= faPolShape.inner + 1 &&
+    faPolShape.bodyW <= faPolShape.inner + 1, JSON.stringify(faPolShape));
   await page.shot("rooms-" + viewport.name);
   await cleanErrors(page, label);
 }
