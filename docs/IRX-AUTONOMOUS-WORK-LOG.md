@@ -1598,3 +1598,36 @@ job `156201660177` روی commit `9034f4d` — **success** (`test`, 1m 47s). م�
 ### جدول ۳۲۱
 
 **۲۲۱ کامل (۶۸٫۸٪)، ۸۵ جزئی (۲۶٫۵٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱. ردیف‌های تغییرکرده در این دور: **۷۰، ۷۱، ۲۳۳** (جزئی ← کامل)؛ ردیف ۱۸۸ در دور ۶۳ کامل شد و باز نشد. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`.
+
+
+
+## ۵۸. دور ۶۵ — کنترل دسترسی نقش و مرحله (ردیف ۱۸۳)
+
+### انتخاب مجموعه و دلیل آن
+
+ردیف **۱۸۳** (کنترل دسترسی نقش و مرحله، شکاف: «نقش‌محور هست؛ مرحله‌محور نیست») نخستین ردیف S1 در نقشهٔ باقی‌مانده‌ها پس از دور ۶۴ است. نیمهٔ اول (نقش ← مسیر) در `server/rbac.js` بود؛ نیمهٔ دوم (مرحلهٔ رکورد ← کنش ← نقش) جایی نبود: پرداخت فاکتور پیش‌نویس، ابطال فاکتور پرداخت‌شده، پذیرش قرارداد پیش‌نویس یا بایگانی قرارداد ناتوافق همه به ماژول می‌رسیدند و تنها آنجا رد می‌شدند، و هیچ ردی از رد در Audit با نام مرحله نبود.
+
+### پیاده‌سازی (Code)
+
+- `server/stage.js` (جدید): یک جدول از پنج خانواده و کنش‌ها به مرحله‌ها و نقش‌های مجاز — `invoice` (issue: `draft` با `cost:write`؛ pay/cheque-add: `issued`/`partially_paid` با `cost:write`؛ cheque-clear/cheque-bounce با `cost:verify`؛ void: `draft`/`issued`/`partially_paid` فقط `owner` با `cost:final` و واگذاری `void` به ماژول)، `contract` (edit/finalize: `draft` با نویسنده؛ accept: `final` با طرف همان پرونده یا `records:all`؛ obligation: `agreed`؛ archive: `agreed` با `owner`/`manager`/`records:all` و `contract:archive`؛ review: `held` با `owner`/`manager`/`compliance`)، `document` (verify: `pending`/`verified`/`rejected` با `doc:verify`)، `ticket` (reply/close با تیکت‌بازکن/بستن‌کننده و `closed` واگذار به ماژول)، `shipment` (event تا پیش از `delivered`/`cancelled`).
+- `stage.check(family, action, input)`: رکورد را با `who` می‌خواند (رکورد ناموجود → رها به ماژول ۴۰۴)؛ مرحلهٔ نامناسب → **۴۰۰** با `stage`، `stageRefused:true` و نام مرحله‌های مجاز؛ نقش بی‌مجوز در آن مرحله → **۴۰۳** با `permission`، `stage` و متن «at stage … this role may not …»؛ مرحله‌ای که ماژول خودش تداخل را می‌داند (پذیرش/بایگانی/بستن/ابطال دوم) → رها به ماژول (۴۰۹).
+- `server/store.js`: `const stage = require("./stage.js")`؛ `stageGate(family, action, fn)` پس از `stage.check` رد را در Audit با `access.denied`، `source:"stage"`، `recordTable`، `recordId` و یادداشت `کنش خانواده در مرحلهٔ …: خطا` می‌نویسد؛ پوشش‌ها: `contractEdit/Finalize/Revise/Accept/Obligation/Archive/Review`، `documentVerify`، `logisticEvent`، `ticketReply/ticketClose`، `invoiceIssue/invoicePay/invoiceChequeAdd/invoiceChequeClear/invoiceChequeBounce/invoiceVoid`.
+
+### آزمون‌ها (Test)
+
+- `tools/store-test.js` (بلوک دور ۶۵): `stageFinance` (نقش `finance`) و `stageComp` (نقش `compliance`)؛ پرداخت فاکتور پیش‌نویس → ۴۰۰ با `stage:"draft"` و `stageRefused:true`؛ صدور ۲۰۰؛ ابطال توسط `finance` → ۴۰۳ با `permission:"cost:final"`؛ پرداخت ۲۰۰؛ سابقهٔ Audit با `action:"access.denied"`، `source:"stage"`، جدول `invoice` و یادداشت `pay invoice in stage draft`؛ پذیرش قرارداد پیش‌نویس ۴۰۰ با `stage:"draft"`؛ ویرایش `compliance` ۴۰۳ با `doc:write`؛ تیکت: پاسخ پس از بستن ۴۰۰ با `stage:"closed"`؛ بستن دوباره تداخل خود ماژول (۴۰۹).
+- `tools/http-test.js`: حساب `trade` (نقش `trade`، عامل دوم؛ ورود با نشانی `203.0.113.61` تا سهمیهٔ ۱۰تایی مشترک پذیرش/دستیار را نبرد)؛ پرداخت پیش‌نویس ۴۰۰ با `stage:"draft"`؛ ابطال توسط `trade` ۴۰۳ با `permission:"cost:final"`؛ خواندن Audit با `source:"stage"` و `pay invoice in stage draft`.
+- `tools/stage-b-pg-flow-test.js`: `ctrStageRefused` — ویرایش قرارداد بایگانی‌شده ۴۰۰ با `stage:"archived"` پیش از Restart؛ `stageTrailAfter` — خط Audit `revise contract in stage archived` با `source:"stage"` پس از Restart واقعی روی PostgreSQL؛ **۷۵** بررسی (از ۷۳).
+
+### اجرای سرخ و اصلاح (Build/CI)
+
+- `35d5d85` (job `156429130110`) **failure** در Stage A: `store-test` — صورتحساب مرحله‌ای ۹۰۰ دلاری همان روز در خلاصهٔ USD شمرده می‌شد (`۷۹۰۰ !== ۷۰۰۰`)؛ `http-test` — حساب `trade` دو فراخوانی پذیرش به سهمیهٔ ۱۰تایی مشترک `/api/accounts/accept` و `/api/assistant` افزود و پذیرش پنجم ۴۲۹ شد، پس حساب فعال نشد و ورود ۴۰۳ و ابطال ۴۰۱ گرفت. در همان اجرا `selftest` ۹۸۹، `stage-a-gap` ۱۵ و `outbox-test` ۱۵ گذشتند و تنها گام Stage A شکست‌خورده اعلام شد (شمارش `stage-b-pg`/`stage-b-pg-flow` در برش لاگ دیده نشد).
+- `27f4248` — `store-test`: صورتحساب مرحله‌ای به یورو رفت (خلاصهٔ USD همان ۷۰۰۰ ماند)؛ `http-test`: ورود حساب `trade` از نشانی `203.0.113.61` انجام شد (سهمیهٔ نشانی پیشین دست‌نخورده). Stage A در همین اجرا سبز شد.
+
+### CI نهایی
+
+job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` **۷۵** (از ۷۳)، `browser-test` ۳۸۷، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴، artifact ۲۶ فایل، 3,453,799 بایت، ID `17394685160`، SHA256 `4383228455e26eb9dc28914934c43519a8e6e1d847a42bb906ec1f0054b259cc`. Stage A هر چهار مجموعه با exit code ۰ گذشت.
+
+### جدول ۳۲۱
+
+**۲۲۲ کامل (۶۹٫۲٪)، ۸۴ جزئی (۲۶٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی ۱۰۰٫۰. ردیف تغییرکرده: **۱۸۳** (جزئی ← کامل). ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ ۱۶۶/۲۴۸ جزئی ماندند؛ هیچ بند بسته‌شده‌ای باز نشد. نقشهٔ باقی‌مانده‌ها: **۹۶ ردیف** (۶۵+۱۶+۶+۹).
