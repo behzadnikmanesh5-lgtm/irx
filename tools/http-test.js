@@ -646,6 +646,7 @@ async function traceableErrorTest() {
 async function collectionLedgerTest() {
   const port = 8112;
   const base = "http://127.0.0.1:" + port;
+  const mfa = require("../server/mfa.js");
   const env = Object.assign({}, process.env, {
     PORT: String(port),
     IRX_ENV: "preview",
@@ -1221,6 +1222,38 @@ async function collectionLedgerTest() {
     const twinCookie = String(twinLogin.headers.get("set-cookie") || "").split(";")[0];
     const twinHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
       cookie: twinCookie };
+    /* A second owner is its own account: it reads every ticket by records:all as
+       the first owner does, but a ticket it opens carries its own account id,
+       never the first owner's USR-OWNER. */
+    const ownerTwoInvite = await askC("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Second Owner",
+        email: "owner.two@example.com", role: "owner" }) });
+    let ownerTwoToken = "";
+    try { ownerTwoToken = String(JSON.parse(ownerTwoInvite.text).token || ""); } catch (err) {}
+    const ownerTwoFirst = await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: ownerTwoToken, password: "second-owner-9" }) });
+    let ownerTwoSecret = "";
+    try { ownerTwoSecret = String(JSON.parse(ownerTwoFirst.text).secret || ""); } catch (err) {}
+    const ownerTwoDone = await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: ownerTwoToken, password: "second-owner-9",
+        mfaSecret: ownerTwoSecret, code: mfa.code(ownerTwoSecret, Date.now()) }) });
+    const ownerTwoLogin = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "owner.two@example.com", password: "second-owner-9",
+        code: mfa.code(ownerTwoSecret, Date.now()) }) });
+    const ownerTwoId = String((ownerTwoLogin.body && ownerTwoLogin.body.account &&
+      ownerTwoLogin.body.account.id) || "");
+    const ownerTwoCookie = String(ownerTwoLogin.headers.get("set-cookie") || "").split(";")[0];
+    const ownerTwoHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: ownerTwoCookie };
+    ok("a second owner account is active with its own authenticator and its own id",
+      ownerTwoInvite.status === 200 && ownerTwoFirst.status === 428 &&
+      ownerTwoDone.status === 200 && ownerTwoLogin.status === 200 &&
+      ownerTwoLogin.body && ownerTwoLogin.body.role === "owner" &&
+      ownerTwoId.indexOf("USR-") === 0 && ownerTwoId !== "USR-OWNER",
+      "status " + ownerTwoLogin.status + " " + ownerTwoLogin.text.slice(0, 120));
     const tck = await askC("/api/tickets", { method: "POST", headers: salesHeaders,
       body: JSON.stringify({ action: "create", subject: "Question on a request",
         message: "When is the quote expected?" }) });
@@ -1239,6 +1272,36 @@ async function collectionLedgerTest() {
       (await askC("/api/tickets", { method: "POST", headers: salesHeaders,
         body: JSON.stringify({ action: "close", id: ticketId, reason: "" }) })).status === 400);
     ok("no ticket is read without a session", (await askC("/api/tickets")).status === 401);
+    const ownerTwoTicket = await askC("/api/tickets", { method: "POST",
+      headers: ownerTwoHeaders, body: JSON.stringify({ action: "create",
+        subject: "Second owner ticket", message: "The second owner opens its own ticket." }) });
+    const ownerTwoTicketId = String((ownerTwoTicket.body && ownerTwoTicket.body.ticket &&
+      ownerTwoTicket.body.ticket.id) || "");
+    const salesAfter = await askC("/api/tickets", { headers: { cookie: salesCookie } });
+    ok("a second owner's ticket carries its own id and stays out of a scoped account's list",
+      ownerTwoTicket.status === 200 && ownerTwoTicketId.indexOf("TCK-") === 0 &&
+      ownerTwoTicket.text.indexOf('"byId":"' + ownerTwoId + '"') >= 0 &&
+      ownerTwoTicket.text.indexOf('"byId":"USR-OWNER"') === -1 &&
+      salesAfter.status === 200 && salesAfter.text.indexOf(ticketId) >= 0 &&
+      salesAfter.text.indexOf(ownerTwoTicketId) === -1,
+      ownerTwoTicket.text.slice(0, 160) + " | " + salesAfter.text.slice(0, 100));
+    const ownerTwoList = await askC("/api/tickets", { headers: { cookie: ownerTwoCookie } });
+    const ownerTwoReply = await askC("/api/tickets", { method: "POST",
+      headers: ownerTwoHeaders, body: JSON.stringify({ action: "reply", id: ticketId,
+        message: "Another owner answers." }) });
+    ok("a second owner reads and answers another account's ticket by records:all",
+      ownerTwoList.status === 200 && ownerTwoList.text.indexOf(ticketId) >= 0 &&
+      ownerTwoList.text.indexOf(ownerTwoTicketId) >= 0 &&
+      ownerTwoReply.status === 200 && ownerTwoReply.body &&
+      ownerTwoReply.body.ticket.status === "answered", ownerTwoReply.text.slice(0, 160));
+    const ownerCloseTwo = await askC("/api/tickets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "close", id: ownerTwoTicketId,
+        reason: "closed by the first owner" }) });
+    ok("the first owner closes the second owner's ticket by records:all",
+      ownerCloseTwo.status === 200 && ownerCloseTwo.body &&
+      ownerCloseTwo.body.ticket.status === "closed" &&
+      ownerCloseTwo.body.ticket.closeReason === "closed by the first owner",
+      ownerCloseTwo.text.slice(0, 160));
     const twinList = await askC("/api/tickets", { headers: { cookie: twinCookie } });
     ok("two accounts with the same name read their own tickets apart",
       twinLogin.status === 200 && twinList.status === 200 &&
@@ -6755,6 +6818,40 @@ async function identityTest() {
       rezaWrite.status === 403 && rezaWrite.body &&
       rezaWrite.body.permission === "records:own",
       "status " + rezaWrite.status + " " + rezaWrite.text.slice(0, 140));
+
+    /* The manager holds records:all as the owner does but is not the owner: a
+       ticket another account opens is read, answered and closed by the manager,
+       under the other account's own id and not USR-OWNER. */
+    const managerWrite = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: saraCookie };
+    const rezaTicket = await askI("/api/tickets", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1", cookie: rezaCookie },
+      body: JSON.stringify({ action: "create", subject: "Manager reads this ticket",
+        message: "A manager reads every ticket by records:all." }) });
+    const rezaTicketId = String((rezaTicket.body && rezaTicket.body.ticket &&
+      rezaTicket.body.ticket.id) || "");
+    const managerTickets = await askI("/api/tickets", { headers: { cookie: saraCookie } });
+    const managerReply = await askI("/api/tickets", { method: "POST", headers: managerWrite,
+      body: JSON.stringify({ action: "reply", id: rezaTicketId,
+        message: "The manager answers." }) });
+    const managerClose = await askI("/api/tickets", { method: "POST", headers: managerWrite,
+      body: JSON.stringify({ action: "close", id: rezaTicketId,
+        reason: "closed by the manager" }) });
+    const rezaAfter = await askI("/api/tickets", { headers: { cookie: rezaCookie } });
+    ok("a manager reads, answers and closes another account's ticket by records:all",
+      rezaTicket.status === 200 && rezaTicketId.indexOf("TCK-") === 0 &&
+      rezaTicket.text.indexOf('"byId":"USR-') >= 0 &&
+      rezaTicket.text.indexOf('"byId":"USR-OWNER"') === -1 &&
+      managerTickets.status === 200 && managerTickets.text.indexOf(rezaTicketId) >= 0 &&
+      managerReply.status === 200 && managerReply.body &&
+      managerReply.body.ticket.status === "answered" &&
+      managerClose.status === 200 && managerClose.body &&
+      managerClose.body.ticket.status === "closed" &&
+      managerClose.body.ticket.closeReason === "closed by the manager" &&
+      rezaAfter.status === 200 && rezaAfter.text.indexOf(rezaTicketId) >= 0 &&
+      rezaAfter.text.indexOf('"status":"closed"') >= 0,
+      JSON.stringify([rezaTicket.status, managerReply.status, managerClose.status])
+        .slice(0, 200));
 
     /* ---- ending the sessions of one account ends its access at once ---- */
     const sessions = await askI("/api/accounts/sessions", { headers: { cookie: ownerCookie } });
