@@ -1747,12 +1747,14 @@ async function ownerListsTest() {
         (aCaseCopy.offers || [])[0]]).slice(0, 220));
     const ownerCaseRow = (await askL("/api/state", { headers: { cookie: owner.cookie } }))
       .body.data.requests.filter(function (row) { return row.id === ownRequest2Id; })[0] || {};
-    ok("the owner reads the same case with its supplier link and its follow-up",
+    ok("the owner reads the same case with its supplier offer and its follow-up",
       ownerCaseRow.id === ownRequest2Id &&
-      Array.isArray(ownerCaseRow.suppliers) &&
-      (ownerCaseRow.suppliers || []).some(function (one) { return one.id === "SUP-000003"; }) &&
+      (ownerCaseRow.offers || []).some(function (one) {
+        return one.id === ownerOfferId && one.supplierId === "SUP-000003";
+      }) &&
       (ownerCaseRow.tasks || []).some(function (one) { return one.id === caseTaskId; }),
-      JSON.stringify([ownerCaseRow.suppliers, (ownerCaseRow.tasks || []).length]).slice(0, 160));
+      JSON.stringify([(ownerCaseRow.offers || [])[0], (ownerCaseRow.tasks || []).length])
+        .slice(0, 200));
     ok("another account cannot add a follow-up to a case that is not its own",
       (await askL("/api/action", { method: "POST", headers: b,
         body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
