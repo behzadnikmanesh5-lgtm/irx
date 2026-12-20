@@ -1206,6 +1206,11 @@
     svcCompareChoice: "the comparison chooses nobody: the award is the owner's",
     secHint: "The security and recovery checks of the pilot readiness reading: the page decides nothing and shows no secret or host. Accounts and the audit trail are on their own pages.",
     secChecks: "Security checks", secLoad: "Read the security checks",
+    polTitle: "AI policy", polHint: "The owner's rule on where the assistant may be used: allowed everywhere, limited to the named stages, or prohibited. Only the owner sets it; any signed-in account reads it, and the assistant answers 403 outside the allowed stages.",
+    polNow: "Current policy", polDefault: "no policy is set: allowed everywhere",
+    polOwnerOnly: "Only the owner sets the AI policy.",
+    polMode: "Mode", polStages: "Stages (comma separated)", polNote: "Note",
+    polSave: "Save the AI policy", polLoad: "Read the AI policy",
     readyHint: "A reading of this process and its database from the facts it already holds: no secret, no host and no record is in it. A required check that fails means the process is not ready on that point; an advisory check is a hardening step named for the owner.",
     readyLoad: "Read the readiness", readyReady: "Ready for a pilot",
     readyNotReady: "Not ready yet", readyRequired: "Required checks",
@@ -1276,6 +1281,11 @@
     svcCompareChoice: "مقایسه کسی را انتخاب نمی‌کند: انتخاب کار مالک است",
     secHint: "بررسی‌های امنیتی و بازیابی از همان خوانش آمادگی پایلوت: صفحه تصمیمی نمی‌گیرد و رمز یا میزبانی نشان نمی‌دهد. حساب‌ها و سابقهٔ رویدادها در صفحهٔ خودشان هستند.",
     secChecks: "بررسی‌های امنیتی", secLoad: "خواندن بررسی‌های امنیتی",
+    polTitle: "سیاست هوش مصنوعی", polHint: "قانون مالک دربارهٔ این‌که دستیار کجا مجاز است: مجاز در همه‌جا، محدود به مرحله‌های نام‌برده، یا ممنوع. فقط مالک آن را می‌گذارد؛ هر حساب واردشده آن را می‌خواند و دستیار بیرون از مرحله‌های مجاز ۴۰۳ پاسخ می‌دهد.",
+    polNow: "سیاست کنونی", polDefault: "سیاستی گذاشته نشده: مجاز در همه‌جا",
+    polOwnerOnly: "فقط مالک سیاست هوش مصنوعی را می‌گذارد.",
+    polMode: "حالت", polStages: "مرحله‌ها (با ویرگول)", polNote: "یادداشت",
+    polSave: "ذخیرهٔ سیاست هوش مصنوعی", polLoad: "خواندن سیاست هوش مصنوعی",
     readyHint: "خوانشی از این پروسه و پایگاه‌داده‌اش از واقعیت‌هایی که همین حالا در دست است: هیچ رمز، میزبان یا رکوردی در آن نیست. شکست بررسی الزامی یعنی پروسه روی آن نکته آماده نیست؛ بررسی مشورتی یک گام سخت‌سازی است که برای مدیر نام برده می‌شود.",
     readyLoad: "خواندن آمادگی", readyReady: "آمادهٔ پایلوت",
     readyNotReady: "هنوز آماده نیست", readyRequired: "بررسی‌های الزامی",
@@ -6444,6 +6454,38 @@
         "</b> · " + esc(t("readyStorage")) + ": <b>" + esc(String(d.storage || "")) +
         "</b></p>";
     }
+    /* The owner's AI policy: read from /api/policy, shown as the server sent
+       it, and changed only by the owner (the server refuses every other role).
+       The page computes no rule of its own. */
+    var polData = ROOM.data.policy && ROOM.data.policy.policy
+      ? ROOM.data.policy.policy : null;
+    var polWord = function (mode) {
+      if (mode === "prohibited") return pick({ fa: "ممنوع", en: "prohibited" });
+      if (mode === "limited") return pick({ fa: "محدود به مرحله‌ها", en: "limited to stages" });
+      return pick({ fa: "مجاز", en: "allowed" });
+    };
+    var polOut = polData
+      ? "<p class='mut'><b>" + esc(t("polNow")) + ":</b> " + esc(polWord(polData.mode)) +
+        (polData.mode === "limited" && (polData.stages || []).length
+          ? " · " + esc(t("polStages")) + ": " + esc(polData.stages.join(", ")) : "") +
+        (polData.note ? " · " + esc(polData.note) : "") +
+        (polData.default ? " · " + esc(t("polDefault")) : "") + "</p>"
+      : "<p class='mut'>" + esc(t("polLoad")) + "</p>";
+    var polOwner = Boolean(state.server && state.server.role === "owner");
+    var polPanel = "<section class='panel'><div class='head'><h2>" + esc(t("polTitle")) +
+      "</h2>" + roomLoadButton("pol-load", "polLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("polHint")) + "</p>" + roomNote("policy") + polOut +
+      (polOwner
+        ? "<form id='polForm' class='calcgrid'>" +
+          "<label class='field'><span>" + esc(t("polMode")) + "</span><select id='polMode'>" +
+          ["allowed", "limited", "prohibited"].map(function (one) {
+            return "<option value='" + one + "'>" + esc(polWord(one)) + "</option>";
+          }).join("") + "</select></label>" +
+          roomField("polStages", "polStages") + roomField("polNote", "polNote") +
+          "<div class='actions'><button class='btn gold' type='submit'>" +
+          esc(t("polSave")) + "</button></div></form>"
+        : "<p class='mut'>" + esc(t("polOwnerOnly")) + "</p>") +
+      "</section>";
     return pageHead("security") +
       "<p class='mut'>" + esc(t("secHint")) + "</p>" + roomNote("security") +
       "<section class='panel'><div class='head'><h2>" + esc(t("secChecks")) + "</h2>" +
@@ -6451,7 +6493,8 @@
       "<div id='securityOut'>" + (out || "<p class='mut'>" + esc(t("secLoad")) +
         "</p>") + "</div>" +
       "<div class='chips'><a class='btn' href='#/users'>" + esc(t("users")) + "</a>" +
-      "<a class='btn' href='#/audit'>" + esc(t("audit")) + "</a></div></section>";
+      "<a class='btn' href='#/audit'>" + esc(t("audit")) + "</a></div></section>" +
+      polPanel;
   };
 
   /* The correspondence and the outbox: the inbox is read with its own permission
@@ -6748,6 +6791,7 @@
       return;
     }
     if (act === "sec-load") { roomLoad("security", "/api/pilot-readiness"); return; }
+    if (act === "pol-load") { roomLoad("policy", "/api/policy"); return; }
     if (act === "ticket-close") {
       roomSend("tickets", "/api/tickets", { action: "close", id: ledgerValue("ticketId"),
         reason: ledgerValue("ticketCloseReason") }, "/api/tickets");
@@ -7192,6 +7236,15 @@
         if (box) roomClick(String(box.getAttribute("data-room-act") || ""));
       });
     }
+    var polForm = document.getElementById("polForm");
+    if (polForm) polForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var stages = ledgerValue("polStages").split(",").map(function (one) {
+        return one.trim();
+      }).filter(function (one) { return Boolean(one); });
+      roomSend("policy", "/api/policy", { mode: ledgerValue("polMode"), stages: stages,
+        note: ledgerValue("polNote") }, "/api/policy");
+    });
     var lstSearch = document.getElementById("lstSearchForm");
     if (lstSearch) lstSearch.addEventListener("submit", function (event) {
       event.preventDefault();
