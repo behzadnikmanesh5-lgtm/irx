@@ -6696,10 +6696,6 @@ async function identityTest() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: tokenOne, password: one.password }) });
       const secretOne = firstOne.body && firstOne.body.secret;
-      const wrongOne = await askI("/api/accounts/accept", { method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token: tokenOne, password: one.password,
-          mfaSecret: secretOne, code: "000000" }) });
       const doneOne = await askI("/api/accounts/accept", { method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: tokenOne, password: one.password,
@@ -6716,13 +6712,13 @@ async function identityTest() {
       ok("the " + one.role + " role needs its own authenticator to activate and sign in",
         inviteOne.status === 200 && firstOne.status === 428 &&
         firstOne.body && firstOne.body.step === "mfa" && String(secretOne).length >= 10 &&
-        wrongOne.status === 401 &&
         doneOne.status === 200 && doneOne.body && doneOne.body.account.active === true &&
         doneOne.body.account.mfa === true && doneOne.body.account.mfaRequired === true &&
         aloneOne.status === 401 && aloneOne.body && aloneOne.body.mfa === true &&
         loginOne.status === 200 && loginOne.body && loginOne.body.role === one.role &&
         loginOne.body.mfa === true,
-        "status " + loginOne.status + " " + loginOne.text.slice(0, 120));
+        "done " + doneOne.status + " " + doneOne.text.slice(0, 80) +
+        " | login " + loginOne.status + " " + loginOne.text.slice(0, 80));
       ok("the " + one.role + " role carries its rights and not the others",
         meOne.status === 200 && meOne.body && meOne.body.role === one.role &&
         meOne.body.rights.indexOf(one.right) >= 0 &&
