@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>IRX Meetings</title>
+<link rel="icon" href="data:," />
 <style>
   :root { --bg:#070f1e; --panel:#0e1a2c; --line:rgba(255,255,255,.08);
     --text:#e9eff8; --muted:#8497ae; --gold:#d8b055; --green:#35c98a; --red:#e2566a;
@@ -178,7 +179,8 @@
     document.documentElement.lang = S.lang;
     document.documentElement.dir = S.lang === "fa" ? "rtl" : "ltr";
     node("lang").innerHTML = ["en", "fa"].map(function (l) {
-      return "<button type='button' data-lang='" + l + "'" +
+      return "<button type='button' data-lang='" + l + "' aria-pressed='" +
+        (S.lang === l ? "true" : "false") + "'" +
         (S.lang === l ? " class='on'" : "") + ">" + (l === "fa" ? "فارسی" : "English") + "</button>";
     }).join("");
     node("out").hidden = !(S.me && S.me.signedIn);
