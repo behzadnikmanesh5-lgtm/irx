@@ -89,7 +89,12 @@
       fileSent: "The answer was sent.", fileLevels: "Delivery levels",
       answers: "My answers", fileNone: "No supplier file is linked to this account yet.",
       fileWaiting: "IRX asks for more information: answer here.",
-      refresh: "Refresh"
+      refresh: "Refresh",
+      /* The contracts of this account: the server sends the rows that are its
+         own, and the accounting summary only to a role with cost:read. */
+      contracts: "My contracts", contractDeal: "Deal id",
+      collected: "collected", invoiced: "invoiced", paid: "paid",
+      contractNone: "No contract is linked to this account yet."
     },
     fa: {
       title: "صفحهٔ تأمین‌کننده", signIn: "ورود", email: "ایمیل", password: "رمز عبور",
@@ -104,11 +109,14 @@
       fileSent: "پاسخ ارسال شد.", fileLevels: "سطوح تحویل",
       answers: "پاسخ‌های من", fileNone: "هنوز پروندهٔ تأمین‌کننده‌ای به این حساب پیوند نشده است.",
       fileWaiting: "IRX اطلاعات بیشتری خواسته است: این‌جا پاسخ بده.",
-      refresh: "به‌روزرسانی"
+      refresh: "به‌روزرسانی",
+      contracts: "قراردادهای من", contractDeal: "شناسهٔ معامله",
+      collected: "وصول‌شده", invoiced: "صورتحساب‌شده", paid: "پرداخت‌شده",
+      contractNone: "هنوز قراردادی به این حساب پیوند نشده است."
     }
   };
   var S = { lang: "en", me: null, data: null, shipments: null, docs: null, error: "",
-    file: null, fileError: "", fileNote: "" };
+    file: null, fileError: "", fileNote: "", contracts: null };
   try { S.lang = localStorage.getItem("irx.supplier.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
   function t(k) { return (T[S.lang] && T[S.lang][k]) || T.en[k] || k; }
@@ -118,6 +126,10 @@
       .replace(/"/g, "&quot;");
   }
   function node(id) { return document.getElementById(id); }
+  function fmt(value) {
+    var n = Number(value) || 0;
+    return n.toLocaleString(S.lang === "fa" ? "fa-IR" : "en-US");
+  }
   function val(id) {
     var n = node(id);
     return n ? String(n.value || "").trim() : "";
@@ -190,6 +202,30 @@
       rows.map(function (s) {
         return "<tr><td>" + esc(s.code || s.id || "") + "</td><td>" + esc(s.dealId || "") +
           "</td><td><span class='tag'>" + esc(s.status || "") + "</span></td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+
+  /* The contracts of this account: the server decides which rows are its own
+     (server/contracts.js sees()) and sends the accounting summary only to a
+     role with cost:read. The page shows the money only when it came, so a
+     supplier account reads its contract with no accounting on it. */
+  function contractRows() {
+    if (S.contracts === null) return "<div class='empty'>" + esc(t("withheld")) + "</div>";
+    var rows = Array.isArray(S.contracts) ? S.contracts : [];
+    if (!rows.length) return "<div class='empty'>" + esc(t("contractNone")) + "</div>";
+    return "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("id")) +
+      "</th><th scope='col'>" + esc(t("contractDeal")) + "</th><th scope='col'>" +
+      esc(t("status")) + "</th></tr></thead><tbody>" +
+      rows.map(function (c) {
+        var money = c.accounting
+          ? "<br><small>" + esc(t("collected")) + " " + esc(fmt(c.accounting.collected)) +
+            " · " + esc(t("invoiced")) + " " + esc(fmt(c.accounting.invoiced)) +
+            " · " + esc(t("paid")) + " " + esc(fmt(c.accounting.paid)) + "</small>"
+          : "";
+        return "<tr><td><b>" + esc(c.title || "") + "</b><br><small>" +
+          esc([c.id, c.kind, "v" + String(c.version || 1)].filter(Boolean).join(" · ")) +
+          "</small></td><td>" + esc(c.dealId || "—") + "</td><td><span class='tag'>" +
+          esc(c.status || "") + "</span>" + money + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }
 
@@ -274,6 +310,8 @@
       "<p class='err' role='alert'>" + esc(S.error || "") + "</p>" +
       (S.me.role === "supplier" || S.me.supplierId ? offerRows()
         : "<div class='empty'>" + esc(t("thisRole")) + "</div>") + "</section>" +
+      "<section class='panel'><h2>" + esc(t("contracts")) + "</h2>" +
+      contractRows() + "</section>" +
       "<section class='panel'><h2>" + esc(t("shipments")) + "</h2>" +
       (S.shipments === null
         ? "<div class='empty'>" + esc(t("withheld")) + "</div>" : shipmentRows()) +
@@ -353,7 +391,11 @@
               ? r.body.documents : [];
           }).catch(function () { S.docs = []; })
         : Promise.resolve(null);
-      return Promise.all([p0, p1, p2, p3]).then(function () { render(); });
+      var p4 = api("/api/contracts").then(function (r) {
+        S.contracts = r.status === 200 && Array.isArray(r.body.contracts)
+          ? r.body.contracts : null;
+      }).catch(function () { S.contracts = null; });
+      return Promise.all([p0, p1, p2, p3, p4]).then(function () { render(); });
     });
   }
 
@@ -379,7 +421,7 @@
     if (out) {
       api("/api/auth/logout", { method: "POST", headers: { "x-irx-csrf": "1" } })
         .then(function () { S.me = null; S.data = null; S.shipments = null; S.file = null;
-          S.fileError = ""; S.fileNote = ""; boot(); });
+          S.fileError = ""; S.fileNote = ""; S.contracts = null; boot(); });
     }
   });
 
