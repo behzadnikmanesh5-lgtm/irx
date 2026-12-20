@@ -495,6 +495,7 @@ async function contractDealScenario(page, viewport) {
     "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
   ok(label + ": the owner signs in to the command page", ready);
   if (!ready) return;
+  page.errors.length = 0;
   const owner = await login("owner@example.com", OWNER_PASS);
   const ownerH = headers(owner.cookie);
   const supplierMade = await ask("/api/action", { method: "POST", headers: ownerH,
@@ -505,6 +506,8 @@ async function contractDealScenario(page, viewport) {
     body: JSON.stringify({ product: "Saffron deal " + key, qty: 5, unit: "kg",
       path: "export", destCountry: "DE" }) });
   const caseId = String((caseMade.body || {}).id || "");
+  const supplierAdded = await ask("/api/action", { method: "POST", headers: ownerH,
+    body: JSON.stringify({ type: "supplier-add", id: caseId, supplierId: supplierId }) });
   const offerMade = await ask("/api/action", { method: "POST", headers: ownerH,
     body: JSON.stringify({ type: "offer-create", caseId: caseId, side: "supplier",
       supplierId: supplierId, price: 4200, currency: "USD",
@@ -523,10 +526,11 @@ async function contractDealScenario(page, viewport) {
     body: JSON.stringify({ action: "create", dealId: dealId, currency: "USD",
       amount: 40000, dueDate: "2027-01-31" }) });
   const setupOk = Boolean(supplierId && caseId && offerId && dealId) &&
-    due.status === 200 && collect.status === 200 && invoice.status === 200;
+    supplierAdded.status === 200 && due.status === 200 && collect.status === 200 &&
+    invoice.status === 200;
   ok(label + ": the case, its deal, its ledger and its invoice are made for the contract room",
-    setupOk, JSON.stringify([supplierMade.status, caseMade.status, offerMade.status,
-      dealMade.status, due.status, collect.status, invoice.status]).slice(0, 200));
+    setupOk, JSON.stringify([supplierMade.status, caseMade.status, supplierAdded.status,
+      offerMade.status, dealMade.status, due.status, collect.status, invoice.status]).slice(0, 200));
   if (!setupOk) return;
 
   const withDealTitle = "Browser deal contract " + key;
