@@ -1607,6 +1607,32 @@ async function main() {
       (pgTicketsB.body.tickets || []).every(function (one) { return one.id !== pgTicketId; }),
       JSON.stringify([pgTicket.status, pgTicketReply.status, pgTicketCloseNo.status,
         pgTicketClose.status, pgTicketLate.status, pgTicketTwice.status]).slice(0, 160));
+    const twinA = await inviteAccount(port, ownerCookie, "PG Ticket Twin",
+      "pg.twin1@example.com", "sales", "");
+    const twinB = await inviteAccount(port, ownerCookie, "PG Ticket Twin",
+      "pg.twin2@example.com", "sales", "");
+    const pgTwinTicket = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(twinA.cookie),
+      body: JSON.stringify({ action: "create", subject: "PG twin ticket",
+        message: "Two accounts with one name own their tickets apart." }) });
+    const pgTwinId = String((pgTwinTicket.body && pgTwinTicket.body.ticket &&
+      pgTwinTicket.body.ticket.id) || "");
+    const pgTwinBList = await ask(port, "/api/tickets", { headers: { cookie: twinB.cookie } });
+    const pgTwinBReply = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(twinB.cookie),
+      body: JSON.stringify({ action: "reply", id: pgTwinId, message: "not mine" }) });
+    const pgTwinBClose = await ask(port, "/api/tickets", { method: "POST",
+      headers: headers(twinB.cookie),
+      body: JSON.stringify({ action: "close", id: pgTwinId, reason: "not mine" }) });
+    ok("two accounts with the same name own their tickets apart in Postgres",
+      twinA.id && twinB.id && twinA.id !== twinB.id &&
+      pgTwinTicket.status === 200 && pgTwinId.indexOf("TCK-") === 0 &&
+      pgTwinTicket.text.indexOf('"byId":"' + twinA.id + '"') >= 0 &&
+      pgTwinBList.status === 200 &&
+      (pgTwinBList.body.tickets || []).every(function (one) { return one.id !== pgTwinId; }) &&
+      pgTwinBReply.status === 403 && pgTwinBClose.status === 403,
+      JSON.stringify([twinA.id, twinB.id, pgTwinTicket.status, pgTwinBList.status,
+        pgTwinBReply.status, pgTwinBClose.status]).slice(0, 200));
     const pgSessList = await ask(port, "/api/accounts/sessions",
       { headers: { cookie: ownerCookie } });
     const pgSessB = ((pgSessList.body && pgSessList.body.sessions) || []).filter(function (one) {
@@ -2178,7 +2204,15 @@ async function main() {
         pgMeetTenStill.body.meeting && (pgMeetTenStill.body.meeting.participants || []).length
       ]).slice(0, 200));
     const pgTicketStill = await ask(port2, "/api/tickets", { headers: { cookie: ownerCookie } });
+    const pgTwinAStill = await ask(port2, "/api/tickets", { headers: { cookie: twinA.cookie } });
+    const pgTwinBStill = await ask(port2, "/api/tickets", { headers: { cookie: twinB.cookie } });
     const pgRevokedStill = await ask(port2, "/api/state", { headers: { cookie: c.cookie } });
+    ok("the same-name ticket stays with its own account after the restart on PostgreSQL",
+      pgTwinAStill.status === 200 &&
+      (pgTwinAStill.body.tickets || []).some(function (one) { return one.id === pgTwinId; }) &&
+      pgTwinBStill.status === 200 &&
+      (pgTwinBStill.body.tickets || []).every(function (one) { return one.id !== pgTwinId; }),
+      JSON.stringify([pgTwinAStill.status, pgTwinBStill.status]).slice(0, 120));
     ok("the invoice, ledger, rate, shipment, meeting, ticket and session end survive the restart",
       pgInvStill.status === 200 &&
       (pgInvStill.body.invoices || []).some(function (one) {

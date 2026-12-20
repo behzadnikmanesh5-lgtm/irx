@@ -2516,7 +2516,12 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
-    const ticketWho = { id: actorName(req), role: roleOf(req) };
+    /* The ticket belongs to the account id, never the display name: two accounts
+       with the same name are still two people. With no session behind the owner
+       (a write key or the open server) the owner's fixed id is used. */
+    const ticketActor = personOf(req);
+    const ticketWho = { id: ticketActor.id ||
+      (ticketActor.role === "owner" ? "USR-OWNER" : ""), role: ticketActor.role };
     if (req.method === "GET") {
       if (refuses(req, res, "message:read")) return;
       try {

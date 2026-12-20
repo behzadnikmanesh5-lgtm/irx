@@ -1205,6 +1205,22 @@ async function collectionLedgerTest() {
       (await askC("/api/logistics?deal=DEAL-000005")).status === 401);
 
     /* ---- the support centre over HTTP ---- */
+    /* A second account with the same display name is a different person: the
+       ticket belongs to the account id, not to the name on the screen. */
+    const twinInvite = await askC("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Sara Sales",
+        email: "sara.twin@example.com", role: "sales" }) });
+    let twinToken = "";
+    try { twinToken = String(JSON.parse(twinInvite.text).token || ""); } catch (err) {}
+    await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: twinToken, password: "twin-check-9" }) });
+    const twinLogin = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "sara.twin@example.com", password: "twin-check-9" }) });
+    const twinCookie = String(twinLogin.headers.get("set-cookie") || "").split(";")[0];
+    const twinHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: twinCookie };
     const tck = await askC("/api/tickets", { method: "POST", headers: salesHeaders,
       body: JSON.stringify({ action: "create", subject: "Question on a request",
         message: "When is the quote expected?" }) });
@@ -1213,6 +1229,9 @@ async function collectionLedgerTest() {
     ok("a signed-in account opens its own support ticket", tck.status === 200 &&
       ticketId.indexOf("TCK-") === 0 && tck.text.indexOf('"status":"open"') >= 0,
       tck.text.slice(0, 140));
+    ok("a ticket records the account id, not the display name, as its owner",
+      tck.status === 200 && tck.text.indexOf('"byId":"USR-') >= 0 &&
+      tck.text.indexOf('"byId":"Sara Sales"') === -1, tck.text.slice(0, 200));
     const ownTickets = await askC("/api/tickets", { headers: { cookie: salesCookie } });
     ok("the account reads its ticket", ownTickets.status === 200 &&
       ownTickets.text.indexOf(ticketId) >= 0);
@@ -1220,6 +1239,21 @@ async function collectionLedgerTest() {
       (await askC("/api/tickets", { method: "POST", headers: salesHeaders,
         body: JSON.stringify({ action: "close", id: ticketId, reason: "" }) })).status === 400);
     ok("no ticket is read without a session", (await askC("/api/tickets")).status === 401);
+    const twinList = await askC("/api/tickets", { headers: { cookie: twinCookie } });
+    ok("two accounts with the same name read their own tickets apart",
+      twinLogin.status === 200 && twinList.status === 200 &&
+      twinList.text.indexOf(ticketId) === -1, twinList.text.slice(0, 200));
+    ok("another account with the same name does not answer this ticket",
+      (await askC("/api/tickets", { method: "POST", headers: twinHeaders,
+        body: JSON.stringify({ action: "reply", id: ticketId, message: "not mine" }) })).status === 403);
+    ok("another account with the same name does not close this ticket",
+      (await askC("/api/tickets", { method: "POST", headers: twinHeaders,
+        body: JSON.stringify({ action: "close", id: ticketId, reason: "not mine" }) })).status === 403);
+    const ownClosed = await askC("/api/tickets", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "close", id: ticketId, reason: "solved on the page" }) });
+    ok("the account that opened the ticket closes it with its reason",
+      ownClosed.status === 200 && ownClosed.text.indexOf('"status":"closed"') >= 0 &&
+      ownClosed.text.indexOf("solved on the page") >= 0, ownClosed.text.slice(0, 160));
 
     /* ---- the one commission truth of a deal ---- */
     ok("the commission truth needs a deal id",

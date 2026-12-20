@@ -4479,6 +4479,8 @@ ok("the audit trail can be read, and only read",
       listOwn.tickets.length === 1 && listOther.tickets.length === 0);
     ok("another account does not answer this ticket",
       (await tickets.reply({ id: made.ticket.id, message: "hi" }, other)).status === 403);
+    ok("another account does not close this ticket",
+      (await tickets.close({ id: made.ticket.id, reason: "not mine" }, other)).status === 403);
     ok("closing a ticket needs its reason",
       (await tickets.close({ id: made.ticket.id, reason: "" }, owner)).ok === false);
     where = "close";

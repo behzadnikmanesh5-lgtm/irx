@@ -7,8 +7,8 @@
      it is about when one is named;
    - any role that may write a message opens a ticket and answers on it; closing
      is a role that may write records, with its reason written down;
-   - a role without `records:all` reads only the tickets it opened; a ticket of
-     another person is not listed and not answered;
+   - a role without `records:all` reads, answers and closes only the tickets it
+     opened; a ticket of another person is not listed, not answered and not closed;
    - a closed ticket takes no reply and is not closed twice; every change is
      written to the audit trail with the record. */
 
@@ -177,6 +177,10 @@ async function close(input, who) {
   if (!rbac.allows(actor.role, "records:write")) return denied("records:write");
   const record = await load(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown ticket" };
+  if (!owns(record, actor)) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "this ticket is not this account's" };
+  }
   if (record.status === "closed") {
     return { ok: false, duplicate: true, error: "this ticket is already closed" };
   }
