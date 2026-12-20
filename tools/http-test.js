@@ -1175,6 +1175,41 @@ async function collectionLedgerTest() {
     ok("the owner reads the AI ledger and the ceiling fails closed with no budget set",
       spend.status === 200 && spend.text.indexOf('"budgetMicros":0') >= 0 &&
       spend.text.indexOf('"allowed":false') >= 0, spend.text.slice(0, 160));
+    const policyBefore = await askC("/api/policy", { headers: { cookie: cookie } });
+    ok("the AI policy is readable as allowed when the owner has set none",
+      policyBefore.status === 200 && policyBefore.text.indexOf('"default":true') >= 0 &&
+      policyBefore.text.indexOf('"mode":"allowed"') >= 0,
+      policyBefore.text.slice(0, 140));
+    const policyProhibit = await askC("/api/policy", { method: "POST", headers: owner,
+      body: JSON.stringify({ mode: "prohibited", note: "the pilot check" }) });
+    const assistantProhibit = await askC("/api/assistant", { method: "POST", headers: owner,
+      body: JSON.stringify({ text: "hello", stage: "meeting" }) });
+    const policyLimitedNo = await askC("/api/policy", { method: "POST", headers: owner,
+      body: JSON.stringify({ mode: "limited", stages: [] }) });
+    const policyBadStage = await askC("/api/policy", { method: "POST", headers: owner,
+      body: JSON.stringify({ mode: "limited", stages: ["nowhere"] }) });
+    const policyLimited = await askC("/api/policy", { method: "POST", headers: owner,
+      body: JSON.stringify({ mode: "limited", stages: ["offer"], note: "offers only" }) });
+    const assistantNotStage = await askC("/api/assistant", { method: "POST", headers: owner,
+      body: JSON.stringify({ text: "hello", stage: "meeting" }) });
+    const assistantDefaultStage = await askC("/api/assistant", { method: "POST", headers: owner,
+      body: JSON.stringify({ text: "hello" }) });
+    const assistantOffer = await askC("/api/assistant", { method: "POST", headers: owner,
+      body: JSON.stringify({ text: "hello", stage: "offer" }) });
+    const policyAllowed = await askC("/api/policy", { method: "POST", headers: owner,
+      body: JSON.stringify({ mode: "allowed", note: "all stages" }) });
+    const assistantAllowed = await askC("/api/assistant", { method: "POST", headers: owner,
+      body: JSON.stringify({ text: "hello", stage: "meeting" }) });
+    ok("the owner's AI policy allows, limits by stage or prohibits the assistant",
+      policyProhibit.status === 200 && policyProhibit.text.indexOf('"mode":"prohibited"') >= 0 &&
+      assistantProhibit.status === 403 && policyLimitedNo.status === 400 &&
+      policyBadStage.status === 400 && policyLimited.status === 200 &&
+      assistantNotStage.status === 403 && assistantDefaultStage.status === 403 &&
+      assistantOffer.status === 200 && policyAllowed.status === 200 &&
+      assistantAllowed.status === 200,
+      JSON.stringify([policyProhibit.status, assistantProhibit.status, policyLimitedNo.status,
+        policyBadStage.status, assistantNotStage.status, assistantDefaultStage.status,
+        assistantOffer.status, assistantAllowed.status]).slice(0, 200));
     const assistantCall = await askC("/api/assistant", { method: "POST", headers: owner,
       body: JSON.stringify({ text: "What is the pipeline worth?" }) });
     ok("with no model key set the assistant answers from the prepared templates",

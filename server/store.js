@@ -25,6 +25,7 @@ const acquisition = require("./acquisition.js");
 const logistics = require("./logistics.js");
 const tickets = require("./tickets.js");
 const invoices = require("./invoices.js");
+const policy = require("./policy.js");
 const payments = require("./payments.js");
 const meetings = require("./meetings.js");
 const negotiations = require("./negotiations.js");
@@ -220,6 +221,7 @@ async function init() {
       await marketstore.attach(pool);
       await disclosure.attach(pool);
       await listings.attach(pool);
+      await policy.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -305,6 +307,7 @@ async function init() {
   if (!pool) await marketstore.attach(null);
   if (!pool) await disclosure.attach(null);
   if (!pool) await listings.attach(null);
+  if (!pool) await policy.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1925,6 +1928,21 @@ async function aiRead() {
   }
 }
 
+async function aiPolicyRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return policy.read(body.who || {});
+}
+
+async function aiPolicySet(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return policy.set(body, body.who || {});
+}
+
+async function aiPolicyCheck(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return Object.assign({ ok: true }, await policy.decide(body.stage));
+}
+
 async function aiBudget(input) {
   const body = input && typeof input === "object" ? input : {};
   const rows = await aiRead();
@@ -2707,6 +2725,9 @@ module.exports = {
   aiBudget: aiBudget,
   aiRecord: aiRecord,
   aiUsage: aiUsage,
+  aiPolicyRead: aiPolicyRead,
+  aiPolicySet: guarded(aiPolicySet),
+  aiPolicyCheck: aiPolicyCheck,
   logisticList: logisticList,
   logisticCreate: guarded(logisticCreate),
   logisticEvent: guarded(logisticEvent),

@@ -485,15 +485,14 @@ async function contractDealScenario(page, viewport) {
   const opened = await page.goto("/irx-command.html");
   await page.ev("(function(){try{localStorage.setItem('irx.lang','en');}catch(e){}})()");
   await page.goto("/irx-command.html");
-  await page.waitFor("document.getElementById('in') !== null || " +
+  await page.waitFor("document.getElementById('p') !== null || " +
     "document.getElementById('view') !== null", 8000);
-  if (await page.ev("Boolean(document.getElementById('out') && !document.getElementById('out').hidden)")) {
-    await page.click("#out");
-    await page.waitFor("document.getElementById('in') !== null", 5000);
+  if (await page.ev("Boolean(document.getElementById('p'))")) {
+    await page.setValue("#p", OWNER_PASS);
+    await page.submit("#f");
   }
-  await signIn(page, "owner@example.com", OWNER_PASS);
   const ready = await page.waitFor("document.getElementById('view') !== null && " +
-    "document.getElementById('view').textContent.length > 0", 10000);
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
   ok(label + ": the owner signs in to the command page", ready);
   if (!ready) return;
   const owner = await login("owner@example.com", OWNER_PASS);
@@ -615,10 +614,15 @@ async function contractDealScenario(page, viewport) {
       false, JSON.stringify([invite.status, accepted.status]).slice(0, 140));
     return;
   }
-  await page.click("#out");
-  await page.waitFor("document.getElementById('in') !== null", 5000);
-  await signIn(page, supplierEmail, supplierPass);
-  await page.waitFor("document.getElementById('view') !== null", 8000);
+  const supplierLogin = await login(supplierEmail, supplierPass);
+  if (supplierLogin.status !== 200 || !supplierLogin.cookie) {
+    ok(label + ": the supplier account signs in for the accounting check", false,
+      JSON.stringify([invite.status, accepted.status, supplierLogin.status]).slice(0, 160));
+    return;
+  }
+  await page.ev("document.cookie = " + JSON.stringify(supplierLogin.cookie + "; path=/") + ";");
+  await page.goto("/irx-command.html");
+  const supplierReady = await page.waitFor("document.getElementById('view') !== null", 10000);
   await page.ev("location.hash = '#/contracts'");
   const supplierSees = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
@@ -628,10 +632,8 @@ async function contractDealScenario(page, viewport) {
     String(supplierText || "").indexOf("invoiced 40,000") === -1 &&
     String(supplierText || "").indexOf("paid 0") === -1;
   ok(label + ": a supplier account without cost:read reads the contract with no accounting summary",
-    supplierSees === true && noAccounting === true,
+    supplierReady === true && supplierSees === true && noAccounting === true,
     String(supplierText || "").slice(0, 180));
-  await page.click("#out");
-  await page.waitFor("document.getElementById('in') !== null", 5000);
   await cleanErrors(page, label);
 }
 

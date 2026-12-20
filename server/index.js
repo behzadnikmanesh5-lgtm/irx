@@ -3048,6 +3048,13 @@ async function handler(req, res) {
       sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
       return;
     }
+    const policyCheck = await store.aiPolicyCheck({ stage: (body && body.stage) || "admin" });
+    if (!policyCheck || policyCheck.ok !== true || policyCheck.allowed !== true) {
+      sendJSON(res, 403, { ok: false, policy: policyCheck,
+        error: String((policyCheck && policyCheck.note) ||
+          "the owner's AI policy does not allow the assistant at this stage") });
+      return;
+    }
     try {
       /* A model key that is set is governed by the owner's daily ceiling
          (`IRX_AI_BUDGET_USD`) and every successful call is written to the usage
@@ -3067,6 +3074,55 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] assistant failed:", err.message);
       sendJSON(res, 502, { ok: false, error: String((err && err.message) || "the assistant could not answer").slice(0, 200) });
+    }
+    return;
+  }
+
+  /* ---- the owner's AI policy: allowed, limited (to named stages) or prohibited.
+     Only the owner sets it; any signed-in account reads it. ---- */
+  if (pathname === "/api/policy") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const polWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "state:read")) return;
+      try {
+        sendJSON(res, 200, await store.aiPolicyRead({ who: polWho }));
+      } catch (err) {
+        console.error("[irx] the AI policy could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the AI policy could not be read" });
+      }
+      return;
+    }
+    if (!signedIn(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    let polBody = null;
+    try {
+      const raw = await readBody(req);
+      polBody = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.aiPolicySet(Object.assign({}, polBody, { who: polWho }));
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the AI policy could not be set:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the AI policy could not be set" });
     }
     return;
   }

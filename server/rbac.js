@@ -224,6 +224,8 @@ const ROUTES = [
   ["GET", "/api/acquisition", "party:read"],
   ["POST", "/api/acquisition", "records:write"],
   ["GET", "/api/ai-usage", "cost:read"],
+  ["GET", "/api/policy", "state:read"],
+  ["POST", "/api/policy", "state:read"],
   ["GET", "/api/logistics", "service:read"],
   ["POST", "/api/logistics", "service:write"],
   ["GET", "/api/tickets", "message:read"],
