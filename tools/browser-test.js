@@ -371,8 +371,10 @@ async function meetingsScenario(page, viewport) {
   const created = await page.waitFor("document.body.textContent.indexOf(" +
     JSON.stringify("Browser ten-person room") + ") >= 0 && " +
     "document.body.textContent.indexOf('✓ 1 / ✗ 0 / 11') >= 0", 10000);
+  const meetWhy = created ? "" : await page.ev("(function(){var e=document.getElementById('errLine');" +
+    "return String((e&&e.textContent)||'').slice(0,80)+' | '+String(location.search||'');})()");
   ok(label + ": a meeting room is created with ten participants (eleven people in the room)",
-    created);
+    created, meetWhy);
   if (!created) return;
   const openedCard = await page.ev("(function(){var bs=document.querySelectorAll('[data-open]');" +
     "if(!bs.length)return false;bs[0].click();return true;})()");

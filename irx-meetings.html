@@ -309,6 +309,9 @@
     if (S.errBody && window.IRX_ERROR) {
       IRX_ERROR.show(node("errLine"), S.errBody, S.error || t("noReach"));
     }
+    /* The markup above replaces the forms every time it is drawn, so the submit
+       handlers are attached here, to the new nodes, and never to the old ones. */
+    wireForms();
   }
   function wireSignIn() {
     var form = node("in");
@@ -375,7 +378,6 @@
         S.errBody = out.body && out.body.requestId ? out.body : null;
         if (out.body && out.body.error) S.error = String(out.body.error);
       }
-      wireForms();
       render();
     });
   }
