@@ -29,6 +29,7 @@
   li b { color:var(--text); font-weight:600; }
   li i { color:var(--gold2); font-style:normal; }
 </style>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <div class="card">
@@ -106,7 +107,9 @@ fetch("/api/migration-status", { headers: { "Accept": "application/json" } })
   .then(function (data) {
     var box = document.getElementById("migrations");
     if (!data || !data.ok) {
-      box.textContent = (data && data.error) || "The record could not be read.";
+      box.textContent = window.IRX_ERROR
+        ? IRX_ERROR.text(data, "The record could not be read.")
+        : ((data && data.error) || "The record could not be read.");
       return;
     }
     var lines = Object.keys(data).filter(function (key) {
@@ -134,7 +137,7 @@ document.getElementById("save").addEventListener("click", function () {
     if (!data || !data.ok) {
       var why = (data && data.error) || "the connection failed";
       if (why === "sign in first") { signin.style.display = "block"; }
-      text(why);
+      text(window.IRX_ERROR ? IRX_ERROR.text(data, why) : why);
       return;
     }
     field.value = "";
@@ -148,7 +151,9 @@ var list = document.getElementById("rows");
 
 function show(data) {
   if (!data || !data.ok) {
-    box.textContent = (data && data.error) || "The outbox could not be read; sign in first.";
+    box.textContent = window.IRX_ERROR
+      ? IRX_ERROR.text(data, "The outbox could not be read; sign in first.")
+      : ((data && data.error) || "The outbox could not be read; sign in first.");
     return;
   }
   var stats = data.stats || {};
@@ -193,7 +198,9 @@ document.getElementById("relay").addEventListener("click", function () {
     body: "{}"
   }).then(function (res) { return res.json(); }).then(function (data) {
     if (!data || !data.ok) {
-      box.textContent = (data && data.error) || "The relay did not run.";
+      box.textContent = window.IRX_ERROR
+        ? IRX_ERROR.text(data, "The relay did not run.")
+        : ((data && data.error) || "The relay did not run.");
       return;
     }
     box.textContent = data.sent + " sent, " + data.failed + " failed, " +
@@ -213,8 +220,10 @@ document.getElementById("testRow").addEventListener("click", function () {
     body: JSON.stringify({ action: "test" })
   }).then(function (res) { return res.json(); }).then(function (data) {
     if (!data || !data.ok) {
-      box.textContent = (data && data.error) || "The test row was not queued.";
-      if (data && data.why) box.textContent += " — " + data.why;
+      box.textContent = window.IRX_ERROR
+        ? IRX_ERROR.text(data, "The test row was not queued.")
+        : ((data && data.error) || "The test row was not queued.");
+      if (!window.IRX_ERROR && data && data.why) box.textContent += " — " + data.why;
       return;
     }
     box.textContent = "Queued " + data.outbox + " (never delivered).";

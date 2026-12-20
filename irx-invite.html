@@ -24,6 +24,7 @@
   code { word-break:break-all; color:var(--text); font-size:.72rem; }
   a { color:var(--gold2); }
 </style>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <main>
@@ -83,7 +84,11 @@ document.getElementById("go").addEventListener("click", function () {
       say("Add the secret, then type a code from the app.", true);
       return;
     }
-    if (!data.ok) { say(data.error || "the invitation was refused"); return; }
+    if (!data.ok) {
+      say(window.IRX_ERROR ? IRX_ERROR.text(data, "the invitation was refused")
+        : (data.error || "the invitation was refused"));
+      return;
+    }
     say("Your account is ready. You can sign in with your own password" +
       (data.account && data.account.mfa ? " and your authenticator code." : "."), true);
     mfaBox.hidden = true;

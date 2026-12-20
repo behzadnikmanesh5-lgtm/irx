@@ -163,7 +163,7 @@
   var S = { lang: "en", me: null, requests: null, data: null, tickets: null,
     listings: null, myLists: null, ownListings: null, deletedLists: null,
     ask: "", editing: "", renaming: "",
-    lstErr: "", lstNote: "", lstActErr: "", mlErr: "",
+    lstErr: "", lstNote: "", lstActErr: "", mlErr: "", lstErrBody: null,
     ticket: "", pathFilter: "", error: "", note: "" };
   try { S.lang = localStorage.getItem("irx.portal.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
@@ -579,12 +579,16 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify(body) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
+          /* The answer stays beside the line so the page can show the request
+             id (`requestId`) as a copyable reference. */
+          S.lstErrBody = out.body && out.body.requestId ? out.body : null;
           S.lstErr = window.IRX_ERROR
             ? IRX_ERROR.text(out.body, t("noReach"))
             : String((out.body && out.body.error) || t("noReach"));
           render();
           return;
         }
+        S.lstErrBody = null;
         S.editing = "";
         S.lstErr = "";
         S.lstNote = t("saved");
@@ -593,13 +597,13 @@
     });
     var cancel = node("myLstCancel");
     if (cancel) cancel.addEventListener("click", function () {
-      S.editing = ""; S.lstErr = ""; render();
+      S.editing = ""; S.lstErr = ""; S.lstErrBody = null; render();
     });
     Array.prototype.forEach.call(document.querySelectorAll("[data-lstedit]"),
       function (b) {
         b.addEventListener("click", function () {
           S.editing = String(b.getAttribute("data-lstedit") || "");
-          S.lstErr = ""; S.lstActErr = ""; S.lstNote = "";
+          S.lstErr = ""; S.lstActErr = ""; S.lstNote = ""; S.lstErrBody = null;
           render();
         });
       });
@@ -702,6 +706,9 @@
         : pathPicker() + requestRows()) +
       "</section>" + offerRows() + openForm() + ticketsBlock() +
       listingsBlock() + myListingsBlock() + myListsBlock();
+    if (S.lstErrBody && window.IRX_ERROR) {
+      IRX_ERROR.show(node("myLstErr"), S.lstErrBody, S.lstErr);
+    }
     var refine = node("refine");
     if (refine) refine.addEventListener("click", loadAll);
     var pathPick = node("pathPick");
@@ -885,7 +892,7 @@
         .then(function () { S.me = null; S.requests = null; S.data = null;
           S.listings = null; S.myLists = null; S.ownListings = null;
           S.deletedLists = null; S.ask = ""; S.editing = ""; S.renaming = "";
-          S.lstErr = ""; S.lstNote = ""; S.lstActErr = ""; S.mlErr = "";
+          S.lstErr = ""; S.lstNote = ""; S.lstActErr = ""; S.lstErrBody = null; S.mlErr = "";
           S.pathFilter = ""; S.ticket = ""; boot(); });
       return;
     }

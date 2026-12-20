@@ -46,6 +46,7 @@
   .big{font-size:1.15rem;color:var(--gold2);font-variant-numeric:tabular-nums}
 </style>
 <script src="/shared/lang.js" defer></script>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <header>
@@ -285,7 +286,7 @@ function loadFile() {
   return ask("/api/cost?deal=" + encodeURIComponent(state.dealId)).then(function (out) {
     if (out.status === 401) { say("برای دیدن این صفحه وارد شوید / sign in first"); return; }
     if (!out.body || !out.body.ok) {
-      say((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")");
+      say(window.IRX_ERROR ? IRX_ERROR.text(out.body, "failed (" + out.status + ")") : ((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")"));
       return;
     }
     state.file = out.body.file;
@@ -301,7 +302,7 @@ function act(payload) {
     body: JSON.stringify(Object.assign({ dealId: state.dealId }, payload)) })
     .then(function (out) {
       if (!out.body || !out.body.ok) {
-        say((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")");
+        say(window.IRX_ERROR ? IRX_ERROR.text(out.body, "failed (" + out.status + ")") : ((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")"));
         return null;
       }
       say("");
@@ -353,7 +354,7 @@ document.getElementById("scenario").addEventListener("click", function () {
     body: JSON.stringify({ action: "scenario", dealId: state.dealId,
       changes: [{ lineId: line.id, patch: { amount: value } }] }) })
     .then(function (out) {
-      if (!out.body || !out.body.ok) { say((out.body && out.body.error) || "failed"); return; }
+      if (!out.body || !out.body.ok) { say(window.IRX_ERROR ? IRX_ERROR.text(out.body, "failed") : ((out.body && out.body.error) || "failed")); return; }
       el("result").innerHTML = "<small>سناریو / scenario: official " +
         esc(out.body.official.verified.value) + " → changed " +
         esc(out.body.changed.verified.value) + " (" + esc(out.body.direction) + " " +
@@ -366,7 +367,7 @@ document.getElementById("rateAdd").addEventListener("click", function () {
     kind: el("rateKind").value, source: el("rateSource").value, at: Date.now() }) })
     .then(function (out) {
       if (!out.body || !out.body.ok) {
-        say((out.body && out.body.error) || "failed (" + out.status + ")");
+        say(window.IRX_ERROR ? IRX_ERROR.text(out.body, "failed (" + out.status + ")") : ((out.body && out.body.error) || "failed (" + out.status + ")"));
         return;
       }
       say("");

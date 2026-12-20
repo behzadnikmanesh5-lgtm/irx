@@ -33,6 +33,7 @@
   code { font-size:.72rem; word-break:break-all; color:var(--text); }
 </style>
 <script src="/shared/lang.js" defer></script>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <main>
@@ -96,7 +97,7 @@ document.getElementById("codeConfirm").addEventListener("click", function () {
     body: JSON.stringify({ action: "mfa-confirm", id: pendingMfa.id,
       secret: pendingMfa.secret, code: code }) })
     .then(function (done) {
-      if (!done.data.ok) { say(done.data.error); return; }
+      if (!done.data.ok) { say(window.IRX_ERROR ? IRX_ERROR.text(done.data, done.data.error) : done.data.error); return; }
       say("the second factor of " + pendingMfa.name + " is set", true);
       pendingMfa = null;
       codeBox.hidden = true;
@@ -179,7 +180,7 @@ function render() {
       ask("/api/accounts", { method: "POST",
         body: JSON.stringify({ action: "role", id: one.id, role: roles.value }) })
         .then(function (out) {
-          if (!out.data.ok) { say(out.data.error); roles.value = one.role; return; }
+          if (!out.data.ok) { say(window.IRX_ERROR ? IRX_ERROR.text(out.data, out.data.error) : out.data.error); roles.value = one.role; return; }
           say("the role of " + one.name + " is now " + roles.value, true);
           load();
         });
@@ -190,7 +191,7 @@ function render() {
       return ask("/api/accounts", { method: "POST",
         body: JSON.stringify({ action: "active", id: one.id, active: !one.active }) })
         .then(function (out) {
-          if (!out.data.ok) say(out.data.error); else { say("changed", true); }
+          if (!out.data.ok) say(window.IRX_ERROR ? IRX_ERROR.text(out.data, out.data.error) : out.data.error); else { say("changed", true); }
         });
     }, true);
 
@@ -198,7 +199,7 @@ function render() {
       return ask("/api/accounts", { method: "POST",
         body: JSON.stringify({ action: "mfa-start", id: one.id }) })
         .then(function (out) {
-          if (!out.data.ok) { say(out.data.error); return; }
+          if (!out.data.ok) { say(window.IRX_ERROR ? IRX_ERROR.text(out.data, out.data.error) : out.data.error); return; }
           /* The secret is shown once, with the account, and the code is typed in the
              code box below the list: not in a browser prompt that cannot be tested. */
           pendingMfa = { id: one.id, name: one.name, secret: out.data.secret };
@@ -215,7 +216,7 @@ function render() {
       return ask("/api/accounts", { method: "POST",
         body: JSON.stringify({ action: "remove", id: one.id }) })
         .then(function (out) {
-          if (!out.data.ok) say(out.data.error); else say("the account was removed", true);
+          if (!out.data.ok) say(window.IRX_ERROR ? IRX_ERROR.text(out.data, out.data.error) : out.data.error); else say("the account was removed", true);
         });
     }, true);
 
@@ -223,7 +224,7 @@ function render() {
       return ask("/api/accounts/revoke", { method: "POST",
         body: JSON.stringify({ uid: one.id }) })
         .then(function (out) {
-          if (!out.data.ok) say(out.data.error);
+          if (!out.data.ok) say(window.IRX_ERROR ? IRX_ERROR.text(out.data, out.data.error) : out.data.error);
           else say("every session of " + one.name + " is ended", true);
         });
     }, true);
@@ -249,7 +250,7 @@ function renderSessions(list) {
       return ask("/api/accounts/revoke", { method: "POST",
         body: JSON.stringify({ id: one.id }) })
         .then(function (out) {
-          if (!out.data.ok) say(out.data.error); else say("the session is ended", true);
+          if (!out.data.ok) say(window.IRX_ERROR ? IRX_ERROR.text(out.data, out.data.error) : out.data.error); else say("the session is ended", true);
         });
     }, true);
     sessions.appendChild(item);
@@ -259,7 +260,9 @@ function renderSessions(list) {
 function load() {
   return ask("/api/accounts").then(function (out) {
     if (!out.data || !out.data.ok) {
-      who.textContent = (out.data && out.data.error) || "The list could not be read; sign in first.";
+      who.textContent = window.IRX_ERROR
+        ? IRX_ERROR.text(out.data, "The list could not be read; sign in first.")
+        : ((out.data && out.data.error) || "The list could not be read; sign in first.");
       who.className = "note";
       return;
     }
@@ -300,7 +303,9 @@ document.getElementById("invite").addEventListener("click", function () {
   ask("/api/accounts", { method: "POST", body: JSON.stringify({ action: "invite",
     name: name, email: email, role: select.value }) }).then(function (out) {
     if (!out.data || !out.data.ok) {
-      link.textContent = (out.data && out.data.error) || "the invitation was refused";
+      link.textContent = window.IRX_ERROR
+        ? IRX_ERROR.text(out.data, "the invitation was refused")
+        : ((out.data && out.data.error) || "the invitation was refused");
       return;
     }
     var url = location.origin + "/irx-invite.html?token=" + out.data.token;

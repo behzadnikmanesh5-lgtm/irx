@@ -430,6 +430,7 @@
     html[data-device="laptop"] .burger { display:flex; }
   }
 </style>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <div class="veil" id="veil"></div>
@@ -3409,7 +3410,7 @@
       .then(readJSON).then(function (data) {
         LEDGER.busy = false;
         if (data && data.ok) { LEDGER.data = data; LEDGER.error = ""; }
-        else LEDGER.error = String((data && data.error) || t("notReachable"));
+        else LEDGER.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
         render();
       }).catch(function () {
         LEDGER.busy = false;
@@ -3467,7 +3468,7 @@
         body: JSON.stringify(body) }).then(readJSON).then(function (data) {
         if (!data || !data.ok) {
           LEDGER.busy = false;
-          LEDGER.error = String((data && (data.error || data.why)) || t("notReachable"));
+          LEDGER.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
           render();
           return;
         }
@@ -3569,7 +3570,7 @@
       .then(readJSON).then(function (data) {
         PARTIES.busy = false;
         if (data && data.ok) { PARTIES.list = data.parties || []; PARTIES.error = ""; }
-        else PARTIES.error = String((data && data.error) || t("notReachable"));
+        else PARTIES.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
         render();
       }).catch(function () {
         PARTIES.busy = false;
@@ -3653,7 +3654,7 @@
     return fetch("/api/invoices", { headers: { "Accept": "application/json" } })
       .then(readJSON).then(function (data) {
         INVOICES.rows = data && data.ok && Array.isArray(data.invoices) ? data.invoices : [];
-        INVOICES.error = data && !data.ok ? String(data.error || "") : "";
+        INVOICES.error = data && !data.ok ? String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : (data.error || "")) : "";
         financePaint();
       }).catch(function () {
         INVOICES.rows = [];
@@ -3743,7 +3744,7 @@
     return fetch("/api/rep-payments", { headers: { "Accept": "application/json" } })
       .then(readJSON).then(function (data) {
         PAYOUTS.shares = data && data.ok && Array.isArray(data.shares) ? data.shares : [];
-        PAYOUTS.error = data && !data.ok ? String(data.error || "") : "";
+        PAYOUTS.error = data && !data.ok ? String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : (data.error || "")) : "";
         payoutsPaint();
       }).catch(function () {
         PAYOUTS.shares = [];
@@ -3784,7 +3785,7 @@
           headers: { "content-type": "application/json", "x-irx-csrf": "1" },
           body: JSON.stringify(payload) }).then(readJSON).then(function (data) {
           if (!data || !data.ok) {
-            if (err) err.textContent = String((data && (data.error || data.why)) || t("notReachable"));
+            if (err) err.textContent = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
             return;
           }
           form.reset();
@@ -3815,7 +3816,7 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify(body) }).then(readJSON).then(function (data) {
         if (!data || !data.ok) {
-          if (err) err.textContent = String((data && (data.error || data.why)) || t("notReachable"));
+          if (err) err.textContent = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
           return;
         }
         if (form) form.reset();
@@ -3838,7 +3839,7 @@
           headers: { "content-type": "application/json", "x-irx-csrf": "1" },
           body: JSON.stringify(body) }).then(readJSON).then(function (data) {
           if (!data || !data.ok) {
-            INVOICES.error = String((data && (data.error || data.why)) || t("notReachable"));
+            INVOICES.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
             financePaint();
             return;
           }
@@ -3896,7 +3897,7 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify(body) }).then(readJSON).then(function (data) {
         if (!data || !data.ok) {
-          PARTIES.error = String((data && data.error) || t("notReachable"));
+          PARTIES.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
           PARTIES.busy = false;
           render();
           return;
@@ -3931,7 +3932,7 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify(body) }).then(readJSON).then(function (data) {
         if (!data || !data.ok) {
-          PARTIES.error = String((data && data.error) || t("notReachable"));
+          PARTIES.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
           PARTIES.busy = false;
           render();
           return;
@@ -4290,7 +4291,7 @@
           DISC.stats = data.stats || null;
           DISC.error = "";
         } else {
-          DISC.error = String((data && data.error) || t("notReachable"));
+          DISC.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
         }
         render();
       }).catch(function () {
@@ -4335,7 +4336,7 @@
       DISC.posting = false;
       discLock(false);
       DISC.busy = false;
-      DISC.error = String((data && (data.error || data.why)) || t("notReachable"));
+      DISC.error = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
       render();
     }).catch(function () {
       DISC.posting = false;
@@ -4503,7 +4504,7 @@
           DISC.probeError = "";
         } else {
           DISC.probe = null;
-          DISC.probeError = String((data && (data.error || data.why)) || t("notReachable"));
+          DISC.probeError = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
         }
         render();
       }).catch(function () {
@@ -5993,7 +5994,7 @@
       .then(function (data) {
         ROOM.busy[name] = false;
         if (data && data.ok) { ROOM.data[name] = data; ROOM.error[name] = ""; }
-        else ROOM.error[name] = String((data && (data.error || data.why)) || t("notReachable"));
+        else ROOM.error[name] = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
         render();
       }).catch(function () {
         ROOM.busy[name] = false;
@@ -6014,7 +6015,7 @@
         ROOM.error[name] = "";
         if (reloadPath) { roomLoad(name, reloadPath); return; }
       } else {
-        ROOM.error[name] = String((data && (data.error || data.why)) || t("notReachable"));
+        ROOM.error[name] = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
       }
       render();
     }).catch(function () {
@@ -7718,7 +7719,7 @@
       if (planBox) planBox.textContent = t("checking");
       fetch(which, { headers: { "Accept": "text/markdown", "x-irx-csrf": "1" } })
         .then(readJSON).then(function (data) {
-          if (!data || !data.ok) throw new Error((data && data.error) || t("notReachable"));
+          if (!data || !data.ok) throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
           if (planBox) planBox.textContent = data.text || "";
         })
         .catch(function (err) {
@@ -7785,7 +7786,7 @@
       fetch("/api/report?format=csv", { headers: { "x-irx-csrf": "1" } })
         .then(function (res) {
           if (!res.ok) return res.json().then(function (data) {
-            throw new Error((data && data.error) || t("notReachable"));
+            throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
           });
           return res.text();
         })
@@ -7875,7 +7876,7 @@
         postAction({ type: "deal-advance", id: walker.id,
           note: pick({ fa: "از مرکز فرمان", en: "from the command center" }) })
           .then(function (data) {
-            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            if (!data || !data.ok) { toast(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable"))); return; }
             openRecords();
             toast(stepName);
           })
@@ -7908,7 +7909,7 @@
       if (SERVER.on) {
         postAction({ type: "deal-lost", id: gone.id, reason: reason })
           .then(function (data) {
-            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            if (!data || !data.ok) { toast(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable"))); return; }
             openRecords();
             toast(t("saved"));
           })
@@ -7960,7 +7961,7 @@
           body: JSON.stringify({ fa: persian, en: english, buyer: "" }) })
           .then(function (res) { return res.json(); })
           .then(function (data) {
-            if (!data || !data.ok) { toast((data && data.error) || t("notReachable")); return; }
+            if (!data || !data.ok) { toast(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable"))); return; }
             state.data.messages = state.data.messages || [];
             state.data.messages.unshift({ fa: persian, en: english, dir: "out", at: Date.now(), to: "" });
             saveData();

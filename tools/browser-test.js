@@ -579,6 +579,26 @@ async function portalListingsScenario(page, viewport, data) {
     copyBits[0].indexOf("RQ-") === 0 && copyBits[0] === copyBits[1] &&
     copyBits[2] === "1",
     String(copyResult).slice(0, 80));
+  /* A body with no request id shows only its message; a refused copy falls back
+     and puts the button back to the id, with no second error. */
+  const noRef = await page.ev("(function(){var e=document.createElement('p');" +
+    "document.body.appendChild(e);" +
+    "IRX_ERROR.show(e,{ok:false,error:'plain error without a reference'});" +
+    "var out=e.textContent+'|'+Boolean(e.querySelector('button[data-irxref]'));" +
+    "e.remove();return out;})()");
+  ok(label + ": an error with no request id shows its message alone",
+    noRef === "plain error without a reference|false", String(noRef));
+  const refusedCopy = await page.ev("(function(){var e=document.getElementById('myLstErr');" +
+    "var b=e&&e.querySelector('button[data-irxref]');if(!b)return '';" +
+    "var denied=function(){return Promise.reject(new Error('denied'));};" +
+    "try{Object.defineProperty(navigator,'clipboard',{value:{writeText:denied},configurable:true});}" +
+    "catch(err){try{navigator.clipboard.writeText=denied;}catch(err2){}}" +
+    "var old=document.execCommand;document.execCommand=function(){return false;};" +
+    "b.click();return new Promise(function(resolve){setTimeout(function(){" +
+    "document.execCommand=old;resolve(String(b.getAttribute('data-copied')||'')+'|'+" +
+    "String(b.textContent||''));},120);});})()");
+  ok(label + ": a refused copy turns the button back to the id with no error of its own",
+    refusedCopy === "0|" + copyBits[0], String(refusedCopy).slice(0, 80));
   await wait(250);
   page.errors.length = 0;
 

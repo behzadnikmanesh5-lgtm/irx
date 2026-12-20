@@ -56,6 +56,7 @@
     color:var(--muted); font-size:.68rem; padding:6px 9px; cursor:pointer; }
   .lang button.on { background:var(--gold); color:#142038; font-weight:700; }
 </style>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <header>
@@ -244,7 +245,10 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify({ answer: val("fileAnswer") }) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
-          if (err) err.textContent = String(out.body.error || t("noReach"));
+          if (err) {
+            if (window.IRX_ERROR) IRX_ERROR.show(err, out.body, t("noReach"));
+            else err.textContent = String(out.body.error || t("noReach"));
+          }
           return;
         }
         S.file = out.body.file || S.file;
@@ -331,7 +335,9 @@
       var p1 = (S.me.role !== "supplier" || S.me.supplierId)
         ? api("/api/state").then(function (r) {
             S.data = r.status === 200 && r.body.data ? r.body.data : {};
-            if (r.status === 403) S.error = String(r.body.error || t("withheld"));
+            if (r.status === 403) S.error = window.IRX_ERROR
+            ? IRX_ERROR.text(r.body, t("withheld"))
+            : String(r.body.error || t("withheld"));
           }).catch(function () { S.data = {}; })
         : Promise.resolve(null);
       var p2 = ((S.me.role === "supplier" && S.me.supplierId) ||

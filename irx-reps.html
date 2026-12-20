@@ -42,6 +42,7 @@
   .money{font-variant-numeric:tabular-nums}
 </style>
 <script src="/shared/lang.js" defer></script>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <header>
@@ -412,7 +413,9 @@ function act(payload, path) {
   return ask(path || "/api/reps", { method: "POST", body: JSON.stringify(payload) })
     .then(function (out) {
       if (!out.body || !out.body.ok) {
-        say((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")");
+        say(window.IRX_ERROR
+          ? IRX_ERROR.text(out.body, "failed (" + out.status + ")")
+          : ((out.body && (out.body.error || out.body.permission)) || "failed (" + out.status + ")"));
         return false;
       }
       say("");
@@ -521,7 +524,11 @@ document.addEventListener("click", function (event) {
     var onCase = target.getAttribute("data-compare");
     ask("/api/services", { method: "POST",
       body: JSON.stringify({ action: "compare", id: onCase }) }).then(function (out) {
-      if (!out.body || !out.body.ok) { say((out.body && out.body.error) || "failed"); return; }
+      if (!out.body || !out.body.ok) {
+        say(window.IRX_ERROR ? IRX_ERROR.text(out.body, "failed")
+          : ((out.body && out.body.error) || "failed"));
+        return;
+      }
       say("");
       var text = (out.body.offers || []).map(function (offer) {
         return "rank " + offer.rank + " · " + (offer.complete
@@ -549,8 +556,10 @@ el("report").addEventListener("click", function () {
   box.textContent = "…";
   ask("/api/reps-report").then(function (out) {
     if (!out.body || !out.body.ok) {
-      box.textContent = (out.body && (out.body.error || out.body.permission)) ||
-        "گزارش خوانده نشد / the report could not be read";
+      box.textContent = window.IRX_ERROR
+        ? IRX_ERROR.text(out.body, "گزارش خوانده نشد / the report could not be read")
+        : ((out.body && (out.body.error || out.body.permission)) ||
+          "گزارش خوانده نشد / the report could not be read");
       return;
     }
     box.textContent = String(out.body.text || "");

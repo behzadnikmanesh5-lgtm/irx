@@ -602,12 +602,12 @@ async function traceableErrorTest() {
       log.indexOf("[irx] request id=" + refusedId +
         " method=POST path=/api/action status=403 ms=") >= 0, log.slice(-200));
 
-    /* ---- 429: wrong sign-in passwords are blocked with a reference ---- */
+    /* ---- 429: wrong owner passwords close the sign-in window with a reference ---- */
     let blocked = null;
     for (let i = 0; i < 6 && !blocked; i += 1) {
       const trying = await askTrace("/api/auth/login", { method: "POST",
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-        body: JSON.stringify({ email: "trace.rate@example.com", password: "wrong-" + i }) });
+        body: JSON.stringify({ password: "wrong-owner-" + i }) });
       if (trying.status === 429) blocked = trying;
     }
     const blockedId = blocked ? String(blocked.headers.get("x-irx-request-id") || "") : "";

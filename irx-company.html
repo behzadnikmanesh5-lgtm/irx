@@ -52,6 +52,7 @@
   .lang button.on { background:var(--gold); color:#142038; font-weight:700; }
   @media (max-width:480px) { .row { grid-template-columns:minmax(0,1fr); } }
 </style>
+<script src="/irx-error.js"></script>
 </head>
 <body>
 <header>
@@ -166,7 +167,7 @@
   }
 
   function renderView(v) {
-    if (!v.ok) return "<p class='err'>" + esc(v.error || "") + "</p>";
+    if (!v.ok) return "<p class='err'>" + esc(window.IRX_ERROR ? IRX_ERROR.text(v, "") : (v.error || "")) + "</p>";
     var c = v.company || {};
     var contact = c.contact;
     var withheld = (v.withheld || []).map(function (one) {
@@ -241,7 +242,10 @@
         body: JSON.stringify({ email: val("email"), password: val("password"),
           code: val("code") || undefined }) }).then(function (out) {
         if (out.status !== 200 || !out.body.ok) {
-          if (err) err.textContent = t("wrong");
+          if (err) {
+            if (window.IRX_ERROR) IRX_ERROR.show(err, out.body, t("wrong"));
+            else err.textContent = t("wrong");
+          }
           return;
         }
         boot();
