@@ -346,6 +346,49 @@ async function checkLanguageToggle(page, label) {
     en && (await page.ev("document.documentElement.dir")) === "ltr");
 }
 
+/* ---- meetings: the room with ten participants in the real browser ---- */
+async function meetingsScenario(page, viewport) {
+  const label = "meetings/" + viewport.name;
+  const guests = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (i) {
+    return "Browser Guest " + i + " | " + (i % 2 ? "Europe/Berlin" : "UTC");
+  }).join("\n");
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-meetings.html");
+  ok(label + ": the meetings page loads for a signed-out visitor", opened &&
+    await page.waitFor("document.getElementById('in') !== null", 8000));
+  await layout(page, label + " signed out");
+  await signIn(page, "owner@example.com", OWNER_PASS);
+  const ready = await page.waitFor("document.getElementById('mk') !== null && " +
+    "document.getElementById('mPeople') !== null", 10000);
+  ok(label + ": the owner signs in and the meeting form is shown", ready);
+  if (!ready) return;
+  await page.setValue("#mTitle", "Browser ten-person room");
+  await page.setValue("#mTz", "UTC");
+  await page.setValue("#mWhen", "2026-12-22T10:00");
+  await page.setValue("#mMin", "60");
+  await page.setValue("#mPeople", guests);
+  await page.submit("#mk");
+  const created = await page.waitFor("document.body.textContent.indexOf(" +
+    JSON.stringify("Browser ten-person room") + ") >= 0 && " +
+    "document.body.textContent.indexOf('✓ 1 / ✗ 0 / 11') >= 0", 10000);
+  ok(label + ": a meeting room is created with ten participants (eleven people in the room)",
+    created);
+  if (!created) return;
+  const openedCard = await page.ev("(function(){var bs=document.querySelectorAll('[data-open]');" +
+    "if(!bs.length)return false;bs[0].click();return true;})()");
+  const table = await page.waitFor("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "if(rows.length!==11)return false;var last=false;" +
+    "for(var i=0;i<rows.length;i++){if(rows[i].textContent.indexOf('Browser Guest 10')>=0)last=true;}" +
+    "return last;})()", 8000);
+  ok(label + ": the room lists its eleven people, the ten invited guests included",
+    openedCard && table);
+  await layout(page, label + " open room");
+  await accessibility(page, label + " open room");
+  await checkLanguageToggle(page, label + " room");
+  await page.shot("meetings-" + viewport.name + "-ten-people");
+  await cleanErrors(page, label + " room");
+}
+
 async function companyScenario(page, viewport, data) {
   let started = 0;
   const label = "company/" + viewport.name;
@@ -1413,6 +1456,10 @@ async function main() {
       try {
         await catalogueScenario(pageSeven, viewport);
       } finally { await pageSeven.dispose(); }
+      const pageEight = await openPage(cdp, viewport);
+      try {
+        await meetingsScenario(pageEight, viewport);
+      } finally { await pageEight.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();

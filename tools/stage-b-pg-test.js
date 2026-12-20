@@ -1514,6 +1514,36 @@ async function main() {
         dealId: "DEAL-000005",
         participants: [{ name: "PG Guest", role: "attendee", tz: "Europe/Berlin" }] }) });
     const pgMeetId = String((pgMeet.body && pgMeet.body.meeting && pgMeet.body.meeting.id) || "");
+    /* A meeting room with ten participants on PostgreSQL: the organizer plus ten
+       invited people, eleven rows in all, kept in the database and read back
+       after the restart. */
+    const pgMeetTen = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", title: "PG ten-person room",
+        startsAt: Date.now() + 7200000, timezone: "UTC", durationMin: 60,
+        dealId: "DEAL-000005",
+        participants: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (i) {
+          return { name: "PG Guest " + i, role: "attendee",
+            tz: i % 2 ? "Europe/Berlin" : "UTC" };
+        }) }) });
+    const pgMeetTenId = String((pgMeetTen.body && pgMeetTen.body.meeting &&
+      pgMeetTen.body.meeting.id) || "");
+    const pgMeetTenList = await ask(port, "/api/meetings", { headers: { cookie: ownerCookie } });
+    ok("a meeting room with ten participants is created and kept on PostgreSQL",
+      pgMeetTen.status === 200 && pgMeetTenId.indexOf("MTG-") === 0 &&
+      pgMeetTen.body.meeting.status === "scheduled" &&
+      pgMeetTen.body.meeting.participants.length === 11 &&
+      pgMeetTen.body.meeting.participants.filter(function (one) {
+        return one.role === "attendee" && one.invite === "invited";
+      }).length === 10 &&
+      pgMeetTen.body.meeting.counts && pgMeetTen.body.meeting.counts.total === 11 &&
+      pgMeetTenList.status === 200 &&
+      (pgMeetTenList.body.meetings || []).some(function (one) {
+        return one.id === pgMeetTenId && one.participants.length === 11;
+      }),
+      JSON.stringify([pgMeetTen.status, pgMeetTenId,
+        pgMeetTen.body && pgMeetTen.body.meeting &&
+        (pgMeetTen.body.meeting.participants || []).length]).slice(0, 200));
     const pgMeetInvite = await ask(port, "/api/meetings", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "invite", id: pgMeetId,
@@ -2131,6 +2161,22 @@ async function main() {
     const pgShipStill = await ask(port2, "/api/logistics?deal=DEAL-000005",
       { headers: { cookie: ownerCookie } });
     const pgMeetStill = await ask(port2, "/api/meetings", { headers: { cookie: ownerCookie } });
+    const pgMeetTenStill = await ask(port2, "/api/meetings?id=" + encodeURIComponent(pgMeetTenId),
+      { headers: { cookie: ownerCookie } });
+    ok("the ten-person meeting room reads back after the restart with its eleven people on PostgreSQL",
+      pgMeetTenStill.status === 200 && pgMeetTenStill.body.meeting &&
+      pgMeetTenStill.body.meeting.id === pgMeetTenId &&
+      pgMeetTenStill.body.meeting.status === "scheduled" &&
+      pgMeetTenStill.body.meeting.participants.length === 11 &&
+      pgMeetTenStill.body.meeting.participants.filter(function (one) {
+        return one.role === "attendee";
+      }).length === 10 &&
+      pgMeetTenStill.body.meeting.participants.some(function (one) {
+        return one.name === "PG Guest 10";
+      }),
+      JSON.stringify([pgMeetTenStill.status, pgMeetTenStill.body &&
+        pgMeetTenStill.body.meeting && (pgMeetTenStill.body.meeting.participants || []).length
+      ]).slice(0, 200));
     const pgTicketStill = await ask(port2, "/api/tickets", { headers: { cookie: ownerCookie } });
     const pgRevokedStill = await ask(port2, "/api/state", { headers: { cookie: c.cookie } });
     ok("the invoice, ledger, rate, shipment, meeting, ticket and session end survive the restart",
