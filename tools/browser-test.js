@@ -628,6 +628,9 @@ async function contractDealScenario(page, viewport) {
   await page.goto("/irx-command.html");
   const supplierReady = await page.waitFor("document.getElementById('view') !== null", 10000);
   await page.ev("location.hash = '#/contracts'");
+  await page.waitFor("document.querySelector('[data-room-act=ctr-load]') !== null", 8000);
+  await page.ev("(function(){var b=document.querySelector('[data-room-act=ctr-load]');" +
+    "if(b)b.click();return Boolean(b);})()");
   const supplierSees = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
     JSON.stringify(withDealTitle) + ")>=0;})()", 10000);
