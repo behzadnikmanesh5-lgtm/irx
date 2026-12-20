@@ -127,7 +127,8 @@ async function inviteAndSignIn(port, ownerCookie, name, email, role, extra) {
 const CHAIN_ACTIONS = ["deal.create", "request.supplierAdd", "offer.create",
   "negotiation.open", "negotiation.post", "negotiation.release",
   "contract.create", "contract.finalize",
-  "contract.accept", "contract.agreed", "contract.archive",
+  "contract.accept", "contract.agreed", "contract.obligation.done",
+  "contract.obligation.waived", "contract.archive",
   "document.create", "document.verified",
   "shipment.create", "shipment.in_transit", "shipment.customs", "shipment.delivered",
   "collection.due", "collection.collection",
@@ -344,7 +345,10 @@ async function main() {
       body: JSON.stringify({ action: "create", requestId: reqId, supplierId: "SUP-000002",
         kind: "contract", title: "PG flow contract", amount: 42000, currency: "USD",
         terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
-        text: "Goods: 20 t pistachio kernels, delivered to Hamburg." }) });
+        text: "Goods: 20 t pistachio kernels, delivered to Hamburg.",
+        obligations: ["buyer | Open the letter of credit | 2026-06-01",
+          "supplier | Ship the goods | 2026-07-01",
+          "buyer | Pay the balance | 2026-08-01"] }) });
     const ctrId = String((ctr.body && ctr.body.contract && ctr.body.contract.id) || "");
     const frozen = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "finalize", id: ctrId }) });
@@ -357,20 +361,37 @@ async function main() {
       headers: headers(supplier.cookie),
       body: JSON.stringify({ action: "accept", id: ctrId, side: "supplier",
         note: "the supplier accepts" }) });
+    const oblDone = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-1",
+        act: "done", note: "bank opened the credit" }) });
+    const oblSupDone = await ask(port1, "/api/contracts", { method: "POST",
+      headers: headers(supplier.cookie),
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-2",
+        act: "done", note: "shipped on 20 June" }) });
+    const oblWaive = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-3",
+        act: "waived", reason: "the balance was settled by offset" }) });
     const archiveNoReason = await ask(port1, "/api/contracts", { method: "POST",
       headers: ownHead, body: JSON.stringify({ action: "archive", id: ctrId }) });
     const archived = await ask(port1, "/api/contracts", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "archive", id: ctrId, reason: "pilot flow done" }) });
-    ok("pg-flow: the contract is frozen with its digest, accepted by both sides and archived with its reason",
+    ok("pg-flow: the contract is frozen with its digest, accepted by both sides with signatures, its obligations settled and archived with its reason",
       ctr.status === 200 && ctrId.indexOf("CTR-") === 0 && frozen.status === 200 &&
       digest.length === 64 &&
       acceptBuyer.status === 200 && acceptBuyer.body.agreed === false &&
       acceptSupplier.status === 200 && acceptSupplier.body.agreed === true &&
       acceptSupplier.body.contract.status === "agreed" &&
+      acceptBuyer.body.contract.signatures.buyer.sha256 === digest &&
+      acceptSupplier.body.contract.signatures.supplier.sha256 === digest &&
+      oblDone.status === 200 && oblDone.body.contract.obligations[0].status === "done" &&
+      oblSupDone.status === 200 && oblSupDone.body.contract.obligations[1].status === "done" &&
+      oblWaive.status === 200 && oblWaive.body.contract.obligations[2].status === "waived" &&
       archiveNoReason.status === 400 &&
-      archived.status === 200 && archived.body.contract.status === "archived",
+      archived.status === 200 && archived.body.contract.status === "archived" &&
+      archived.body.contract.sha256 === digest,
       JSON.stringify([ctr.status, frozen.status, acceptBuyer.status,
-        acceptSupplier.status, archiveNoReason.status, archived.status]).slice(0, 240));
+        acceptSupplier.status, oblDone.status, oblSupDone.status, oblWaive.status,
+        archiveNoReason.status, archived.status]).slice(0, 240));
 
     /* ---- 6. The document: kept, read back raw, verified ---- */
     const docText = "PG flow terms: FOB Bandar Abbas; 20 t pistachio kernels; Hamburg.";
@@ -1042,12 +1063,17 @@ async function main() {
 
     const ctrAfter = await ask(port2, "/api/contracts?id=" + encodeURIComponent(ctrId),
       { headers: { cookie: owner2.cookie } });
-    ok("pg-flow: the contract, its digest, both acceptances and its archive read back after the restart",
+    ok("pg-flow: the contract, its digest, both signatures, its settled obligations and its archive read back after the restart",
       ctrAfter.status === 200 && ctrAfter.body.contract &&
       ctrAfter.body.contract.status === "archived" &&
       ctrAfter.body.contract.sha256 === digest &&
       ctrAfter.body.contract.accepted.buyer === true &&
       ctrAfter.body.contract.accepted.supplier === true &&
+      ctrAfter.body.contract.signatures.buyer.sha256 === digest &&
+      ctrAfter.body.contract.signatures.supplier.sha256 === digest &&
+      ctrAfter.body.contract.obligations[0].status === "done" &&
+      ctrAfter.body.contract.obligations[1].status === "done" &&
+      ctrAfter.body.contract.obligations[2].status === "waived" &&
       ctrAfter.body.contract.archivedReason === "pilot flow done",
       ctrAfter.text.slice(0, 260));
 

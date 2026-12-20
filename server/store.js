@@ -2184,6 +2184,14 @@ async function contractArchive(input) {
   return contracts.archive(body, body.who || {});
 }
 
+/* An obligation of an agreed contract is marked done by its side or waived by
+   the owner or the manager: the frozen snapshot, its digest and the signatures
+   stay as they are. */
+async function contractObligation(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return contracts.obligation(body, body.who || {});
+}
+
 /* A version held for the owner is released or rejected by the owner, the
    manager or compliance: the frozen snapshot and its digest stay as they are. */
 async function contractReview(input) {
@@ -2591,6 +2599,7 @@ module.exports = {
   contractFinalize: guarded(contractFinalize),
   contractRevise: guarded(contractRevise),
   contractAccept: guarded(contractAccept),
+  contractObligation: guarded(contractObligation),
   contractArchive: guarded(contractArchive),
   contractReview: guarded(contractReview),
   disclosureMark: guarded(disclosureMark),

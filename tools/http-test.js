@@ -3390,7 +3390,10 @@ async function round43Test() {
       body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-000002",
         kind: "contract", title: "Round 43 pilot contract", amount: 42000,
         currency: "USD", terms: ["FOB Bandar Abbas", "Letter of credit at sight"],
-        text: "Goods: 20 t pistachio kernels. Delivery to Hamburg." }) });
+        text: "Goods: 20 t pistachio kernels. Delivery to Hamburg.",
+        obligations: ["buyer | Open the letter of credit | 2026-06-01",
+          "supplier | Ship the goods | 2026-07-01",
+          "buyer | Pay the balance | 2026-08-01"] }) });
     const contractId = String((contract.body && contract.body.contract &&
       contract.body.contract.id) || "");
     const contractFinal = await ask43("/api/contracts", { method: "POST", headers: owner,
@@ -3404,26 +3407,59 @@ async function round43Test() {
       headers: supplier.headers,
       body: JSON.stringify({ action: "accept", id: contractId, side: "supplier",
         note: "supplier accepts" }) });
+    const oblNoNote = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
+        act: "done" }) });
+    const oblDone = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
+        act: "done", note: "bank opened the credit" }) });
+    const oblWrongSide = await ask43("/api/contracts", { method: "POST",
+      headers: supplier.headers,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
+        act: "done", note: "supplier on buyer side" }) });
+    const oblSupDone = await ask43("/api/contracts", { method: "POST",
+      headers: supplier.headers,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-2",
+        act: "done", note: "shipped on 20 June" }) });
+    const oblTwice = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-1",
+        act: "done", note: "again" }) });
+    const oblWaive = await ask43("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "obligation", id: contractId, obligationId: "OBL-3",
+        act: "waived", reason: "the parties agreed to pay later" }) });
     const archiveNo = await ask43("/api/contracts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "archive", id: contractId }) });
     const archive = await ask43("/api/contracts", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "archive", id: contractId, reason: "pilot flow done" }) });
     const contractRead = await ask43("/api/contracts?id=" + encodeURIComponent(contractId),
       { headers: { cookie: owner.cookie } });
-    ok("the contract is frozen with its digest, accepted by both sides, agreed and archived",
+    ok("the contract is frozen with its digest, accepted by both sides with signatures, its obligations settled and archived",
       contract.status === 200 && contractId.indexOf("CTR-") === 0 &&
       contractFinal.status === 200 && digest.length === 64 &&
       acceptBuyer.status === 200 && acceptBuyer.body.agreed === false &&
       acceptSupplier.status === 200 && acceptSupplier.body.agreed === true &&
       acceptSupplier.body.contract.status === "agreed" &&
+      oblNoNote.status === 400 && oblDone.status === 200 &&
+      oblWrongSide.status === 403 && oblSupDone.status === 200 &&
+      oblTwice.status === 409 && oblWaive.status === 200 &&
       archiveNo.status === 400 && archive.status === 200 &&
       archive.body.contract.status === "archived" &&
       contractRead.status === 200 &&
       contractRead.body.contract.sha256 === digest &&
       contractRead.body.contract.accepted.buyer === true &&
-      contractRead.body.contract.accepted.supplier === true,
+      contractRead.body.contract.accepted.supplier === true &&
+      contractRead.body.contract.signatures.buyer.sha256 === digest &&
+      contractRead.body.contract.signatures.supplier.sha256 === digest &&
+      contractRead.body.contract.signatures.buyer.signer.length > 0 &&
+      contractRead.body.contract.signatures.buyer.signer ===
+        acceptBuyer.body.contract.accepts.buyer.by &&
+      contractRead.body.contract.obligations[0].status === "done" &&
+      contractRead.body.contract.obligations[1].status === "done" &&
+      contractRead.body.contract.obligations[2].status === "waived" &&
+      contractRead.body.contract.obligations[2].statusNote === "the parties agreed to pay later",
       JSON.stringify([contract.status, contractFinal.status, acceptBuyer.status,
-        acceptSupplier.status, archive.status]).slice(0, 180));
+        acceptSupplier.status, oblNoNote.status, oblDone.status, oblWrongSide.status,
+        archive.status]).slice(0, 180));
 
     /* ---- 6. the document of the deal: kept, read raw, verified ---- */
     const textDoc = "Round 43 terms: FOB Bandar Abbas; 20 t pistachio kernels; Hamburg.";

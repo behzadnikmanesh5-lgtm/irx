@@ -7574,6 +7574,179 @@ ok("the audit trail can be read, and only read",
     }
   })();
 
+  /* ---- the contract's obligations and signature record: an obligation enters
+     the frozen digest only as its definition, its state settles on an agreed
+     contract by its own side (waived only by the owner or the manager with a
+     reason), and each acceptance keeps the signer's signature of the digest. ---- */
+  (async function () {
+    try {
+      const contracts = ctrRules;
+      contracts.forget();
+      const pCase = { id: "REQ-O1", ownerId: "USR-A", suppliers: [
+        { id: "SUP-1", status: "invited" }] };
+      const ownerO = { id: "USR-OWNER", role: "owner" };
+      const managerO = { id: "USR-M", role: "manager" };
+      const buyerO = { id: "USR-A", role: "sales" };
+      const otherO = { id: "USR-B", role: "sales" };
+      const supO = { id: "USR-S1", role: "supplier", supplierId: "SUP-1" };
+      const plainDigest = contracts.digest({ title: "Same", terms: ["FOB"] });
+      const oblDigest = contracts.digest({ title: "Same", terms: ["FOB"],
+        obligations: [{ side: "buyer", title: "Pay", dueDate: "2026-06-01" }] });
+      const doneDigest = contracts.digest({ title: "Same", terms: ["FOB"],
+        obligations: [{ side: "buyer", title: "Pay", dueDate: "2026-06-01",
+          status: "done", statusNote: "paid", statusBy: "USR-A", statusAt: 9 }] });
+      ok("an obligation's definition enters the contract digest and its settled state does not",
+        plainDigest !== oblDigest && oblDigest === doneDigest &&
+        contracts.parseObligations(["buyer | Pay the advance | 2026-06-01 | bank"]).ok === true &&
+        contracts.parseObligations("supplier | Ship the goods").ok === true &&
+        contracts.parseObligations("seller | Pay").ok === false &&
+        contracts.parseObligations("buyer | Pay | 2026-02-30").ok === false &&
+        contracts.parseObligations(["buyer | Pay", "buyer | pay"]).ok === false &&
+        contracts.parseObligations([]).ok === true &&
+        contracts.OBLIGATION_STATUSES.join(",") === "pending,done,waived",
+        JSON.stringify([plainDigest === oblDigest, oblDigest === doneDigest]));
+      const badObl = await contracts.create({ requestId: "REQ-O1", supplierId: "SUP-1",
+        kind: "contract", title: "Bad obligation", obligations: ["seller | Deliver"],
+        cases: [pCase] }, buyerO);
+      const made = await contracts.create({ requestId: "REQ-O1", supplierId: "SUP-1",
+        kind: "contract", title: "Obligations contract", amount: 5000, currency: "USD",
+        terms: ["FOB Bandar Abbas"],
+        obligations: ["buyer | Open the letter of credit | 2026-06-01 | bank",
+          "supplier | Ship 20 t | 2026-07-01"],
+        cases: [pCase] }, buyerO);
+      const id = String((made.contract && made.contract.id) || "");
+      const draftAction = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "done", note: "too early" }, buyerO);
+      const edited = await contracts.edit({ id: id, obligations: [
+        "buyer | Open the letter of credit | 2026-06-01 | bank",
+        "supplier | Ship 20 t | 2026-07-01",
+        "supplier | Provide the certificate | 2026-07-15",
+        "buyer | Pay the balance | 2026-08-01"] }, buyerO);
+      const editBad = await contracts.edit({ id: id, obligations: ["buyer | "] }, buyerO);
+      ok("a contract is made and edited with its obligations, and an obligation settles only on an agreed version",
+        badObl.status === 400 && made.ok === true &&
+        made.contract.obligations.length === 2 &&
+        made.contract.obligations[0].id === "OBL-1" &&
+        made.contract.obligations[0].status === "pending" &&
+        draftAction.status === 400 && edited.ok === true &&
+        edited.contract.obligations.length === 4 && editBad.status === 400,
+        JSON.stringify([badObl.status, draftAction.status, editBad.status]).slice(0, 160));
+      const fin = await contracts.finalize({ id: id }, buyerO);
+      const sha = String((fin.contract && fin.contract.sha256) || "");
+      const accBuyer = await contracts.accept({ id: id, side: "buyer", note: "buyer signs" }, buyerO);
+      const accSupplier = await contracts.accept({ id: id, side: "supplier", note: "supplier signs" }, supO);
+      ok("accepting records each side's signature of the digest signed beside its acceptance",
+        fin.ok === true && sha.length === 64 &&
+        accBuyer.ok === true && accBuyer.contract.signatures.buyer &&
+        accBuyer.contract.signatures.buyer.side === "buyer" &&
+        accBuyer.contract.signatures.buyer.signer === "USR-A" &&
+        accBuyer.contract.signatures.buyer.accountId === "USR-A" &&
+        accBuyer.contract.signatures.buyer.role === "sales" &&
+        accBuyer.contract.signatures.buyer.sha256 === sha &&
+        accBuyer.contract.signatures.buyer.method === "authenticated acceptance" &&
+        accBuyer.contract.signatures.buyer.at > 0 &&
+        accBuyer.contract.signatures.buyer.statement.length > 0 &&
+        accBuyer.contract.accepts.buyer.by === "USR-A" &&
+        accSupplier.ok === true && accSupplier.contract.status === "agreed" &&
+        accSupplier.contract.signatures.supplier.signer === "USR-S1" &&
+        accSupplier.contract.signatures.supplier.sha256 === sha &&
+        accSupplier.contract.accepts.supplier.by === "USR-S1" &&
+        accSupplier.contract.signatures.buyer.at === accBuyer.contract.signatures.buyer.at,
+        JSON.stringify([fin.status || 200, accBuyer.status || 200, accSupplier.status || 200]));
+      const oblOther = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "done", note: "not mine" }, otherO);
+      const oblWrongSide = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "done", note: "supplier on buyer" }, supO);
+      const oblBuyerOnSup = await contracts.obligation({ id: id, obligationId: "OBL-2",
+        act: "done", note: "buyer on supplier" }, buyerO);
+      const oblNoNote = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "done" }, buyerO);
+      const oblUnknown = await contracts.obligation({ id: id, obligationId: "OBL-9",
+        act: "done", note: "x" }, buyerO);
+      const oblBadAct = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "pending" }, buyerO);
+      const oblDone = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "done", note: "the bank opened the credit" }, buyerO);
+      const oblDoneTwice = await contracts.obligation({ id: id, obligationId: "OBL-1",
+        act: "done", note: "again" }, buyerO);
+      const oblWaiveSales = await contracts.obligation({ id: id, obligationId: "OBL-4",
+        act: "waived", reason: "sales waives its own" }, buyerO);
+      const oblSup = await contracts.obligation({ id: id, obligationId: "OBL-2",
+        act: "done", note: "shipped on 15 June" }, supO);
+      const oblWaiveNoReason = await contracts.obligation({ id: id, obligationId: "OBL-3",
+        act: "waived" }, ownerO);
+      const oblWaive = await contracts.obligation({ id: id, obligationId: "OBL-3",
+        act: "waived", reason: "the buyer agreed to a later certificate" }, ownerO);
+      const oblManagerWaive = await contracts.obligation({ id: id, obligationId: "OBL-4",
+        act: "waived", reason: "the balance was settled by offset" }, managerO);
+      const afterActions = await contracts.read({ id: id }, buyerO);
+      ok("each side settles only its own obligation once, only the owner or the manager waives with a reason, and the digest never moves",
+        oblOther.status === 403 && oblWrongSide.status === 403 &&
+        oblBuyerOnSup.status === 403 && oblNoNote.status === 400 &&
+        oblUnknown.status === 404 && oblBadAct.status === 400 &&
+        oblDone.ok === true && oblDone.obligation.status === "done" &&
+        oblDone.obligation.statusNote === "the bank opened the credit" &&
+        oblDone.obligation.statusBy === "USR-A" && oblDoneTwice.conflict === true &&
+        oblWaiveSales.status === 403 && oblSup.ok === true &&
+        oblWaiveNoReason.status === 400 && oblWaive.ok === true &&
+        oblWaive.obligation.status === "waived" &&
+        oblWaive.obligation.statusNote === "the buyer agreed to a later certificate" &&
+        oblManagerWaive.ok === true && oblManagerWaive.obligation.status === "waived" &&
+        afterActions.contract.sha256 === sha &&
+        contracts.digest(afterActions.contract) === sha &&
+        afterActions.contract.frozen.obligations.length === 4 &&
+        afterActions.contract.frozen.obligations[0].status === undefined &&
+        afterActions.contract.obligations[0].status === "done" &&
+        afterActions.contract.obligations[1].status === "done" &&
+        afterActions.contract.obligations[2].status === "waived" &&
+        afterActions.contract.obligations[2].statusBy === "USR-OWNER" &&
+        afterActions.contract.obligations[3].status === "waived" &&
+        afterActions.contract.obligations[3].statusBy === "USR-M" &&
+        afterActions.contract.signatures.buyer.sha256 === sha &&
+        afterActions.contract.signatures.supplier.sha256 === sha,
+        JSON.stringify([oblOther.status, oblWrongSide.status, oblBuyerOnSup.status,
+          oblNoNote.status, oblUnknown.status, oblBadAct.status, oblDoneTwice.status,
+          oblWaiveSales.status, oblWaiveNoReason.status]).slice(0, 200));
+      const revised = await contracts.revise({ id: id }, buyerO);
+      const newId = String((revised.contract && revised.contract.id) || "");
+      const oldRead = await contracts.read({ id: id }, buyerO);
+      ok("a new version copies the obligations as pending and the superseded version keeps its settled state and signature",
+        revised.ok === true && newId !== id && revised.contract.status === "draft" &&
+        revised.contract.obligations.length === 4 &&
+        revised.contract.obligations.every(function (one) {
+          return one.status === "pending" && one.statusBy === "" && one.statusAt === 0;
+        }) &&
+        revised.contract.signatures.buyer === null &&
+        oldRead.contract.status === "superseded" &&
+        oldRead.contract.obligations[0].status === "done" &&
+        oldRead.contract.signatures.buyer.sha256 === sha &&
+        oldRead.contract.sha256 === sha,
+        JSON.stringify([newId, revised.contract && revised.contract.status]).slice(0, 160));
+      await contracts.finalize({ id: newId }, buyerO);
+      await contracts.accept({ id: newId, side: "buyer", note: "new buyer" }, buyerO);
+      await contracts.accept({ id: newId, side: "supplier", note: "new supplier" }, supO);
+      const newDone = await contracts.obligation({ id: newId, obligationId: "OBL-1",
+        act: "done", note: "done on the new version" }, buyerO);
+      const newSha = String((newDone.contract && newDone.contract.sha256) || "");
+      const newArchive = await contracts.archive({ id: newId, reason: "round 60 done" }, ownerO);
+      const afterArchive = await contracts.obligation({ id: newId, obligationId: "OBL-2",
+        act: "done", note: "too late" }, supO);
+      ok("an archived contract takes no obligation action and keeps its digest and signatures",
+        newDone.ok === true && newSha.length === 64 && newSha !== sha &&
+        newDone.contract.obligations[0].status === "done" &&
+        newDone.contract.obligations[1].status === "pending" &&
+        newDone.contract.signatures.buyer.sha256 === newSha &&
+        newDone.contract.signatures.supplier.sha256 === newSha &&
+        newArchive.ok === true && newArchive.contract.status === "archived" &&
+        afterArchive.status === 400,
+        JSON.stringify([newDone.status || 200, newArchive.status || 200,
+          afterArchive.status]).slice(0, 160));
+      contracts.forget();
+    } catch (err) {
+      ok("the contract obligations and signature rules failed (" + err.message + ")", false);
+    }
+  })();
+
   (async function () {
     try {
       const mstore = require("../server/marketstore.js");

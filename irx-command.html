@@ -1051,10 +1051,15 @@
     negReason: "Reason", negReview: "Review", negRelease: "Release", negReject: "Reject",
     negHeld: "held for the owner", negEvents: "Messages", negId: "Thread id",
     contracts: "Contract room",
-    ctrHint: "One contract, proforma, invoice or certificate per case and supplier. A draft is edited and finalised into a frozen snapshot with its own sha256; each side accepts a final version once; a held text is released by the owner, the manager or compliance.",
+    ctrHint: "One contract, proforma, invoice or certificate per case and supplier. A draft is edited and finalised into a frozen snapshot with its own sha256; each side accepts a final version once with a signature record of the signer and the digest signed; on an agreed version each side settles its own obligation (done with a note) and the owner or the manager waives one with its reason; a held text is released by the owner, the manager or compliance.",
     ctrCreate: "Make a contract", ctrCase: "Case id", ctrSupplier: "Supplier id",
     ctrKind: "Kind", ctrTitle: "Title", ctrAmount: "Amount", ctrCurrency: "Currency",
     ctrTerms: "Terms (one per line)", ctrText: "Text", ctrId: "Contract id",
+    ctrObligations: "Obligations (side | title | due YYYY-MM-DD | note, one per line)",
+    ctrObligationsList: "Obligations", ctrObligationId: "Obligation id",
+    ctrObligationAct: "Obligation action", ctrObligationNote: "Note / reason",
+    ctrObligPending: "pending", ctrObligDone: "done", ctrObligWaived: "waived",
+    ctrSignatures: "Signatures",
     ctrAct: "Action", ctrSide: "Side", ctrHeld: "held for the owner", ctrDigest: "sha256",
     ctrBuyer: "buyer", ctrSupplierSide: "supplier", ctrLang: "Language",
     sanctions: "Sanctions register",
@@ -1095,10 +1100,15 @@
     negRelease: "آزادسازی", negReject: "رد", negHeld: "کنار گذاشته برای مالک",
     negEvents: "پیام‌ها", negId: "شناسهٔ رشته",
     contracts: "اتاق قرارداد",
-    ctrHint: "برای هر پرونده و تأمین‌کننده یک قرارداد، پیش‌فاکتور، صورتحساب یا گواهی. پیش‌نویس ویرایش و سپس با نسخهٔ منجمد و sha256 خود نهایی می‌شود؛ هر طرف نسخهٔ نهایی را یک بار می‌پذیرد؛ متن کنارگذاشته را مالک، مدیر یا انطباق آزاد می‌کند.",
+    ctrHint: "برای هر پرونده و تأمین‌کننده یک قرارداد، پیش‌فاکتور، صورتحساب یا گواهی. پیش‌نویس ویرایش و سپس با نسخهٔ منجمد و sha256 خود نهایی می‌شود؛ هر طرف نسخهٔ نهایی را یک بار با رکورد امضای امضاکننده و digest امضاشده می‌پذیرد؛ روی قرارداد توافق‌شده هر طرف تعهد خود را با یادداشت انجام‌شده می‌کند و مالک یا مدیر تعهدی را با دلیل اسقاط می‌کند؛ متن کنارگذاشته را مالک، مدیر یا انطباق آزاد می‌کند.",
     ctrCreate: "ساخت قرارداد", ctrCase: "شناسهٔ پرونده", ctrSupplier: "شناسهٔ تأمین‌کننده",
     ctrKind: "نوع", ctrTitle: "عنوان", ctrAmount: "مبلغ", ctrCurrency: "ارز",
     ctrTerms: "شرایط (هر خط یک شرط)", ctrText: "متن", ctrId: "شناسهٔ قرارداد",
+    ctrObligations: "تعهدها (طرف | عنوان | سررسید YYYY-MM-DD | یادداشت، هر خط یکی)",
+    ctrObligationsList: "تعهدها", ctrObligationId: "شناسهٔ تعهد",
+    ctrObligationAct: "اقدام تعهد", ctrObligationNote: "یادداشت / دلیل",
+    ctrObligPending: "در انتظار", ctrObligDone: "انجام‌شده", ctrObligWaived: "اسقاط‌شده",
+    ctrSignatures: "امضاها",
     ctrAct: "اقدام", ctrSide: "طرف", ctrHeld: "کنار گذاشته برای مالک",
     ctrDigest: "sha256", ctrBuyer: "خریدار", ctrSupplierSide: "تأمین‌کننده",
     ctrLang: "زبان",
@@ -6803,6 +6813,23 @@
             esc(one.id) + "|reject'>" + esc(t("negReject")) + "</button>"
           : (one.review ? "<span class='tag'>" + esc(String(one.review.decision)) + "</span>"
             : "<span class='tag good'>" + esc(String(one.status)) + "</span>");
+        var obl = (one.obligations || []).map(function (o) {
+          var st = o.status === "done" ? t("ctrObligDone")
+            : (o.status === "waived" ? t("ctrObligWaived") : t("ctrObligPending"));
+          return "<li><b>" + esc(String(o.id)) + "</b> · " + esc(st) + " · " +
+            esc(String(o.side)) + " · " + esc(String(o.title)) +
+            (o.dueDate ? " · " + esc(String(o.dueDate)) : "") +
+            (o.statusNote ? " · " + esc(String(o.statusNote)) : "") + "</li>";
+        }).join("");
+        var sigs = ["buyer", "supplier"].filter(function (side) {
+          return one.signatures && one.signatures[side];
+        }).map(function (side) {
+          var sig = one.signatures[side];
+          return esc(side === "buyer" ? t("ctrBuyer") : t("ctrSupplierSide")) + " " +
+            esc(String(sig.signer || "")) +
+            (sig.sha256 ? " · " + esc(String(sig.sha256).slice(0, 12)) : "") +
+            (sig.method ? " · " + esc(String(sig.method)) : "");
+        }).join(" · ");
         return "<section class='panel'><div class='head'><h2>" + esc(one.title) + " · " +
           esc(one.id) + "</h2>" + mark + "</div>" +
           "<p class='mut'>" + esc(one.kind) + " · v" + num(one.version) + " · " +
@@ -6814,7 +6841,11 @@
           esc(t("ctrAccept")) + ": " + esc(t("ctrBuyer")) + " " +
           (one.accepted && one.accepted.buyer ? "✓" : "—") + " · " +
           esc(t("ctrSupplierSide")) + " " + (one.accepted && one.accepted.supplier ? "✓" : "—") +
-          "</p><p class='mut'>" + esc((one.terms || []).join(" · ").slice(0, 300)) + "</p></section>";
+          "</p><p class='mut'>" + esc((one.terms || []).join(" · ").slice(0, 300)) + "</p>" +
+          (obl ? "<p class='mut'>" + esc(t("ctrObligationsList")) + "</p><ul class='mut'>" +
+            obl + "</ul>" : "") +
+          (sigs ? "<p class='mut'>" + esc(t("ctrSignatures")) + ": " + sigs + "</p>" : "") +
+          "</section>";
       }).join("");
     }
     return pageHead("contracts") +
@@ -6835,6 +6866,8 @@
       "<label class='field'><span>" + esc(t("ctrTerms")) + "</span>" +
       "<textarea id='ctrTerms' rows='3'></textarea></label>" +
       roomField("ctrText", "ctrText") +
+      "<label class='field'><span>" + esc(t("ctrObligations")) + "</span>" +
+      "<textarea id='ctrObligations' rows='3'></textarea></label>" +
       "<div class='actions'><button class='btn gold' type='submit'>" +
       esc(t("ctrCreate")) + "</button></div></form></section>" +
       "<section class='panel'><div class='head'><h2>" + esc(t("ctrAct")) +
@@ -6842,7 +6875,7 @@
       "<form id='ctrActionForm' class='calcgrid'>" +
       roomField("ctrId", "ctrId") +
       "<label class='field'><span>" + esc(t("ctrAct")) + "</span><select id='ctrAct'>" +
-      ["finalize", "accept", "revise", "archive", "edit"].map(function (one) {
+      ["finalize", "accept", "revise", "archive", "edit", "obligation"].map(function (one) {
         return "<option value='" + one + "'>" + one + "</option>";
       }).join("") + "</select></label>" +
       "<label class='field'><span>" + esc(t("ctrSide")) + "</span><select id='ctrSide'>" +
@@ -6850,6 +6883,11 @@
       "</select></label>" + roomField("ctrReason", "negReason") +
       roomField("ctrEditTitle", "ctrTitle") +
       roomField("ctrEditAmount", "ctrAmount", " inputmode='decimal'") +
+      roomField("ctrObligId", "ctrObligationId") +
+      "<label class='field'><span>" + esc(t("ctrObligationAct")) + "</span>" +
+      "<select id='ctrObligAct'>" +
+      "<option value='done'>done</option><option value='waived'>waived</option>" +
+      "</select></label>" + roomField("ctrObligNote", "ctrObligationNote") +
       "<div class='actions'><button class='btn' type='submit'>" +
       esc(t("ctrAct")) + "</button></div></form></section>";
   };
@@ -7140,7 +7178,8 @@
         requestId: ledgerValue("ctrCase"), supplierId: ledgerValue("ctrSup"),
         kind: ledgerValue("ctrKind"), title: ledgerValue("ctrTitle"),
         amount: ledgerValue("ctrAmount"), currency: ledgerValue("ctrCurrency"),
-        terms: ledgerValue("ctrTerms").split("\n"), text: ledgerValue("ctrText") });
+        terms: ledgerValue("ctrTerms").split("\n"), text: ledgerValue("ctrText"),
+        obligations: ledgerValue("ctrObligations").split("\n") });
     });
     var ctrAct = document.getElementById("ctrActionForm");
     if (ctrAct) ctrAct.addEventListener("submit", function (event) {
@@ -7152,6 +7191,11 @@
       if (act === "edit") {
         if (ledgerValue("ctrEditTitle")) body.title = ledgerValue("ctrEditTitle");
         if (ledgerValue("ctrEditAmount")) body.amount = Number(ledgerValue("ctrEditAmount"));
+      }
+      if (act === "obligation") {
+        body.obligationId = ledgerValue("ctrObligId");
+        body.act = ledgerValue("ctrObligAct");
+        body.note = ledgerValue("ctrObligNote");
       }
       roomSend("contracts", "/api/contracts", body);
     });

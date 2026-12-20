@@ -1652,11 +1652,14 @@ async function handler(req, res) {
      one case, made from the case and versioned. A draft is edited and then
      finalised into a frozen snapshot with its own sha256; the buyer side (the
      case's own account) and the supplier side (that supplier's account) each
-     accept a final version once, and both sides make it agreed; an agreed
-     version is archived by the owner or the manager with its reason. A new
-     version replaces the old one and the old is marked superseded. The module
-     decides every role, including the supplier account that accepts its own
-     side without doc:write. ---- */
+     accept a final version once with a signature record of the signer and the
+     digest signed, and both sides make it agreed; on an agreed version each
+     side settles its own obligation (done with its note) and the owner or the
+     manager waives one with its reason; an agreed version is archived by the
+     owner or the manager with its reason. A new version replaces the old one
+     and the old is marked superseded. The module decides every role,
+     including the supplier account that accepts its own side without
+     doc:write. ---- */
   if (pathname === "/api/contracts") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -1700,9 +1703,10 @@ async function handler(req, res) {
       return;
     }
     const ctrAction = String((ctrBody && ctrBody.action) || "");
-    if (["create", "edit", "finalize", "revise", "accept", "archive", "review"].indexOf(ctrAction) === -1) {
+    if (["create", "edit", "finalize", "revise", "accept", "obligation", "archive", "review"]
+        .indexOf(ctrAction) === -1) {
       sendJSON(res, 400, { ok: false,
-        error: "action must be create, edit, finalize, revise, accept, archive or review" });
+        error: "action must be create, edit, finalize, revise, accept, obligation, archive or review" });
       return;
     }
     const ctrShared = Object.assign({}, ctrBody, { who: ctrWho });
@@ -1713,6 +1717,7 @@ async function handler(req, res) {
       else if (ctrAction === "finalize") made = await store.contractFinalize(ctrShared);
       else if (ctrAction === "revise") made = await store.contractRevise(ctrShared);
       else if (ctrAction === "accept") made = await store.contractAccept(ctrShared);
+      else if (ctrAction === "obligation") made = await store.contractObligation(ctrShared);
       else if (ctrAction === "review") made = await store.contractReview(ctrShared);
       else made = await store.contractArchive(ctrShared);
       sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);

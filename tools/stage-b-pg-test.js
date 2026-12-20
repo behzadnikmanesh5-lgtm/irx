@@ -1275,7 +1275,9 @@ async function main() {
       headers: headers(b.cookie),
       body: JSON.stringify({ action: "create", requestId: caseBId, supplierId: "SUP-2",
         kind: "proforma", title: "PG proforma 20 t", amount: 60000, currency: "USD",
-        terms: ["CIF Hamburg", "50% advance"] }) });
+        terms: ["CIF Hamburg", "50% advance"],
+        obligations: ["buyer | Open the letter of credit | 2026-06-15",
+          "supplier | Ship the goods | 2026-05-20"] }) });
     const ctrId = String((ctrCreate.body && ctrCreate.body.contract &&
       ctrCreate.body.contract.id) || "");
     const ctrNotOwn = await ask(port, "/api/contracts", { method: "POST",
@@ -1295,6 +1297,7 @@ async function main() {
     ok("a contract is made from a case in Postgres, edited as a draft and frozen with its own digest",
       ctrCreate.status === 200 && ctrId.indexOf("CTR-") === 0 &&
       ctrCreate.body.contract.status === "draft" &&
+      ctrCreate.body.contract.obligations.length === 2 &&
       ctrNotOwn.status === 403 && ctrEditDraft.status === 200 &&
       ctrEditDraft.body.contract.amount === 58000 &&
       ctrFinal.status === 200 && ctrFinal.body.contract.status === "final" &&
@@ -1322,9 +1325,41 @@ async function main() {
       ctrAcceptSup.status === 200 && ctrAcceptSup.body.agreed === true &&
       ctrAcceptSup.body.contract.status === "agreed" &&
       ctrAcceptSup.body.contract.accepted.supplier === true &&
-      ctrAcceptSup.body.contract.accepts.supplier.by === ctrSupId,
+      ctrAcceptSup.body.contract.accepts.supplier.by === ctrSupId &&
+      ctrAcceptBuyer.body.contract.signatures.buyer.sha256 ===
+        ctrFinal.body.contract.sha256 &&
+      ctrAcceptSup.body.contract.signatures.supplier.sha256 ===
+        ctrFinal.body.contract.sha256 &&
+      ctrAcceptSup.body.contract.signatures.supplier.signer === ctrSupId,
       JSON.stringify([ctrAcceptBuyer.status, ctrAcceptAgain.status,
         ctrAcceptByC.status, ctrAcceptSup.status, ctrSupLogin.status]));
+    const ctrOblNoNote = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-1",
+        act: "done" }) });
+    const ctrOblDone = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-1",
+        act: "done", note: "bank opened the credit" }) });
+    const ctrOblSupDone = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(ctrSupLogin.cookie),
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-2",
+        act: "done", note: "shipped in May" }) });
+    const ctrOblWrong = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(c.cookie),
+      body: JSON.stringify({ action: "obligation", id: ctrId, obligationId: "OBL-1",
+        act: "done", note: "not its case" }) });
+    ok("an agreed contract's obligations settle in Postgres by their own side once",
+      ctrOblNoNote.status === 400 && ctrOblDone.status === 200 &&
+      ctrOblDone.body.contract.obligations[0].status === "done" &&
+      ctrOblDone.body.contract.obligations[0].statusBy === b.id &&
+      ctrOblSupDone.status === 200 &&
+      ctrOblSupDone.body.contract.obligations[1].status === "done" &&
+      ctrOblSupDone.body.contract.obligations[1].statusBy === ctrSupId &&
+      ctrOblWrong.status === 403 &&
+      ctrOblSupDone.body.contract.sha256 === ctrFinal.body.contract.sha256,
+      JSON.stringify([ctrOblNoNote.status, ctrOblDone.status, ctrOblSupDone.status,
+        ctrOblWrong.status]).slice(0, 160));
     const ctrMeta = await one("select value from meta where key = $1", ["irx:contract:" + ctrId]);
     const ctrRevise = await ask(port, "/api/contracts", { method: "POST",
       headers: headers(b.cookie),
@@ -1337,8 +1372,14 @@ async function main() {
     ok("the contract version and its freeze are a row in Postgres meta, and a new version supersedes it",
       Boolean(ctrMeta) && String(ctrMeta.value).indexOf('"status":"agreed"') >= 0 &&
       String(ctrMeta.value).indexOf('"sha256":"' + ctrFinal.body.contract.sha256 + '"') >= 0 &&
+      String(ctrMeta.value).indexOf('"status":"done"') >= 0 &&
+      String(ctrMeta.value).indexOf('"signer":"' + b.id + '"') >= 0 &&
       ctrRevise.status === 200 && ctrNewId.indexOf("CTR-") === 0 &&
       ctrRevise.body.contract.version === 2 && ctrRevise.body.contract.replaces === ctrId &&
+      ctrRevise.body.contract.obligations.length === 2 &&
+      ctrRevise.body.contract.obligations.every(function (one) {
+        return one.status === "pending" && one.statusBy === "";
+      }) &&
       Boolean(ctrOldMeta) && String(ctrOldMeta.value).indexOf('"status":"superseded"') >= 0 &&
       String(ctrOldMeta.value).indexOf('"supersededBy":"' + ctrNewId + '"') >= 0 &&
       Boolean(ctrNewMeta) && String(ctrNewMeta.value).indexOf('"version":2') >= 0 &&
@@ -1352,6 +1393,10 @@ async function main() {
       body: JSON.stringify({ action: "accept", id: ctrNewId, side: "buyer" }) });
     await ask(port, "/api/contracts", { method: "POST", headers: headers(ctrSupLogin.cookie),
       body: JSON.stringify({ action: "accept", id: ctrNewId, side: "supplier" }) });
+    const ctrNewObl = await ask(port, "/api/contracts", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ action: "obligation", id: ctrNewId, obligationId: "OBL-1",
+        act: "done", note: "done on the new version" }) });
     const ctrArchiveNo = await ask(port, "/api/contracts", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "archive", id: ctrNewId }) });
@@ -1365,12 +1410,14 @@ async function main() {
       headers: headers(b.cookie),
       body: JSON.stringify({ action: "revise", id: ctrNewId }) });
     ok("an agreed contract is archived with its reason once, and the archived version takes no new version",
-      ctrFinalTwo.status === 200 && ctrArchiveNo.status === 400 &&
+      ctrFinalTwo.status === 200 && ctrNewObl.status === 200 &&
+      ctrNewObl.body.contract.obligations[0].status === "done" &&
+      ctrArchiveNo.status === 400 &&
       ctrArchive.status === 200 && ctrArchive.body.contract.status === "archived" &&
       ctrArchive.body.contract.archivedReason === "PG files closed" &&
       ctrArchiveTwice.status === 409 && ctrReviseArchived.status === 400,
-      JSON.stringify([ctrFinalTwo.status, ctrArchiveNo.status, ctrArchive.status,
-        ctrArchiveTwice.status, ctrReviseArchived.status]));
+      JSON.stringify([ctrFinalTwo.status, ctrNewObl.status, ctrArchiveNo.status,
+        ctrArchive.status, ctrArchiveTwice.status, ctrReviseArchived.status]));
 
     /* ---- 6f. The market CSV import, its review and the recorded prices on Postgres ---- */
     const mktHead = "product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt,supplierRef,validUntil\n";
@@ -1773,6 +1820,7 @@ async function main() {
       actions.indexOf("provider.create") >= 0 &&
       actions.indexOf("request.open") >= 0 &&
       actions.indexOf("contract.finalize") >= 0 &&
+      actions.indexOf("contract.obligation.done") >= 0 &&
       actions.indexOf("contract.archive") >= 0 &&
       actions.indexOf("market.import") >= 0 &&
       actions.indexOf("market.import.approve") >= 0 &&
@@ -2297,12 +2345,19 @@ async function main() {
         return one.id === ctrNewId && one.status === "archived" &&
           one.version === 2 && one.replaces === ctrId &&
           one.accepted.buyer === true && one.accepted.supplier === true &&
-          one.sha256.length === 64 && one.archivedReason === "PG files closed";
+          one.sha256.length === 64 && one.archivedReason === "PG files closed" &&
+          one.obligations[0].status === "done" &&
+          one.obligations[1].status === "pending" &&
+          one.signatures.buyer.sha256 === one.sha256 &&
+          one.signatures.supplier.sha256 === one.sha256;
       }) &&
       (ctrStill.body.contracts || []).some(function (one) {
         return one.id === ctrId && one.status === "superseded" &&
           one.supersededBy === ctrNewId && one.accepted.buyer === true &&
-          one.accepted.supplier === true && one.sha256.length === 64;
+          one.accepted.supplier === true && one.sha256.length === 64 &&
+          one.obligations[0].status === "done" &&
+          one.obligations[1].status === "done" &&
+          one.signatures.buyer.sha256 === one.sha256;
       }), ctrStill.text.slice(0, 160));
     const mktStill = await ask(port2, "/api/market", { headers: { cookie: ownerCookie } });
     const mktReviewsStill = await ask(port2, "/api/market?reviews=1",

@@ -22,6 +22,16 @@
      side (the supplier account of that supplier, or a role that reads every
      row) — and only a final version is accepted; the second side makes it
      agreed, and an accepted side is not accepted again;
+   - accepting a final version records the signer's signature beside the
+     acceptance: the side, the signing account, the role, the time, the digest
+     of the version that was accepted and the method. Nothing here judges
+     legal standing or writes a legal statement — that is the owner's;
+   - the parties' obligations are named on the version (a side, a title, an
+     optional due date and a note): their definitions are frozen with the
+     snapshot, and their state moves only after the contract is agreed — a
+     side marks its own obligation done with its note, the owner or the
+     manager waives one with its reason; an obligation settles once, and the
+     frozen snapshot, its digest and the signatures never move;
    - an agreed version is archived with its reason by the owner or the manager,
      once, and an archived version is final: no edit, no new version, no
      acceptance, no second archive;
@@ -38,10 +48,13 @@ const PREFIX = "irx:contract:";
 const KINDS = ["contract", "proforma", "invoice", "certificate"];
 const STATUSES = ["draft", "final", "agreed", "archived", "superseded"];
 const SIDES = ["buyer", "supplier"];
+const OBLIGATION_STATUSES = ["pending", "done", "waived"];
+const WAIVERS = ["owner", "manager"];
 const ARCHIVERS = ["owner", "manager"];
 const REVIEWERS = ["owner", "manager", "compliance"];
 const KEEP = 200;
 const MAX_TERMS = 100;
+const MAX_OBLIGATIONS = 50;
 
 let pool = null;
 const contracts = new Map();
@@ -67,6 +80,108 @@ function termsOf(value) {
   const raw = Array.isArray(value) ? value
     : String(value === null || value === undefined ? "" : value).split("\n");
   return raw.map(function (one) { return text(one, 200); }).filter(Boolean).slice(0, MAX_TERMS);
+}
+
+/* A due date is a real calendar day, written as YYYY-MM-DD; nothing is assumed
+   when it is left out. */
+function dateOf(value) {
+  const day = text(value, 20);
+  if (!day) return "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const made = new Date(day + "T00:00:00.000Z");
+  if (isNaN(made.getTime()) || made.toISOString().slice(0, 10) !== day) return null;
+  return day;
+}
+
+/* The parties' obligations are named one per line as `side | title | due | note`
+   or as an object with those fields. Their definitions enter the frozen
+   snapshot; their state (pending, done or waived) moves later and never enters
+   it. Each side and title is named once, and at most fifty are carried. */
+function parseObligations(value) {
+  const list = [];
+  const seen = {};
+  if (value === null || value === undefined || value === "") return { ok: true, list: list };
+  let raw = [];
+  if (Array.isArray(value)) raw = value;
+  else if (typeof value === "string") raw = value.split("\n");
+  else return { ok: false, error: "the obligations are lines of side | title | due | note" };
+  for (let i = 0; i < raw.length; i += 1) {
+    const line = raw[i];
+    if (line === null || line === undefined) continue;
+    let side = "", title = "", due = "", note = "";
+    if (typeof line === "object") {
+      side = text(line.side, 20).toLowerCase();
+      title = text(line.title, 160);
+      due = text(line.dueDate || line.due, 20);
+      note = text(line.note, 300);
+    } else {
+      const parts = String(line).split("|").map(function (one) { return one.trim(); });
+      if (!parts.join("").trim()) continue;
+      side = text(parts[0], 20).toLowerCase();
+      title = text(parts[1], 160);
+      due = text(parts[2], 20);
+      note = text(parts.slice(3).join(" | "), 300);
+    }
+    if (!side && !title && !due && !note) continue;
+    if (SIDES.indexOf(side) === -1) {
+      return { ok: false, error: "an obligation's side is buyer or supplier: " + text(line, 80) };
+    }
+    if (title.length < 2) {
+      return { ok: false, error: "an obligation needs its title: " + side };
+    }
+    const day = dateOf(due);
+    if (day === null) {
+      return { ok: false, error: "an obligation's due date is YYYY-MM-DD: " + due };
+    }
+    const key = side + "|" + title.toLowerCase();
+    if (seen[key]) {
+      return { ok: false, error: "each obligation is named once: " + side + " " + title };
+    }
+    seen[key] = true;
+    if (list.length >= MAX_OBLIGATIONS) {
+      return { ok: false, error: "a contract carries at most " + MAX_OBLIGATIONS + " obligations" };
+    }
+    list.push({ id: "OBL-" + (list.length + 1), side: side, title: title,
+      dueDate: day, note: note, status: "pending", statusBy: "", statusAt: 0,
+      statusNote: "" });
+  }
+  return { ok: true, list: list };
+}
+
+/* The definitions of the obligations, as the version freezes them: never the
+   state that moves after the contract is agreed. */
+function obligationsOf(value) {
+  const raw = Array.isArray(value) ? value
+    : (value && Array.isArray(value.obligations) ? value.obligations : []);
+  return raw.map(function (one) {
+    return { side: one.side, title: one.title, dueDate: one.dueDate || "",
+      note: one.note || "" };
+  });
+}
+
+/* A new version carries the same obligations, each starting again as pending. */
+function pendingObligations(value) {
+  return obligationsOf(value).map(function (one, index) {
+    return { id: "OBL-" + (index + 1), side: one.side, title: one.title,
+      dueDate: one.dueDate, note: one.note, status: "pending",
+      statusBy: "", statusAt: 0, statusNote: "" };
+  });
+}
+
+function acceptOf(record, side) {
+  const held = record && record.accepts && record.accepts[side];
+  if (!held) return null;
+  const out = Object.assign({}, held);
+  if (held.signature && typeof held.signature === "object") {
+    out.signature = Object.assign({}, held.signature);
+  }
+  return out;
+}
+
+function signatureOf(record, side) {
+  const held = record && record.accepts && record.accepts[side];
+  return held && held.signature && typeof held.signature === "object"
+    ? Object.assign({}, held.signature) : null;
 }
 
 function amountOf(value) {
@@ -122,22 +237,30 @@ async function save(record, audit) {
 }
 
 /* The facts a version freezes: everything a party reads to accept it, and
-   nothing that moves afterwards. The digest is the reading of this snapshot. */
+   nothing that moves afterwards. The digest is the reading of this snapshot.
+   The obligations enter as their definitions; their state is kept beside the
+   frozen snapshot and never moves the digest. */
 function contentOf(record) {
   return { requestId: record.requestId || "", supplierId: record.supplierId || "",
     kind: record.kind || "", title: record.title || "",
     amount: record.amount === undefined ? null : record.amount,
     currency: record.currency || "", terms: termsOf(record.terms),
-    text: record.text || "" };
+    text: record.text || "", obligations: obligationsOf(record) };
 }
 
 /* The words of a contract that could carry a way round IRX: its title, its
-   terms and its text. A way to reach someone found there holds the version for
-   the owner until it is released; the hold is kept beside the frozen snapshot,
-   so the digest and the acceptances of a version never move. */
+   terms, its text and the titles and notes of its obligations. A way to reach
+   someone found there holds the version for the owner until it is released; the
+   hold is kept beside the frozen snapshot, so the digest and the acceptances
+   of a version never move. */
 function scanOf(record) {
+  const obligations = (record && Array.isArray(record.obligations) ? record.obligations : [])
+    .map(function (one) {
+      return (one && one.title || "") + " " + (one && one.note || "");
+    }).join(" ");
   const flags = showcase.signs([record && record.title || "",
-    termsOf(record && record.terms).join(" "), record && record.text || ""].join(" "));
+    termsOf(record && record.terms).join(" "), record && record.text || "",
+    obligations].join(" "));
   return { held: Boolean(flags.email || flags.phone || flags.link ||
     flags.handle || flags.qr), flags: flags };
 }
@@ -166,11 +289,15 @@ function view(record) {
     currency: record.currency || "", terms: termsOf(record.terms),
     text: record.text || "", sha256: record.sha256 || "",
     frozen: record.frozen ? Object.assign({}, record.frozen, {
-      terms: termsOf(record.frozen.terms) }) : null,
-    accepts: { buyer: record.accepts && record.accepts.buyer
-      ? Object.assign({}, record.accepts.buyer) : null,
-      supplier: record.accepts && record.accepts.supplier
-      ? Object.assign({}, record.accepts.supplier) : null },
+      terms: termsOf(record.frozen.terms),
+      obligations: obligationsOf(record.frozen) }) : null,
+    obligations: (record.obligations || []).map(function (one) {
+      return Object.assign({}, one);
+    }),
+    accepts: { buyer: acceptOf(record, "buyer"),
+      supplier: acceptOf(record, "supplier") },
+    signatures: { buyer: signatureOf(record, "buyer"),
+      supplier: signatureOf(record, "supplier") },
     accepted: { buyer: Boolean(record.accepts && record.accepts.buyer),
       supplier: Boolean(record.accepts && record.accepts.supplier) },
     agreedAt: record.agreedAt || 0,
@@ -255,7 +382,10 @@ async function create(input, who) {
   const by = text(actor.id, 80) || "owner";
   const terms = termsOf(body.terms);
   const bodyText = text(body.text, 4000);
-  const scan = scanOf({ title: title, terms: terms, text: bodyText });
+  const obligations = parseObligations(body.obligations);
+  if (!obligations.ok) return { ok: false, status: 400, error: obligations.error };
+  const scan = scanOf({ title: title, terms: terms, text: bodyText,
+    obligations: obligations.list });
   /* A supplier held by a sanction flag is carried on the new draft: nothing is
      blocked automatically, and the owner or compliance clears the flag by name. */
   const flagged = supplierId ? await sanctions.flagOf("supplier", supplierId) : null;
@@ -265,6 +395,7 @@ async function create(input, who) {
     kind: kind, title: title, version: 1, replaces: "", supersededBy: "",
     status: "draft", amount: amount, currency: currency, terms: terms,
     text: bodyText, sha256: "", frozen: null,
+    obligations: obligations.list,
     accepts: { buyer: null, supplier: null }, agreedAt: 0,
     held: scan.held, flags: scan.held ? scan.flags : null, review: null,
     sanctionHold: supplierHeld, sanctionFlag: supplierHeld ? flagged.id : "",
@@ -274,7 +405,7 @@ async function create(input, who) {
       note: "version 1 from case " + requestId }] };
   const audit = [entry("contract.create", record, actor, {
     after: { requestId: requestId, supplierId: supplierId, kind: kind, title: title,
-      version: 1 }, note: title })];
+      version: 1, obligations: obligations.list.length }, note: title })];
   await save(record, audit);
   return { ok: true, contract: view(record), storage: mode(), audit: audit };
 }
@@ -294,7 +425,7 @@ async function edit(input, who) {
   }
   const before = contentOf(record);
   const changed = { kind: false, title: false, amount: false, currency: false,
-    terms: false, text: false };
+    terms: false, text: false, obligations: false };
   if (body.kind !== undefined) {
     const kind = text(body.kind, 20);
     if (KINDS.indexOf(kind) === -1) {
@@ -329,8 +460,14 @@ async function edit(input, who) {
     record.text = text(body.text, 4000);
     changed.text = true;
   }
+  if (body.obligations !== undefined) {
+    const obligations = parseObligations(body.obligations);
+    if (!obligations.ok) return { ok: false, status: 400, error: obligations.error };
+    record.obligations = obligations.list;
+    changed.obligations = true;
+  }
   const after = contentOf(record);
-  const moved = ["kind", "title", "amount", "currency", "terms", "text"].filter(function (field) {
+  const moved = ["kind", "title", "amount", "currency", "terms", "text", "obligations"].filter(function (field) {
     return changed[field] && JSON.stringify(before[field]) !== JSON.stringify(after[field]);
   });
   if (!moved.length) {
@@ -413,13 +550,15 @@ async function revise(input, who) {
   const prior = old.status;
   const freshTerms = termsOf(old.terms);
   const freshText = old.text || "";
-  const scan = scanOf({ title: old.title, terms: freshTerms, text: freshText });
+  const scan = scanOf({ title: old.title, terms: freshTerms, text: freshText,
+    obligations: pendingObligations(old.obligations) });
   const fresh = { id: idOf(), requestId: old.requestId, supplierId: old.supplierId,
     ownerId: old.ownerId || by, kind: old.kind, title: old.title,
     version: Number(old.version || 1) + 1, replaces: old.id, supersededBy: "",
     status: "draft", amount: old.amount === undefined ? null : old.amount,
     currency: old.currency || "", terms: freshTerms, text: freshText,
-    sha256: "", frozen: null, accepts: { buyer: null, supplier: null }, agreedAt: 0,
+    sha256: "", frozen: null, obligations: pendingObligations(old.obligations),
+    accepts: { buyer: null, supplier: null }, agreedAt: 0,
     held: scan.held, flags: scan.held ? scan.flags : null, review: null,
     sanctionHold: Boolean(old.sanctionHold), sanctionFlag: old.sanctionFlag || "",
     archivedBy: "", archivedAt: 0, archivedReason: "", createdBy: by, created: at,
@@ -486,7 +625,15 @@ async function accept(input, who) {
   const note = text(body.note, 300);
   record.accepts = record.accepts && typeof record.accepts === "object"
     ? record.accepts : { buyer: null, supplier: null };
-  record.accepts[side] = { by: by, role: text(actor.role, 40), at: at, note: note };
+  /* The signature recorded beside the acceptance names who signed, for which
+     side and at what time, and pins the digest of the version accepted. It is
+     a record of the act; the legal reading of it is the owner's. */
+  const signature = { side: side, signer: by, accountId: by,
+    role: text(actor.role, 40), at: at, sha256: record.sha256 || "",
+    method: "authenticated acceptance",
+    statement: "accepted this frozen version while signed in as this account" };
+  record.accepts[side] = { by: by, role: text(actor.role, 40), at: at, note: note,
+    signature: signature };
   record.updated = at;
   record.history = Array.isArray(record.history) ? record.history : [];
   record.history.unshift({ at: at, by: by, what: "accepted " + side, to: record.status,
@@ -586,6 +733,74 @@ async function review(input, who) {
     audit: audit };
 }
 
+/* An obligation of an agreed contract is settled by the side it belongs to: the
+   buyer side by the case's own account, the supplier side by that supplier's
+   account, and a role that reads every row likewise. Marking it done needs its
+   note; waiving it needs its reason and is the owner's or the manager's. An
+   obligation already done or waived is not settled twice, and nothing here
+   rewrites the frozen snapshot, its digest or the signatures. */
+async function obligation(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown contract" };
+  if (!sees(record, actor)) return denied("this contract belongs to another account", "records:own");
+  const act = text(body.act || body.status, 20).toLowerCase();
+  if (["done", "waived"].indexOf(act) === -1) {
+    return { ok: false, status: 400, error: "the obligation's act is done or waived" };
+  }
+  if (record.status !== "agreed") {
+    return { ok: false, status: 400,
+      error: "obligations settle on an agreed contract; this one is " + record.status };
+  }
+  const found = (record.obligations || []).filter(function (one) {
+    return one && String(one.id) === String(body.obligationId || body.obligation || "");
+  })[0];
+  if (!found) return { ok: false, status: 404, error: "unknown obligation" };
+  if (found.status !== "pending") {
+    return { ok: false, conflict: true,
+      error: "this obligation is already " + found.status };
+  }
+  const broad = rbac.allows(actor.role, "records:all");
+  if (!broad) {
+    if (found.side === "buyer" &&
+        (!actor.id || String(actor.id) !== String(record.ownerId || ""))) {
+      return denied("only the case's own account settles the buyer side's obligation", "records:own");
+    }
+    if (found.side === "supplier" && (actor.role !== "supplier" || !actor.supplierId ||
+        String(actor.supplierId) !== String(record.supplierId || ""))) {
+      return denied("only the supplier's own account settles the supplier side's obligation",
+        "records:own");
+    }
+  }
+  if (act === "waived" && WAIVERS.indexOf(String(actor.role || "")) === -1) {
+    return denied("only the owner or the manager waives an obligation", "doc:write");
+  }
+  const note = text(body.note || body.reason || body.why, 300);
+  if (act === "done" && !note) {
+    return { ok: false, status: 400, error: "marking an obligation done needs its note" };
+  }
+  if (act === "waived" && !note) {
+    return { ok: false, status: 400, error: "waiving an obligation needs its reason" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  found.status = act;
+  found.statusBy = by;
+  found.statusAt = at;
+  found.statusNote = note;
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: "obligation " + act, to: record.status,
+    note: found.id + " " + act + ": " + (note || found.title) });
+  const audit = [entry(act === "done" ? "contract.obligation.done" : "contract.obligation.waived",
+    record, actor, { after: { obligationId: found.id, side: found.side, status: act },
+      note: note })];
+  await save(record, audit);
+  return { ok: true, contract: view(record), obligation: Object.assign({}, found),
+    storage: mode(), audit: audit };
+}
+
 /* One contract is read by id by an account that sees it; the list is the
    contracts the account sees and no others, newest first. */
 async function read(input, who) {
@@ -616,8 +831,11 @@ function forget() {
 
 module.exports = {
   PREFIX: PREFIX, KINDS: KINDS, STATUSES: STATUSES, SIDES: SIDES,
-  ARCHIVERS: ARCHIVERS, REVIEWERS: REVIEWERS, mode: mode, attach: attach, load: load,
-  every: every, view: view, sees: sees, digest: digest, contentOf: contentOf,
+  OBLIGATION_STATUSES: OBLIGATION_STATUSES, MAX_OBLIGATIONS: MAX_OBLIGATIONS,
+  WAIVERS: WAIVERS, ARCHIVERS: ARCHIVERS, REVIEWERS: REVIEWERS, mode: mode,
+  attach: attach, load: load, every: every, view: view, sees: sees, digest: digest,
+  contentOf: contentOf, obligationsOf: obligationsOf, parseObligations: parseObligations,
   scanOf: scanOf, create: create, edit: edit, finalize: finalize, revise: revise,
-  accept: accept, archive: archive, review: review, read: read, forget: forget
+  accept: accept, obligation: obligation, archive: archive, review: review,
+  read: read, forget: forget
 };

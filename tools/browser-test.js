@@ -1243,6 +1243,22 @@ async function roomsScenario(page, viewport) {
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }
+  /* the contract room renders its obligation fields inside the create form and
+     the action form, so an obligation can be named and settled from the page */
+  await page.ev("location.hash = '#/contracts'");
+  const ctrReady = await page.waitFor("document.getElementById('ctrObligations') !== null && " +
+    "document.getElementById('ctrObligId') !== null && " +
+    "document.getElementById('ctrObligAct') !== null && " +
+    "document.getElementById('ctrObligNote') !== null", 8000);
+  const ctrShape = ctrReady ? await page.ev("(function(){var f=document.getElementById('ctrCreateForm');" +
+    "var a=document.getElementById('ctrActionForm');" +
+    "return {obl:Boolean(f && f.querySelector('#ctrObligations'))," +
+    "id:Boolean(a && a.querySelector('#ctrObligId'))," +
+    "act:Boolean(a && a.querySelector('#ctrObligAct'))," +
+    "note:Boolean(a && a.querySelector('#ctrObligNote'))};})()") : null;
+  ok(label + ": the contract room shows the obligation fields in its forms",
+    ctrReady && ctrShape && ctrShape.obl && ctrShape.id && ctrShape.act && ctrShape.note,
+    JSON.stringify(ctrShape));
   /* the pilot readiness reading: the load button fetches the server's answer
      and the page shows its checks, with no error and no overflow */
   await page.ev("location.hash = '#/readiness'");
