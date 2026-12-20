@@ -1850,7 +1850,9 @@ function tradeDoc() {
       { id: "BUY-AUCTION", company: "Auction Buyer Co", ownerId: "USR-OWNER" }],
     rfqs: [{ id: "RFQ-000001", product: "pistachio", qty: "20",
       buyerId: "BUY-AUCTION", buyer: "Auction Buyer Co",
-      dest: { fa: "Germany", en: "Germany" } }],
+      dest: { fa: "Germany", en: "Germany" },
+      incoterm: "CIF", deliveryPlace: "Hamburg warehouse", port: "Hamburg",
+      destCountry: "DE" }],
     suppliers: [{ id: "SP-01", name: "A" }, { id: "SP-02", name: "B" }],
     requests: [], offers: [], auctions: [], bids: [], log: []
   };
@@ -1858,7 +1860,8 @@ function tradeDoc() {
 
 const trade = tradeDoc();
 const oneOffer = actions.applyAction(trade, { type: "offer-create", requestId: "RFQ-000001",
-  supplierId: "SP-01", price: "1200", currency: "usd", qty: "20" });
+  supplierId: "SP-01", price: "1200", currency: "usd", qty: "20",
+  incoterm: "CIF", readyDays: "14", transitDays: "21" });
 ok("an offer opens the case its request hangs on", oneOffer.ok === true &&
   trade.requests.length === 1 && trade.offers.length === 1);
 ok("the case is named after its request", trade.requests[0].id === "REQ-RFQ-000001");
@@ -1979,6 +1982,15 @@ ok("a deal is made from the case on the offer the owner chose", made.ok === true
   (trade.deals || []).length === 1 && trade.deals[0].requestId === "REQ-RFQ-000001" &&
   trade.deals[0].offerId === oneOffer.id && trade.deals[0].stage === "offer_evaluation",
   made.error);
+ok("the deal carries the buyer of its case and the delivery commitment of the chosen offer",
+  trade.deals[0].ownerId === "USR-OWNER" && trade.deals[0].delivery &&
+  trade.deals[0].delivery.incoterm === "CIF" &&
+  trade.deals[0].delivery.deliveryPlace === "Hamburg warehouse" &&
+  trade.deals[0].delivery.port === "Hamburg" &&
+  trade.deals[0].delivery.destCountry === "DE" &&
+  trade.deals[0].delivery.readyDays === 14 &&
+  trade.deals[0].delivery.transitDays === 21,
+  JSON.stringify(trade.deals[0].delivery));
 ok("the deal is written to the audit trail with its case",
   Array.isArray(made.audit) && made.audit[0].action === "deal.create" &&
   made.audit[0].requestId === "REQ-RFQ-000001");
@@ -2054,6 +2066,56 @@ ok("a trade table is pruned only where the migration made it",
   dbText.indexOf("const prune = tradeReady ?") > 0);
 ok("the audit trail can be read, and only read",
   typeof store.auditTrail === "function");
+})();
+
+/* ---- Round 58: the buyer of a case owns its deal, and the delivery
+   commitment the buyer reads is the one the chosen offer and its case carry.
+   A deal whose case and offer name no delivery term has no commitment (null),
+   not an invented one. Rules only; the PostgreSQL and restart proof is in
+   tools/stage-b-pg-test.js and tools/stage-b-pg-flow-test.js. ---- */
+(function () {
+  const actions = require("../server/actions.js");
+  const doc = {
+    seq: {}, buyers: [], rfqs: [],
+    suppliers: [{ id: "SP-01", name: "A" }],
+    requests: [
+      { id: "REQ-BUYER-1", product: "Dates", qty: 2, ownerId: "USR-BUYER",
+        buyer: "Buyer Co", incoterm: "CIF", deliveryPlace: "Hamburg warehouse",
+        port: "Hamburg", destCountry: "DE", suppliers: [], offers: [], tasks: [],
+        events: [], history: [], status: "offer_evaluation", step: 0 },
+      { id: "REQ-BARE-1", product: "Dates", qty: 2, ownerId: "USR-BUYER",
+        buyer: "Buyer Co", suppliers: [], offers: [], tasks: [], events: [],
+        history: [], status: "offer_evaluation", step: 0 }
+    ],
+    offers: [], auctions: [], bids: [], participants: [], deals: [],
+    tasks: [], alerts: [], messages: [], outbox: [], contacts: [], trash: [], log: []
+  };
+  const offer = actions.applyAction(doc, { type: "offer-create",
+    caseId: "REQ-BUYER-1", side: "supplier", supplierId: "SP-01",
+    price: "100", currency: "USD", incoterm: "CIF", readyDays: "14",
+    transitDays: "21" });
+  const deal = actions.applyAction(doc, { type: "deal-create",
+    caseId: "REQ-BUYER-1", offerId: offer.id });
+  ok("the deal of a buyer's case belongs to that buyer and keeps its delivery commitment",
+    deal.ok === true && doc.deals.length === 1 &&
+    doc.deals[0].ownerId === "USR-BUYER" && doc.deals[0].delivery &&
+    doc.deals[0].delivery.incoterm === "CIF" &&
+    doc.deals[0].delivery.deliveryPlace === "Hamburg warehouse" &&
+    doc.deals[0].delivery.port === "Hamburg" &&
+    doc.deals[0].delivery.destCountry === "DE" &&
+    doc.deals[0].delivery.readyDays === 14 &&
+    doc.deals[0].delivery.transitDays === 21, deal.error);
+  const bareOffer = actions.applyAction(doc, { type: "offer-create",
+    caseId: "REQ-BARE-1", side: "supplier", supplierId: "SP-01",
+    price: "90", currency: "USD" });
+  const bareDeal = actions.applyAction(doc, { type: "deal-create",
+    caseId: "REQ-BARE-1", offerId: bareOffer.id });
+  const bareRow = doc.deals.filter(function (one) {
+    return one.id === bareDeal.id;
+  })[0] || {};
+  ok("a deal with no delivery term has no invented commitment",
+    bareDeal.ok === true && bareRow.ownerId === "USR-BUYER" &&
+    bareRow.delivery === null, JSON.stringify(bareRow.delivery));
 })();
 
 /* ---- Round 51: the buyer of a reverse auction is the buyer of its own deal,

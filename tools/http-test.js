@@ -1596,7 +1596,8 @@ async function ownerListsTest() {
        on it and the deal on that offer; another account touches neither. */
     const ownRequest = await askL("/api/requests", { method: "POST", headers: a,
       body: JSON.stringify({ product: "Pistachio kernels", qty: 100, unit: "kg",
-        currency: "USD" }) });
+        currency: "USD", incoterm: "CIF", deliveryPlace: "Bandar Abbas warehouse",
+        port: "Bandar Abbas", destCountry: "DE" }) });
     const ownRequestId = String(ownRequest.body.id || "");
     ok("account A opens its own request", ownRequest.status === 200 &&
       ownRequestId.indexOf("REQ-ACCT-") === 0, ownRequest.text.slice(0, 120));
@@ -1617,6 +1618,7 @@ async function ownerListsTest() {
     const ownOffer = await askL("/api/action", { method: "POST", headers: a,
       body: JSON.stringify({ type: "offer-create", caseId: ownRequestId,
         side: "buyer", price: "1200", currency: "USD",
+        incoterm: "CIF", readyDays: 5, transitDays: 12,
         requestId: "lists-own-offer-1" }) });
     const ownOfferId = String(ownOffer.body.id || "");
     ok("account A makes a buyer-side offer on its own request",
@@ -1654,6 +1656,57 @@ async function ownerListsTest() {
       ids(bAfterOwn, "offers").indexOf(ownOfferId) === -1 &&
       ids(bAfterOwn, "deals").indexOf(ownDealId) === -1,
       ids(bAfterOwn, "deals").join(","));
+    const aDealRow = ((afterOwn.body && afterOwn.body.data &&
+      afterOwn.body.data.deals) || []).filter(function (one) {
+      return one && one.id === ownDealId;
+    })[0] || {};
+    ok("account A's deal carries its id and the delivery commitment of the case and offer",
+      aDealRow.ownerId === a.id && aDealRow.delivery &&
+      aDealRow.delivery.incoterm === "CIF" &&
+      aDealRow.delivery.deliveryPlace === "Bandar Abbas warehouse" &&
+      aDealRow.delivery.port === "Bandar Abbas" &&
+      aDealRow.delivery.destCountry === "DE" &&
+      aDealRow.delivery.readyDays === 5 && aDealRow.delivery.transitDays === 12,
+      JSON.stringify(aDealRow).slice(0, 220));
+
+    /* The owner makes the deal on a second case of account A: the deal still
+       belongs to A (its case's owner) and carries the delivery commitment the
+       chosen offer and case name; B reads none of it. */
+    const ownRequest2 = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Dates", qty: "15 tons", unit: "t",
+        path: "domestic", destCountry: "IR", incoterm: "FOB",
+        deliveryPlace: "Tehran warehouse", port: "Bandar Abbas" }) });
+    const ownRequest2Id = String(ownRequest2.body.id || "");
+    const ownerOffer = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "offer-create", caseId: ownRequest2Id,
+        side: "supplier", supplierId: "SUP-000001", price: "900", currency: "USD",
+        incoterm: "FOB", readyDays: 4, transitDays: 8,
+        requestId: "lists-owner-offer-2" }) });
+    const ownerOfferId = String((ownerOffer.body && ownerOffer.body.id) || "");
+    const ownerDeal = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "deal-create", caseId: ownRequest2Id,
+        offerId: ownerOfferId, requestId: "lists-owner-deal-2" }) });
+    const ownerDealId = String((ownerDeal.body && ownerDeal.body.id) || "");
+    const afterOwnerDealA = await askL("/api/state", { headers: { cookie: a.cookie } });
+    const afterOwnerDealB = await askL("/api/state", { headers: { cookie: b.cookie } });
+    const ownerMadeRow = ((afterOwnerDealA.body && afterOwnerDealA.body.data &&
+      afterOwnerDealA.body.data.deals) || []).filter(function (one) {
+      return one && one.id === ownerDealId;
+    })[0] || {};
+    ok("the deal the owner makes on A's case belongs to A with its delivery commitment",
+      ownRequest2.status === 200 && ownerOffer.status === 200 &&
+      ownerOfferId.indexOf("OFF-") === 0 && ownerDeal.status === 200 &&
+      ownerDealId.indexOf("DEAL-") === 0 &&
+      ownerMadeRow.ownerId === a.id && ownerMadeRow.delivery &&
+      ownerMadeRow.delivery.incoterm === "FOB" &&
+      ownerMadeRow.delivery.deliveryPlace === "Tehran warehouse" &&
+      ownerMadeRow.delivery.port === "Bandar Abbas" &&
+      ownerMadeRow.delivery.destCountry === "IR" &&
+      ownerMadeRow.delivery.readyDays === 4 &&
+      ownerMadeRow.delivery.transitDays === 8 &&
+      ids(afterOwnerDealB, "deals").indexOf(ownerDealId) === -1,
+      JSON.stringify([ownerOffer.status, ownerDeal.status, ownerMadeRow.ownerId,
+        ownerMadeRow.delivery]).slice(0, 240));
 
     /* ---- the representative's commission payment: the share the owner approved,
        the four states, the real deposit with its receipt, and who reads it ---- */

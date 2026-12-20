@@ -81,6 +81,10 @@
       noConfig: "Sign-in is not configured on this server.",
       wrong: "Wrong address or password.", noReach: "The server is not reachable.",
       requests: "My requests", offers: "My offers", deals: "Deals",
+      dealsHint: "Your deals, with the delivery commitment given when the offer was chosen.",
+      deliveryT: "Delivery commitment", noDelivery: "No delivery commitment recorded.",
+      incotermL: "Incoterm", placeL: "Delivery place", portL: "Port",
+      destL: "Destination", readyL: "Ready in (days)", transitL: "Transit (days)",
       open: "Open a request", product: "Product", qty: "Quantity", unit: "Unit",
       currency: "Currency", dest: "Destination country", path: "Trade path",
       pathNone: "Not stated", pathAll: "All paths", filter: "Filter by trade path",
@@ -123,6 +127,10 @@
       noConfig: "ورود روی این سرور تنظیم نشده است.",
       wrong: "ایمیل یا رمز نادرست است.", noReach: "سرور در دسترس نیست.",
       requests: "درخواست‌های من", offers: "پیشنهادهای من", deals: "معاملات",
+      dealsHint: "معاملات شما، با تعهد تحویلی که هنگام انتخاب پیشنهاد داده شده است.",
+      deliveryT: "تعهد تحویل", noDelivery: "تعهد تحویلی ثبت نشده است.",
+      incotermL: "اینکوترم", placeL: "محل تحویل", portL: "بندر",
+      destL: "مقصد", readyL: "آماده‌سازی (روز)", transitL: "حمل (روز)",
       open: "ثبت درخواست", product: "محصول", qty: "مقدار", unit: "واحد",
       currency: "ارز", dest: "کشور مقصد", path: "مسیر تجارت",
       pathNone: "تعیین‌نشده", pathAll: "همهٔ مسیرها", filter: "صافی بر پایهٔ مسیر تجارت",
@@ -276,6 +284,40 @@
           esc(o.product || "") + "</td><td>" + esc(o.price) + " " + esc(o.currency || "") +
           "</td><td><span class='tag'>" + esc(o.status || "") + "</span></td></tr>";
       }).join("") + "</tbody></table></div></section>";
+  }
+
+  /* The delivery commitment of a buyer's deal, in the buyer's own language:
+     only the terms the chosen offer and its case really carry are shown; a
+     deal with none says so and shows no invented value. */
+  function deliveryText(d) {
+    if (!d || typeof d !== "object") return "";
+    var bits = [];
+    if (d.incoterm) bits.push(t("incotermL") + ": " + d.incoterm);
+    if (d.deliveryPlace) bits.push(t("placeL") + ": " + d.deliveryPlace);
+    if (d.port) bits.push(t("portL") + ": " + d.port);
+    if (d.destCountry) bits.push(t("destL") + ": " + d.destCountry);
+    if (Number(d.readyDays) > 0) bits.push(t("readyL") + ": " + d.readyDays);
+    if (Number(d.transitDays) > 0) bits.push(t("transitL") + ": " + d.transitDays);
+    return bits.join(" · ");
+  }
+
+  /* The buyer's deals: the server gives this account the deals its own id owns
+     and no other's, and the delivery commitment of each is read from the record
+     it was saved with. A deal whose commitment is not recorded says so. */
+  function dealsBlock() {
+    var deals = S.data && Array.isArray(S.data.deals) ? S.data.deals : [];
+    if (!deals.length) return "";
+    var rows = deals.map(function (one) {
+      var delivery = deliveryText(one.delivery);
+      return "<tr><td>" + esc(one.id) + "</td><td>" + esc(one.product || "") +
+        "</td><td>" + (delivery ? esc(delivery) : esc(t("noDelivery"))) + "</td></tr>";
+    }).join("");
+    return "<section class='panel'><h2>" + esc(t("deals")) + "</h2>" +
+      "<p class='mut'>" + esc(t("dealsHint")) + "</p>" +
+      "<div class='scroll'><table><thead><tr><th scope='col'>" + esc(t("id")) +
+      "</th><th scope='col'>" + esc(t("product")) + "</th><th scope='col'>" +
+      esc(t("deliveryT")) + "</th></tr></thead><tbody>" + rows +
+      "</tbody></table></div></section>";
   }
 
   function openForm() {
@@ -704,7 +746,7 @@
       "<p class='mut'>" + esc(S.note || "") + "</p>" +
       (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>"
         : pathPicker() + requestRows()) +
-      "</section>" + offerRows() + openForm() + ticketsBlock() +
+      "</section>" + offerRows() + dealsBlock() + openForm() + ticketsBlock() +
       listingsBlock() + myListingsBlock() + myListsBlock();
     if (S.lstErrBody && window.IRX_ERROR) {
       IRX_ERROR.show(node("myLstErr"), S.lstErrBody, S.lstErr);

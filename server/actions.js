@@ -403,11 +403,22 @@ function applyAction(doc, action) {
        one, so the deal starts where the case really is — not on its first stage,
        which would claim a road nobody walked. */
     const stage = "offer_evaluation";
+    /* The buyer of the case keeps the deal: a scoped account reads only the
+       deals its own id owns, so a deal made by the owner on an account's case
+       carries that account's id, not the owner's. A case with no account
+       behind it is the caller's and is stamped by scope.stampChange as before. */
+    const dealOwner = cleanText(request.ownerId, 80) ||
+      cleanText(buyer && buyer.ownerId, 80);
+    /* The delivery commitment the buyer sees after the offer is chosen: taken
+       from the chosen offer and its case, with nothing invented. A deal whose
+       offer and case name none has no commitment (null), not an empty promise. */
+    const delivery = dealDelivery(offer, request, rfq);
     const record = {
       id: nextId(doc, "deal", "DEAL"),
       requestId: request.id,
       offerId: offer.id,
       supplierId: offer.supplierId || "",
+      ownerId: dealOwner,
       product: request.product || (rfq ? rfq.product : ""),
       buyerCompany: (buyer && buyer.company) || (rfq && rfq.buyer) || "",
       supplierName: supplier ? supplier.name : "",
@@ -416,6 +427,7 @@ function applyAction(doc, action) {
          them, and they stay empty until the owner writes them. */
       commission: 0,
       fee: 0,
+      delivery: delivery,
       stage: stage,
       status: "",
       qualified: true,
@@ -439,7 +451,10 @@ function applyAction(doc, action) {
     return { ok: true, id: record.id, stage: record.stage, audit: [{
       action: "deal.create", recordTable: "deals", recordId: record.id,
       requestId: request.id,
-      after: { stage: record.stage, offer: offer.id, supplier: offer.supplierId || "" },
+      after: { stage: record.stage, offer: offer.id, supplier: offer.supplierId || "",
+        owner: record.ownerId || "",
+        incoterm: delivery ? delivery.incoterm : "",
+        deliveryPlace: delivery ? delivery.deliveryPlace : "" },
       note: "deal " + record.id + " on case " + request.id
     }] };
   }
@@ -1486,6 +1501,33 @@ function costLines(input) {
       if (value !== null) out[line] = value;
     });
   return out;
+}
+
+/* The delivery commitment a chosen offer and its case give the buyer: the
+   Incoterm, the place, the port, the destination country and the days the
+   supplier said it needs before it is ready and in transit. Every value comes
+   from the offer, its case or the RFQ the case hangs on; nothing is guessed,
+   and a case with none of them has no commitment (null). */
+function dealDelivery(offer, request, rfq) {
+  const one = offer && typeof offer === "object" ? offer : {};
+  const caseFile = request && typeof request === "object" ? request : {};
+  const ask = rfq && typeof rfq === "object" ? rfq : {};
+  const incoterm = cleanText(one.incoterm, 20).toUpperCase() ||
+    cleanText(caseFile.incoterm, 20).toUpperCase() ||
+    cleanText(ask.incoterm, 20).toUpperCase();
+  const deliveryPlace = cleanText(caseFile.deliveryPlace, 80) ||
+    cleanText(ask.deliveryPlace, 80);
+  const port = cleanText(caseFile.port, 80) || cleanText(ask.port, 80);
+  const destCountry = (cleanText(caseFile.destCountry, 2) ||
+    cleanText(ask.destCountry, 2)).toUpperCase();
+  const ready = numberOf(one.readyDays);
+  const transit = numberOf(one.transitDays);
+  const readyDays = ready !== null && ready > 0 ? ready : 0;
+  const transitDays = transit !== null && transit > 0 ? transit : 0;
+  if (!incoterm && !deliveryPlace && !port && !destCountry &&
+      !readyDays && !transitDays) return null;
+  return { incoterm: incoterm, deliveryPlace: deliveryPlace, port: port,
+    destCountry: destCountry, readyDays: readyDays, transitDays: transitDays };
 }
 
 /* A list that a change may be the first to use: a document read from a database

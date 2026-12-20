@@ -481,7 +481,18 @@ async function writeDeal(client, deal) {
          and its supplier (and a supplier's own account still reads its shipments).
          A row saved before these keys existed reads as "" — no relation guessed. */
       offerId: deal.offerId || "",
-      supplierId: deal.supplierId || ""
+      supplierId: deal.supplierId || "",
+      /* The delivery commitment the buyer reads after the offer is chosen: kept
+         in the road's own JSON beside the state, so it comes back after a
+         restart with no new column. A deal with none reads null, not a guess. */
+      delivery: deal.delivery && typeof deal.delivery === "object" ? {
+        incoterm: deal.delivery.incoterm || "",
+        deliveryPlace: deal.delivery.deliveryPlace || "",
+        port: deal.delivery.port || "",
+        destCountry: deal.delivery.destCountry || "",
+        readyDays: Number(deal.delivery.readyDays) || 0,
+        transitDays: Number(deal.delivery.transitDays) || 0
+      } : null
     }));
   }
   const marks = values.map(function (_, at) { return "$" + (at + 1); });
@@ -1372,6 +1383,14 @@ async function read(pool) {
            road's payload; an older row without them reads as "" (no guess). */
         offerId: road.offerId || "",
         supplierId: road.supplierId || "",
+        delivery: road.delivery && typeof road.delivery === "object" ? {
+          incoterm: road.delivery.incoterm || "",
+          deliveryPlace: road.delivery.deliveryPlace || "",
+          port: road.delivery.port || "",
+          destCountry: road.delivery.destCountry || "",
+          readyDays: Number(road.delivery.readyDays) || 0,
+          transitDays: Number(road.delivery.transitDays) || 0
+        } : null,
         value: row.value,
         commission: row.commission,
         fee: row.fee,

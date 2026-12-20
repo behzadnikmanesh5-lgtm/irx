@@ -332,7 +332,7 @@ async function main() {
     const edited = await ask(port, "/api/requests", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ action: "edit", id: caseBId, qty: "25 tons",
-        incoterm: "CIF" }) });
+        incoterm: "CIF", deliveryPlace: "Hamburg warehouse", port: "Hamburg" }) });
     ok("the buyer edits its case on Postgres and the history keeps both values",
       edited.status === 200 && edited.body.ok === true &&
       edited.body.history.note.indexOf("20 tons") >= 0 &&
@@ -413,6 +413,52 @@ async function main() {
         "removed" &&
       pCaseAfter.offers.filter(function (one) { return one.supplierId === "SUP-1"; }).length === 1,
       JSON.stringify([pRemoveNo.status, pRemove.status, pNoteOff.status]));
+
+    /* The deal of account B's case: the owner chooses an offer, and the deal
+       carries account B as its owner and the delivery commitment of the chosen
+       offer and case. Account C reads none of it. */
+    const bDealOffer = await ask(port, "/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "offer-create", caseId: caseBId, side: "supplier",
+        supplierId: "SUP-000002", price: 1500, currency: "USD",
+        incoterm: "CIF", readyDays: 9, transitDays: 17,
+        requestId: "pg-deal-offer" }) });
+    const bDealOfferId = String((bDealOffer.body && bDealOffer.body.id) || "");
+    const pgDeal = await ask(port, "/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "deal-create", caseId: caseBId,
+        offerId: bDealOfferId, requestId: "pg-deal-create" }) });
+    const pgDealId = String((pgDeal.body && pgDeal.body.id) || "");
+    const stateBAfterDeal = await ask(port, "/api/state", { headers: { cookie: b.cookie } });
+    const stateCAfterDeal = await ask(port, "/api/state", { headers: { cookie: c.cookie } });
+    const bDealRow = ((stateBAfterDeal.body && stateBAfterDeal.body.data &&
+      stateBAfterDeal.body.data.deals) || []).filter(function (one) {
+      return one && one.id === pgDealId;
+    })[0] || {};
+    const cDealRow = ((stateCAfterDeal.body && stateCAfterDeal.body.data &&
+      stateCAfterDeal.body.data.deals) || []).filter(function (one) {
+      return one && one.id === pgDealId;
+    })[0] || {};
+    ok("the deal of account B's case belongs to B with its delivery commitment and C reads none of it",
+      bDealOffer.status === 200 && bDealOfferId.indexOf("OFF-") === 0 &&
+      pgDeal.status === 200 && pgDealId.indexOf("DEAL-") === 0 &&
+      bDealRow.id === pgDealId && bDealRow.ownerId === b.id &&
+      bDealRow.delivery && bDealRow.delivery.incoterm === "CIF" &&
+      bDealRow.delivery.deliveryPlace === "Hamburg warehouse" &&
+      bDealRow.delivery.port === "Hamburg" &&
+      bDealRow.delivery.destCountry === "DE" &&
+      bDealRow.delivery.readyDays === 9 && bDealRow.delivery.transitDays === 17 &&
+      !cDealRow.id,
+      JSON.stringify([pgDeal.status, bDealRow.ownerId, bDealRow.delivery, cDealRow.id])
+        .slice(0, 240));
+    const pgDealRoad = await one("select road from deals where id = $1", [pgDealId]);
+    ok("the deal and its delivery commitment are in the Postgres deals row",
+      Boolean(pgDealRoad) && pgDealRoad.road && pgDealRoad.road.delivery &&
+      pgDealRoad.road.delivery.incoterm === "CIF" &&
+      pgDealRoad.road.delivery.deliveryPlace === "Hamburg warehouse" &&
+      pgDealRoad.road.delivery.readyDays === 9 &&
+      pgDealRoad.road.delivery.transitDays === 17,
+      JSON.stringify(pgDealRoad).slice(0, 240));
 
     /* ---- 4a-bis. The negotiation room of account B's case on Postgres ---- */
     const negPost = function (cookie, body) {
@@ -2158,6 +2204,28 @@ async function main() {
         return one.id === mktAgainId && one.status === "rejected" &&
           one.rejectReason === "PG not this month";
       }), mktStill.text.slice(0, 160));
+    const pgDealBStill = await ask(port2, "/api/state", { headers: { cookie: b.cookie } });
+    const pgDealCStill = await ask(port2, "/api/state", { headers: { cookie: c.cookie } });
+    const pgDealBRow = ((pgDealBStill.body && pgDealBStill.body.data &&
+      pgDealBStill.body.data.deals) || []).filter(function (one) {
+      return one && one.id === pgDealId;
+    })[0] || {};
+    const pgDealCRow = ((pgDealCStill.body && pgDealCStill.body.data &&
+      pgDealCStill.body.data.deals) || []).filter(function (one) {
+      return one && one.id === pgDealId;
+    })[0] || {};
+    ok("account B's deal and its delivery commitment survive the restart on PostgreSQL and C reads none of it",
+      pgDealBStill.status === 200 && pgDealBRow.id === pgDealId &&
+      pgDealBRow.ownerId === b.id && pgDealBRow.delivery &&
+      pgDealBRow.delivery.incoterm === "CIF" &&
+      pgDealBRow.delivery.deliveryPlace === "Hamburg warehouse" &&
+      pgDealBRow.delivery.port === "Hamburg" &&
+      pgDealBRow.delivery.destCountry === "DE" &&
+      pgDealBRow.delivery.readyDays === 9 &&
+      pgDealBRow.delivery.transitDays === 17 &&
+      pgDealCStill.status === 200 && !pgDealCRow.id,
+      JSON.stringify([pgDealBStill.status, pgDealBRow.ownerId, pgDealBRow.delivery,
+        pgDealCRow.id]).slice(0, 240));
     const seedStill = await ask(port2, "/api/state", { headers: { cookie: ownerCookie } });
     const seedData = (seedStill.body && seedStill.body.data) || {};
     const seedBuyersAll = seedData.buyers || [];
@@ -2171,7 +2239,8 @@ async function main() {
       (seedData.rfqs || []).length > 0 &&
       (seedData.rfqs || []).every(function (one) { return one.sample === true; }) &&
       (seedData.deals || []).length > 0 &&
-      (seedData.deals || []).every(function (one) { return one.sample === true; }) &&
+      (seedData.deals || []).filter(function (one) { return one.sample === true; }).length > 0 &&
+      (seedData.deals || []).some(function (one) { return one.sample !== true; }) &&
       (seedData.alerts || []).length > 0 &&
       (seedData.alerts || []).every(function (one) { return one.sample === true; }) &&
       (seedData.products || []).filter(function (one) { return one.sample === true; }).length === 15 &&

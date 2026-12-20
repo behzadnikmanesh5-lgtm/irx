@@ -493,6 +493,18 @@ async function portalScenario(page, viewport, data) {
     labels.some(function (one) { return one.indexOf("Saffron") >= 0 && one.indexOf("Export") >= 0; }) &&
     labels.some(function (one) { return one.indexOf("Dates") >= 0 && one.indexOf("Domestic") >= 0; }),
     JSON.stringify(labels));
+  const dealRow = await page.ev("(function(){var rows=document.querySelectorAll('#app table tbody tr');" +
+    "for(var i=0;i<rows.length;i++){var t=String(rows[i].textContent||'');" +
+    "if(t.indexOf(" + JSON.stringify(data.dealId) + ")>=0)return t.replace(/\\s+/g,' ').trim();}" +
+    "return '';})()");
+  ok(label + ": the buyer reads its deal with the delivery commitment of the chosen offer",
+    dealRow.indexOf(data.delivery.incoterm) >= 0 &&
+    dealRow.indexOf(data.delivery.deliveryPlace) >= 0 &&
+    dealRow.indexOf(data.delivery.port) >= 0 &&
+    dealRow.indexOf(data.delivery.destCountry) >= 0 &&
+    dealRow.indexOf(String(data.delivery.readyDays)) >= 0 &&
+    dealRow.indexOf(String(data.delivery.transitDays)) >= 0,
+    String(dealRow).slice(0, 200));
   const tableInScroll = await page.ev("(function(){var t=document.querySelector('#app table[data-reqtable]');" +
     "return Boolean(t&&t.parentElement&&t.parentElement.classList.contains('scroll')&&" +
     "getComputedStyle(t.parentElement).overflowX==='auto');})()");
@@ -1355,13 +1367,36 @@ async function main() {
     const caseExport = await ask("/api/requests", { method: "POST",
       headers: headers(buyerCookie),
       body: JSON.stringify({ product: "Saffron", qty: "12 kg", path: "export",
-        destCountry: "DE" }) });
+        destCountry: "DE", incoterm: "CIF", deliveryPlace: "Hamburg warehouse",
+        port: "Hamburg" }) });
+    const exportCaseId = String((caseExport.body && caseExport.body.id) || "");
     const caseDomestic = await ask("/api/requests", { method: "POST",
       headers: headers(buyerCookie),
       body: JSON.stringify({ product: "Dates", qty: "40 tons", path: "domestic",
         destCountry: "DE" }) });
     ok("the buyer account has an export and a domestic case for the portal",
       buyerCookie && caseExport.status === 200 && caseDomestic.status === 200);
+    const browserSupplier = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "supplier-create",
+        name: "Browser Delivery Supplier", product: "Saffron",
+        requestId: "browser-delivery-supplier" }) });
+    const deliveryOffer = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "offer-create", caseId: exportCaseId,
+        side: "supplier", supplierId: String((browserSupplier.body || {}).id || ""),
+        price: "4200", currency: "USD", incoterm: "CIF", readyDays: 6,
+        transitDays: 14, requestId: "browser-delivery-offer" }) });
+    const deliveryDeal = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "deal-create", caseId: exportCaseId,
+        offerId: String((deliveryOffer.body || {}).id || ""),
+        requestId: "browser-delivery-deal" }) });
+    const deliveryDealId = String((deliveryDeal.body && deliveryDeal.body.id) || "");
+    ok("the chosen offer makes the buyer's deal with its delivery commitment",
+      browserSupplier.status === 200 && deliveryOffer.status === 200 &&
+      deliveryDeal.status === 200 && deliveryDealId.indexOf("DEAL-") === 0,
+      deliveryDeal.text.slice(0, 160));
 
     const company = await ask("/api/parties", { method: "POST", headers: headers(ownerCookie),
       body: JSON.stringify({ action: "create", kind: "buyer", company: "Browser 360 Co",
@@ -1381,7 +1416,10 @@ async function main() {
     ok("the company, its buyer and its case are ready for the 360 page",
       Boolean(companyId) && companyBuyer.status === 200 && companyCase.status === 200,
       companyCase.text.slice(0, 120));
-    const portalData = { email: "browser.buyer@example.com" };
+    const portalData = { email: "browser.buyer@example.com",
+      dealId: deliveryDealId,
+      delivery: { incoterm: "CIF", deliveryPlace: "Hamburg warehouse",
+        port: "Hamburg", destCountry: "DE", readyDays: 6, transitDays: 14 } };
     const portalListingData = { supplierEmail: "browser.s1@example.com",
       otherSupplierEmail: "browser.s2@example.com",
       buyerEmail: "browser.buyer@example.com" };

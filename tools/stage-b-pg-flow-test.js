@@ -272,7 +272,7 @@ async function main() {
     /* ---- 3. The case with its structured cheque, the supplier and its offer ---- */
     const req = await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
       body: JSON.stringify({ product: "Pistachio kernels", qty: 20, unit: "t",
-        path: "export", destCountry: "DE", port: "Hamburg",
+        path: "export", destCountry: "DE", port: "Hamburg", incoterm: "CIF",
         deliveryPlace: "Hamburg warehouse", buyerMessage: "PG flow pilot case",
         payment: { method: "cheque", dueDate: "2026-09-01", chequeNo: "CH-PGF-1",
           bank: "Bank Melli" } }) });
@@ -293,6 +293,7 @@ async function main() {
     const offer = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
       body: JSON.stringify({ type: "offer-create", caseId: reqId, side: "supplier",
         supplierId: "SUP-000002", price: 42000, currency: "USD",
+        incoterm: "CIF", readyDays: 10, transitDays: 18,
         payment: { method: "lc", bank: "Bank Saderat", dueDate: "2026-10-01" },
         requestId: "pgflow-offer" }) });
     const offerId = String((offer.body && offer.body.id) || "");
@@ -1075,6 +1076,22 @@ async function main() {
       (shipRow.events || []).length === 4,
       JSON.stringify([shipAfter.status, shipRow.status, shipRow.recordedEvents,
         shipRow.simulatedEvents]).slice(0, 220));
+
+    const dealsAfter = await ask(port2, "/api/state",
+      { headers: { cookie: owner2.cookie } });
+    const dealRow = ((dealsAfter.body && dealsAfter.body.data &&
+      dealsAfter.body.data.deals) || []).filter(function (one) {
+      return one && one.id === dealId;
+    })[0] || {};
+    ok("pg-flow: the deal's delivery commitment reads back after the restart",
+      dealsAfter.status === 200 && dealRow.id === dealId &&
+      dealRow.delivery && dealRow.delivery.incoterm === "CIF" &&
+      dealRow.delivery.deliveryPlace === "Hamburg warehouse" &&
+      dealRow.delivery.port === "Hamburg" &&
+      dealRow.delivery.destCountry === "DE" &&
+      dealRow.delivery.readyDays === 10 &&
+      dealRow.delivery.transitDays === 18,
+      JSON.stringify([dealsAfter.status, dealRow.delivery]).slice(0, 240));
 
     const ledgerAfter = await ask(port2, "/api/collections?deal=" + encodeURIComponent(dealId),
       { headers: { cookie: owner2.cookie } });
