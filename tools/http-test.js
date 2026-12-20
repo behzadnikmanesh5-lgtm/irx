@@ -1708,8 +1708,95 @@ async function ownerListsTest() {
       JSON.stringify([ownerOffer.status, ownerDeal.status, ownerMadeRow.ownerId,
         ownerMadeRow.delivery]).slice(0, 240));
 
-    /* ---- the representative's commission payment: the share the owner approved,
-       the four states, the real deposit with its receipt, and who reads it ---- */
+    /* ---- round 59: a case's follow-ups and where it stands. The owner's desk
+       adds a line to account A's case; A reads it in its own copy with the step
+       the case stands on; A closes its own line; B reads none of it and cannot
+       add, close or drop one on A's case. The buyer's copy carries no supplier
+       and no account behind a line. ---- */
+    const caseForA = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
+        title: "Ask the supplier for the mill certificate", dueDate: "2026-12-30",
+        requestId: "case-task-owner-1" }) });
+    const caseTaskId = String((caseForA.body && caseForA.body.task &&
+      caseForA.body.task.id) || "");
+    ok("the owner adds a follow-up to the case of an account",
+      caseForA.status === 200 && caseTaskId.indexOf("CT-") === 0 &&
+      caseForA.body.progress && caseForA.body.progress.tasks.open === 1,
+      caseForA.text.slice(0, 160));
+    const aCaseCopy = (await askL("/api/state", { headers: { cookie: a.cookie } }))
+      .body.data.requests.filter(function (row) { return row.id === ownRequest2Id; })[0] || {};
+    ok("the account reads the follow-up and the step of its own case",
+      aCaseCopy.progress && aCaseCopy.progress.step === 0 &&
+      aCaseCopy.progress.current === "received" &&
+      aCaseCopy.progress.total === 17 && aCaseCopy.nextStep === "buyer_check" &&
+      Array.isArray(aCaseCopy.tasks) && aCaseCopy.tasks.length === 1 &&
+      aCaseCopy.tasks[0].title === "Ask the supplier for the mill certificate",
+      JSON.stringify([aCaseCopy.progress, aCaseCopy.tasks]).slice(0, 240));
+    ok("the account's copy of its case carries no supplier, no buyer row and no account",
+      aCaseCopy.ownerId === undefined && aCaseCopy.buyerId === undefined &&
+      aCaseCopy.owner === undefined &&
+      Array.isArray(aCaseCopy.suppliers) &&
+      aCaseCopy.suppliers.every(function (one) { return typeof one === "string"; }) &&
+      (aCaseCopy.tasks || []).every(function (one) {
+        return one.by === undefined && one.closedBy === undefined;
+      }) &&
+      (aCaseCopy.offers || []).every(function (one) {
+        return one.supplierId === undefined;
+      }),
+      JSON.stringify([aCaseCopy.suppliers, aCaseCopy.ownerId,
+        (aCaseCopy.offers || [])[0]]).slice(0, 220));
+    const ownerCaseRow = (await askL("/api/state", { headers: { cookie: owner.cookie } }))
+      .body.data.requests.filter(function (row) { return row.id === ownRequest2Id; })[0] || {};
+    ok("the owner reads the same case with its supplier link and its follow-up",
+      ownerCaseRow.id === ownRequest2Id &&
+      Array.isArray(ownerCaseRow.suppliers) &&
+      (ownerCaseRow.suppliers || []).some(function (one) { return one.id === "SUP-000003"; }) &&
+      (ownerCaseRow.tasks || []).some(function (one) { return one.id === caseTaskId; }),
+      JSON.stringify([ownerCaseRow.suppliers, (ownerCaseRow.tasks || []).length]).slice(0, 160));
+    ok("another account cannot add a follow-up to a case that is not its own",
+      (await askL("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
+          title: "B's own line", requestId: "case-task-b-1" }) })).status === 403 &&
+      (await askL("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "case-task-done", caseId: ownRequest2Id,
+          taskId: caseTaskId, requestId: "case-task-b-2" }) })).status === 403 &&
+      (await askL("/api/action", { method: "POST", headers: b,
+        body: JSON.stringify({ type: "case-task-cancel", caseId: ownRequest2Id,
+          taskId: caseTaskId, reason: "B does not want it",
+          requestId: "case-task-b-3" }) })).status === 403);
+    const aOwnTask = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "case-task-add", caseId: ownRequest2Id,
+        title: "Send the packing list", dueDate: "2026-12-31",
+        requestId: "case-task-a-1" }) });
+    const aOwnTaskId = String((aOwnTask.body && aOwnTask.body.task &&
+      aOwnTask.body.task.id) || "");
+    ok("the account adds and closes a follow-up on its own case",
+      aOwnTask.status === 200 && aOwnTaskId.indexOf("CT-") === 0 &&
+      (await askL("/api/action", { method: "POST", headers: a,
+        body: JSON.stringify({ type: "case-task-done", caseId: ownRequest2Id,
+          taskId: aOwnTaskId, requestId: "case-task-a-2" }) })).status === 200,
+      aOwnTask.text.slice(0, 160));
+    const aDropped = await askL("/api/action", { method: "POST", headers: b,
+      body: JSON.stringify({ type: "case-task-cancel", caseId: ownRequest2Id,
+        taskId: caseTaskId, reason: "not needed", requestId: "case-task-b-4" }) });
+    ok("a follow-up that is dropped says why, and another account's case is not touched",
+      aDropped.status === 403);
+    const aCancelBare = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "case-task-cancel", caseId: ownRequest2Id,
+        taskId: caseTaskId, requestId: "case-task-a-3" }) });
+    ok("dropping a follow-up without its reason is refused",
+      aCancelBare.status === 400, aCancelBare.text.slice(0, 140));
+    const aDroppedOk = await askL("/api/action", { method: "POST", headers: a,
+      body: JSON.stringify({ type: "case-task-cancel", caseId: ownRequest2Id,
+        taskId: caseTaskId, reason: "the supplier sent it with the offer",
+        requestId: "case-task-a-4" }) });
+    ok("the account drops a follow-up of its own case with its reason",
+      aDroppedOk.status === 200 && aDroppedOk.body.task &&
+      aDroppedOk.body.task.status === "cancelled" &&
+      aDroppedOk.body.task.why === "the supplier sent it with the offer",
+      aDroppedOk.text.slice(0, 160));
+
+
     const repA = await askL("/api/reps", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", name: "Payout Rep A",
         email: "payout.a@example.com", country: "DE" }) });

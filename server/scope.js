@@ -102,6 +102,11 @@ const CHANGES = {
   "request-supplier-remove": "requests",
   "request-offer-add": "requests",
   "request-supplier-note": "requests",
+  /* A follow-up on a case is a line of that case: the account that owns the case
+     writes it, and another account's case is refused by the same check. */
+  "case-task-add": "requests",
+  "case-task-done": "requests",
+  "case-task-cancel": "requests",
   /* Taking one channel off a contact is not deleting the contact: the account
      that owns the contact does it on its own row. */
   "contact-channel": "contacts",
@@ -318,6 +323,15 @@ function checkChange(who, action, doc) {
     const caseId = String(body.caseId || "");
     if (!caseId) {
       return denied("this action affects records that are not scoped to this account", list);
+    }
+    return ownedTarget(who, "requests", findRow(source.requests, caseId));
+  }
+  /* A follow-up names its case in `caseId` and changes nothing else: the case the
+     account owns is the one it may add to, close, or drop a line of. */
+  if (type === "case-task-add" || type === "case-task-done" || type === "case-task-cancel") {
+    const caseId = String(body.caseId || body.id || "");
+    if (!caseId) {
+      return denied("a follow-up names the case it belongs to", list);
     }
     return ownedTarget(who, "requests", findRow(source.requests, caseId));
   }

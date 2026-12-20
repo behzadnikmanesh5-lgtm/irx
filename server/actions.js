@@ -88,6 +88,10 @@ function applyAction(doc, action) {
   if (!doc || typeof doc !== "object") return fail("no state");
   const type = action && action.type;
   const id = action && action.id;
+  /* A case is named `caseId` by the pages that work on one (portal, trade desk);
+     `id` stays the record the action changes, so both keys are read here and the
+     follow-up actions below ask for the case itself. */
+  const caseId = action && action.caseId;
   const text = action && action.text;
 
   /* The ordinary creates of the core lists: stamped with the signed-in account by
@@ -795,6 +799,59 @@ function applyAction(doc, action) {
       after: { offerId: out.offer.id, supplierId: out.offer.supplierId,
         price: out.offer.price, currency: out.offer.currency },
       note: "a supplier's offer was recorded on the case" }] };
+  }
+
+  /* ---- the follow-ups of a case, and where the case stands ----
+     What is left to do on a case is kept on the case itself, so the owner's desk
+     and the buyer's portal read the same line. A follow-up is added to a case that
+     is still being worked, is closed once as done or, with its reason, as dropped,
+     and every one of the two is written to the case's history and to the audit
+     trail. The rules are server/request.js; this file finds the case and applies
+     them in one change. ---- */
+  if (type === "case-task-add") {
+    const list = Array.isArray(doc.requests) ? doc.requests : [];
+    const row = findById(list, caseId || id);
+    if (!row) return fail("unknown case");
+    const person = action && action.person;
+    const out = requestEngine.taskAdd(row, {
+      title: action && (action.title || action.text),
+      dueDate: action && (action.dueDate || action.due)
+    }, person, Date.now());
+    if (!out.ok) {
+      return { ok: false, conflict: /already open/.test(out.error), status: 400, error: out.error };
+    }
+    logBoth(doc, "پیگیری برای پرونده " + row.id + " ثبت شد",
+      "A follow-up was added to case " + row.id);
+    return { ok: true, id: row.id, task: out.task, progress: out.progress, audit: [{
+      action: "request.taskAdd", recordTable: "requests", recordId: row.id,
+      requestId: row.id, actor: cleanText(person && person.id, 80) || "owner",
+      role: cleanText(person && person.role, 40) || "owner",
+      after: { taskId: out.task.id, title: out.task.title, dueDate: out.task.dueDate },
+      note: "a follow-up was added to the case" }] };
+  }
+
+  if (type === "case-task-done" || type === "case-task-cancel") {
+    const list = Array.isArray(doc.requests) ? doc.requests : [];
+    const row = findById(list, caseId || id);
+    if (!row) return fail("unknown case");
+    const person = action && action.person;
+    const wanted = type === "case-task-done" ? "done" : "cancelled";
+    const out = requestEngine.taskClose(row, action && (action.taskId || action.task),
+      wanted, action && (action.reason || action.why), person, Date.now());
+    if (!out.ok) {
+      return { ok: false, conflict: /already /.test(out.error), status: 400, error: out.error };
+    }
+    logBoth(doc, "پیگیری " + out.task.title + " در پرونده " + row.id + " " +
+      (wanted === "done" ? "بسته شد" : "کنار گذاشته شد"),
+      "A follow-up on case " + row.id + " was " + wanted);
+    return { ok: true, id: row.id, task: out.task, progress: out.progress, audit: [{
+      action: wanted === "done" ? "request.taskDone" : "request.taskCancel",
+      recordTable: "requests", recordId: row.id, requestId: row.id,
+      actor: cleanText(person && person.id, 80) || "owner",
+      role: cleanText(person && person.role, 40) || "owner",
+      after: { taskId: out.task.id, status: out.task.status },
+      note: cleanText(action && (action.reason || action.why), 300) ||
+        ("a follow-up was " + wanted) }] };
   }
 
   if (type === "request-supplier-note") {

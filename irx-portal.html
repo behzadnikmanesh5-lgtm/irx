@@ -54,6 +54,13 @@
   .err { color:#f08fa0; font-size:.78rem; min-height:18px; }
   .mut { color:var(--muted); font-size:.76rem; }
   .empty { padding:16px; text-align:center; color:var(--muted); font-size:.8rem; }
+  /* Where a case stands: a short bar on the phone and on the desk, filled by the
+     step the server reports, never by a step this page counts itself. */
+  .bar { height:6px; border-radius:99px; background:rgba(255,255,255,.10);
+    margin:6px 0 4px; overflow:hidden; max-width:280px; }
+  .bar i { display:block; height:100%; background:var(--gold, #d9b45a); border-radius:99px; }
+  .fu { margin:6px 0 0; padding-inline-start:18px; font-size:.78rem; }
+  .fu li { margin-bottom:3px; overflow-wrap:anywhere; }
   .lang { display:flex; gap:4px; }
   .lang button { border:1px solid var(--line); border-radius:8px; background:none;
     color:var(--muted); font-size:.68rem; padding:6px 9px; cursor:pointer; }
@@ -119,7 +126,20 @@
       mlRename: "Rename", mlRenameTitle: "Rename the list",
       mlDeleted: "Deleted lists",
       mlDeletedHint: "A deleted list is kept, not dropped: restore brings it back with its items.",
-      mlRestoreBtn: "Restore the list", saved: "Saved."
+      mlRestoreBtn: "Restore the list", saved: "Saved.",
+      caseStep: "Step", caseOf: "of", caseNext: "Next", caseFollow: "Follow-ups",
+      caseNone: "Nothing is being followed up on this case.",
+      caseProgress: "Progress", caseRoad: "Where the case stands",
+      caseRoadHint: "The step your request has reached, read from the case itself: no page advances it.",
+      caseTaskDone: "done", caseTaskOpen: "open", caseTaskCancelled: "dropped",
+      caseDue: "due", caseHistory: "The last lines of the case",
+      stReceived: "Received", stBuyerCheck: "Buyer check", stValidated: "Validated",
+      stSourcing: "Sourcing suppliers", stSupplierCheck: "Supplier check",
+      stQuotes: "Quotes", stOfferPrepared: "Offer prepared", stNegotiating: "Negotiating",
+      stAgreed: "Agreed", stRiskDocuments: "Risk and documents", stContract: "Contract",
+      stInspection: "Inspection", stLogistics: "Logistics", stDelivery: "Delivery",
+      stResult: "Result", stCommission: "Commission", stClosed: "Closed",
+      stOnHold: "On hold", stCancelled: "Cancelled", stLost: "Lost", stDisputed: "Disputed"
     },
     fa: {
       title: "درگاه خریدار و تأمین‌کننده", signIn: "ورود", email: "ایمیل", password: "رمز عبور",
@@ -165,7 +185,21 @@
       mlRename: "تغییر نام", mlRenameTitle: "تغییر نام فهرست",
       mlDeleted: "فهرست‌های حذف‌شده",
       mlDeletedHint: "فهرست حذف‌شده نگه داشته می‌شود، نه دور ریخته: بازیابی آن را با اقلامش برمی‌گرداند.",
-      mlRestoreBtn: "بازیابی فهرست", saved: "ذخیره شد."
+      mlRestoreBtn: "بازیابی فهرست", saved: "ذخیره شد.",
+      caseStep: "گام", caseOf: "از", caseNext: "گام بعد", caseFollow: "پیگیری‌ها",
+      caseNone: "برای این پرونده پیگیری باز نیست.",
+      caseProgress: "پیشرفت", caseRoad: "جای پرونده در مسیر",
+      caseRoadHint: "گامی که درخواست شما به آن رسیده، از خود پرونده خوانده می‌شود؛ هیچ صفحه‌ای آن را جلو نمی‌برد.",
+      caseTaskDone: "انجام‌شده", caseTaskOpen: "باز", caseTaskCancelled: "کنارگذاشته",
+      caseDue: "سررسید", caseHistory: "آخرین سطرهای پرونده",
+      stReceived: "دریافت شد", stBuyerCheck: "بررسی خریدار", stValidated: "تأیید شد",
+      stSourcing: "جست‌وجوی تأمین‌کننده", stSupplierCheck: "بررسی تأمین‌کننده",
+      stQuotes: "استعلام قیمت", stOfferPrepared: "پیشنهاد آماده شد",
+      stNegotiating: "مذاکره", stAgreed: "توافق", stRiskDocuments: "ریسک و اسناد",
+      stContract: "قرارداد", stInspection: "بازرسی", stLogistics: "حمل",
+      stDelivery: "تحویل", stResult: "نتیجه", stCommission: "کمیسیون",
+      stClosed: "بسته‌شده", stOnHold: "در انتظار", stCancelled: "لغو‌شده",
+      stLost: "از دست رفته", stDisputed: "اختلاف"
     }
   };
   var S = { lang: "en", me: null, requests: null, data: null, tickets: null,
@@ -183,6 +217,12 @@
   }
   function node(id) { return document.getElementById(id); }
   function val(id) { var n = node(id); return n ? String(n.value || "").trim() : ""; }
+  /* A count on the page is a number: a record that carries none shows 0 rather
+     than the word "NaN". */
+  function num(value) {
+    var n = Number(value);
+    return isFinite(n) ? String(n) : "0";
+  }
   function api(path, options) {
     return fetch(path, Object.assign({ credentials: "same-origin" }, options || {}))
       .then(function (res) {
@@ -238,6 +278,23 @@
     return S.lang === "fa" ? found.fa : found.en;
   }
 
+  /* The seventeen steps of a case and the four states it can wait in, in the
+     language on screen. The key is the server's own (server/request.js), so a
+     step the server does not have is shown as the key it came with. */
+  function stepLabel(key) {
+    var names = {
+      received: "stReceived", buyer_check: "stBuyerCheck", validated: "stValidated",
+      sourcing: "stSourcing", supplier_check: "stSupplierCheck", quotes: "stQuotes",
+      offer_prepared: "stOfferPrepared", negotiating: "stNegotiating", agreed: "stAgreed",
+      risk_documents: "stRiskDocuments", contract: "stContract", inspection: "stInspection",
+      logistics: "stLogistics", delivery: "stDelivery", result: "stResult",
+      commission: "stCommission", closed: "stClosed", on_hold: "stOnHold",
+      cancelled: "stCancelled", lost: "stLost", disputed: "stDisputed"
+    };
+    var name = names[String(key || "")];
+    return name ? t(name) : String(key || "—");
+  }
+
   function requestRows() {
     var all = S.requests || [];
     var rows = S.pathFilter ? all.filter(function (r) {
@@ -246,13 +303,60 @@
     if (!rows.length) return "<div class='empty'>" + esc(t("none")) + "</div>";
     return "<div class='scroll'><table data-reqtable><thead><tr><th scope='col'>" + esc(t("id")) +
       "</th><th scope='col'>" + esc(t("product")) + "</th><th scope='col'>" +
-      esc(t("qty")) + "</th><th scope='col'>" + esc(t("path")) +
-      "</th><th scope='col'>" + esc(t("status")) + "</th></tr></thead><tbody>" +
+      esc(t("qty")) + "</th><th scope='col'>" + esc(t("path")) + "</th><th scope='col'>" +
+      esc(t("caseProgress")) + "</th><th scope='col'>" + esc(t("status")) +
+      "</th></tr></thead><tbody>" +
       rows.map(function (r) {
+        var road = r.progress && typeof r.progress === "object" ? r.progress : {};
+        var step = Number(road.step) >= 0 ? Number(road.step) : 0;
+        var total = Number(road.total) || 17;
+        var percent = Number(road.percent);
+        if (!(percent >= 0 && percent <= 100)) percent = 0;
+        var next = road.next ? stepLabel(road.next) : "";
         return "<tr><td>" + esc(r.id) + "</td><td>" + esc(r.product) + "</td><td>" +
           esc(r.qty) + "</td><td>" + esc(r.path ? pathLabel(r.path) : "—") + "</td><td>" +
-          "<span class='tag'>" + esc(r.status || "") + "</span></td></tr>";
+          "<b data-case-step>" + esc(t("caseStep")) + " " + num(step + 1) + " " +
+          esc(t("caseOf")) + " " + num(total) + " · " + esc(stepLabel(road.current || r.status)) +
+          "</b><div class='bar' data-case-bar='" + num(percent) + "'><i style='width:" +
+          num(percent) + "%'></i></div>" +
+          (next ? "<small class='mut'>" + esc(t("caseNext")) + ": " + esc(next) + "</small>" : "") +
+          "</td><td><span class='tag'>" + esc(stepLabel(r.status)) + "</span></td></tr>";
       }).join("") + "</tbody></table></div>";
+  }
+
+  /* Where each case stands, and what is being followed up on it: the server sends
+     the follow-ups with the case itself (server/request.js `view`), so this panel
+     reads them and adds nothing. A case with no open follow-up says so. */
+  function followupsBlock() {
+    var all = S.requests || [];
+    if (!all.length) return "";
+    var cards = all.slice(0, 10).map(function (r) {
+      var road = r.progress && typeof r.progress === "object" ? r.progress : {};
+      var tasks = Array.isArray(r.tasks) ? r.tasks : [];
+      var open = tasks.filter(function (one) { return one.status === "open"; });
+      var rows = tasks.slice(0, 8).map(function (one) {
+        var state = one.status === "done" ? t("caseTaskDone")
+          : (one.status === "cancelled" ? t("caseTaskCancelled") : t("caseTaskOpen"));
+        return "<li data-followup='" + esc(one.id) + "' data-followup-state='" +
+          esc(one.status) + "'><b>" + esc(one.title) + "</b> · " + esc(state) +
+          (one.dueDate ? " · " + esc(t("caseDue")) + " " + esc(one.dueDate) : "") + "</li>";
+      }).join("");
+      return "<div class='card' data-case='" + esc(r.id) + "'><div class='row'>" +
+        "<b>" + esc(r.id) + " — " + esc(r.product || "") + "</b>" +
+        "<span class='tag'>" + esc(stepLabel(road.current || r.status)) + "</span></div>" +
+        "<div class='bar' data-case-bar='" + num(road.percent) + "'><i style='width:" +
+        num(road.percent) + "%'></i></div>" +
+        "<small class='mut'>" + esc(t("caseStep")) + " " +
+        num((Number(road.step) >= 0 ? Number(road.step) : 0) + 1) + " " + esc(t("caseOf")) +
+        " " + num(Number(road.total) || 17) + (road.next
+          ? " · " + esc(t("caseNext")) + ": " + esc(stepLabel(road.next)) : "") + "</small>" +
+        "<h3>" + esc(t("caseFollow")) + "</h3>" +
+        (rows ? "<ul class='fu'>" + rows + "</ul>"
+          : "<p class='mut'>" + esc(t("caseNone")) + "</p>") +
+        (open.length ? "" : "") + "</div>";
+    }).join("");
+    return "<section class='panel'><h2>" + esc(t("caseRoad")) + "</h2>" +
+      "<p class='mut'>" + esc(t("caseRoadHint")) + "</p>" + cards + "</section>";
   }
 
   /* The trade path a case is labelled with is one of the four the server accepts
@@ -746,8 +850,8 @@
       "<p class='mut'>" + esc(S.note || "") + "</p>" +
       (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>"
         : pathPicker() + requestRows()) +
-      "</section>" + offerRows() + dealsBlock() + openForm() + ticketsBlock() +
-      listingsBlock() + myListingsBlock() + myListsBlock();
+      "</section>" + followupsBlock() + offerRows() + dealsBlock() + openForm() +
+      ticketsBlock() + listingsBlock() + myListingsBlock() + myListsBlock();
     if (S.lstErrBody && window.IRX_ERROR) {
       IRX_ERROR.show(node("myLstErr"), S.lstErrBody, S.lstErr);
     }

@@ -509,6 +509,32 @@ async function portalScenario(page, viewport, data) {
     "return Boolean(t&&t.parentElement&&t.parentElement.classList.contains('scroll')&&" +
     "getComputedStyle(t.parentElement).overflowX==='auto');})()");
   ok(label + ": the case table sits in a horizontal scroll wrapper", tableInScroll === true);
+
+  /* ---- round 59: where each case stands, and what is followed up on it ---- */
+  const road = await page.ev("(function(){var rows=document.querySelectorAll('" + reqRows + "');" +
+    "var bar=document.querySelector('#app table[data-reqtable] [data-case-bar]');" +
+    "var step=document.querySelector('#app table[data-reqtable] [data-case-step]');" +
+    "var out={rows:rows.length,bar:Boolean(bar)," +
+    "percent:bar?Number(bar.getAttribute('data-case-bar')):null," +
+    "filled:bar&&bar.firstElementChild?" + 
+    "String(bar.firstElementChild.getAttribute('style')||''):''," +
+    "step:step?String(step.textContent||'').replace(/\\s+/g,' ').trim():''};" +
+    "return out;})()");
+  ok(label + ": each case shows its step of the seventeen and a bar filled from the record",
+    road && road.rows >= 2 && road.bar === true && road.percent >= 1 &&
+    road.percent <= 100 && road.filled.indexOf("width:" + road.percent + "%") >= 0 &&
+    road.step.indexOf("Received") >= 0 && road.step.indexOf("17") >= 0,
+    JSON.stringify(road));
+  const followShown = await page.waitFor("(function(){var t=document.body.textContent||'';" +
+    "return t.indexOf(" + JSON.stringify(data.followup) + ") >= 0;})()", 8000);
+  ok(label + ": the follow-up the owner added is shown in the buyer's own case", followShown);
+  const followPanel = await page.ev("(function(){var t=document.body.textContent||'';" +
+    "return {hint:t.indexOf('Where the case stands')>=0," +
+    "open:t.indexOf('open')>=0||t.indexOf('باز')>=0," +
+    "nested:document.querySelectorAll('#app section.panel section.panel').length};})()");
+  ok(label + ": the case road panel is a panel of its own and says where the case stands",
+    followPanel && followPanel.hint === true && followPanel.nested === 0,
+    JSON.stringify(followPanel));
   await page.setValue("#pathPick", "export");
   const onlyExport = await page.waitFor("(function(){var rows=document.querySelectorAll('" + reqRows + "');" +
     "return rows.length===1&&rows[0].textContent.indexOf('Saffron')>=0&&" +
@@ -542,6 +568,20 @@ async function portalScenario(page, viewport, data) {
     "(function(){var o=document.querySelector(\"#pathPick option[value='export']\");" +
     "return Boolean(o&&o.textContent.indexOf('صادرات')>=0);})()", 5000);
   ok(label + ": the Persian page shows the path filter in Persian", faOption === true && rtlOption);
+  /* The step of a case is in the language on screen too: the Persian page names
+     the step the case stands on, not the server's key alone. */
+  const faStep = await page.waitFor("(function(){var s=document.querySelector(" +
+    "'#app table[data-reqtable] [data-case-step]');" +
+    "var t=s?String(s.textContent||''):'';" +
+    "if(t.indexOf('گام')<0)return false;" +
+    "var body=document.body.textContent||'';" +
+    "return body.indexOf('دریافت شد')>=0;})()", 5000);
+  const faWidth = await page.ev("(function(){var b=document.querySelector(" +
+    "'#app table[data-reqtable] [data-case-bar]');" +
+    "return b?Number(b.getBoundingClientRect().width):0;})()");
+  ok(label + ": the Persian page names the step of the case and the bar keeps its width",
+    faStep === true && Number(faWidth) > 0, JSON.stringify([faStep, faWidth]));
+  await page.shot("portal-case-" + viewport.name + "-fa");
   await page.click("[data-lang='en']");
   await page.waitFor("document.documentElement.lang === 'en'", 5000);
   await page.click("#out");
@@ -1418,8 +1458,19 @@ async function main() {
       companyCase.text.slice(0, 120));
     const portalData = { email: "browser.buyer@example.com",
       dealId: deliveryDealId,
+      followup: "browser-check-" + String(Math.round(Math.random() * 1e6)),
       delivery: { incoterm: "CIF", deliveryPlace: "Hamburg warehouse",
         port: "Hamburg", destCountry: "DE", readyDays: 6, transitDays: 14 } };
+    /* The owner's desk adds a follow-up to the buyer's export case: the buyer's
+       own copy of the case shows the line and the step the case stands on. */
+    const browserFollowup = await ask("/api/action", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ type: "case-task-add", caseId: exportCaseId,
+        title: portalData.followup, dueDate: "2026-12-30",
+        requestId: "browser-case-followup" }) });
+    ok("a follow-up is added to the buyer's case for the portal",
+      browserFollowup.status === 200 && Boolean((browserFollowup.body || {}).task), 
+      browserFollowup.text.slice(0, 160));
     const portalListingData = { supplierEmail: "browser.s1@example.com",
       otherSupplierEmail: "browser.s2@example.com",
       buyerEmail: "browser.buyer@example.com" };

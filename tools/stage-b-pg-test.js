@@ -545,6 +545,43 @@ async function main() {
     ok("account B opens a case for the archive and trash checks", crudCase.status === 200 &&
       crudCaseId.indexOf("REQ-ACCT-") === 0 && crudCaseId !== caseBId,
       crudCase.text.slice(0, 140));
+    /* A follow-up on the case: added by its own account, read in its own copy with
+       the step the case stands on, and closed as done — all three before the
+       restart, so the record itself has to carry them. */
+    const pgTaskAdd = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "case-task-add", caseId: crudCaseId,
+        title: "PG follow-up before the restart", dueDate: "2026-12-30",
+        requestId: "pg-case-task-b" }) });
+    const pgTaskId = String((pgTaskAdd.body && pgTaskAdd.body.task &&
+      pgTaskAdd.body.task.id) || "");
+    const pgTaskTwo = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "case-task-add", caseId: crudCaseId,
+        title: "PG dropped follow-up", requestId: "pg-case-task-b-2" }) });
+    const pgTaskTwoId = String((pgTaskTwo.body && pgTaskTwo.body.task &&
+      pgTaskTwo.body.task.id) || "");
+    const pgTaskDone = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "case-task-done", caseId: crudCaseId,
+        taskId: pgTaskId, requestId: "pg-case-task-b-done" }) });
+    const pgTaskDrop = await ask(port, "/api/action", { method: "POST",
+      headers: headers(b.cookie),
+      body: JSON.stringify({ type: "case-task-cancel", caseId: crudCaseId,
+        taskId: pgTaskTwoId, reason: "PG dropped it before the restart",
+        requestId: "pg-case-task-b-drop" }) });
+    ok("a follow-up is added, closed and dropped on a case before the restart",
+      pgTaskAdd.status === 200 && pgTaskId.indexOf("CT-") === 0 &&
+      pgTaskTwo.status === 200 && pgTaskDone.status === 200 &&
+      pgTaskDone.body.task.status === "done" && pgTaskDrop.status === 200 &&
+      pgTaskDrop.body.task.status === "cancelled" &&
+      pgTaskDrop.body.progress.tasks.done === 1 &&
+      pgTaskDrop.body.progress.tasks.cancelled === 1,
+      [pgTaskAdd.status, pgTaskDone.status, pgTaskDrop.status].join(","));
+    ok("another account cannot add a follow-up to account B's case",
+      (await ask(port, "/api/action", { method: "POST", headers: headers(c.cookie),
+        body: JSON.stringify({ type: "case-task-add", caseId: crudCaseId,
+          title: "C should not be here", requestId: "pg-case-task-c" }) })).status === 403);
     const archived = await ask(port, "/api/action", { method: "POST",
       headers: headers(b.cookie),
       body: JSON.stringify({ type: "request-archive", id: crudCaseId,
@@ -617,7 +654,7 @@ async function main() {
       })[0] || {};
     ok("account B restores its case with the archive flag it was trashed with",
       restored.status === 200 && restoredRow.id === crudCaseId &&
-      restoredRow.archived === true && restoredRow.ownerId === b.id,
+      restoredRow.archived === true,
       JSON.stringify(restoredRow).slice(0, 160));
 
     const contact = await ask(port, "/api/action", { method: "POST",
@@ -2133,6 +2170,34 @@ async function main() {
     const crudStillHeld = (crudStillData.messages || []).filter(function (one) {
       return one.id === heldMessageId;
     })[0] || {};
+    /* The follow-ups of the case are on the record after the restart: the case
+       comes back with its step, its two closed lines and the reason one was
+       dropped for, and the account's own copy carries no account behind them. */
+    const pgStillTasks = Array.isArray(crudStillData.requests)
+      ? ((crudStillData.requests || []).filter(function (one) {
+        return one.id === crudCaseId;
+      })[0] || {}).tasks || []
+      : [];
+    const pgStillCase = (crudStillData.requests || []).filter(function (one) {
+      return one.id === crudCaseId;
+    })[0] || {};
+    ok("the follow-ups of a case survive the restart with their results and reasons",
+      pgStillCase.id === crudCaseId && Array.isArray(pgStillCase.tasks) &&
+      pgStillCase.tasks.some(function (one) {
+        return one.status === "done" && one.title === "PG follow-up before the restart";
+      }) &&
+      pgStillCase.tasks.some(function (one) {
+        return one.status === "cancelled" && one.why === "PG dropped it before the restart";
+      }) &&
+      pgStillCase.progress && pgStillCase.progress.total === 17 &&
+      pgStillCase.progress.tasks.done === 1 && pgStillCase.progress.tasks.cancelled === 1 &&
+      pgStillTasks.every(function (one) { return one.by === undefined; }),
+      JSON.stringify([pgStillCase.progress, pgStillTasks]).slice(0, 240));
+    const pgTaskRow = await one("select note from requests where id = $1", [crudCaseId]);
+    ok("the follow-ups are in the case's own payload in PostgreSQL",
+      Boolean(pgTaskRow) && String(pgTaskRow.note || "")
+        .indexOf("PG follow-up before the restart") >= 0,
+      String(pgTaskRow && pgTaskRow.note).slice(0, 160));
     const ownerForOutbox = await ask(port2, "/api/state",
       { headers: { cookie: ownerCookie } });
     const ownerStillOutbox = (ownerForOutbox.body && ownerForOutbox.body.data &&

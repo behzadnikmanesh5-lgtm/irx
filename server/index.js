@@ -13,6 +13,7 @@ const risk = require("./risk.js");
 const auth = require("./auth.js");
 const scope = require("./scope.js");
 const rbac = require("./rbac.js");
+const requestEngine = require("./request.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const STARTED_AT = new Date().toISOString();
@@ -2940,11 +2941,26 @@ async function handler(req, res) {
     }
     if (refuses(req, res, "state:read")) return;
     const snap = store.snapshot();
-    const scoped = scope.document(personOf(req), (snap && snap.data) || {});
+    const who = personOf(req);
+    const scoped = scope.document(who, (snap && snap.data) || {});
     if (!scoped.ok) {
       sendJSON(res, 403, { ok: false, permission: scoped.permission,
         error: scoped.error });
       return;
+    }
+    /* A case is read with where it stands: the step of the seventeen, the step
+       after it and its open follow-ups, worked out once here from the record
+       itself. The owner's desk reads the whole case and a scoped account reads
+       its own the way a buyer does (no supplier, no account behind a line). Both
+       are copies, so a read never changes the state it read. */
+    if (Array.isArray(scoped.data && scoped.data.requests)) {
+      const full = scope.everything(who);
+      scoped.data.requests = scoped.data.requests.map(function (row) {
+        if (!row || typeof row !== "object") return row;
+        if (full) return Object.assign({}, row, { progress: requestEngine.progress(row) });
+        const shown = requestEngine.view(row, "buyer");
+        return shown.ok ? shown.record : null;
+      }).filter(Boolean);
     }
     sendJSON(res, 200, Object.assign({}, snap, { data: scoped.data,
       withheld: scoped.withheld }));

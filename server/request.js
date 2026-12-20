@@ -543,14 +543,146 @@ function edit(record, patch, who, now) {
     }] };
 }
 
+/* ---- the follow-ups of one case ----
+   A case is worked in steps, and what is left to do on it is a follow-up: a short
+   line, the day it is due, and who put it there. It is closed with a result, and a
+   follow-up that was dropped says why. The rules here are the case's own, so the
+   action that adds one and the page that shows it cannot disagree. */
+
+const TASK_STATUS = ["open", "done", "cancelled"];
+const MAX_FOLLOWUPS = 100;
+const MAX_OPEN_FOLLOWUPS = 40;
+const TASK_DONE_STATES = ["closed", "cancelled", "lost"];
+
+/* The follow-ups a case carries, read only: a read of the state never writes a
+   list into a record it was handed. The change itself makes the list below. */
+function tasksOf(record) {
+  return record && Array.isArray(record.tasks) ? record.tasks : [];
+}
+
+/* Where the case stands: its step of the seventeen, how far that is in percent,
+   the step after it, and what is still open on it. Everything is read from the
+   record: no page and no caller adds a step of its own. A case saved before the
+   step was kept is counted from its status, and a status that is not a step (a
+   side state) keeps the step it was saved with. */
+function progress(record) {
+  if (!record) return { step: 0, total: STEPS.length, percent: 0, current: "", next: "",
+    side: "", tasks: { open: 0, done: 0, cancelled: 0 }, lastAt: 0 };
+  const at = STEPS.indexOf(record.status);
+  const saved = Number(record.step);
+  const step = Number.isSafeInteger(saved) && saved >= 0 ? saved : (at >= 0 ? at : 0);
+  const side = SIDES.indexOf(record.status) !== -1 ? record.status : "";
+  const current = at >= 0 ? record.status : (side || STEPS[step] || "");
+  const closed = record.status === "closed";
+  const percent = closed ? 100 : Math.min(99, Math.round(((step + 1) / STEPS.length) * 100));
+  const tasks = tasksOf(record);
+  const history = Array.isArray(record.history) ? record.history : [];
+  return {
+    step: step,
+    total: STEPS.length,
+    current: current,
+    next: closed ? "" : (STEPS[step + 1] || ""),
+    side: side,
+    percent: percent,
+    tasks: {
+      open: tasks.filter(function (one) { return one && one.status === "open"; }).length,
+      done: tasks.filter(function (one) { return one && one.status === "done"; }).length,
+      cancelled: tasks.filter(function (one) { return one && one.status === "cancelled"; }).length
+    },
+    lastAt: Number((history[0] || {}).at || record.updatedAt || record.createdAt || 0)
+  };
+}
+
+/* A follow-up is added to a case that is still being worked: a closed, cancelled
+   or lost case takes none. The same open line twice on one case is refused, so a
+   double click does not put two identical jobs in front of the desk. */
+function taskAdd(record, input, who, now) {
+  if (!record) return { ok: false, error: "no case" };
+  if (TASK_DONE_STATES.indexOf(record.status) !== -1) {
+    return { ok: false, error: "a case that is " + record.status + " takes no new follow-up" };
+  }
+  const body = input && typeof input === "object" ? input : {};
+  const title = clean(body.title || body.text, 160);
+  if (!title) return { ok: false, error: "a follow-up needs its line" };
+  const dueDate = clean(body.dueDate || body.due, 40);
+  if (!Array.isArray(record.tasks)) record.tasks = [];
+  const tasks = record.tasks;
+  if (tasks.length >= MAX_FOLLOWUPS) {
+    return { ok: false, error: "a case keeps at most " + MAX_FOLLOWUPS + " follow-ups" };
+  }
+  const open = tasks.filter(function (one) { return one && one.status === "open"; });
+  if (open.length >= MAX_OPEN_FOLLOWUPS) {
+    return { ok: false, error: "a case keeps at most " + MAX_OPEN_FOLLOWUPS + " open follow-ups" };
+  }
+  if (open.some(function (one) { return String(one.title || "").toLowerCase() === title.toLowerCase(); })) {
+    return { ok: false, error: "this follow-up is already open on the case" };
+  }
+  const at = num(now) || Date.now();
+  const actor = clean(who && (who.id || who.name), 80) || "owner";
+  const made = {
+    id: "CT-" + String(at) + "-" + String(tasks.length + 1),
+    title: title,
+    dueDate: dueDate,
+    status: "open",
+    at: at,
+    by: actor
+  };
+  tasks.unshift(made);
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, from: record.status, to: record.status, by: actor,
+    note: "follow-up added: " + title + (dueDate ? " (due " + dueDate + ")" : "") });
+  record.history = record.history.slice(0, 500);
+  record.updatedAt = at;
+  return { ok: true, task: made, progress: progress(record) };
+}
+
+/* A follow-up is closed once: `done` for what was done, `cancelled` for what was
+   dropped, and a cancelled one says why. A follow-up that is not open is refused
+   rather than closed a second time, so its first result stays the record. */
+function taskClose(record, id, status, why, who, now) {
+  if (!record) return { ok: false, error: "no case" };
+  const wanted = clean(status, 20).toLowerCase();
+  if (wanted !== "done" && wanted !== "cancelled") {
+    return { ok: false, error: "a follow-up closes as done or cancelled" };
+  }
+  const key = clean(id, 80);
+  if (!key) return { ok: false, error: "a follow-up is named by its id" };
+  if (!Array.isArray(record.tasks)) record.tasks = [];
+  const tasks = record.tasks;
+  const found = tasks.filter(function (one) { return one && one.id === key; })[0];
+  if (!found) return { ok: false, error: "unknown follow-up: " + key };
+  if (found.status !== "open") {
+    return { ok: false, error: "this follow-up is already " + found.status };
+  }
+  const reason = clean(why, 300);
+  if (wanted === "cancelled" && !reason) {
+    return { ok: false, error: "dropping a follow-up needs its reason" };
+  }
+  const at = num(now) || Date.now();
+  const actor = clean(who && (who.id || who.name), 80) || "owner";
+  found.status = wanted;
+  found.closedAt = at;
+  found.closedBy = actor;
+  if (reason) found.why = reason;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, from: record.status, to: record.status, by: actor,
+    note: "follow-up " + wanted + ": " + found.title + (reason ? " — " + reason : "") });
+  record.history = record.history.slice(0, 500);
+  record.updatedAt = at;
+  return { ok: true, task: found, progress: progress(record) };
+}
+
 /* What one role may see: the buyer sees the case and its own visible offers,
-   with the supplier named only as a letter; the owner sees everything. */
+   with the supplier named only as a letter; the owner sees everything. The
+   buyer's copy carries where the case stands and what is being followed up on
+   it, and never the account or the supplier behind a line. */
 function view(record, role) {
   if (!record) return { ok: false, why: "no case" };
   const who = clean(role, 20) || "buyer";
   if (who === "manager" || who === "owner") {
     return { ok: true, full: true, record: record };
   }
+  const road = progress(record);
   return {
     ok: true,
     full: false,
@@ -561,9 +693,23 @@ function view(record, role) {
       qty: record.qty,
       unit: record.unit,
       currency: record.currency,
+      path: record.path,
       destination: record.destination,
-      incoterm: record.incoterm,
+      dueDate: record.dueDate,
+      createdAt: record.createdAt,
       status: record.status,
+      /* The archive flag is the account's own: it archived its case and reads it
+         back from its own list. The person behind the row is not part of the copy. */
+      archived: Boolean(record.archived),
+      archivedAt: Number(record.archivedAt || 0),
+      /* Where the case stands, from the record itself: the step, its number in
+         the seventeen, the step after it, and the open follow-ups. */
+      progress: road,
+      nextStep: road.next,
+      tasks: (Array.isArray(record.tasks) ? record.tasks : []).slice(0, 20).map(function (one) {
+        return { id: one.id, title: one.title, dueDate: one.dueDate, status: one.status,
+          at: one.at };
+      }),
       /* The history the buyer reads names no supplier: a supplier is "a
          supplier" there, because a history line is not a place to leak one. */
       history: (record.history || []).map(function (one) {
@@ -634,9 +780,11 @@ function removeSupplier(record, supplierId, why, now) {
 
 module.exports = {
   STEPS: STEPS, SIDES: SIDES, PATHS: PATHS, REQUIRED: REQUIRED,
+  TASK_STATUS: TASK_STATUS,
   code: code, create: create, open: open, nextSequence: nextSequence,
   duplicate: duplicate, findDuplicate: findDuplicate, sameQty: sameQty,
   advance: advance, edit: edit,
   addSupplier: addSupplier, removeSupplier: removeSupplier, addOffer: addOffer,
-  view: view, close: close
+  view: view, close: close,
+  progress: progress, taskAdd: taskAdd, taskClose: taskClose
 };

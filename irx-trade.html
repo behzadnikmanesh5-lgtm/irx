@@ -55,6 +55,10 @@
   .road li{font-size:.72rem;color:var(--muted)}
   .road li.done{color:#8be0b6}
   .road li.here{color:var(--gold2);font-weight:600}
+  /* Where a case stands: the bar is filled by the step the server reports. */
+  .bar{height:6px;border-radius:99px;background:rgba(255,255,255,.10);margin:6px 0 4px;
+    overflow:hidden;max-width:280px}
+  .bar i{display:block;height:100%;background:var(--gold2);border-radius:99px}
 </style>
 <script src="/shared/lang.js" defer></script>
 </head>
@@ -85,6 +89,24 @@
   <section>
     <h2>درخواست‌ها / Requests</h2>
     <div id="rfqs"></div>
+  </section>
+
+  <section id="caseBox" class="hidden">
+    <h2>پرونده / The case — <span id="caseFor"></span></h2>
+    <div id="caseBody"></div>
+    <div class="card">
+      <div class="name" style="margin-bottom:8px">پیگیری تازه / A new follow-up</div>
+      <div class="grid">
+        <input id="caseTaskTitle" placeholder="خط پیگیری / what is left to do" />
+        <input id="caseTaskDue" placeholder="سررسید / due date (YYYY-MM-DD)" />
+      </div>
+      <small>این خط روی خود پرونده ثبت می‌شود و خریدار هم آن را در درگاه خود
+        می‌بیند. Each line is kept on the case itself, and the buyer sees it in
+        the portal.</small>
+      <div class="row" style="margin-top:9px">
+        <button onclick="addCaseTask()">ثبت پیگیری / Add</button>
+      </div>
+    </div>
   </section>
 
   <section id="offerBox" class="hidden">
@@ -541,6 +563,102 @@
       }).join("") + "</tbody></table>";
   }
 
+  /* The case of the request that is open: where it stands on the seventeen steps,
+     and what is still being followed up on it. Everything is read from the case
+     itself (server/request.js `progress`): this page advances no step and counts
+     no progress. */
+  function caseOf(rfqId) {
+    return (state.data.requests || []).filter(function (one) {
+      return one && one.id === "REQ-" + rfqId;
+    })[0] || null;
+  }
+
+  function renderCase() {
+    var rfq = state.rfq;
+    if (!rfq) return;
+    el("caseFor").textContent = "REQ-" + rfq;
+    var row = caseOf(rfq);
+    if (!row) {
+      el("caseBody").innerHTML = "<small>این درخواست پرونده‌ای ندارد / this request has no case</small>";
+      return;
+    }
+    var road = row.progress && typeof row.progress === "object" ? row.progress
+      : (window.IRX_CASE ? IRX_CASE.progress(row) : {});
+    var step = Number(road.step) >= 0 ? Number(road.step) : 0;
+    var total = Number(road.total) || 17;
+    var percent = Number(road.percent);
+    if (!(percent >= 0 && percent <= 100)) percent = 0;
+    var tasks = Array.isArray(row.tasks) ? row.tasks : [];
+    var rows = tasks.slice(0, 20).map(function (one) {
+      var open = one.status === "open";
+      return "<tr data-case-task='" + esc(one.id) + "' data-case-task-state='" +
+        esc(one.status) + "'><td>" + esc(one.title) + "</td><td>" + esc(one.dueDate || "—") +
+        "</td><td>" + chip(one.status, one.status === "done" ? "done" : "") + "</td><td>" +
+        (open ? '<button class="ghost" data-taskdone="' + esc(one.id) + '">انجام شد / done</button> ' +
+          '<button class="ghost" data-taskcancel="' + esc(one.id) + '">کنار گذاشتن / drop</button>'
+          : "") + "</td></tr>";
+    }).join("");
+    el("caseBody").innerHTML =
+      "<div class='card'><div class='row'><b>" + esc(row.code || row.id) + "</b>" +
+      chip(stepLabel(road.current || row.status) + " · " + (row.status || ""),
+        row.status === "closed" ? "done" : "run") +
+      "<span style=\"margin-inline-start:auto\"><small>" + num(step + 1) + " / " + num(total) +
+      "</small></span></div>" +
+      "<div class='bar' data-case-bar='" + num(percent) + "'><i style='width:" + num(percent) +
+      "%'></i></div>" +
+      "<small>" + esc((row.product || "") + (row.qty ? " · " + row.qty : "") +
+        (row.unit ? " " + row.unit : "")) + "</small>" +
+      (road.next ? "<div><small>گام بعد / next: " + esc(stepLabel(road.next)) +
+        " (" + esc(road.next) + ")</small></div>" : "") +
+      "<div><small>" + num(road.tasks ? road.tasks.open : 0) + " پیگیری باز / open follow-up(s)</small></div></div>" +
+      "<div class='card'><div class='name' style='margin-bottom:6px'>پیگیری‌ها / Follow-ups</div>" +
+      (rows ? "<table><thead><tr><th>خط / line</th><th>سررسید / due</th><th>وضعیت / state</th>" +
+        "<th></th></tr></thead><tbody>" + rows + "</tbody></table>"
+        : "<small>پیگیری بازی نیست / no follow-up yet</small>") + "</div>";
+  }
+
+  /* The seventeen steps of a case, in the language on screen; a step this page
+     does not know is shown as its server key rather than as a blank. */
+  function stepLabel(key) {
+    var names = {
+      received: { fa: "دریافت شد", en: "Received" },
+      buyer_check: { fa: "بررسی خریدار", en: "Buyer check" },
+      validated: { fa: "تأیید شد", en: "Validated" },
+      sourcing: { fa: "جست‌وجوی تأمین‌کننده", en: "Sourcing" },
+      supplier_check: { fa: "بررسی تأمین‌کننده", en: "Supplier check" },
+      quotes: { fa: "استعلام قیمت", en: "Quotes" },
+      offer_prepared: { fa: "پیشنهاد آماده شد", en: "Offer prepared" },
+      negotiating: { fa: "مذاکره", en: "Negotiating" },
+      agreed: { fa: "توافق", en: "Agreed" },
+      risk_documents: { fa: "ریسک و اسناد", en: "Risk and documents" },
+      contract: { fa: "قرارداد", en: "Contract" },
+      inspection: { fa: "بازرسی", en: "Inspection" },
+      logistics: { fa: "حمل", en: "Logistics" },
+      delivery: { fa: "تحویل", en: "Delivery" },
+      result: { fa: "نتیجه", en: "Result" },
+      commission: { fa: "کمیسیون", en: "Commission" },
+      closed: { fa: "بسته‌شده", en: "Closed" },
+      on_hold: { fa: "در انتظار", en: "On hold" },
+      cancelled: { fa: "لغو‌شده", en: "Cancelled" },
+      lost: { fa: "از دست رفته", en: "Lost" },
+      disputed: { fa: "اختلاف", en: "Disputed" }
+    };
+    var found = names[String(key || "")];
+    if (!found) return String(key || "—");
+    return document.documentElement.lang === "fa" ? found.fa : found.en;
+  }
+
+  function addCaseTask() {
+    if (!state.rfq) return;
+    var title = String(el("caseTaskTitle").value || "").trim();
+    if (!title) { say("note", "خط پیگیری را بنویسید / write the follow-up line"); return; }
+    act({ type: "case-task-add", caseId: "REQ-" + state.rfq, title: title,
+      dueDate: String(el("caseTaskDue").value || "").trim(),
+      requestKey: "ctask-" + state.rfq + "-" + Date.now() }).then(function (out) {
+      if (out) { el("caseTaskTitle").value = ""; el("caseTaskDue").value = ""; }
+    });
+  }
+
   function render() {
     if (!state.data) return;
     renderWhere();
@@ -548,7 +666,8 @@
     el("offerBox").classList.toggle("hidden", !state.rfq);
     el("auctionBox").classList.toggle("hidden", !state.rfq);
     el("dealBox").classList.toggle("hidden", !state.rfq);
-    if (state.rfq) { renderOffers(); renderAuctions(); renderCompare(); renderDeal(); }
+    el("caseBox").classList.toggle("hidden", !state.rfq);
+    if (state.rfq) { renderCase(); renderOffers(); renderAuctions(); renderCompare(); renderDeal(); }
     var options = (state.data.suppliers || []).map(function (one) {
       return '<option value="' + one.id + '">' + one.name + "</option>";
     }).join("");
@@ -695,6 +814,28 @@
       if (!why) { say("note", "دلیل را در کادر دلیل بنویسید / write the reason in the reason box"); return; }
       act({ type: "offer-withdraw", offerId: target.getAttribute("data-withdraw"),
         reason: why, requestKey: "withdraw-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-taskdone")) {
+      if (!state.rfq) return;
+      act({ type: "case-task-done", caseId: "REQ-" + state.rfq,
+        taskId: target.getAttribute("data-taskdone"),
+        requestKey: "ctdone-" + state.rfq + "-" + target.getAttribute("data-taskdone") + "-" + Date.now() });
+      return;
+    }
+    if (target.hasAttribute("data-taskcancel")) {
+      if (!state.rfq) return;
+      /* A follow-up that is dropped says why: the reason is taken from the same
+         reason box the deal's own decisions read, and nothing is dismissed
+         without one. */
+      var dropped = String(el("decisionReason").value || "").trim();
+      if (!dropped) {
+        say("note", "دلیل کنار گذاشتن را در کادر دلیل بنویسید / write the reason in the reason box");
+        return;
+      }
+      act({ type: "case-task-cancel", caseId: "REQ-" + state.rfq,
+        taskId: target.getAttribute("data-taskcancel"), reason: dropped,
+        requestKey: "ctdrop-" + state.rfq + "-" + target.getAttribute("data-taskcancel") + "-" + Date.now() });
       return;
     }
     if (target.hasAttribute("data-invite")) {

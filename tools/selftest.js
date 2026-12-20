@@ -4223,6 +4223,105 @@ ok("the audit trail can be read, and only read",
     good.error || String(good.record && good.record.path));
 })();
 
+/* ---- the follow-ups of a case and where it stands: a line is added to a case that
+   is still being worked, closed once, and the progress a page shows is read from
+   the case itself ---- */
+(function () {
+  const rules = require("../server/request.js");
+  const made = rules.create({ buyerId: "B", product: "pistachio", qty: 10, unit: "kg",
+    currency: "USD", path: "export" }, 21, 5000);
+  const record = made.record;
+  const who = { id: "USR-OWNER", role: "owner" };
+
+  const first = rules.taskAdd(record, { title: "Ask the supplier for a certificate",
+    dueDate: "2026-12-30" }, who, 6000);
+  ok("a follow-up is added to a case that is still being worked",
+    first.ok === true && first.task.status === "open" &&
+      first.task.title === "Ask the supplier for a certificate" &&
+      first.task.dueDate === "2026-12-30" && record.tasks.length === 1 &&
+      record.history[0].note.indexOf("follow-up added") === 0,
+    JSON.stringify(first.error || (record.tasks[0] || {}).title));
+
+  const twice = rules.taskAdd(record, { title: "ask the supplier for a certificate" }, who, 6100);
+  ok("the same open follow-up twice on one case is refused",
+    twice.ok === false && /already open/.test(twice.error) && record.tasks.length === 1,
+    twice.error || String(record.tasks.length));
+
+  const blank = rules.taskAdd(record, { title: "   " }, who, 6200);
+  ok("a follow-up needs its line", blank.ok === false && /needs its line/.test(blank.error),
+    blank.error || "accepted");
+
+  const road = rules.progress(record);
+  ok("the progress of a case is read from the case itself",
+    road.step === 0 && road.total === rules.STEPS.length && road.current === "received" &&
+      road.next === "buyer_check" && road.percent > 0 && road.percent < 10 &&
+      road.tasks.open === 1 && road.tasks.done === 0,
+    JSON.stringify(road));
+
+  const done = rules.taskClose(record, first.task.id, "done", "", who, 7000);
+  ok("a follow-up closes once as done and keeps who closed it",
+    done.ok === true && done.task.status === "done" && done.task.closedBy === "USR-OWNER" &&
+      done.progress.tasks.open === 0 && done.progress.tasks.done === 1,
+    JSON.stringify(done.error || done.task));
+
+  const again = rules.taskClose(record, first.task.id, "cancelled", "not needed", who, 7100);
+  ok("a follow-up that is closed is not closed a second time",
+    again.ok === false && /already done/.test(again.error), again.error || "accepted");
+
+  const second = rules.taskAdd(record, { title: "Book the inspection" }, who, 7200);
+  const noWhy = rules.taskClose(record, second.task.id, "cancelled", "", who, 7300);
+  ok("dropping a follow-up needs its reason",
+    noWhy.ok === false && /needs its reason/.test(noWhy.error) &&
+      record.tasks.filter(function (one) { return one.status === "open"; }).length === 1,
+    noWhy.error || "accepted");
+
+  const dropped = rules.taskClose(record, second.task.id, "cancelled", "the buyer cancelled it",
+    who, 7400);
+  ok("a follow-up that is dropped keeps the reason it was dropped for",
+    dropped.ok === true && dropped.task.status === "cancelled" &&
+      dropped.task.why === "the buyer cancelled it" &&
+      dropped.progress.tasks.cancelled === 1,
+    JSON.stringify(dropped.error || dropped.task));
+
+  /* A closed case takes no new follow-up, and a step of the case still moves only
+     forward: the follow-up never advances the case itself. */
+  const closedCase = rules.create({ buyerId: "B", product: "saffron", qty: 2, unit: "kg",
+    currency: "USD" }, 22, 5000).record;
+  closedCase.status = "closed";
+  closedCase.step = rules.STEPS.length - 1;
+  const late = rules.taskAdd(closedCase, { title: "One more thing" }, who, 8000);
+  ok("a case that is closed takes no new follow-up",
+    late.ok === false && /takes no new follow-up/.test(late.error), late.error || "accepted");
+  ok("a follow-up never advances the case",
+    rules.progress(closedCase).percent === 100 && closedCase.step === rules.STEPS.length - 1 &&
+      closedCase.status === "closed",
+    JSON.stringify([closedCase.status, closedCase.step]));
+
+  /* What the buyer reads: where the case stands and what is followed up, with no
+     supplier and no account behind a line. */
+  const buyerCopy = rules.view(record, "buyer");
+  ok("the buyer reads where the case stands and what is followed up on it",
+    buyerCopy.ok === true && buyerCopy.full === false &&
+      buyerCopy.record.progress.step === 0 && buyerCopy.record.nextStep === "buyer_check" &&
+      Array.isArray(buyerCopy.record.tasks) && buyerCopy.record.tasks.length === 2 &&
+      buyerCopy.record.path === "export",
+    JSON.stringify([buyerCopy.record && buyerCopy.record.progress,
+      (buyerCopy.record.tasks || []).length]));
+  ok("the buyer's copy of a case carries no account and no supplier id",
+    buyerCopy.record.tasks.every(function (one) {
+      return one.by === undefined && one.closedBy === undefined;
+    }) &&
+      buyerCopy.record.suppliers.every(function (one) { return typeof one === "string"; }) &&
+      buyerCopy.record.owner === undefined && buyerCopy.record.ownerId === undefined,
+    JSON.stringify(buyerCopy.record.suppliers));
+
+  /* The owner's desk reads the whole record: the same case is not two cases. */
+  const ownerCopy = rules.view(record, "owner");
+  ok("the owner reads the whole case, with its follow-ups",
+    ownerCopy.ok === true && ownerCopy.full === true &&
+      ownerCopy.record.tasks.length === 2 && ownerCopy.record === record);
+})();
+
 /* ---- the owner's approval of a collected income's reward: one record per income,
    written by the owner only, naming the exact numbers, and paying nothing ---- */
 (async function () {
@@ -7583,9 +7682,24 @@ ok("the audit trail can be read, and only read",
   ok("the new change types are in the scope table and the channel list is one list",
     ["contact-account-add", "contact-account-remove", "request-supplier-add",
       "request-supplier-remove", "request-offer-add", "request-supplier-note",
+      "case-task-add", "case-task-done", "case-task-cancel",
       "message-review"].every(function (type) {
       return Boolean(scopeRules.CHANGES[type]);
     }) && readFile("irx-command.html").indexOf("data-openchat") > 0);
+  /* A follow-up is a line of the case it names: the account that owns the case
+     writes, closes and drops it, and another account's case is refused — the
+     change, the case it names and the row it lands on are one check. */
+  ok("a follow-up is changed only on the case the account owns",
+    scopeRules.checkChange(A, { type: "case-task-add", caseId: "REQ-1" },
+      { requests: [{ id: "REQ-1", ownerId: "USR-A" }] }).ok === true &&
+    scopeRules.checkChange(A, { type: "case-task-done", caseId: "REQ-1",
+      taskId: "CT-1" }, { requests: [{ id: "REQ-1", ownerId: "USR-A" }] }).ok === true &&
+    scopeRules.checkChange(A, { type: "case-task-cancel", caseId: "REQ-1",
+      taskId: "CT-1" }, { requests: [{ id: "REQ-1", ownerId: "USR-B" }] }).ok === false &&
+    scopeRules.checkChange(A, { type: "case-task-add", caseId: "REQ-NONE" },
+      { requests: [{ id: "REQ-1", ownerId: "USR-A" }] }).ok === false &&
+    scopeRules.checkChange(A, { type: "case-task-add" },
+      { requests: [{ id: "REQ-1", ownerId: "USR-A" }] }).ok === false);
   /* ---- round 41: the structured payment terms and the cheque ---- */
   const payRules = require("../server/paymentterms.js");
   const payCash = payRules.parse({ method: "cash" });
