@@ -112,6 +112,46 @@ Rows **166** and **248** remain partial — the audit of the other scoped lists
 is not finished — and their evidence note now names this fix. No closed item was
 reopened.
 
+## 2b. MFA coverage for every approved role
+
+`server/rbac.js` `SECOND_FACTOR` is owner, manager, finance, compliance and
+trade; sales, supplier and auditor need no second factor. The HTTP test already
+covered the manager (own authenticator, password alone refused, code accepted),
+the trade role had its module test and finance appeared in the PostgreSQL
+restart flow; finance and compliance had no HTTP proof. In `0a54be8` and
+`4c8a82f`:
+
+- `tools/selftest.js`: an added check asserts owner, finance and compliance are
+  on the second-factor list beside the existing trade/sales/supplier/auditor
+  check.
+- `tools/http-test.js` (`identityTest`): for `finance` (Neda Finance) and
+  `compliance` (Kian Compliance): invitation 200, first acceptance without a
+  code answers 428 with `step:"mfa"` and a secret, acceptance with the code
+  activates the account (`active`, `mfa`, `mfaRequired` true), the right
+  password alone is refused 401 with `mfa:true`, password and code sign in with
+  the role and `mfa:true`, and `/api/auth/me` carries the role's rights
+  (`finance`: `cost:verify` present and `account:write` absent; `compliance`:
+  `doc:verify` present and `records:write` absent). The wrong-code path stays
+  checked on the manager invitation in the same test; the route's invitation
+  limit (10 accepted requests per address per hour) is respected exactly.
+
+The first CI run of this addition (`0a54be8`, job `156011908008`, run
+`50561189168`) failed in the HTTP suite because the two roles added six
+`/api/accounts/accept` calls to a test that already used six and the route
+takes ten per address per hour; the test was corrected (`4c8a82f`) to two calls
+per role. CI on `4c8a82f` — job `156013112838`: **GREEN**
+
+Run `50561568300`, job `156013112838` — **success**: `offline-test` 14,
+`stage-b-pg` **157**, `backup-pg` **15**, `stage-b-pg-flow` **69**,
+`browser-test` **327**, `firefox-test` **90**, `outbox-test` **15**; artifact
+`browser-shots` 22 files, 2,731,265 bytes, ID `17339004172`, SHA256
+`9bcbddc84efb406ab367c6af48173a44042b9898844c9eb2c0e70493f83d1030`. The
+Stage A suites passed in the same job (their counts are above the log tail).
+
+Rows **80**, **253** and **254** remain partial only because the owner's own
+second factor (`OWNER_MFA_SECRET`, a key card) is not turned on; their evidence
+notes now name the full coverage. No closed item was reopened.
+
 ## 3. The 321-item table
 
 | Status | Count | Share of 321 |
@@ -143,7 +183,8 @@ One row changed in this round: **174** (partial → complete). Rows 44–55 exce
 
 Every check above ran in GitHub Actions CI on the pushed commits (no shell on
 this device): the job results and counts are from the job logs; the exact
-counts of the Stage A suites in these two jobs were above the tail of the log
-and are recorded only as passed with the job's success. Safari/WebKit and real
+counts of the Stage A suites in the green jobs of this round were above the
+tail of the log and are recorded only as passed with the job's success.
+Safari/WebKit and real
 phone/desktop devices were not run; no real migration, live backup, restore,
 merge, deploy or publishing was done.
