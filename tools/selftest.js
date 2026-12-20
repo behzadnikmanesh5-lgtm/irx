@@ -4845,6 +4845,18 @@ ok("the audit trail can be read, and only read",
       { startsAt: Date.UTC(2026, 11, 16, 10, 0, 0), durationMin: 60 }) === false &&
     meetings.sharedPeople({ participants: [{ accountId: "USR-A" }, { name: "Guest" }] },
       { participants: [{ accountId: "USR-B" }, { name: "guest" }] }) === true &&
+    meetings.sharedPeople({ participants: [{ accountId: "USR-A", name: "Sara" }] },
+      { participants: [{ accountId: "USR-B", name: "Sara" }] }) === false &&
+    meetings.sharedPeople({ participants: [{ accountId: "USR-A", name: "Sara A" }] },
+      { participants: [{ accountId: "USR-A", name: "Sara B" }] }) === true &&
+    meetings.sharedPeople({ participants: [{ accountId: "USR-A", name: "Sara" }] },
+      { participants: [{ name: "Sara" }] }) === false &&
+    meetings.sharedPeople({ participants: [{ name: "Sara" }] },
+      { participants: [{ name: "sara" }] }) === true &&
+    meetings.samePerson({ accountId: "USR-A", name: "Sara" },
+      { accountId: "USR-B", name: "Sara" }) === false &&
+    meetings.samePerson({ accountId: "USR-A", name: "Sara" },
+      { accountId: "USR-A", name: "Other" }) === true &&
     meetings.sharedPeople({ participants: [{ name: "Guest One" }] },
       { participants: [{ name: "Guest Two" }] }) === false &&
     meetings.DOC_KINDS.join(",") === "minutes,agenda,decision,attachment" &&
@@ -5246,6 +5258,78 @@ ok("the audit trail can be read, and only read",
       Object.keys(index).length === 2);
   } catch (err) {
     ok("the durable ownership rules failed (" + err.message + ")", false);
+  }
+})();
+
+/* ---- round 62: the invoice cheques — registered with their number, bank, real
+   due date and amount; a pending cheque reserves the balance; clearing names the
+   collection event and becomes a payment; bouncing names its reason; the hand
+   that records is not the one that confirms, and the same cheque is settled once. */
+(async function () {
+  const invoices = require("../server/invoices.js");
+  try {
+    invoices.attach(null);
+    invoices.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const trade = { role: "trade", id: "USR-TRADE" };
+    const finance = { role: "finance", id: "USR-FIN" };
+    const made = await invoices.create({ dealId: "DEAL-CHQ", currency: "USD",
+      amount: 100000, dueDate: "2027-01-10" }, trade);
+    const invId = String((made.invoice && made.invoice.id) || "");
+    const draftChq = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-1",
+      bank: "Bank Melli", dueDate: "2027-01-05", amount: 40000 }, trade);
+    await invoices.issue({ id: invId }, trade);
+    const badDate = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-BAD",
+      bank: "Bank Melli", dueDate: "2027-02-30", amount: 10000 }, trade);
+    const chq1 = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-1",
+      bank: "Bank Melli", dueDate: "2027-01-05", amount: 40000 }, trade);
+    const chq1Id = String((chq1.cheque && chq1.cheque.id) || "");
+    const dup = await invoices.chequeAdd({ id: invId, chequeNo: "chq-1",
+      bank: "bank melli", dueDate: "2027-01-06", amount: 10000 }, trade);
+    const over = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-OVER",
+      bank: "Bank Melli", dueDate: "2027-01-06", amount: 70000 }, trade);
+    const clearByTrade = await invoices.chequeClear({ id: invId, chequeId: chq1Id,
+      eventId: "COL-1" }, trade);
+    const chq2 = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-2",
+      bank: "Bank Saderat", dueDate: "2027-01-08", amount: 20000 }, owner);
+    const bounceNo = await invoices.chequeBounce({ id: invId,
+      chequeId: chq2.cheque.id }, finance);
+    const bounce = await invoices.chequeBounce({ id: invId,
+      chequeId: chq2.cheque.id, reason: "the bank returned it" }, finance);
+    const cleared = await invoices.chequeClear({ id: invId, chequeId: chq1Id,
+      eventId: "COL-CHQ-1" }, finance);
+    const clearTwice = await invoices.chequeClear({ id: invId, chequeId: chq1Id,
+      eventId: "COL-CHQ-2" }, finance);
+    const pending = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-3",
+      bank: "Bank Sepah", dueDate: "2027-01-09", amount: 10000 }, trade);
+    const voidPending = await invoices.voidInvoice({ id: invId,
+      reason: "not yet" }, owner);
+    const bouncePending = await invoices.chequeBounce({ id: invId,
+      chequeId: pending.cheque.id, reason: "settled another way" }, owner);
+    const after = await invoices.load(invId);
+    ok("an invoice cheque keeps its number, bank, due date and amount, reserves the balance and settles once",
+      draftChq.status === 400 && badDate.status === 400 && chq1.ok === true &&
+      chq1.cheque.status === "pending" && chq1.invoice.pendingCheques === 40000 &&
+      dup.duplicate === true && over.status === 400 && clearByTrade.status === 403 &&
+      bounceNo.status === 400 && bounce.ok === true && bounce.cheque.status === "bounced" &&
+      bounce.cheque.reason === "the bank returned it" && cleared.ok === true &&
+      cleared.invoice.paid === 40000 && cleared.invoice.status === "partially_paid" &&
+      cleared.invoice.pendingCheques === 0 &&
+      cleared.invoice.payments.some(function (p) {
+        return p.id === cleared.paymentId && p.method === "cheque" &&
+          p.eventId === "COL-CHQ-1" && p.amount === 40000;
+      }) &&
+      cleared.invoice.cheques.filter(function (c) { return c.id === chq1Id; })[0].status === "cleared" &&
+      clearTwice.duplicate === true && pending.ok === true &&
+      voidPending.status === 400 && bouncePending.ok === true &&
+      after && after.cheques.length === 3 &&
+      invoices.CHEQUE_STATUSES.join(",") === "pending,cleared,bounced",
+      JSON.stringify([draftChq.status, badDate.status, dup.status, over.status,
+        clearByTrade.status, bounceNo.status, clearTwice.status,
+        voidPending.status]).slice(0, 200));
+    invoices.forget();
+  } catch (err) {
+    ok("the invoice cheque rules failed (" + err.message + ")", false);
   }
 })();
 

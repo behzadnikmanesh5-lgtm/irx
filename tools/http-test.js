@@ -1360,6 +1360,51 @@ async function collectionLedgerTest() {
       (await askC("/api/invoices", { method: "POST", headers: salesHeaders,
         body: JSON.stringify({ action: "pay", id: invId, paymentId: "I-1", amount: 100,
           ref: "R-1", eventId: "H-1" }) })).status === 403);
+    const chqBad = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: invId, chequeNo: "CHQ-HTTP-0",
+        bank: "Bank Melli", dueDate: "2026-02-30", amount: 500 }) });
+    const chqOne = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: invId, chequeNo: "CHQ-HTTP-1",
+        bank: "Bank Melli", dueDate: "2026-03-15", amount: 1000 }) });
+    let chqOneId = "";
+    try { chqOneId = String(JSON.parse(chqOne.text).cheque.id || ""); } catch (err) {}
+    const chqDup = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: invId, chequeNo: "chq-http-1",
+        bank: "bank melli", dueDate: "2026-03-16", amount: 200 }) });
+    const chqOver = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: invId, chequeNo: "CHQ-HTTP-OVER",
+        bank: "Bank Melli", dueDate: "2026-03-16", amount: 2000 }) });
+    const chqBySales = await askC("/api/invoices", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "cheque-add", id: invId, chequeNo: "CHQ-HTTP-S",
+        bank: "Bank Melli", dueDate: "2026-03-16", amount: 100 }) });
+    const chqClearNoEvent = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-clear", id: invId, chequeId: chqOneId }) });
+    const chqClear = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-clear", id: invId, chequeId: chqOneId,
+        eventId: "COL-HTTP-CHQ-1" }) });
+    const chqClearAgain = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-clear", id: invId, chequeId: chqOneId,
+        eventId: "COL-HTTP-CHQ-2" }) });
+    const chqTwo = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: invId, chequeNo: "CHQ-HTTP-2",
+        bank: "Bank Saderat", dueDate: "2026-03-20", amount: 500 }) });
+    const chqBounceNo = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-bounce", id: invId,
+        chequeId: JSON.parse(chqTwo.text).cheque.id }) });
+    const chqBounce = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-bounce", id: invId,
+        chequeId: JSON.parse(chqTwo.text).cheque.id, reason: "returned by the bank" }) });
+    ok("an invoice cheque is registered once, reserves the balance, clears into a payment and bounces with its reason",
+      chqBad.status === 400 && chqOne.status === 200 && chqOneId.indexOf("CHQ-") === 0 &&
+      JSON.parse(chqOne.text).invoice.pendingCheques === 1000 &&
+      chqDup.status === 409 && chqOver.status === 400 && chqBySales.status === 403 &&
+      chqClearNoEvent.status === 400 && chqClear.status === 200 &&
+      JSON.parse(chqClear.text).invoice.paid === 1000 &&
+      JSON.parse(chqClear.text).invoice.status === "partially_paid" &&
+      JSON.parse(chqClear.text).cheque.status === "cleared" &&
+      chqClearAgain.status === 409 && chqBounceNo.status === 400 &&
+      chqBounce.status === 200 && JSON.parse(chqBounce.text).cheque.status === "bounced",
+      chqOne.text.slice(0, 160));
   } catch (err) {
     ok("the collection ledger HTTP test completes", false, err.message);
   } finally {

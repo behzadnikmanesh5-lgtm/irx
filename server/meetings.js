@@ -176,26 +176,31 @@ function localHour(at, tz) {
 }
 
 /* The span and the people of a meeting, for the calendar checks: two meetings
-   clash when their spans overlap and at least one participant is the same
-   account (by account id) or the same named person with no account. */
+   clash when their spans overlap and at least one participant is the same.
+   A person is the account id when one is named: two accounts with the same
+   display name are two people, a name never links to an account, and a name
+   without an account identifies only against another row without one. */
 function spanOf(record) {
   const start = Number(record && record.startsAt) || 0;
   const minutes = Math.min(Math.max(Math.round(Number(record && record.durationMin) || 60), 15), 480);
   return { start: start, end: start + minutes * 60000 };
 }
 
-function peopleKeys(record) {
-  return (record && Array.isArray(record.participants) ? record.participants : [])
-    .map(function (one) {
-      return one && one.accountId ? "a:" + String(one.accountId)
-        : "n:" + String(one && one.name || "").trim().toLowerCase();
-    }).filter(function (one) { return one !== "n:"; });
+function samePerson(left, right) {
+  const la = left && left.accountId ? String(left.accountId) : "";
+  const ra = right && right.accountId ? String(right.accountId) : "";
+  if (la || ra) return Boolean(la && ra && la === ra);
+  const ln = String(left && left.name || "").trim().toLowerCase();
+  const rn = String(right && right.name || "").trim().toLowerCase();
+  return Boolean(ln && ln === rn);
 }
 
 function sharedPeople(left, right) {
-  const mine = peopleKeys(left);
-  const theirs = peopleKeys(right);
-  return mine.some(function (one) { return theirs.indexOf(one) !== -1; });
+  const mine = Array.isArray(left) ? left : ((left && left.participants) || []);
+  const theirs = Array.isArray(right) ? right : ((right && right.participants) || []);
+  return mine.some(function (a) {
+    return theirs.some(function (b) { return samePerson(a, b); });
+  });
 }
 
 function overlaps(left, right) {
@@ -206,12 +211,12 @@ function overlaps(left, right) {
 
 /* The busy spans of the people named, taken from the company's other meetings
    that are not cancelled; the meeting being moved or suggested is left out. */
-function calendarBusy(keys, rows, skipId) {
+function calendarBusy(people, rows, skipId) {
+  const mine = Array.isArray(people) ? people : ((people && people.participants) || []);
   const out = [];
   (rows || []).forEach(function (one) {
     if (!one || one.status === "cancelled" || one.id === skipId) return;
-    const mine = peopleKeys(one);
-    if (!keys.some(function (key) { return mine.indexOf(key) !== -1; })) return;
+    if (!sharedPeople(mine, one)) return;
     const span = spanOf(one);
     if (span.start && span.end > span.start) out.push(span);
   });
@@ -277,25 +282,24 @@ async function suggest(input) {
     return { ok: false, status: 403, permission: "records:own",
       error: "this meeting is not available to this account" };
   }
-  let people = target ? (target.participants || []) : [];
+  let chosen = target ? (target.participants || []) : [];
   if (!target && Array.isArray(body.participants)) {
-    people = body.participants.map(function (one) {
+    chosen = body.participants.map(function (one) {
       const row = one && typeof one === "object" ? one : {};
       return { name: text(row.name, 80), tz: text(row.tz, 60) || "UTC",
         accountId: text(row.accountId, 80) };
     }).filter(function (one) { return one.name || one.accountId; });
   }
-  const keys = peopleKeys({ participants: people });
   const asked = (Array.isArray(body.zones) ? body.zones : []).map(function (one) {
     return tzValid(one) ? String(one) : "";
   }).filter(Boolean);
   const zones = asked.length ? asked
-    : people.map(function (one) { return one && one.tz; }).filter(tzValid);
-  const busy = keys.length ? calendarBusy(keys, rows, target ? target.id : "") : [];
+    : chosen.map(function (one) { return one && one.tz; }).filter(tzValid);
+  const busy = chosen.length ? calendarBusy(chosen, rows, target ? target.id : "") : [];
   const made = propose({ zones: zones.length ? zones : ["UTC"], from: body.from,
     days: body.days, durationMin: body.durationMin, busy: busy });
   return Object.assign({}, made, { meetingId: target ? target.id : "",
-    people: keys.length, busy: busy.length });
+    people: chosen.length, busy: busy.length });
 }
 
 /* The free translation substitute: a phrase glossary and a word-by-word fallback,
@@ -425,8 +429,7 @@ async function create(input) {
      time: the overlapping meetings and the next free slots are reported beside
      it, so the caller can move it. */
   const existing = await every();
-  const keys = peopleKeys(record);
-  const busy = keys.length ? calendarBusy(keys, existing, "") : [];
+  const busy = participants.length ? calendarBusy(participants, existing, "") : [];
   const conflicts = existing.filter(function (one) {
     return one && one.status !== "cancelled" && overlaps(record, one) &&
       sharedPeople(record, one);
@@ -600,7 +603,7 @@ async function act(input) {
         overlaps(candidate, one) && sharedPeople(candidate, one);
     }).map(brief);
     if (clashes.length) {
-      const busyTimes = calendarBusy(peopleKeys(record), all, record.id);
+      const busyTimes = calendarBusy(record.participants, all, record.id);
       const fitting = propose({ zones: record.participants.map(function (one) { return one.tz; }),
         from: nextStart, days: 7, durationMin: nextMin, busy: busyTimes });
       return { ok: false, status: 409, duplicate: true, conflict: true,
@@ -714,6 +717,7 @@ module.exports = {
   localHour: localHour,
   tzValid: tzValid,
   overlaps: overlaps,
+  samePerson: samePerson,
   sharedPeople: sharedPeople,
   spanOf: spanOf,
   forget: forget

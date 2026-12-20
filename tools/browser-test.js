@@ -1410,11 +1410,14 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the sanctions list is read from the server with no error shown",
     loaded && loadedOut && loadedOut.err === "" &&
     loadedOut.width <= loadedOut.inner + 1, JSON.stringify(loadedOut));
-  /* the finance page holds the periodic summary form */
+  /* the finance page holds the periodic summary and the invoice cheque forms */
   await page.ev("location.hash = '#/finance'");
   const finReady = await page.waitFor("document.getElementById('finSumForm') !== null && " +
-    "document.getElementById('finSumOut') !== null", 8000);
-  ok(label + ": the finance page holds the periodic summary form and its answer area",
+    "document.getElementById('finSumOut') !== null && " +
+    "document.getElementById('chequeForm') !== null && " +
+    "document.getElementById('chqInv') !== null && " +
+    "document.getElementById('chqAct') !== null", 8000);
+  ok(label + ": the finance page holds the periodic summary and the invoice cheque forms",
     finReady);
   await page.ev("location.hash = '#/negotiations'");
   await page.waitFor("document.querySelector('#negOpenForm') !== null", 8000);

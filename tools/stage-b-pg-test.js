@@ -1551,6 +1551,64 @@ async function main() {
       }),
       JSON.stringify([pgInv.status, pgInvIssue.status, pgInvPay.status, pgInvPayAgain.status,
         pgInvVoid.status, pgInvVoidTwice.status]).slice(0, 160));
+    const pgChqInv = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000007", currency: "USD",
+        amount: 300000, dueDate: "2027-02-20" }) });
+    const pgChqInvId = String((pgChqInv.body && pgChqInv.body.invoice &&
+      pgChqInv.body.invoice.id) || "");
+    await ask(port, "/api/invoices", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "issue", id: pgChqInvId }) });
+    const pgChq1 = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-add", id: pgChqInvId, chequeNo: "PG-CHQ-1",
+        bank: "Bank Melli", dueDate: "2027-02-15", amount: 120000 }) });
+    const pgChq1Id = String((pgChq1.body && pgChq1.body.cheque &&
+      pgChq1.body.cheque.id) || "");
+    const pgChqDup = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-add", id: pgChqInvId, chequeNo: "pg-chq-1",
+        bank: "bank melli", dueDate: "2027-02-16", amount: 1000 }) });
+    const pgChq2 = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-add", id: pgChqInvId, chequeNo: "PG-CHQ-2",
+        bank: "Bank Saderat", dueDate: "2027-02-17", amount: 80000 }) });
+    const pgChq2Id = String((pgChq2.body && pgChq2.body.cheque &&
+      pgChq2.body.cheque.id) || "");
+    const pgChqBounceNo = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-bounce", id: pgChqInvId,
+        chequeId: pgChq2Id }) });
+    const pgChqBounce = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-bounce", id: pgChqInvId,
+        chequeId: pgChq2Id, reason: "PG bank returned it" }) });
+    const pgChqClear = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-clear", id: pgChqInvId,
+        chequeId: pgChq1Id, eventId: "COL-PG-CHQ-1" }) });
+    const pgChqClearTwice = await ask(port, "/api/invoices", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "cheque-clear", id: pgChqInvId,
+        chequeId: pgChq1Id, eventId: "COL-PG-CHQ-2" }) });
+    const pgChqMeta = await one("select value from meta where key = $1",
+      ["irx:invoice:" + pgChqInvId]);
+    ok("invoice cheques are kept in Postgres with their settlement and a cleared cheque becomes a payment",
+      pgChqInv.status === 200 && pgChqInvId.indexOf("INV-") === 0 &&
+      pgChq1.status === 200 && pgChq1.body.invoice.pendingCheques === 120000 &&
+      pgChqDup.status === 409 && pgChqBounceNo.status === 400 &&
+      pgChqBounce.status === 200 && pgChqBounce.body.cheque.status === "bounced" &&
+      pgChqClear.status === 200 && pgChqClear.body.invoice.paid === 120000 &&
+      pgChqClear.body.invoice.status === "partially_paid" &&
+      pgChqClear.body.invoice.pendingCheques === 0 &&
+      pgChqClear.body.invoice.payments.some(function (one) {
+        return one.method === "cheque" && one.eventId === "COL-PG-CHQ-1";
+      }) && pgChqClearTwice.status === 409 && Boolean(pgChqMeta) &&
+      String(pgChqMeta.value).indexOf('"chequeNo":"PG-CHQ-1"') >= 0 &&
+      String(pgChqMeta.value).indexOf('"status":"cleared"') >= 0 &&
+      String(pgChqMeta.value).indexOf('"reason":"PG bank returned it"') >= 0,
+      JSON.stringify([pgChqInv.status, pgChq1.status, pgChqDup.status,
+        pgChqBounce.status, pgChqClear.status, pgChqClearTwice.status]).slice(0, 180));
     const pgInvMeta = await one("select value from meta where key = $1", ["irx:invoice:" + pgInvId]);
     ok("the invoice and its payment are rows in Postgres meta",
       Boolean(pgInvMeta) && String(pgInvMeta.value).indexOf('"id":"PAY-PG-1"') >= 0 &&
@@ -1850,6 +1908,9 @@ async function main() {
       actions.indexOf("contract.archive") >= 0 &&
       actions.indexOf("meeting.docAdd") >= 0 &&
       actions.indexOf("meeting.reschedule") >= 0 &&
+      actions.indexOf("invoice.chequeAdd") >= 0 &&
+      actions.indexOf("invoice.chequeClear") >= 0 &&
+      actions.indexOf("invoice.chequeBounce") >= 0 &&
       actions.indexOf("market.import") >= 0 &&
       actions.indexOf("market.import.approve") >= 0 &&
       actions.indexOf("market.price") >= 0 &&
@@ -2449,6 +2510,22 @@ async function main() {
       JSON.stringify([seedBuyersAll.length, seedTasksAll.length]).slice(0, 140));
     const pgInvStill = await ask(port2, "/api/invoices?deal=DEAL-000005",
       { headers: { cookie: ownerCookie } });
+    const pgChqStill = await ask(port2, "/api/invoices?deal=DEAL-000007",
+      { headers: { cookie: ownerCookie } });
+    ok("the invoice cheque and its settled payment read back after the restart on PostgreSQL",
+      pgChqStill.status === 200 &&
+      (pgChqStill.body.invoices || []).some(function (one) {
+        return one.id === pgChqInvId && one.paid === 120000 &&
+          one.status === "partially_paid" &&
+          one.cheques.some(function (c) {
+            return c.chequeNo === "PG-CHQ-1" && c.status === "cleared" &&
+              c.paymentId && c.eventId === "COL-PG-CHQ-1";
+          }) &&
+          one.cheques.some(function (c) {
+            return c.chequeNo === "PG-CHQ-2" && c.status === "bounced" &&
+              c.reason === "PG bank returned it";
+          });
+      }), pgChqStill.text.slice(0, 200));
     const pgLedgerStill = await ask(port2, "/api/collections?deal=DEAL-000007",
       { headers: { cookie: ownerCookie } });
     const pgRateStill = await ask(port2, "/api/rates", { headers: { cookie: ownerCookie } });

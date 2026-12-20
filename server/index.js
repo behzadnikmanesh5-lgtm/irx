@@ -2491,8 +2491,10 @@ async function handler(req, res) {
       return;
     }
     const invAction = String((invBody && invBody.action) || "");
-    if (["create", "issue", "pay", "void"].indexOf(invAction) === -1) {
-      sendJSON(res, 400, { ok: false, error: "action must be create, issue, pay or void" });
+    if (["create", "issue", "pay", "void", "cheque-add", "cheque-clear", "cheque-bounce"]
+        .indexOf(invAction) === -1) {
+      sendJSON(res, 400, { ok: false,
+        error: "action must be create, issue, pay, void, cheque-add, cheque-clear or cheque-bounce" });
       return;
     }
     const invShared = Object.assign({}, invBody, { who: invWho, by: actorName(req) });
@@ -2501,6 +2503,9 @@ async function handler(req, res) {
       if (invAction === "create") made = await store.invoiceCreate(invShared);
       else if (invAction === "issue") made = await store.invoiceIssue(invShared);
       else if (invAction === "pay") made = await store.invoicePay(invShared);
+      else if (invAction === "cheque-add") made = await store.invoiceChequeAdd(invShared);
+      else if (invAction === "cheque-clear") made = await store.invoiceChequeClear(invShared);
+      else if (invAction === "cheque-bounce") made = await store.invoiceChequeBounce(invShared);
       else made = await store.invoiceVoid(invShared);
       sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
     } catch (err) {

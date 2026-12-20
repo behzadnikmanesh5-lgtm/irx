@@ -1870,6 +1870,21 @@ async function invoicePay(input) {
   return invoices.pay(body, body.who || {});
 }
 
+async function invoiceChequeAdd(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.chequeAdd(body, body.who || {});
+}
+
+async function invoiceChequeClear(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.chequeClear(body, body.who || {});
+}
+
+async function invoiceChequeBounce(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return invoices.chequeBounce(body, body.who || {});
+}
+
 async function invoiceVoid(input) {
   const body = input && typeof input === "object" ? input : {};
   return invoices.voidInvoice(body, body.who || {});
@@ -2661,6 +2676,9 @@ module.exports = {
   invoiceCreate: guarded(invoiceCreate),
   invoiceIssue: guarded(invoiceIssue),
   invoicePay: guarded(invoicePay),
+  invoiceChequeAdd: guarded(invoiceChequeAdd),
+  invoiceChequeClear: guarded(invoiceChequeClear),
+  invoiceChequeBounce: guarded(invoiceChequeBounce),
   invoiceVoid: guarded(invoiceVoid),
   sessionEnd: guarded(sessionEnd),
   sessionRevokeAll: guarded(sessionRevokeAll),

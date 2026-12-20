@@ -1087,7 +1087,13 @@
     finHint: "A reading of the ledgers, the invoices and the commission payments for one period, by currency. Nothing is paid and no record is changed.",
     finFrom: "From (YYYY-MM-DD)", finTo: "To (YYYY-MM-DD)", finLoad: "Read the period",
     finReceived: "Received", finOutstanding: "Outstanding", finInvoiced: "Invoiced",
-    finPaidOut: "Paid out"
+    finPaidOut: "Paid out",
+    chqT: "Invoice cheques",
+    chqHint: "A cheque holds the unpaid balance until it is settled: a cleared cheque names the collection event and becomes a payment; a bounced cheque names its reason. The same number and bank twice is refused.",
+    chqInv: "Invoice id", chqAct: "Cheque action", chqId: "Cheque id",
+    chqNo: "Cheque number", chqBank: "Bank", chqDue: "Cheque due date",
+    chqAmount: "Cheque amount (minor unit)", chqEvent: "Collection event id (clear)",
+    chqNote: "Reference / reason (bounce)", chqSubmit: "Submit the cheque"
   });
   Object.assign(MORE.fa, {
     heldForOwner: "کنار گذاشته برای مالک", sanctionHold: "نگه‌داشته با نشان تحریم",
@@ -1137,7 +1143,13 @@
     finHint: "خوانشی از دفترهای وصول، صورتحساب‌ها و پرداخت‌های کمیسیون برای یک دوره، به تفکیک ارز. چیزی پرداخت نمی‌شود و رکوردی تغییر نمی‌کند.",
     finFrom: "از (YYYY-MM-DD)", finTo: "تا (YYYY-MM-DD)", finLoad: "خواندن دوره",
     finReceived: "دریافتی", finOutstanding: "باقی‌مانده", finInvoiced: "صورتحساب‌شده",
-    finPaidOut: "پرداخت‌شده"
+    finPaidOut: "پرداخت‌شده",
+    chqT: "چک‌های صورتحساب",
+    chqHint: "چک تا تسویه، ماندهٔ پرداخت‌نشده را نگه می‌دارد: چک وصول‌شده رویداد وصول را نام می‌برد و پرداخت می‌شود؛ چک برگشتی دلیل می‌خواهد. همان شماره و بانک دو بار پذیرفته نیست.",
+    chqInv: "شناسهٔ صورتحساب", chqAct: "اقدام چک", chqId: "شناسهٔ چک",
+    chqNo: "شمارهٔ چک", chqBank: "بانک", chqDue: "سررسید چک",
+    chqAmount: "مبلغ چک (کم‌ترین یکا)", chqEvent: "شناسهٔ رویداد وصول (وصول)",
+    chqNote: "مرجع / دلیل (برگشت)", chqSubmit: "ثبت چک"
   });
   Object.assign(MORE.en, {
     tickets: "Support tickets",
@@ -3248,6 +3260,39 @@
       "<button class='btn gold wide' type='submit'>" +
       esc(pick({ fa: "ثبت پیش‌نویس صورتحساب", en: "Draft invoice" })) + "</button>" +
       "</form></section>" +
+      /* The cheques of an invoice (server/invoices.js): a pending cheque holds
+         the unpaid balance; clearing names its collection event and becomes a
+         payment; bouncing names its reason. The server decides every rule. */
+      "<section class='panel'><div class='head'><h2>" + esc(t("chqT")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("chqHint")) + "</p>" +
+      "<form id='chequeForm'>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(t("chqInv")) + "</span>" +
+      "<input id='chqInv' required /></label>" +
+      "<label class='field'><span>" + esc(t("chqAct")) + "</span><select id='chqAct'>" +
+      ["add", "clear", "bounce"].map(function (one) {
+        return "<option value='" + one + "'>" + one + "</option>";
+      }).join("") + "</select></label></div>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(t("chqId")) + "</span>" +
+      "<input id='chqId' /></label>" +
+      "<label class='field'><span>" + esc(t("chqNo")) + "</span>" +
+      "<input id='chqNo' /></label></div>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(t("chqBank")) + "</span>" +
+      "<input id='chqBank' /></label>" +
+      "<label class='field'><span>" + esc(t("chqDue")) + "</span>" +
+      "<input id='chqDue' type='date' /></label></div>" +
+      "<div class='row'>" +
+      "<label class='field'><span>" + esc(t("chqAmount")) + "</span>" +
+      "<input id='chqAmount' inputmode='numeric' /></label>" +
+      "<label class='field'><span>" + esc(t("chqEvent")) + "</span>" +
+      "<input id='chqEvent' /></label></div>" +
+      "<label class='field'><span>" + esc(t("chqNote")) + "</span>" +
+      "<input id='chqNote' /></label>" +
+      "<p class='err' id='chqErr'></p>" +
+      "<button class='btn gold wide' type='submit'>" + esc(t("chqSubmit")) + "</button>" +
+      "</form></section>" +
       /* The representative's commission payment: the approved share and the real
          deposit that settles it, read and recorded through /api/rep-payments. The
          server decides the state and the right; the page never shows "paid"
@@ -3626,9 +3671,15 @@
         actions += "<button class='btn' type='button' data-inv-void='" + esc(one.id) + "'>" +
           esc(pick({ fa: "ابطال", en: "Void" })) + "</button>";
       }
+      var chqs = (one.cheques || []).map(function (c) {
+        return "<br><small>" + esc(c.id) + " · " + esc(c.chequeNo) + " · " + esc(c.bank) +
+          " · " + esc(c.dueDate) + " · " + esc(money(c.amount)) + " · " + esc(c.status) +
+          (c.reason ? " · " + esc(c.reason) : "") + "</small>";
+      }).join("");
       return "<tr><td><b>" + esc(one.id) + "</b>" + invoiceTruth(one) +
         (one.dueDate ? "<br><small>" + esc(one.dueDate) + "</small>" : "") +
         (one.voidReason ? "<br><small>" + esc(one.voidReason) + "</small>" : "") +
+        chqs +
         "</td><td>" + esc(one.dealId) + "</td><td>" + esc(money(one.amount)) + " " +
         esc(one.currency) + "<br><small>" + esc(pick({ fa: "مانده", en: "balance" })) +
         ": " + esc(money(one.balance)) + "</small></td><td>" + esc(money(one.paid)) +
@@ -3831,6 +3882,33 @@
         }
         if (form) form.reset();
         invoicePrefill();
+        invoiceLoad();
+      }).catch(function () { if (err) err.textContent = t("notReachable"); });
+    });
+    var chqForm = document.getElementById("chequeForm");
+    if (chqForm) chqForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = document.getElementById("chqErr");
+      if (err) err.textContent = "";
+      var act = (document.getElementById("chqAct") || {}).value || "add";
+      var code = act === "add" ? "cheque-add" : (act === "clear" ? "cheque-clear" : "cheque-bounce");
+      var body = { action: code, id: (document.getElementById("chqInv") || {}).value || "",
+        chequeId: (document.getElementById("chqId") || {}).value || "",
+        chequeNo: (document.getElementById("chqNo") || {}).value || "",
+        bank: (document.getElementById("chqBank") || {}).value || "",
+        dueDate: (document.getElementById("chqDue") || {}).value || "",
+        amount: Number((document.getElementById("chqAmount") || {}).value),
+        eventId: (document.getElementById("chqEvent") || {}).value || "",
+        ref: (document.getElementById("chqNote") || {}).value || "",
+        reason: (document.getElementById("chqNote") || {}).value || "" };
+      fetch("/api/invoices", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify(body) }).then(readJSON).then(function (data) {
+        if (!data || !data.ok) {
+          if (err) err.textContent = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
+          return;
+        }
+        if (chqForm) chqForm.reset();
         invoiceLoad();
       }).catch(function () { if (err) err.textContent = t("notReachable"); });
     });

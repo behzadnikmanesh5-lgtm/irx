@@ -12,12 +12,17 @@
    - the balance and the status are computed from the payments and from nothing
      else. Nothing here collects or pays money: the collection ledger is the money. */
 
+/* The invoice register also carries its cheques: a pending cheque holds the
+   unpaid balance, clearing it names the collection-ledger event it came from
+   and becomes a payment, and bouncing it names its reason. */
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
 
 const PREFIX = "irx:invoice:";
 const STATUSES = ["draft", "issued", "partially_paid", "paid", "void"];
+const CHEQUE_STATUSES = ["pending", "cleared", "bounced"];
+const MAX_CHEQUES = 50;
 const KEEP = 200;
 
 let pool = null;
@@ -38,6 +43,27 @@ function text(value, max) {
 function whole(value) {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/* A due date is a real calendar day written YYYY-MM-DD. */
+function dayOf(value) {
+  const day = text(value, 10);
+  if (!day) return "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const made = new Date(day + "T00:00:00.000Z");
+  if (isNaN(made.getTime()) || made.toISOString().slice(0, 10) !== day) return null;
+  return day;
+}
+
+function chequeIdOf() {
+  return "CHQ-" + nowMs().toString(36).toUpperCase() + "-" +
+    crypto.randomBytes(2).toString("hex").toUpperCase();
+}
+
+function pendingChequesOf(record) {
+  return (record.cheques || []).filter(function (one) {
+    return one && one.status === "pending";
+  }).reduce(function (sum, one) { return sum + (Number(one.amount) || 0); }, 0);
 }
 
 function idOf() {
@@ -123,6 +149,8 @@ function view(record) {
     status: statusOf(record), paid: paid,
     balance: Math.max(Number(record.amount || 0) - paid, 0),
     payments: (record.payments || []).map(function (one) { return Object.assign({}, one); }),
+    cheques: (record.cheques || []).map(function (one) { return Object.assign({}, one); }),
+    pendingCheques: pendingChequesOf(record),
     voidReason: record.voidReason || "", by: record.by,
     created: record.created, updated: record.updated,
     history: (record.history || []).slice(0, 20) };
@@ -145,7 +173,7 @@ async function create(input, who) {
   const at = nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "owner";
   const record = { id: idOf(), dealId: dealId, currency: currency, amount: amount,
-    dueDate: dueDate, status: "draft", payments: [], voidReason: "",
+    dueDate: dueDate, status: "draft", payments: [], cheques: [], voidReason: "",
     by: by, created: at, updated: at,
     history: [{ at: at, by: by, what: "draft", note: amount + " " + currency }] };
   const audit = [entry("invoice.create", record, { after: { dealId: dealId,
@@ -215,6 +243,143 @@ async function pay(input, who) {
   return { ok: true, invoice: view(record), paymentId: paymentId, storage: mode(), audit: audit };
 }
 
+/* A cheque on an issued invoice: its number, bank, due date and amount, holding
+   the unpaid balance until it is settled. Recording it is the finance writer's
+   act (cost:write); clearing or bouncing it is a confirmation (cost:verify), so
+   the hand that records is not the one that confirms. */
+async function chequeAdd(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || {};
+  if (!rbac.allows(actor.role, "cost:write")) return denied("cost:write");
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown invoice" };
+  const state = statusOf(record);
+  if (state === "draft" || state === "void") {
+    return { ok: false, error: "a " + state + " invoice takes no cheque" };
+  }
+  const chequeNo = text(body.chequeNo, 40);
+  if (!chequeNo) return { ok: false, error: "a cheque names its number" };
+  const bank = text(body.bank, 120);
+  if (!bank) return { ok: false, error: "a cheque names its bank" };
+  const dueDate = dayOf(body.dueDate);
+  if (!dueDate) return { ok: false, error: "a cheque names its due date (YYYY-MM-DD)" };
+  const amount = whole(body.amount);
+  if (amount === null) return { ok: false, error: "the cheque amount is an integer above zero, in the minor unit" };
+  const cheques = Array.isArray(record.cheques) ? record.cheques : [];
+  if (cheques.length >= MAX_CHEQUES) {
+    return { ok: false, error: "an invoice keeps at most " + MAX_CHEQUES + " cheques" };
+  }
+  const twin = cheques.filter(function (one) {
+    return one && String(one.chequeNo || "").toLowerCase() === chequeNo.toLowerCase() &&
+      String(one.bank || "").toLowerCase() === bank.toLowerCase();
+  })[0];
+  if (twin) {
+    return { ok: false, duplicate: true,
+      error: "this cheque number and bank is already recorded (" + twin.id + ")" };
+  }
+  const reserved = paidOf(record) + pendingChequesOf(record);
+  if (reserved + amount > Number(record.amount || 0)) {
+    return { ok: false, error: "the cheque would carry the invoice past its amount" };
+  }
+  const at = nowMs();
+  const by = text(body.by, 80) || text(actor.id, 80) || "finance";
+  const cheque = { id: chequeIdOf(), chequeNo: chequeNo, bank: bank, dueDate: dueDate,
+    amount: amount, status: "pending", by: by, at: at, clearedAt: 0, clearedBy: "",
+    paymentId: "", eventId: "", bouncedAt: 0, bouncedBy: "", reason: "" };
+  record.cheques = cheques.concat([cheque]);
+  record.updated = at;
+  record.history.unshift({ at: at, by: by, what: "cheque", note: cheque.id + " " +
+    chequeNo + " " + bank + " " + dueDate + " " + amount });
+  const audit = [entry("invoice.chequeAdd", record, {
+    after: { chequeId: cheque.id, chequeNo: chequeNo, bank: bank, dueDate: dueDate,
+      amount: amount }, note: chequeNo })];
+  await save(record, audit);
+  return { ok: true, invoice: view(record), cheque: Object.assign({}, cheque),
+    storage: mode(), audit: audit };
+}
+
+function chequeOf(record, body) {
+  const chequeId = text(body.chequeId, 80);
+  return (record.cheques || []).filter(function (one) {
+    return one && (String(one.id) === chequeId ||
+      (!chequeId && String(one.chequeNo) === text(body.chequeNo, 40)));
+  })[0] || null;
+}
+
+async function chequeClear(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || {};
+  if (!rbac.allows(actor.role, "cost:verify")) return denied("cost:verify");
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown invoice" };
+  const cheque = chequeOf(record, body);
+  if (!cheque) return { ok: false, status: 404, error: "unknown cheque" };
+  if (cheque.status !== "pending") {
+    return { ok: false, duplicate: true, error: "this cheque is already " + cheque.status };
+  }
+  const state = statusOf(record);
+  if (state === "draft" || state === "void") {
+    return { ok: false, error: "a " + state + " invoice takes no cleared cheque" };
+  }
+  const eventId = text(body.eventId, 80);
+  if (!eventId) {
+    return { ok: false, error: "a cleared cheque names the collection-ledger event it came from" };
+  }
+  const ref = text(body.ref, 120) || cheque.chequeNo;
+  if (paidOf(record) + Number(cheque.amount || 0) > Number(record.amount || 0)) {
+    return { ok: false, error: "the cleared cheque would exceed the invoice amount" };
+  }
+  const at = Number(body.at) || nowMs();
+  const by = text(body.by, 80) || text(actor.id, 80) || "finance";
+  const paymentId = "PAY-" + cheque.id;
+  cheque.status = "cleared";
+  cheque.clearedAt = at;
+  cheque.clearedBy = by;
+  cheque.paymentId = paymentId;
+  cheque.eventId = eventId;
+  record.payments = record.payments || [];
+  record.payments.unshift({ id: paymentId, at: at, amount: Number(cheque.amount || 0),
+    ref: ref, eventId: eventId, by: by, chequeId: cheque.id, method: "cheque" });
+  record.updated = at;
+  record.history.unshift({ at: at, by: by, what: "cheque cleared", note: cheque.id +
+    " " + cheque.chequeNo + " event " + eventId });
+  const audit = [entry("invoice.chequeClear", record, {
+    after: { chequeId: cheque.id, paymentId: paymentId, amount: cheque.amount,
+      eventId: eventId }, note: ref })];
+  await save(record, audit);
+  return { ok: true, invoice: view(record), cheque: Object.assign({}, cheque),
+    paymentId: paymentId, storage: mode(), audit: audit };
+}
+
+async function chequeBounce(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || {};
+  if (!rbac.allows(actor.role, "cost:verify")) return denied("cost:verify");
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown invoice" };
+  const cheque = chequeOf(record, body);
+  if (!cheque) return { ok: false, status: 404, error: "unknown cheque" };
+  if (cheque.status !== "pending") {
+    return { ok: false, duplicate: true, error: "this cheque is already " + cheque.status };
+  }
+  const reason = text(body.reason || body.why, 300);
+  if (!reason) return { ok: false, error: "bouncing a cheque needs its reason" };
+  const at = Number(body.at) || nowMs();
+  const by = text(body.by, 80) || text(actor.id, 80) || "finance";
+  cheque.status = "bounced";
+  cheque.bouncedAt = at;
+  cheque.bouncedBy = by;
+  cheque.reason = reason;
+  record.updated = at;
+  record.history.unshift({ at: at, by: by, what: "cheque bounced", note: cheque.id +
+    " " + cheque.chequeNo + ": " + reason });
+  const audit = [entry("invoice.chequeBounce", record, {
+    after: { chequeId: cheque.id, status: "bounced" }, note: reason })];
+  await save(record, audit);
+  return { ok: true, invoice: view(record), cheque: Object.assign({}, cheque),
+    storage: mode(), audit: audit };
+}
+
 async function voidInvoice(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || {};
@@ -229,6 +394,9 @@ async function voidInvoice(input, who) {
   }
   if (paidOf(record) > 0) {
     return { ok: false, error: "an invoice that took a payment is not voided" };
+  }
+  if (pendingChequesOf(record) > 0) {
+    return { ok: false, error: "an invoice with a pending cheque is not voided" };
   }
   const reason = text(body.reason, 300);
   if (!reason) return { ok: false, error: "voiding an invoice needs its reason" };
@@ -259,6 +427,8 @@ function forget() {
   invoices.clear();
 }
 
-module.exports = { PREFIX: PREFIX, STATUSES: STATUSES, mode: mode, attach: attach,
+module.exports = { PREFIX: PREFIX, STATUSES: STATUSES, CHEQUE_STATUSES: CHEQUE_STATUSES,
+  MAX_CHEQUES: MAX_CHEQUES, mode: mode, attach: attach,
   load: load, every: every, view: view, create: create, issue: issue, pay: pay,
+  chequeAdd: chequeAdd, chequeClear: chequeClear, chequeBounce: chequeBounce,
   voidInvoice: voidInvoice, list: list, statusOf: statusOf, forget: forget };
