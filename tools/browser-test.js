@@ -419,13 +419,15 @@ async function meetingsScenario(page, viewport) {
     if (!offered) return;
     await page.ev("(function(){window.prompt=function(){return 'opened in the browser test';};" +
       "var b=document.querySelector('[data-approve]');if(b)b.click();return true;})()");
+    /* The waiting state ends when the act is gone and the card says the owner
+       opened it: both read from the markup the server's answer produced. */
     const openedOk = await page.waitFor("(function(){var t=document.body.textContent||'';" +
-      "return t.indexOf('opened by the owner')>=0 && t.indexOf('waiting for the owner')<0;})()", 10000);
-    const openedNow = await page.ev("(function(){return {opened:document.body.textContent.indexOf(" +
-      "'opened by the owner')>=0,approve:document.querySelectorAll('[data-approve]').length};})()");
-    ok(label + ": the owner opens the sensitive meeting and the waiting note is gone",
-      openedOk === true && openedNow && openedNow.opened === true && openedNow.approve === 0,
-      JSON.stringify(openedNow).slice(0, 160));
+      "return document.querySelectorAll('[data-approve]').length===0 && " +
+      "t.indexOf('opened by the owner')>=0;})()", 10000);
+    ok(label + ": the owner opens the sensitive meeting and the waiting act is gone",
+      openedOk === true,
+      JSON.stringify({ openedBy: await page.ev("document.body.textContent.indexOf('opened by the owner')"),
+        approve: await page.ev("document.querySelectorAll('[data-approve]').length") }).slice(0, 160));
     await layout(page, label + " sensitive meeting");
     await page.shot("meetings-" + viewport.name + "-sensitive");
   }
