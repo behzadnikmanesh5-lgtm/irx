@@ -2015,6 +2015,63 @@ async function ownerListsTest() {
     ok("the free translation substitute answers with its method and limit named",
       mtgTr.status === 200 && mtgTr.body.method === "glossary" &&
       mtgTr.body.text.indexOf("قیمت") >= 0 && mtgTr.body.note.length > 0);
+    /* ---- round 59: a sensitive meeting waits for the owner. Created waiting, it
+       takes no invitation and no reminder; a sales account cannot open it; the
+       owner opens it once, and only then does the invitation go out. ---- */
+    const mtgSensitive = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Sensitive price room",
+        startsAt: Date.now() + 2 * 86400000, timezone: "UTC", durationMin: 45,
+        sensitive: true, sensitiveReason: "a price is on the table",
+        participants: [{ name: "Sensitive Guest", tz: "Europe/Berlin" }] }) });
+    const sensitiveId = String((mtgSensitive.body.meeting || {}).id || "");
+    ok("a sensitive meeting is created waiting for the owner",
+      mtgSensitive.status === 200 && sensitiveId.indexOf("MTG-") === 0 &&
+      mtgSensitive.body.meeting.status === "awaiting_owner" &&
+      mtgSensitive.body.meeting.sensitive === true &&
+      mtgSensitive.body.meeting.awaitingOwner === true &&
+      mtgSensitive.body.meeting.approval === null,
+      mtgSensitive.text.slice(0, 160));
+    const sensitiveInvite = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", id: sensitiveId,
+        participants: [{ name: "Second Guest", tz: "UTC" }] }) });
+    const sensitiveRemind = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remind", id: sensitiveId }) });
+    ok("a meeting that waits for the owner takes no invitation and sends no reminder",
+      sensitiveInvite.status === 409 && sensitiveInvite.body.awaitingOwner === true &&
+      sensitiveRemind.status === 409,
+      [sensitiveInvite.status, sensitiveRemind.status].join(","));
+    const sensitiveSales = await askL("/api/meetings", { method: "POST", headers: a,
+      body: JSON.stringify({ action: "approve", id: sensitiveId }) });
+    ok("a sales account does not open a sensitive meeting",
+      sensitiveSales.status === 403, sensitiveSales.text.slice(0, 140));
+    const sensitiveOpen = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: sensitiveId,
+        note: "the owner read the price" }) });
+    const sensitiveAgain = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: sensitiveId }) });
+    ok("the owner opens it once, and the record keeps who and when",
+      sensitiveOpen.status === 200 &&
+      sensitiveOpen.body.meeting.status === "scheduled" &&
+      sensitiveOpen.body.meeting.awaitingOwner === false &&
+      sensitiveOpen.body.meeting.approval.by === "USR-OWNER" &&
+      sensitiveOpen.body.meeting.approval.note === "the owner read the price" &&
+      sensitiveAgain.status === 409,
+      [sensitiveOpen.status, sensitiveAgain.status].join(","));
+    const sensitiveAfter = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", id: sensitiveId,
+        participants: [{ name: "Second Guest", tz: "UTC" }] }) });
+    ok("once the owner has opened it, the meeting takes its invitation",
+      sensitiveAfter.status === 200 && sensitiveAfter.body.added === 1,
+      sensitiveAfter.text.slice(0, 140));
+    const plainMeeting = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Plain desk meeting",
+        startsAt: Date.now() + 3 * 86400000, timezone: "UTC" }) });
+    const plainApprove = await askL("/api/meetings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: String((plainMeeting.body.meeting || {}).id || "") }) });
+    ok("a meeting that is not sensitive is scheduled at once and needs no approval",
+      plainMeeting.status === 200 && plainMeeting.body.meeting.status === "scheduled" &&
+      plainMeeting.body.meeting.sensitive === false && plainApprove.status === 400,
+      [plainMeeting.status, plainApprove.status].join(","));
     const mtgCancelNo = await askL("/api/meetings", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "cancel", id: mtgId }) });
     const mtgCancel = await askL("/api/meetings", { method: "POST", headers: owner,

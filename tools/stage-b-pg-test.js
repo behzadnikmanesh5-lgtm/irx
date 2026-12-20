@@ -1630,11 +1630,39 @@ async function main() {
       JSON.stringify([pgMeetTen.status, pgMeetTenId,
         pgMeetTen.body && pgMeetTen.body.meeting &&
         (pgMeetTen.body.meeting.participants || []).length]).slice(0, 200));
+    /* A sensitive meeting on PostgreSQL: created waiting, refused an invitation,
+       opened by the owner with its note — all three before the restart, so the
+       approval itself has to come back from the database. */
+    const pgSensitive = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", title: "PG sensitive room",
+        startsAt: Date.now() + 5 * 3600000, timezone: "UTC", sensitive: true,
+        sensitiveReason: "a price is on the table",
+        participants: [{ name: "PG Sensitive Guest", tz: "Europe/Berlin" }] }) });
+    const pgSensitiveId = String((pgSensitive.body && pgSensitive.body.meeting &&
+      pgSensitive.body.meeting.id) || "");
+    const pgSensitiveInvite = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "invite", id: pgSensitiveId,
+        participants: [{ name: "PG Late Guest", tz: "UTC" }] }) });
+    const pgSensitiveOpen = await ask(port, "/api/meetings", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "approve", id: pgSensitiveId,
+        note: "the owner read the price on PG" }) });
+    ok("a sensitive meeting waits on PostgreSQL and the owner opens it once",
+      pgSensitive.status === 200 && pgSensitiveId.indexOf("MTG-") === 0 &&
+      pgSensitive.body.meeting.status === "awaiting_owner" &&
+      pgSensitiveInvite.status === 409 && pgSensitiveInvite.body.awaitingOwner === true &&
+      pgSensitiveOpen.status === 200 &&
+      pgSensitiveOpen.body.meeting.status === "scheduled" &&
+      pgSensitiveOpen.body.meeting.approval &&
+      pgSensitiveOpen.body.meeting.approval.note === "the owner read the price on PG",
+      JSON.stringify([pgSensitive.status, pgSensitiveInvite.status,
+        pgSensitiveOpen.status]).slice(0, 160));
     const pgMeetInvite = await ask(port, "/api/meetings", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "invite", id: pgMeetId,
-        participants: [{ name: "PG Second", role: "attendee", tz: "UTC" }] }) });
-    const pgMeetPropose = await ask(port, "/api/meetings", { method: "POST",
+        participants: [{ name: "PG Second", role: "attendee", tz: "UTC" }] }) });    const pgMeetPropose = await ask(port, "/api/meetings", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "propose", zones: ["Asia/Tehran", "Europe/Berlin"] }) });
     const pgMeetTranslate = await ask(port, "/api/meetings", { method: "POST",
@@ -2360,6 +2388,23 @@ async function main() {
       JSON.stringify([pgMeetTenStill.status, pgMeetTenStill.body &&
         pgMeetTenStill.body.meeting && (pgMeetTenStill.body.meeting.participants || []).length
       ]).slice(0, 200));
+    /* The owner's opening of the sensitive meeting is on the record after the
+       restart: who opened it, when, and the note the owner wrote. */
+    const pgSensitiveStill = await ask(port2,
+      "/api/meetings?id=" + encodeURIComponent(pgSensitiveId),
+      { headers: { cookie: ownerCookie } });
+    ok("the owner's opening of a sensitive meeting reads back after the restart",
+      pgSensitiveStill.status === 200 && pgSensitiveStill.body.meeting &&
+      pgSensitiveStill.body.meeting.id === pgSensitiveId &&
+      pgSensitiveStill.body.meeting.sensitive === true &&
+      pgSensitiveStill.body.meeting.status === "scheduled" &&
+      pgSensitiveStill.body.meeting.awaitingOwner === false &&
+      pgSensitiveStill.body.meeting.approval &&
+      pgSensitiveStill.body.meeting.approval.note === "the owner read the price on PG" &&
+      Number(pgSensitiveStill.body.meeting.approval.at) > 0 &&
+      (pgSensitiveStill.body.meeting.participants || []).length === 2,
+      JSON.stringify([pgSensitiveStill.status, pgSensitiveStill.body &&
+        pgSensitiveStill.body.meeting && pgSensitiveStill.body.meeting.approval]).slice(0, 200));
     const pgTicketStill = await ask(port2, "/api/tickets", { headers: { cookie: ownerCookie } });
     const pgTwinAStill = await ask(port2, "/api/tickets", { headers: { cookie: twinA.cookie } });
     const pgTwinBStill = await ask(port2, "/api/tickets", { headers: { cookie: twinB.cookie } });

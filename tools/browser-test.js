@@ -389,6 +389,50 @@ async function meetingsScenario(page, viewport) {
   await checkLanguageToggle(page, label + " room");
   await page.shot("meetings-" + viewport.name + "-ten-people");
   await cleanErrors(page, label + " room");
+
+  /* ---- a sensitive meeting waits for the owner, and the owner opens it from the
+     page's own button: the card says it waits, the reminder is refused, and the
+     opening act is offered to the owner alone. ---- */
+  await page.setValue("#mTitle", "Browser sensitive room");
+  await page.setValue("#mTz", "UTC");
+  await page.setValue("#mWhen", "2026-12-23T09:00");
+  await page.setValue("#mMin", "45");
+  await page.setValue("#mPeople", "Sensitive Guest | Europe/Berlin");
+  const flagged = await page.ev("(function(){var b=document.getElementById('mSensitive');" +
+    "if(!b)return false;b.checked=true;return true;})()");
+  await page.submit("#mk");
+  const waiting = await page.waitFor("(function(){var t=document.body.textContent||'';" +
+    "return t.indexOf('Browser sensitive room')>=0 && " +
+    "t.indexOf('waiting for the owner')>=0;})()", 10000);
+  ok(label + ": a sensitive meeting is created waiting for the owner", flagged && waiting);
+  if (waiting) {
+    const refused = await page.ev("(function(){var bs=document.querySelectorAll('[data-open]');" +
+      "for(var i=0;i<bs.length;i++){var card=bs[i].closest('.card');" +
+      "if(card&&card.textContent.indexOf('Browser sensitive room')>=0){bs[i].click();return true;}}" +
+      "return false;})()");
+    const approve = await page.waitFor("document.querySelectorAll('[data-approve]').length > 0", 8000);
+    ok(label + ": the owner is offered the opening act on the waiting meeting",
+      refused === true && approve === true);
+    const beforeRemind = await page.ev("(function(){var t=document.body.textContent||'';" +
+      "return t.indexOf('waiting for the owner')>=0;})()");
+    /* The page asks the owner for a note before it opens the meeting: the prompt
+       is answered here, and the answer is what the record keeps. */
+    await page.ev("(function(){window.prompt=function(){return 'opened in the browser test';};" +
+      "var b=document.querySelector('[data-approve]');if(b)b.click();return true;})()");
+    await page.waitFor("(function(){var t=document.body.textContent||'';" +
+      "return t.indexOf('opened by the owner')>=0;})()", 10000);
+    const openedNow = await page.ev("(function(){var t=document.body.textContent||'';" +
+      "return {opened:t.indexOf('opened by the owner')>=0," +
+      "waiting:t.indexOf('waiting for the owner')>=0," +
+      "approve:document.querySelectorAll('[data-approve]').length};})()");
+    ok(label + ": the owner opens the sensitive meeting and the waiting note is gone",
+      beforeRemind === true && openedNow && openedNow.opened === true &&
+      openedNow.approve === 0,
+      JSON.stringify(openedNow).slice(0, 160));
+    await layout(page, label + " sensitive meeting");
+    await page.shot("meetings-" + viewport.name + "-sensitive");
+  }
+  await cleanErrors(page, label + " sensitive");
 }
 
 async function companyScenario(page, viewport, data) {

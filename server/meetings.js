@@ -28,7 +28,10 @@ const db = require("./db.js");
 const rbac = require("./rbac.js");
 
 const PREFIX = "irx:meet:";
-const STATUSES = ["scheduled", "held", "cancelled"];
+/* The states a meeting stands in: scheduled, waiting for the owner's approval,
+   held, and cancelled. A waiting meeting is not a state of its own kind — it is a
+   scheduled meeting that nobody may act on yet. */
+const STATUSES = ["scheduled", "awaiting_owner", "held", "cancelled"];
 const INVITE = ["invited", "accepted", "declined"];
 const MANDATORY_SUPPORTED = 10;
 const MAX_PARTICIPANTS = 50;
@@ -115,6 +118,13 @@ function view(record) {
     minutes: record.minutes || "", sourceLang: record.sourceLang || "en",
     targetLang: record.targetLang || "fa", createdBy: record.createdBy, created: record.created,
     updated: record.updated, cancelledReason: record.cancelledReason || "",
+    /* A sensitive meeting is not a meeting until the owner has opened it: it is
+       created waiting, and the answer says whose decision it is. */
+    sensitive: Boolean(record.sensitive),
+    awaitingOwner: record.status === "awaiting_owner",
+    approval: record.approval && record.approval.at ? {
+      by: record.approval.by, at: record.approval.at, note: record.approval.note || ""
+    } : null,
     counts: { total: live.length, accepted: live.filter(function (one) { return one.invite === "accepted"; }).length,
       declined: live.filter(function (one) { return one.invite === "declined"; }).length },
     participants: live.map(function (one) {
@@ -292,10 +302,23 @@ async function create(input) {
     timezone: tz, status: "scheduled", agenda: text(body.agenda, 1000), minutes: "",
     sourceLang: sourceLang, targetLang: targetLang, participants: participants,
     createdBy: by, created: at, updated: at, cancelledReason: "",
+    /* A meeting anyone may join is scheduled at once. A sensitive one — a
+       negotiation, a dispute, a price — is created waiting: it is not opened,
+       no reminder goes out and nobody is asked to join until the owner has
+       approved it. `sensitiveReason` is the caller's own line, never invented. */
+    sensitive: Boolean(body.sensitive),
+    approval: null,
+    sensitiveReason: Boolean(body.sensitive) ? text(body.sensitiveReason, 200) : "",
     history: [{ at: at, by: by, what: "created", note: title }] };
+  if (record.sensitive) {
+    record.status = "awaiting_owner";
+    record.history.unshift({ at: at, by: by, what: "awaiting_owner",
+      note: record.sensitiveReason || "a sensitive meeting waits for the owner" });
+  }
   const audit = [entry("meeting.create", record, { requestId: record.requestId,
     after: { title: title, dealId: record.dealId, startsAt: startsAt,
-      participants: participants.length, timezone: tz }, note: title })];
+      participants: participants.length, timezone: tz,
+      sensitive: record.sensitive, status: record.status }, note: title })];
   await save(record, audit);
   return { ok: true, meeting: view(record), storage: mode(), audit: audit };
 }
@@ -316,6 +339,43 @@ async function act(input) {
   }
   const action = text(body.action, 30) || text(body.what, 30);
   const at = nowMs();
+
+  /* A sensitive meeting waits for the owner. Until it is approved it takes no
+     invitation, no reminder, no answer and no minutes: the only act it accepts is
+     the owner opening it (or the company cancelling it). */
+  const waiting = record.status === "awaiting_owner";
+  if (waiting && action !== "approve" && action !== "cancel") {
+    return { ok: false, status: 409, awaitingOwner: true,
+      error: "this meeting is sensitive and waits for the owner's approval before " +
+        "any invitation, reminder or answer" };
+  }
+
+  if (action === "approve") {
+    /* The owner's own act, by role and nothing else: the manager, the trade desk
+       and the finance role may run the company, and none of them opens a meeting
+       the owner set aside. An approval that already happened is refused rather
+       than written twice, so the record keeps who opened it, and when. */
+    if (String(who.role || "") !== "owner") {
+      return { ok: false, status: 403, permission: "records:all",
+        error: "a sensitive meeting is opened by the owner" };
+    }
+    if (!record.sensitive) {
+      return { ok: false, status: 400, error: "this meeting is not sensitive: it needs no approval" };
+    }
+    if (!waiting) {
+      return { ok: false, status: 409, duplicate: true,
+        error: "this meeting is already " + record.status };
+    }
+    const note = text(body.note || body.reason, 200);
+    record.status = "scheduled";
+    record.approval = { by: by, at: at, note: note };
+    record.updated = at;
+    record.history.unshift({ at: at, by: by, what: "approved", note: note || "opened by the owner" });
+    const audit = [entry("meeting.approve", record, { after: { status: "scheduled" },
+      note: note || "a sensitive meeting was opened by the owner" })];
+    await save(record, audit);
+    return { ok: true, meeting: view(record), audit: audit };
+  }
 
   if (action === "invite") {
     if (!company) return { ok: false, status: 403, permission: "records:write",
@@ -420,7 +480,8 @@ async function act(input) {
     await save(record, audit);
     return { ok: true, meeting: view(record), audit: audit };
   }
-  return { ok: false, error: "action must be invite, remind, respond, join, leave, minutes, cancel or propose" };
+  return { ok: false, error: "action must be invite, remind, respond, join, leave, " +
+    "minutes, approve, cancel or propose" };
 }
 
 function forget() { meetings.clear(); }

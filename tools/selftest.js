@@ -4817,7 +4817,7 @@ ok("the audit trail can be read, and only read",
   const meetings = require("../server/meetings.js");
   ok("a meeting supports at least ten participants and names its states and invites",
     meetings.MANDATORY_SUPPORTED >= 10 && meetings.MAX_PARTICIPANTS >= 10 &&
-    meetings.STATUSES.join(",") === "scheduled,held,cancelled" &&
+    meetings.STATUSES.join(",") === "scheduled,awaiting_owner,held,cancelled" &&
     meetings.INVITE.join(",") === "invited,accepted,declined");
   const slots = meetings.propose({ zones: ["Asia/Tehran", "Europe/Berlin"],
     from: Date.UTC(2026, 11, 16, 0, 0, 0), days: 2 });
@@ -4838,6 +4838,75 @@ ok("the audit trail can be read, and only read",
     meetings.translate({ from: "fr", to: "fa", text: "x" }).ok === false);
 })();
 
+/* ---- P4: a sensitive meeting waits for the owner. Created waiting, it takes no
+   invitation, no reminder, no answer and no minutes; the owner opens it once, and
+   no other role opens it at all. In memory only: no database, no server. ---- */
+(async function () {
+  const meetings = require("../server/meetings.js");
+  try {
+    meetings.attach(null);
+    meetings.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const manager = { role: "manager", id: "USR-MGR" };
+    const sales = { role: "sales", id: "USR-SALES" };
+    const at = Date.UTC(2026, 11, 20, 9, 0, 0);
+    const made = await meetings.create({ title: "Price for the buyer", startsAt: at,
+      timezone: "UTC", durationMin: 45, sensitive: true, who: owner,
+      sensitiveReason: "a price is on the table" }, owner);
+    ok("a sensitive meeting is created waiting for the owner",
+      made.ok === true && made.meeting.status === "awaiting_owner" &&
+      made.meeting.sensitive === true && made.meeting.awaitingOwner === true &&
+      made.meeting.approval === null &&
+      made.audit[0].after.status === "awaiting_owner",
+      JSON.stringify([made.error, made.meeting && made.meeting.status]));
+    const invite = await meetings.act({ action: "invite", id: made.meeting.id,
+      who: owner, participants: [{ name: "Guest", tz: "Europe/Berlin" }] });
+    ok("a meeting that waits for the owner takes no invitation",
+      invite.ok === false && invite.status === 409 && invite.awaitingOwner === true,
+      invite.error || "accepted");
+    const remind = await meetings.act({ action: "remind", id: made.meeting.id, who: owner });
+    ok("a meeting that waits for the owner sends no reminder",
+      remind.ok === false && remind.status === 409, remind.error || "accepted");
+    const minutes = await meetings.act({ action: "minutes", id: made.meeting.id,
+      who: owner, minutes: "nothing to record yet" });
+    ok("a meeting that waits for the owner records no minutes",
+      minutes.ok === false && minutes.status === 409, minutes.error || "accepted");
+    const byManager = await meetings.act({ action: "approve", id: made.meeting.id,
+      who: manager });
+    ok("the manager does not open a sensitive meeting",
+      byManager.ok === false && byManager.status === 403, byManager.error || "accepted");
+    const bySales = await meetings.act({ action: "approve", id: made.meeting.id,
+      who: sales });
+    ok("a sales account does not open a sensitive meeting",
+      bySales.status === 403, bySales.error || "accepted");
+    const opened = await meetings.act({ action: "approve", id: made.meeting.id,
+      who: owner, note: "the owner read the price" });
+    ok("the owner opens the sensitive meeting once, with its note",
+      opened.ok === true && opened.meeting.status === "scheduled" &&
+      opened.meeting.awaitingOwner === false &&
+      opened.meeting.approval && opened.meeting.approval.by === "USR-OWNER" &&
+      opened.meeting.approval.note === "the owner read the price",
+      JSON.stringify([opened.error, opened.meeting && opened.meeting.approval]));
+    const twice = await meetings.act({ action: "approve", id: made.meeting.id, who: owner });
+    ok("an approved meeting is not opened a second time",
+      twice.ok === false && twice.status === 409, twice.error || "accepted");
+    const invited = await meetings.act({ action: "invite", id: made.meeting.id,
+      who: owner, participants: [{ name: "Guest", tz: "Europe/Berlin" }] });
+    ok("once opened, the meeting takes its invitation",
+      invited.ok === true && invited.added === 1, invited.error || "refused");
+    const plain = await meetings.create({ title: "Weekly desk", startsAt: at,
+      timezone: "UTC", who: owner }, owner);
+    const approvePlain = await meetings.act({ action: "approve", id: plain.meeting.id,
+      who: owner });
+    ok("a meeting that is not sensitive needs no approval",
+      plain.ok === true && plain.meeting.status === "scheduled" &&
+      plain.meeting.sensitive === false && approvePlain.ok === false &&
+      approvePlain.status === 400, approvePlain.error || "accepted");
+  } finally {
+    meetings.forget();
+  }
+})();
+
 /* ---- P4: the meetings page over the real route: create, invite, answer, join
    and leave, remember, cancel with its reason, minutes, schedule and the free
    glossary with its limit said ---- */
@@ -4856,6 +4925,14 @@ ok("the audit trail can be read, and only read",
   ok("the meetings page is bilingual, RTL/LTR and mobile-first",
     page.indexOf("fa:") > 0 && page.indexOf("dir") > 0 && page.indexOf("viewport") > 0 &&
     page.indexOf("grid-template-columns") > 0);
+  /* A sensitive meeting is created waiting and only the owner opens it: the box
+     says so before the form is sent, the card says it waits, and the opening act
+     is offered to the owner alone. */
+  ok("the meetings page offers the sensitive flag and the owner's own opening act",
+    page.indexOf("id='mSensitive'") > 0 && page.indexOf("sensitive: Boolean(") > 0 &&
+    page.indexOf("data-approve=") > 0 && page.indexOf('action: "approve"') > 0 &&
+    page.indexOf("S.me.role === \"owner\"") > 0 &&
+    page.indexOf("data-sensitive='1'") > 0);
 })();
 
 /* ---- the invoice register: draft → issued → paid, payments tied to the collection

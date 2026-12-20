@@ -91,6 +91,10 @@
       state: "State", agenda: "Agenda", record: "Minutes", invite: "Invite more (name | time zone)",
       remind: "Remind the invited", accept: "Accept", decline: "Decline", join: "Join",
       leave: "Leave", cancel: "Cancel", reason: "Reason", saveMinutes: "Record minutes",
+      sensitive: "Sensitive: wait for the owner",
+      sensitiveWait: "Sensitive — waiting for the owner's approval before anything is sent",
+      sensitiveOk: "Sensitive — opened by the owner",
+      approve: "Open the meeting", approveNote: "The owner's note (optional)",
       propose: "Suggest times", zones: "Time zones (comma)", days: "Days",
       translateT: "Free phrase glossary", trText: "Text", trGo: "Substitute",
       trNote: "A free phrase glossary for meeting words — not a full automatic translation; no paid service is used.",
@@ -110,6 +114,10 @@
       state: "وضعیت", agenda: "دستور جلسه", record: "صورت‌جلسه", invite: "دعوت بیشتر (نام | منطقهٔ زمانی)",
       remind: "یادآوری به دعوت‌شدگان", accept: "پذیرش", decline: "رد", join: "ورود به اتاق",
       leave: "خروج از اتاق", cancel: "لغو", reason: "دلیل", saveMinutes: "ثبت صورت‌جلسه",
+      sensitive: "حساس: در انتظار تأیید مالک",
+      sensitiveWait: "حساس — تا تأیید مالک هیچ چیز فرستاده نمی‌شود",
+      sensitiveOk: "حساس — با تأیید مالک باز شد",
+      approve: "باز کردن جلسه", approveNote: "یادداشت مالک (اختیاری)",
       propose: "پیشنهاد زمان", zones: "مناطق زمانی (با ویرگول)", days: "روزها",
       translateT: "واژه‌نامهٔ رایگان ترجمه", trText: "متن", trGo: "ترجمهٔ جایگزین",
       trNote: "واژه‌نامهٔ رایگان برای واژه‌های جلسه — ترجمهٔ خودکار کامل نیست و هیچ سرویس پولی استفاده نمی‌شود.",
@@ -214,11 +222,21 @@
         "</td></tr>";
     }).join("");
     var open = S.open === one.id;
+    /* A sensitive meeting is not opened by this page: it says it waits for the
+       owner, and the owner alone is offered the act of opening it. */
+    var owner = Boolean(S.me && S.me.role === "owner");
     return "<div class='card'><div class='row'><b>" + esc(one.title) + "</b>" +
       "<span style='text-align:end'><span class='tag" + (one.status === "held" ? " good" : "") +
       "'>" + esc(one.status) + "</span> <span class='tag'>" +
       esc(new Date(Number(one.startsAt)).toISOString().slice(0, 16).replace("T", " ")) + " UTC</span>" +
-      "</span></div><p class='mut'>" + esc(one.id) + " · " + esc(one.timezone) + " · " +
+      "</span></div>" +
+      (one.sensitive
+        ? "<p class='mut' data-sensitive='1'>" +
+          esc(one.awaitingOwner ? t("sensitiveWait") : t("sensitiveOk")) +
+          (one.approval ? " · " + esc(one.approval.by) + " · " +
+            esc(new Date(Number(one.approval.at)).toISOString().slice(0, 10)) : "") + "</p>"
+        : "") +
+      "<p class='mut'>" + esc(one.id) + " · " + esc(one.timezone) + " · " +
       esc(String(one.durationMin)) + " min" + (one.dealId ? " · " + esc(one.dealId) : "") +
       (one.requestId ? " · " + esc(one.requestId) : "") + "</p>" +
       "<p class='mut'>" + esc(t("state")) + ": ✓ " + esc(String(one.counts.accepted)) +
@@ -232,6 +250,10 @@
           "</th><th>" + esc(t("inviteS")) + "</th><th>" + esc(t("joined")) +
           "</th></tr></thead><tbody>" + people + "</tbody></table></div>" +
           "<div class='row3' style='margin-top:8px'>" +
+          (one.awaitingOwner && owner
+            ? "<button class='btn gold' type='button' data-approve='" + esc(one.id) + "'>" +
+              esc(t("approve")) + "</button>"
+            : "") +
           "<button class='btn' type='button' data-act='accept' data-id='" + esc(one.id) + "'>" +
           esc(t("accept")) + "</button>" +
           "<button class='btn' type='button' data-act='decline' data-id='" + esc(one.id) + "'>" +
@@ -275,6 +297,10 @@
       "<textarea id='mPeople' placeholder='Guest 1 | Europe/Berlin'></textarea></label>" +
       "<label class='field'><span>" + esc(t("agenda")) + "</span>" +
       "<textarea id='mAgenda'></textarea></label>" +
+      /* A sensitive meeting is created waiting for the owner: the box says so
+         before the form is sent, and the server decides what that means. */
+      "<label class='field'><span>" + esc(t("sensitive")) + "</span>" +
+      "<input id='mSensitive' type='checkbox' /></label>" +
       "<button class='btn gold wide' type='submit'>" + esc(t("save")) + "</button></form></section>" +
       "<section class='panel'><h2>" + esc(t("meetings")) + "</h2>" +
       "<p class='err' id='errLine'>" + esc(S.error || "") + "</p><p class='mut'>" + esc(S.note || "") + "</p>" +
@@ -343,7 +369,8 @@
         startsAt: whenMs(), timezone: val("mTz") || "UTC",
         durationMin: Number(val("mMin")) || 60,
         sourceLang: langs[0], targetLang: langs[1],
-        agenda: val("mAgenda"), participants: lines("mPeople") });
+        agenda: val("mAgenda"), sensitive: Boolean(node("mSensitive") && node("mSensitive").checked),
+        participants: lines("mPeople") });
     });
     var sl = node("sl");
     if (sl) sl.addEventListener("submit", function (event) {
@@ -412,6 +439,15 @@
       var key = opener.getAttribute("data-open");
       S.open = S.open === key ? "" : key;
       render();
+      return;
+    }
+    /* A sensitive meeting is opened by the owner alone: the act carries the note
+       the owner wrote (empty when none), and the server refuses any other role. */
+    var openBtn = target.closest("[data-approve]");
+    if (openBtn) {
+      var openId = openBtn.getAttribute("data-approve");
+      var openNote = window.prompt(t("approveNote")) || "";
+      post({ action: "approve", id: openId, note: openNote });
       return;
     }
     var actBtn = target.closest("[data-act]");
