@@ -413,11 +413,12 @@ async function meetingsScenario(page, viewport) {
     const approve = await page.waitFor("document.querySelectorAll('[data-approve]').length > 0", 8000);
     const whyNot = approve ? "" : await page.ev("(function(){var cards=document.querySelectorAll('#app .card');" +
       "var hit='';for(var i=0;i<cards.length;i++){if(cards[i].textContent.indexOf('Browser sensitive room')>=0)" +
-      "{hit=String(cards[i].textContent||'').replace(/\\s+/g,' ').slice(0,120);}}" +
-      "return JSON.stringify({role:String((S&&S.me&&S.me.role)||''),open:String((S&&S.open)||'')," +
-      "cards:cards.length,hit:hit});})()");
+      "{hit=String(cards[i].textContent||'').replace(/\\s+/g,' ').slice(0,140);}}" +
+      "return JSON.stringify({cards:cards.length,opened:[].filter.call(" +
+      "document.querySelectorAll('[data-open]'),function(b){return b.textContent.indexOf('close')>=0||" +
+      "b.textContent.indexOf('بستن')>=0;}).length,hit:hit});})()");
     ok(label + ": the owner is offered the opening act on the waiting meeting",
-      refused === true && approve === true, String(whyNot).slice(0, 200));
+      refused === true && approve === true, String(whyNot).slice(0, 220));
     const beforeRemind = await page.ev("(function(){var t=document.body.textContent||'';" +
       "return t.indexOf('waiting for the owner')>=0;})()");
     /* The page asks the owner for a note before it opens the meeting: the prompt
