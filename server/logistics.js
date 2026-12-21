@@ -96,6 +96,34 @@ function denied(permission) {
     error: "this role may not " + permission };
 }
 
+function deniedOwn(why) {
+  return { ok: false, status: 403, permission: "records:own", error: why };
+}
+
+function everything(actor) {
+  return rbac.allows(actor && actor.role, "records:all");
+}
+
+/* The deals this account owns, from the document rows the route hands in: a
+   supplier account by its supplier id (records:own) and any other scoped
+   account by the stable account id in `ownerId`. A deal with neither link is
+   the owner's own and is not read or changed by a scoped account. */
+function ownDeals(actor, rows) {
+  const out = {};
+  const supplier = actor && actor.role === "supplier";
+  const supplierId = String((actor && actor.supplierId) || "");
+  const id = String((actor && actor.id) || "");
+  (Array.isArray(rows) ? rows : []).forEach(function (one) {
+    if (!one || !one.id) return;
+    if (supplier) {
+      if (supplierId && String(one.supplierId || "") === supplierId) out[String(one.id)] = true;
+      return;
+    }
+    if (id && String(one.ownerId || "") === id) out[String(one.id)] = true;
+  });
+  return out;
+}
+
 function view(record) {
   if (!record) return null;
   const list = Array.isArray(record.events) ? record.events : [];
@@ -116,6 +144,12 @@ async function create(input, who) {
   if (!rbac.allows(actor.role, "service:write")) return denied("service:write");
   const dealId = text(body.dealId, 80);
   if (!dealId) return { ok: false, error: "a shipment belongs to a deal: dealId" };
+  /* A role without records:all books a shipment of its own deal only: the deal
+     of another account is refused before anything is written. */
+  if (!everything(actor)) {
+    const mine = ownDeals(actor, body.deals);
+    if (!mine[dealId]) return deniedOwn("this deal belongs to another account");
+  }
   const transit = text(body.mode, 20).toLowerCase() || "sea";
   if (MODES.indexOf(transit) === -1) {
     return { ok: false, error: "a shipment travels by " + MODES.join(", ") };
@@ -148,24 +182,22 @@ async function event(input, who) {
   const actor = who || {};
   /* The company's role writes through service:write. A supplier account records
      an event of its own shipment only: the shipment's deal must carry its own
-     supplier id (records:own), and every other role or deal is refused. It writes
-     an event and nothing else — creating a shipment, changing its fields or
-     touching another supplier's shipment stays the company's. */
-  let ownOnly = false;
+     supplier id (records:own), and every other role or deal is refused. A scoped
+     account with service:write (the sales desk) records an event of the shipment
+     of a deal it owns and no other. It writes an event and nothing else —
+     creating a shipment, changing its fields or touching another account's
+     shipment stays the company's or the deal's own account. */
   if (!rbac.allows(actor.role, "service:write")) {
     if (!(rbac.allows(actor.role, "records:own") && actor.supplierId)) {
       return denied("service:write");
     }
-    ownOnly = true;
   }
   const record = await load(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown shipment" };
-  if (ownOnly) {
-    const deal = (Array.isArray(body.deals) ? body.deals : []).filter(function (one) {
-      return one && one.id === record.dealId;
-    })[0];
-    if (!deal || String(deal.supplierId || "") !== String(actor.supplierId || "")) {
-      return denied("records:own");
+  if (!everything(actor)) {
+    const mine = ownDeals(actor, body.deals);
+    if (!mine[String(record.dealId || "")]) {
+      return deniedOwn("this shipment belongs to another account");
     }
   }
   if (record.status === "delivered" || record.status === "cancelled") {
@@ -206,23 +238,22 @@ async function list(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || body;
   const dealId = text(body.dealId, 80);
-  /* A role that reads through service:read reads the whole register. A supplier
-     account reads the shipments of the deals whose supplier is its own supplier
-     id (records:own), and no other: a shipment has no supplier field of its own,
-     so it is placed by its deal's supplier. Any other role is refused. */
+  /* A role that reads every row reads the whole register. A supplier account
+     reads the shipments of the deals whose supplier is its own supplier id
+     (records:own), and any other scoped account the shipments of the deals it
+     owns by `ownerId`: a shipment has no supplier or owner field of its own, so
+     it is placed by its deal. Any other role is refused. */
   let scoped = false;
-  if (!rbac.allows(who.role, "service:read")) {
-    if (!(rbac.allows(who.role, "records:own") && who.supplierId)) {
+  if (!everything(who)) {
+    if (!rbac.allows(who.role, "records:own")) return denied("service:read");
+    if (who.role === "supplier") {
+      if (!who.supplierId) return denied("service:read");
+    } else if (!who.id) {
       return denied("service:read");
     }
     scoped = true;
   }
-  const mineDeals = {};
-  (Array.isArray(body.deals) ? body.deals : []).forEach(function (one) {
-    if (one && one.id && String(one.supplierId || "") === String(who.supplierId || "")) {
-      mineDeals[one.id] = true;
-    }
-  });
+  const mineDeals = scoped ? ownDeals(who, body.deals) : {};
   const rows = (await every()).filter(function (one) {
     if (dealId && one.dealId !== dealId) return false;
     if (scoped && !mineDeals[one.dealId]) return false;

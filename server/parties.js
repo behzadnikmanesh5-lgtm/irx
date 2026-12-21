@@ -29,6 +29,7 @@
 
 const crypto = require("crypto");
 const db = require("./db.js");
+const rbac = require("./rbac.js");
 const registry = require("./registry.js");
 const acquisition = require("./acquisition.js");
 const costing = require("./costing.js");
@@ -137,12 +138,79 @@ function entry(action, record, extra) {
     recordId: record.id, source: "party" }, extra || {});
 }
 
+function everything(who) {
+  return rbac.allows(who && who.role, "records:all");
+}
+
+function deniedOwn(why) {
+  return { ok: false, status: 403, permission: "records:own", error: why };
+}
+
+/* The case or deal ids of the rows this account owns, from the document rows
+   the store hands in: a request or a deal is the account's own by `ownerId`,
+   the one rule server/scope.js reads for those two lists. */
+function ownedIds(rows, who) {
+  const id = text(who && who.id, 80);
+  const out = {};
+  if (!id) return out;
+  (Array.isArray(rows) ? rows : []).forEach(function (one) {
+    if (one && one.id && String(one.ownerId || "") === id) out[String(one.id)] = true;
+  });
+  return out;
+}
+
+function ownLinked(linked, rows, who) {
+  const mine = ownedIds(rows, who);
+  return (Array.isArray(linked) ? linked : []).filter(function (one) {
+    return mine[String(one)] === true;
+  });
+}
+
+/* The cases of this company that the account owns: the ones the company's record
+   already links, and the ones the account opened for this company by naming it in
+   `partyId` even before a link is written. */
+function ownRequestsFor(record, who, doc) {
+  const own = ownLinked(record.requests, doc && doc.requests, who);
+  const id = text(who && who.id, 80);
+  const seen = {};
+  own.forEach(function (one) { seen[String(one)] = true; });
+  (Array.isArray(doc && doc.requests) ? doc.requests : []).forEach(function (one) {
+    if (!one || !one.id || !id) return;
+    if (String(one.partyId || "") !== String(record.id)) return;
+    if (String(one.ownerId || "") !== id) return;
+    if (seen[String(one.id)]) return;
+    seen[String(one.id)] = true;
+    own.push(String(one.id));
+  });
+  return own;
+}
+
+/* May this person read this company? A role that reads every row reads every
+   company. Any other account reads the company it acts for — the account in
+   `accounts`, or the party the session names as its own — and a company whose
+   case or deal it owns, and no other: another account's company is not read
+   through a direct id. */
+function sees(record, who, doc) {
+  if (!record) return false;
+  if (everything(who)) return true;
+  const id = text(who && who.id, 80);
+  if (id && (record.accounts || []).indexOf(id) !== -1) return true;
+  if (who && who.partyId && String(who.partyId) === String(record.id)) return true;
+  if (id && ownRequestsFor(record, who, doc).length) return true;
+  if (id && ownLinked(record.deals, doc && doc.deals, who).length) return true;
+  return false;
+}
+
 /* The public face of a company: the contact details only for the roles that may
-   see them. A role that may not is told they are withheld, never given an empty
-   string that reads like "we have no contact". */
-function view(record, who) {
+   see them, and for any other account only the links that are its own — its own
+   account id, its own cases and its own deals — never another account's id and
+   never its history. A role that may not see the contact is told it is
+   withheld, never given an empty string that reads like "we have no contact". */
+function view(record, who, doc) {
   if (!record) return null;
   const priv = PRIVATE_ROLES.indexOf(text(who && who.role, 20)) !== -1;
+  const all = everything(who);
+  const id = text(who && who.id, 80);
   const out = { id: record.id, kind: record.kind, company: record.company,
     officialName: record.officialName || record.company,
     aliases: (record.aliases || []).slice(0, 20),
@@ -159,20 +227,33 @@ function view(record, who) {
     certificates: (record.certificates || []).slice(),
     products: record.products.map(function (one) {
       return Object.assign({}, one);
-    }), accounts: record.accounts.slice(), requests: record.requests.slice(),
-    deals: (record.deals || []).slice(),
+    }),
+    accounts: all ? record.accounts.slice()
+      : (id && record.accounts.indexOf(id) !== -1 ? [id] : []),
+    requests: all ? record.requests.slice()
+      : ownRequestsFor(record, who, doc),
+    deals: all ? (record.deals || []).slice()
+      : ownLinked(record.deals, doc && doc.deals, who),
     created: record.created, updated: record.updated,
-    history: (record.history || []).slice(0, 20) };
+    history: all ? (record.history || []).slice(0, 20)
+      : (record.history || []).filter(function (one) {
+        return one && id && String(one.by || "") === id;
+      }).slice(0, 20) };
   if (priv) out.contact = Object.assign({}, record.contact);
   else out.contact = null;
   return out;
 }
 
-async function list(who) {
+/* The companies this person may read: every one for a role that reads every
+   row, and for any other account only its own rows. */
+async function list(who, doc) {
   await load();
   const all = Array.from(parties.values());
-  return { ok: true, storage: mode(), parties: all.map(function (one) {
-    return view(one, who);
+  const rows = everything(who) ? all : all.filter(function (one) {
+    return sees(one, who, doc);
+  });
+  return { ok: true, storage: mode(), parties: rows.map(function (one) {
+    return view(one, who, doc);
   }) };
 }
 
@@ -357,7 +438,9 @@ async function create(input, who) {
     contact: { name: text(body.contact && body.contact.name, 120),
       email: text(body.contact && body.contact.email, 160).toLowerCase(),
       phone: text(body.contact && body.contact.phone, 40) },
-    products: [], accounts: [], requests: [], deals: [], created: at, updated: at,
+    products: [], accounts: (everything(actor) || !text(actor.id, 80)
+      ? [] : [text(actor.id, 80)]),
+    requests: [], deals: [], created: at, updated: at,
     history: [{ at: at, by: by, to: "registered",
       note: "the company was registered" }] };
   const audit = [entry("party.create", record, { after: { kind: kind, company: company,
@@ -378,6 +461,7 @@ async function move(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const record = parties.get(text(body.id, 80)) || null;
   if (!record) return { ok: false, status: 404, error: "unknown party" };
+  if (!sees(record, who, body)) return deniedOwn("this party belongs to another account");
   const status = text(body.status, 20);
   if (STATUSES.indexOf(status) === -1) {
     return { ok: false, error: "the status is one of: " + STATUSES.join(", ") };
@@ -394,7 +478,7 @@ async function move(input, who) {
   const audit = [entry("party.status", record, { before: { status: before },
     after: { status: status }, note: note })];
   await save(record, audit);
-  return { ok: true, party: view(record, who), storage: mode(), audit: audit };
+  return { ok: true, party: view(record, who, body), storage: mode(), audit: audit };
 }
 
 /* One product of a company, verified on its own: a verified company carries no
@@ -404,6 +488,7 @@ async function product(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const record = parties.get(text(body.id, 80)) || null;
   if (!record) return { ok: false, status: 404, error: "unknown party" };
+  if (!sees(record, who, body)) return deniedOwn("this party belongs to another account");
   if (["rejected", "suspended"].indexOf(record.status) !== -1) {
     return { ok: false, error: "a company that is " + record.status + " is given no product" };
   }
@@ -438,7 +523,7 @@ async function product(input, who) {
     to: record.status, note: "the product " + name + " is " + status });
   const audit = [entry("party.product", record, { after: { product: name, status: status } })];
   await save(record, audit);
-  return { ok: true, party: view(record, who), storage: mode(), audit: audit };
+  return { ok: true, party: view(record, who, body), storage: mode(), audit: audit };
 }
 
 /* One party by its own id, read through when a database exists. Used by the
@@ -458,11 +543,36 @@ async function link(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const record = parties.get(text(body.id, 80)) || null;
   if (!record) return { ok: false, status: 404, error: "unknown party" };
+  if (!sees(record, who, body)) return deniedOwn("this party belongs to another account");
   const account = text(body.account, 80);
   const requestId = text(body.requestId, 80);
   const dealId = text(body.dealId, 80);
   if (!account && !requestId && !dealId) {
     return { ok: false, error: "name an account, a request or a deal to link" };
+  }
+  /* A scoped account links only its own account to its own company, and only
+     a case or a deal it owns: another account's id, case or deal is refused. */
+  if (!everything(who)) {
+    const own = text(who && who.id, 80);
+    if (account && account !== own) {
+      return deniedOwn("a scoped account links only its own account to a company");
+    }
+    if (requestId) {
+      const request = (Array.isArray(body.requests) ? body.requests : []).filter(function (one) {
+        return one && one.id === requestId;
+      })[0];
+      if (!request || String(request.ownerId || "") !== own) {
+        return deniedOwn("this case belongs to another account");
+      }
+    }
+    if (dealId) {
+      const deal = (Array.isArray(body.deals) ? body.deals : []).filter(function (one) {
+        return one && one.id === dealId;
+      })[0];
+      if (!deal || String(deal.ownerId || "") !== own) {
+        return deniedOwn("this deal belongs to another account");
+      }
+    }
   }
   if (account && record.accounts.indexOf(account) !== -1) {
     return { ok: false, duplicate: true, error: "this account is already linked to the party" };
@@ -488,7 +598,7 @@ async function link(input, who) {
   const audit = [entry("party.link", record, { after: { accounts: record.accounts.slice(),
     requests: record.requests.slice(), deals: record.deals.slice() }, note: note.join(", ") })];
   await save(record, audit);
-  return { ok: true, party: view(record, who), storage: mode(), audit: audit };
+  return { ok: true, party: view(record, who, body), storage: mode(), audit: audit };
 }
 
 /* Before a company is registered: what the central registry says about it —
@@ -512,5 +622,6 @@ function forget() {
 }
 
 module.exports = { PREFIX: PREFIX, KINDS: KINDS, STATUSES: STATUSES, PRIVATE_ROLES: PRIVATE_ROLES,
-  mode: mode, attach: attach, load: load, every: every, view: view, list: list, create: create,
-  move: move, product: product, link: link, find: find, check: check, forget: forget };
+  mode: mode, attach: attach, load: load, every: every, view: view, sees: sees, list: list,
+  create: create, move: move, product: product, link: link, find: find, check: check,
+  forget: forget };

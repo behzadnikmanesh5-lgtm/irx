@@ -129,7 +129,10 @@ function person(input) {
     intakeId: String(body.intakeId || ""),
     /* The representative this account is: the one key a representative reads its own
        customers, missions and record with, and the one a request cannot change. */
-    repId: String(body.repId || "")
+    repId: String(body.repId || ""),
+    /* The company this account acts for: the party record of server/parties.js it
+       was invited for, read from the session record and never from the cookie. */
+    partyId: String(body.partyId || "")
   };
 }
 

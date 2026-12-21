@@ -1785,12 +1785,14 @@ async function logisticList(input) {
 
 async function logisticCreate(input) {
   const body = input && typeof input === "object" ? input : {};
-  return logistics.create(body, body.who || {});
+  return logistics.create(Object.assign({}, body, { deals: (doc && doc.deals) || [] }),
+    body.who || {});
 }
 
 async function logisticEvent(input) {
   const body = input && typeof input === "object" ? input : {};
-  return logistics.event(body, body.who || {});
+  return logistics.event(Object.assign({}, body, { deals: (doc && doc.deals) || [] }),
+    body.who || {});
 }
 
 /* ---- the one commission truth of a deal: the verified commission line in the cost
@@ -2096,7 +2098,11 @@ async function meetingList(input) {
 }
 
 async function meetingCreate(input) {
-  return meetings.create(input);
+  const body = input && typeof input === "object" ? input : {};
+  /* The cases and the deals go to the module, so a scoped account links a
+     meeting to a case or a deal of its own only. */
+  return meetings.create(Object.assign({}, body,
+    { cases: (doc && doc.requests) || [], deals: (doc && doc.deals) || [] }));
 }
 
 async function meetingAct(input) {
@@ -2373,7 +2379,7 @@ async function marketReject(input) {
 
 async function partyList(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.list(body.who || body);
+  return parties.list(body.who || body, doc || {});
 }
 
 async function partyCheck(input) {
@@ -2398,17 +2404,23 @@ async function partyCreate(input) {
 
 async function partyMove(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.move(body, body.who || {});
+  return parties.move(Object.assign({}, body, { requests: (doc && doc.requests) || [],
+    deals: (doc && doc.deals) || [] }), body.who || {});
 }
 
 async function partyProduct(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.product(body, body.who || {});
+  return parties.product(Object.assign({}, body, { requests: (doc && doc.requests) || [],
+    deals: (doc && doc.deals) || [] }), body.who || {});
 }
 
 async function partyLink(input) {
   const body = input && typeof input === "object" ? input : {};
-  const made = await parties.link(body, body.who || {});
+  /* The cases and the deals go to the module, so a scoped account links a case
+     or a deal of its own only; the document's rows win over any the caller sent. */
+  const made = await parties.link(Object.assign({}, body,
+    { requests: (doc && doc.requests) || [], deals: (doc && doc.deals) || [] }),
+    body.who || {});
   if (!made || !made.ok) return made;
   /* A company or case held by a sanction flag is named on the answer, so the
      link never looks clear of the hold; nothing is blocked automatically. */
@@ -2452,13 +2464,24 @@ async function dedupeList(input) {
   }
   const source = doc || {};
   const records = [];
-  (await parties.every()).forEach(function (one) {
+  const full = scope.everything(who);
+  /* A role that reads every row compares the whole registry and the whole
+     document; any other account compares only the rows that are its own, never
+     another account's rows or names. */
+  const partyRows = full ? await parties.every()
+    : ((await parties.list(who, source)).parties || []);
+  partyRows.forEach(function (one) {
     records.push(Object.assign({}, one, { entity: "party" }));
   });
   [["buyers", "buyer"], ["suppliers", "supplier"], ["contacts", "contact"]]
     .forEach(function (pair) {
       const rows = Array.isArray(source[pair[0]]) ? source[pair[0]] : [];
-      rows.forEach(function (one) {
+      let mineRows = rows;
+      if (!full) {
+        const seen = scope.visible(who, pair[0], rows);
+        mineRows = seen.ok ? seen.rows : [];
+      }
+      mineRows.forEach(function (one) {
         if (one && typeof one === "object") {
           records.push(Object.assign({}, one, { entity: pair[1] }));
         }

@@ -1479,6 +1479,205 @@ async function main() {
       anon.status === 401 && anonReadiness.status === 401,
       JSON.stringify([anon.status, anonReadiness.status]).slice(0, 140));
 
+    /* ---- 12b. The scoped company lists across a real second restart: the
+       company registry, the shipments, the meetings and the duplicate check
+       read and change their own account's rows only, and two accounts with the
+       same display name stay apart after the process ends and starts again. ---- */
+    const salesCtr = await ask(port2, "/api/contracts?id=" + encodeURIComponent(ctrId),
+      { headers: { cookie: sales.cookie } });
+    const salesCtrList = await ask(port2, "/api/contracts", { headers: { cookie: sales.cookie } });
+    const supCtr = await ask(port2, "/api/contracts?id=" + encodeURIComponent(ctrId),
+      { headers: { cookie: supplierAgain.cookie } });
+    ok("pg-flow: the contract reads back for its own supplier and is refused to another account and left out of its list",
+      salesCtr.status === 403 && salesCtrList.status === 200 &&
+      (salesCtrList.body.contracts || []).length === 0 &&
+      supCtr.status === 200 && supCtr.body.contract.id === ctrId,
+      JSON.stringify([salesCtr.status, salesCtrList.status,
+        (salesCtrList.body && salesCtrList.body.contracts || []).length,
+        supCtr.status]).slice(0, 200));
+    const sameA = await inviteAndSignIn(port2, owner2.cookie, "Same Name Sales",
+      "pgflow.same.a@irx.test", "sales");
+    const sameB = await inviteAndSignIn(port2, owner2.cookie, "Same Name Sales",
+      "pgflow.same.b@irx.test", "sales");
+    const sameAId = String((sameA.signed && sameA.signed.body && sameA.signed.body.account &&
+      sameA.signed.body.account.id) || "");
+    const sameBId = String((sameB.signed && sameB.signed.body && sameB.signed.body.account &&
+      sameB.signed.body.account.id) || "");
+    ok("pg-flow: two accounts with the same display name sign in with their own ids",
+      sameA.invited.status === 200 && sameA.accepted && sameA.accepted.status === 200 &&
+      sameA.signed && sameA.signed.status === 200 &&
+      sameB.invited.status === 200 && sameB.accepted && sameB.accepted.status === 200 &&
+      sameB.signed && sameB.signed.status === 200 &&
+      sameAId.indexOf("USR-") === 0 && sameBId.indexOf("USR-") === 0 &&
+      sameAId !== sameBId && sameA.cookie !== sameB.cookie,
+      JSON.stringify([sameAId, sameBId, sameA.invited.status,
+        sameB.signed && sameB.signed.status]).slice(0, 200));
+    if (!sameA.cookie || !sameB.cookie) return;
+    const pgParty = await ask(port2, "/api/parties", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ action: "create", kind: "buyer",
+        company: "PG Same Name Trading Co", country: "DE",
+        contact: { name: "PG Same Contact", email: "pg.same.contact@irx.test" } }) });
+    const pgPartyId = String((pgParty.body && pgParty.body.party && pgParty.body.party.id) || "");
+    const pgCase = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 4, unit: "kg",
+        currency: "USD", destCountry: "DE" }) });
+    const pgCaseId = String((pgCase.body && pgCase.body.id) || "");
+    const pgOffer = await ask(port2, "/api/action", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ type: "offer-create", caseId: pgCaseId, side: "buyer",
+        price: "600", currency: "USD", incoterm: "CIF", readyDays: 3, transitDays: 10,
+        requestId: "pg-same-offer-1" }) });
+    const pgOfferId = String((pgOffer.body && pgOffer.body.id) || "");
+    const pgDeal = await ask(port2, "/api/action", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ type: "deal-create", caseId: pgCaseId, offerId: pgOfferId,
+        requestId: "pg-same-deal-1" }) });
+    const pgDealId = String((pgDeal.body && pgDeal.body.id) || "");
+    const pgLink = await ask(port2, "/api/parties", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ action: "link", id: pgPartyId, requestId: pgCaseId,
+        dealId: pgDealId }) });
+    const pgShipment = await ask(port2, "/api/logistics", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ action: "create", dealId: pgDealId, mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", simulated: true }) });
+    const pgShipmentId = String((pgShipment.body && pgShipment.body.shipment &&
+      pgShipment.body.shipment.id) || "");
+    const pgMeeting = await ask(port2, "/api/meetings", { method: "POST",
+      headers: headers(sameA.cookie),
+      body: JSON.stringify({ action: "create", title: "PG same-name room",
+        startsAt: Date.now() + 5 * 86400000, timezone: "UTC",
+        requestId: pgCaseId, dealId: pgDealId,
+        participants: [{ name: "PG Guest", tz: "UTC" }] }) });
+    const pgMeetingId = String((pgMeeting.body && pgMeeting.body.meeting &&
+      pgMeeting.body.meeting.id) || "");
+    ok("pg-flow: the same-named account registers its company, case, deal, shipment and meeting",
+      pgParty.status === 200 && pgPartyId.indexOf("BUY-") === 0 &&
+      (pgParty.body.party.accounts || []).indexOf(sameAId) >= 0 &&
+      pgCase.status === 200 && pgCaseId.indexOf("REQ-") === 0 &&
+      pgOffer.status === 200 && pgDeal.status === 200 && pgDealId.indexOf("DEAL-") === 0 &&
+      pgLink.status === 200 && pgShipment.status === 200 &&
+      pgShipmentId.indexOf("SHP-") === 0 &&
+      pgMeeting.status === 200 && pgMeetingId.indexOf("MTG-") === 0,
+      JSON.stringify([pgParty.status, pgCase.status, pgOffer.status, pgDeal.status,
+        pgLink.status, pgShipment.status, pgMeeting.status]).slice(0, 240));
+    const pgOtherParty = await ask(port2, "/api/parties", { method: "POST",
+      headers: headers(sameB.cookie),
+      body: JSON.stringify({ action: "status", id: pgPartyId, status: "verified" }) });
+    const pgOtherShip = await ask(port2, "/api/logistics", { method: "POST",
+      headers: headers(sameB.cookie),
+      body: JSON.stringify({ action: "create", dealId: pgDealId, mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", simulated: true }) });
+    const pgOtherMeet = await ask(port2, "/api/meetings", { method: "POST",
+      headers: headers(sameB.cookie),
+      body: JSON.stringify({ action: "cancel", id: pgMeetingId, reason: "not mine" }) });
+    ok("pg-flow: another same-named account changes no company, no shipment and no meeting of the first",
+      pgOtherParty.status === 403 && pgOtherShip.status === 403 && pgOtherMeet.status === 403,
+      JSON.stringify([pgOtherParty.status, pgOtherShip.status, pgOtherMeet.status]).slice(0, 140));
+
+    /* The process ends and starts again on the same database: nothing of these
+       rows lives in the memory of the process that wrote them. */
+    await stopServer(server2);
+    server2 = null;
+    await wait(800);
+    server2 = await startServer(port2, URL_);
+    ok("pg-flow: the server starts a second time on the same PostgreSQL",
+      server2.up === true && server2.health && server2.health.storage === "postgres",
+      JSON.stringify(server2.health || server2.log().slice(0, 200)).slice(0, 200));
+    if (!server2.up) return;
+    const owner3 = await login(port2, OWNER_EMAIL, OWNER_PASS);
+    const sameA2 = await login(port2, "pgflow.same.a@irx.test", PASS);
+    const sameB2 = await login(port2, "pgflow.same.b@irx.test", PASS);
+    ok("pg-flow: the owner and both same-named accounts sign in again after the second restart",
+      owner3.status === 200 && Boolean(owner3.cookie) &&
+      sameA2.status === 200 && Boolean(sameA2.cookie) &&
+      sameB2.status === 200 && Boolean(sameB2.cookie) &&
+      String((sameA2.body && sameA2.body.account && sameA2.body.account.id) || "") === sameAId &&
+      String((sameB2.body && sameB2.body.account && sameB2.body.account.id) || "") === sameBId,
+      JSON.stringify([owner3.status, sameA2.status, sameB2.status]).slice(0, 140));
+    const pgAParties = await ask(port2, "/api/parties", { headers: { cookie: sameA2.cookie } });
+    const pgBParties = await ask(port2, "/api/parties", { headers: { cookie: sameB2.cookie } });
+    const pgARow = ((pgAParties.body && pgAParties.body.parties) || []).filter(function (one) {
+      return one && one.id === pgPartyId;
+    })[0] || {};
+    ok("pg-flow: after the restart the company reads back for its own account alone, with its own links only",
+      pgAParties.status === 200 && (pgAParties.body.parties || []).length === 1 &&
+      pgARow.id === pgPartyId && pgARow.contact === null &&
+      (pgARow.accounts || []).length === 1 && pgARow.accounts[0] === sameAId &&
+      (pgARow.requests || []).indexOf(pgCaseId) >= 0 &&
+      (pgARow.deals || []).indexOf(pgDealId) >= 0 &&
+      pgBParties.status === 200 && (pgBParties.body.parties || []).length === 0,
+      JSON.stringify([pgAParties.status,
+        (pgAParties.body && pgAParties.body.parties || []).length,
+        pgBParties.status,
+        (pgBParties.body && pgBParties.body.parties || []).length]).slice(0, 200));
+    const pgOtherAfter = await ask(port2, "/api/parties", { method: "POST",
+      headers: headers(sameB2.cookie),
+      body: JSON.stringify({ action: "status", id: pgPartyId, status: "suspended",
+        reason: "not mine" }) });
+    const pgOwnAfter = await ask(port2, "/api/parties", { method: "POST",
+      headers: headers(sameA2.cookie),
+      body: JSON.stringify({ action: "status", id: pgPartyId, status: "verified" }) });
+    ok("pg-flow: after the restart another account still changes no field of the company and its own account does",
+      pgOtherAfter.status === 403 && pgOwnAfter.status === 200 &&
+      pgOwnAfter.body.party.status === "verified",
+      JSON.stringify([pgOtherAfter.status, pgOwnAfter.status]).slice(0, 120));
+    const pgShipsA = await ask(port2, "/api/logistics", { headers: { cookie: sameA2.cookie } });
+    const pgShipsB = await ask(port2, "/api/logistics", { headers: { cookie: sameB2.cookie } });
+    ok("pg-flow: after the restart the shipment reads back for its own account only and the same-named account reads none",
+      pgShipsA.status === 200 && pgShipsA.body.scoped === true &&
+      (pgShipsA.body.shipments || []).length === 1 &&
+      pgShipsA.body.shipments[0].id === pgShipmentId &&
+      pgShipsB.status === 200 && pgShipsB.body.scoped === true &&
+      (pgShipsB.body.shipments || []).length === 0,
+      JSON.stringify([pgShipsA.status,
+        (pgShipsA.body && pgShipsA.body.shipments || []).length,
+        pgShipsB.status,
+        (pgShipsB.body && pgShipsB.body.shipments || []).length]).slice(0, 200));
+    const pgShipOtherAfter = await ask(port2, "/api/logistics", { method: "POST",
+      headers: headers(sameB2.cookie),
+      body: JSON.stringify({ action: "event", id: pgShipmentId, code: "in_transit",
+        simulated: false }) });
+    const pgShipOwnAfter = await ask(port2, "/api/logistics", { method: "POST",
+      headers: headers(sameA2.cookie),
+      body: JSON.stringify({ action: "event", id: pgShipmentId, code: "in_transit",
+        simulated: false }) });
+    ok("pg-flow: after the restart the shipment's own account records the event and the other is refused",
+      pgShipOtherAfter.status === 403 && pgShipOwnAfter.status === 200 &&
+      pgShipOwnAfter.body.shipment.status === "in_transit",
+      JSON.stringify([pgShipOtherAfter.status, pgShipOwnAfter.status]).slice(0, 120));
+    const pgMeetA = await ask(port2, "/api/meetings", { headers: { cookie: sameA2.cookie } });
+    const pgMeetB = await ask(port2, "/api/meetings", { headers: { cookie: sameB2.cookie } });
+    const pgMeetBRead = await ask(port2, "/api/meetings?id=" + encodeURIComponent(pgMeetingId),
+      { headers: { cookie: sameB2.cookie } });
+    const pgMeetBAct = await ask(port2, "/api/meetings", { method: "POST",
+      headers: headers(sameB2.cookie),
+      body: JSON.stringify({ action: "cancel", id: pgMeetingId, reason: "not mine" }) });
+    const pgMeetAAct = await ask(port2, "/api/meetings", { method: "POST",
+      headers: headers(sameA2.cookie),
+      body: JSON.stringify({ action: "cancel", id: pgMeetingId,
+        reason: "closed after the restart" }) });
+    ok("pg-flow: after the restart the meeting is read and changed by its own account alone",
+      pgMeetA.status === 200 && (pgMeetA.body.meetings || []).some(function (one) {
+        return one && one.id === pgMeetingId;
+      }) &&
+      pgMeetB.status === 200 && (pgMeetB.body.meetings || []).length === 0 &&
+      pgMeetBRead.status === 403 && pgMeetBAct.status === 403 &&
+      pgMeetAAct.status === 200 && pgMeetAAct.body.meeting.status === "cancelled",
+      JSON.stringify([pgMeetA.status, pgMeetB.status, pgMeetBRead.status,
+        pgMeetBAct.status, pgMeetAAct.status]).slice(0, 200));
+    const pgDedupeB = await ask(port2, "/api/dedupe", { headers: { cookie: sameB2.cookie } });
+    ok("pg-flow: the duplicate check of the same-named account with no rows of its own is empty after the restart",
+      pgDedupeB.status === 200 && Array.isArray(pgDedupeB.body.groups) &&
+      pgDedupeB.body.groups.length === 0, pgDedupeB.text.slice(0, 160));
+    const pgMeta = await pool.query(
+      "select key from meta where key = $1 or key = $2 or key = $3",
+      ["irx:party:" + pgPartyId, "irx:meet:" + pgMeetingId, "irx:ship:" + pgShipmentId]);
+    ok("pg-flow: the company, the meeting and the shipment are meta rows of this database after the second restart",
+      pgMeta.rows.length === 3, pgMeta.rows.length + " of 3");
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

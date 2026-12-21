@@ -2034,8 +2034,8 @@ async function handler(req, res) {
       sendJSON(res, 400, { ok: false, error: "action must be pay" });
       return;
     }
-    const payShared = Object.assign({}, payBody, { who: { id: actorName(req),
-      role: roleOf(req) }, by: actorName(req) });
+    const payShared = Object.assign({}, payBody, { who: personOf(req),
+      by: actorName(req) });
     try {
       const made = await store.repPaymentRecord(payShared);
       sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
@@ -2048,10 +2048,14 @@ async function handler(req, res) {
 
   /* ---- the buyers and the suppliers: one company each. The private contact
      details reach only the owner, the manager and compliance; every other role is
-     told they are withheld. A company's verification and each of its products are
-     verified separately. ---- */
+     told they are withheld, and any account without records:all reads only the
+     companies it acts for and the cases and deals it owns. A company's
+     verification and each of its products are verified separately. ---- */
   if (pathname === "/api/parties") {
-    const who = { id: actorName(req), role: roleOf(req) };
+    /* The account's stable id and the company it acts for come from the session
+       record, never from the display name: two accounts with one name are two
+       people, and a role without records:all reads its own companies only. */
+    const who = personOf(req);
     if (req.method === "GET") {
       if (!reads(req)) {
         sendJSON(res, 401, { ok: false, error: "sign in first" });
@@ -2376,11 +2380,13 @@ async function handler(req, res) {
       return;
     }
     const shipActor = personOf(req);
-    const shipWho = { id: actorName(req), role: roleOf(req),
-      supplierId: shipActor.supplierId };
+    /* The account's own id, role and supplier link, read from the session record:
+       a scoped account reads and records the shipments of its own deals only. */
+    const shipWho = shipActor;
     if (req.method === "GET") {
-      /* The module decides who reads the register: a role with service:read reads
-         it whole, a supplier account reads the shipments of its deals only. */
+      /* The module decides who reads the register: a role that reads every row
+         reads it whole; a supplier account reads the shipments of its own deals
+         and any other scoped account those of the deals it owns, and no other. */
       try {
         const listed = await store.logisticList({
           dealId: String(url.searchParams.get("deal") || "").trim(), who: shipWho });
@@ -2713,7 +2719,7 @@ async function handler(req, res) {
     const who = auth.session(request);
     return scope.person({ id: who ? who.accountId : "", role: roleOf(request),
       supplierId: who ? who.supplierId : "", intakeId: who ? who.intakeId : "",
-      repId: who ? who.repId : "" });
+      repId: who ? who.repId : "", partyId: who ? who.partyId : "" });
   }
 
   /* ---- the independent representatives: the owner manages the network, and a

@@ -2305,6 +2305,205 @@ async function ownerListsTest() {
     ok("a cancelled meeting needs its reason and is cancelled once",
       mtgCancelNo.status === 400 && mtgCancel.status === 200 && mtgTwice.status === 409,
       [mtgCancelNo.status, mtgCancel.status, mtgTwice.status].join(","));
+
+    /* ---- round 66: the scoped lists of the company — the companies, the
+       shipments, the meetings, the duplicate check and the invoices — read and
+       changed by the account that owns the row only. Two accounts with the same
+       display name are two people: the stable account id is the key. ---- */
+    const sameOne = await account("lists.same.one@example.com", "Same Name Sales", "REP-SAME-ONE");
+    const sameTwo = await account("lists.same.two@example.com", "Same Name Sales");
+    ok("two accounts with the same display name sign in with their own ids",
+      Boolean(sameOne.cookie) && Boolean(sameTwo.cookie) && Boolean(sameOne.id) &&
+      Boolean(sameTwo.id) && sameOne.id !== sameTwo.id && sameOne.cookie !== sameTwo.cookie,
+      [sameOne.id, sameTwo.id].join("|"));
+    const sameEmpty = await askL("/api/parties", { headers: { cookie: sameOne.cookie } });
+    ok("a scoped account reads no company before it registers one",
+      sameEmpty.status === 200 && (sameEmpty.body.parties || []).length === 0,
+      sameEmpty.text.slice(0, 140));
+    const sameParty = await askL("/api/parties", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "create", kind: "buyer",
+        company: "Same Name Trading Co", country: "DE",
+        contact: { name: "Same Name Contact", email: "same.name.contact@example.com" } }) });
+    const samePartyId = String((sameParty.body.party || {}).id || "");
+    ok("the account that registers a company is linked to it, and the contact stays withheld from it",
+      sameParty.status === 200 && samePartyId.indexOf("BUY-") === 0 &&
+      (sameParty.body.party.accounts || []).indexOf(sameOne.id) >= 0 &&
+      sameParty.body.party.contact === null &&
+      String(sameParty.text).indexOf("same.name.contact@example.com") === -1,
+      sameParty.text.slice(0, 160));
+    const sameCase = await askL("/api/requests", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 5, unit: "kg",
+        currency: "USD", destCountry: "DE" }) });
+    const sameCaseId = String(sameCase.body.id || "");
+    const sameOffer = await askL("/api/action", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ type: "offer-create", caseId: sameCaseId, side: "buyer",
+        price: "500", currency: "USD", incoterm: "CIF", readyDays: 3, transitDays: 10,
+        requestId: "same-name-offer-1" }) });
+    const sameOfferId = String(sameOffer.body.id || "");
+    const sameDeal = await askL("/api/action", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ type: "deal-create", caseId: sameCaseId, offerId: sameOfferId,
+        requestId: "same-name-deal-1" }) });
+    const sameDealId = String(sameDeal.body.id || "");
+    ok("the same-named account opens its own case, offer and deal",
+      sameCase.status === 200 && sameCaseId.indexOf("REQ-") === 0 &&
+      sameOffer.status === 200 && sameOfferId.indexOf("OFF-") === 0 &&
+      sameDeal.status === 200 && sameDealId.indexOf("DEAL-") === 0,
+      JSON.stringify([sameCase.status, sameOffer.status, sameDeal.status]).slice(0, 140));
+    const sameListOne = await askL("/api/parties", { headers: { cookie: sameOne.cookie } });
+    const sameListTwo = await askL("/api/parties", { headers: { cookie: sameTwo.cookie } });
+    const sameListOwner = await askL("/api/parties", { headers: { cookie: owner.cookie } });
+    ok("the account that registered the company reads its company alone, and the same-named account reads none of it",
+      sameListOne.status === 200 && sameListOne.body.parties.length >= 1 &&
+      sameListOne.body.parties.every(function (one) { return one.id === samePartyId; }) &&
+      sameListTwo.status === 200 && sameListTwo.body.parties.length === 0 &&
+      sameListOwner.status === 200 && sameListOwner.body.parties.some(function (one) {
+        return one.id === samePartyId && one.accounts.indexOf(sameOne.id) >= 0;
+      }),
+      JSON.stringify([sameListOne.body.parties.length, sameListTwo.body.parties.length])
+        .slice(0, 160));
+    ok("another account changes no field of the company it does not act for",
+      (await askL("/api/parties", { method: "POST", headers: sameTwo,
+        body: JSON.stringify({ action: "status", id: samePartyId, status: "verified" }) })).status === 403 &&
+      (await askL("/api/parties", { method: "POST", headers: sameTwo,
+        body: JSON.stringify({ action: "product", id: samePartyId, product: "Pistachio kernels",
+          status: "verified" }) })).status === 403 &&
+      (await askL("/api/parties", { method: "POST", headers: sameOne,
+        body: JSON.stringify({ action: "link", id: samePartyId, dealId: ownDealId }) })).status === 403 &&
+      (await askL("/api/parties", { method: "POST", headers: sameOne,
+        body: JSON.stringify({ action: "link", id: samePartyId, account: b.id }) })).status === 403,
+      "statuses " + [samePartyId, ownDealId, b.id].join("|"));
+    const sameOwnStatus = await askL("/api/parties", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "status", id: samePartyId, status: "verified" }) });
+    const sameOwnProduct = await askL("/api/parties", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "product", id: samePartyId, product: "Pistachio kernels",
+        status: "verified" }) });
+    const sameOwnLink = await askL("/api/parties", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "link", id: samePartyId, requestId: sameCaseId,
+        dealId: sameDealId }) });
+    ok("the account that acts for the company changes its status, verifies its product and links its own case and deal",
+      sameOwnStatus.status === 200 && sameOwnStatus.body.party.status === "verified" &&
+      sameOwnProduct.status === 200 && sameOwnProduct.body.party.products[0].status === "verified" &&
+      sameOwnLink.status === 200 &&
+      sameOwnLink.body.party.requests.indexOf(sameCaseId) >= 0 &&
+      sameOwnLink.body.party.deals.indexOf(sameDealId) >= 0 &&
+      sameOwnLink.body.party.accounts.length === 1 && sameOwnLink.body.party.accounts[0] === sameOne.id &&
+      sameOwnLink.body.party.contact === null,
+      JSON.stringify([sameOwnStatus.status, sameOwnProduct.status, sameOwnLink.status]).slice(0, 160));
+    const sameOwnerLink = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "link", id: samePartyId, requestId: ownRequestId,
+        dealId: ownDealId }) });
+    const sameView = await askL("/api/parties", { headers: { cookie: sameOne.cookie } });
+    const sameRow = (sameView.body.parties || []).filter(function (one) {
+      return one.id === samePartyId;
+    })[0] || {};
+    ok("the company view of a scoped account names only its own case and deal, not another account's",
+      sameOwnerLink.status === 200 &&
+      (sameRow.requests || []).indexOf(sameCaseId) >= 0 &&
+      (sameRow.requests || []).indexOf(ownRequestId) === -1 &&
+      (sameRow.deals || []).indexOf(sameDealId) >= 0 &&
+      (sameRow.deals || []).indexOf(ownDealId) === -1 &&
+      (sameRow.accounts || []).length === 1 && sameRow.accounts[0] === sameOne.id &&
+      String(sameView.text).indexOf(ownRequestId) === -1 &&
+      String(sameView.text).indexOf(ownDealId) === -1,
+      JSON.stringify(sameRow).slice(0, 200));
+    const sameDedupeTwo = await askL("/api/dedupe", { headers: { cookie: sameTwo.cookie } });
+    const sameDedupeOne = await askL("/api/dedupe", { headers: { cookie: sameOne.cookie } });
+    ok("a scoped account reads the duplicate check over its own rows only",
+      sameDedupeTwo.status === 200 && (sameDedupeTwo.body.groups || []).length === 0 &&
+      sameDedupeOne.status === 200 &&
+      (sameDedupeOne.body.groups || []).every(function (one) {
+        return (one.ids || []).length >= 2 &&
+          (one.ids || []).every(function (id) { return id === samePartyId || id === sameDealId; });
+      }),
+      sameDedupeTwo.text.slice(0, 160));
+    const sameShip = await askL("/api/logistics", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "create", dealId: sameDealId, mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", simulated: true }) });
+    const sameShipId = String((sameShip.body.shipment || {}).id || "");
+    ok("a scoped account books a shipment of its own deal",
+      sameShip.status === 200 && sameShipId.indexOf("SHP-") === 0,
+      sameShip.text.slice(0, 140));
+    const sameShipOther = await askL("/api/logistics", { method: "POST", headers: sameTwo,
+      body: JSON.stringify({ action: "create", dealId: sameDealId, mode: "sea",
+        origin: "Bandar Abbas", destination: "Hamburg", simulated: true }) });
+    ok("another account books no shipment on the deal it does not own",
+      sameShipOther.status === 403 && sameShipOther.body.permission === "records:own",
+      sameShipOther.text.slice(0, 140));
+    const sameShipsOne = await askL("/api/logistics", { headers: { cookie: sameOne.cookie } });
+    const sameShipsTwo = await askL("/api/logistics", { headers: { cookie: sameTwo.cookie } });
+    ok("the shipment register of a scoped account names its own deal's shipment only, and the other reads none",
+      sameShipsOne.status === 200 && sameShipsOne.body.scoped === true &&
+      sameShipsOne.body.shipments.length === 1 &&
+      sameShipsOne.body.shipments[0].id === sameShipId &&
+      sameShipsTwo.status === 200 && sameShipsTwo.body.scoped === true &&
+      sameShipsTwo.body.shipments.length === 0,
+      JSON.stringify([sameShipsOne.body.shipments.length,
+        sameShipsTwo.body.shipments.length]).slice(0, 140));
+    const sameShipEventOther = await askL("/api/logistics", { method: "POST", headers: sameTwo,
+      body: JSON.stringify({ action: "event", id: sameShipId, code: "in_transit",
+        simulated: false }) });
+    const sameShipEventOwn = await askL("/api/logistics", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "event", id: sameShipId, code: "in_transit",
+        simulated: false }) });
+    ok("another account records no event on the shipment it does not own, and its own account does",
+      sameShipEventOther.status === 403 && sameShipEventOwn.status === 200 &&
+      sameShipEventOwn.body.shipment.status === "in_transit",
+      JSON.stringify([sameShipEventOther.status, sameShipEventOwn.status]).slice(0, 120));
+    const sameMeet = await askL("/api/meetings", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "create", title: "Same-name desk meeting",
+        startsAt: Date.now() + 6 * 86400000, timezone: "UTC",
+        dealId: ownDealId }) });
+    const sameMeetId = String((sameMeet.body.meeting || {}).id || "");
+    ok("a meeting linked to another account's deal is refused, and its own deal is accepted",
+      sameMeet.status === 403 && sameMeet.body.permission === "records:own",
+      sameMeet.text.slice(0, 140));
+    const sameMeetOwn = await askL("/api/meetings", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "create", title: "Same-name desk meeting",
+        startsAt: Date.now() + 6 * 86400000, timezone: "UTC",
+        participants: [{ name: "Guest One", tz: "UTC" }],
+        requestId: sameCaseId, dealId: sameDealId }) });
+    const sameMeetOwnId = String((sameMeetOwn.body.meeting || {}).id || "");
+    const sameMeetTwoList = await askL("/api/meetings", { headers: { cookie: sameTwo.cookie } });
+    const sameMeetTwoRead = await askL("/api/meetings?id=" + encodeURIComponent(sameMeetOwnId),
+      { headers: { cookie: sameTwo.cookie } });
+    const sameMeetTwoAct = await askL("/api/meetings", { method: "POST", headers: sameTwo,
+      body: JSON.stringify({ action: "cancel", id: sameMeetOwnId, reason: "not mine" }) });
+    ok("a meeting made by one account is read and changed by it alone",
+      sameMeetOwn.status === 200 && sameMeetOwnId.indexOf("MTG-") === 0 &&
+      sameMeetOwn.body.meeting.participants[0].accountId === sameOne.id &&
+      sameMeetOwn.body.meeting.requestId === sameCaseId &&
+      sameMeetTwoList.status === 200 && sameMeetTwoList.body.meetings.length === 0 &&
+      sameMeetTwoRead.status === 403 && sameMeetTwoAct.status === 403,
+      JSON.stringify([sameMeetOwn.status, sameMeetTwoRead.status,
+        sameMeetTwoAct.status]).slice(0, 160));
+    const sameMeetOneAct = await askL("/api/meetings", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "cancel", id: sameMeetOwnId, reason: "the desk closed" }) });
+    ok("the account that made the meeting cancels it",
+      sameMeetOneAct.status === 200 &&
+      sameMeetOneAct.body.meeting.status === "cancelled",
+      sameMeetOneAct.text.slice(0, 140));
+    const sameSvc = await askL("/api/services", { method: "POST", headers: sameOne,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Same-name sea freight", destination: "Hamburg", currency: "USD" }) });
+    const sameSvcId = String((sameSvc.body.request || {}).id || "");
+    const sameSvcListOne = await askL("/api/services", { headers: { cookie: sameOne.cookie } });
+    const sameSvcListTwo = await askL("/api/services", { headers: { cookie: sameTwo.cookie } });
+    const sameSvcOther = await askL("/api/services", { method: "POST", headers: sameTwo,
+      body: JSON.stringify({ action: "compare", id: sameSvcId }) });
+    ok("a service request is read and compared by its own representative account only",
+      sameSvc.status === 200 && sameSvcId.indexOf("SRV-") === 0 &&
+      sameSvcListOne.status === 200 && sameSvcListOne.body.requests.length === 1 &&
+      sameSvcListOne.body.requests[0].id === sameSvcId &&
+      sameSvcListTwo.status === 200 && sameSvcListTwo.body.requests.length === 0 &&
+      sameSvcOther.status === 403,
+      JSON.stringify([sameSvc.status, sameSvcListOne.body.requests.length,
+        sameSvcListTwo.body.requests.length, sameSvcOther.status]).slice(0, 160));
+    const sameInvoices = await askL("/api/invoices", { headers: { cookie: sameOne.cookie } });
+    const sameInvoiceDeal = await askL("/api/invoices?deal=" + encodeURIComponent(sameDealId),
+      { headers: { cookie: sameOne.cookie } });
+    ok("a scoped account reads no invoice register and no invoice of its deal: the money is the company's",
+      sameInvoices.status === 403 && sameInvoices.body.permission === "cost:read" &&
+      sameInvoiceDeal.status === 403, sameInvoices.text.slice(0, 140));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {

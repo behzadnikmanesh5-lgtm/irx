@@ -379,6 +379,33 @@ async function create(input) {
   }
   const title = text(body.title, 160);
   if (title.length < 2) return { ok: false, error: "a meeting needs its title" };
+  /* A role without records:all links a meeting to a case or a deal of its own
+     only: another account's case or deal is refused before the room is made. */
+  const linkCase = text(body.requestId, 80);
+  const linkDeal = text(body.dealId, 80);
+  if (!rbac.allows(who.role, "records:all") && (linkCase || linkDeal)) {
+    const own = String(who.id || "");
+    if (linkCase) {
+      const cases = Array.isArray(body.cases) ? body.cases : [];
+      const found = cases.filter(function (one) {
+        return one && one.id === linkCase;
+      })[0];
+      if (!found || !own || String(found.ownerId || "") !== own) {
+        return { ok: false, status: 403, permission: "records:own",
+          error: "this case belongs to another account" };
+      }
+    }
+    if (linkDeal) {
+      const deals = Array.isArray(body.deals) ? body.deals : [];
+      const found = deals.filter(function (one) {
+        return one && one.id === linkDeal;
+      })[0];
+      if (!found || !own || String(found.ownerId || "") !== own) {
+        return { ok: false, status: 403, permission: "records:own",
+          error: "this deal belongs to another account" };
+      }
+    }
+  }
   const startsAt = Number(body.startsAt) || 0;
   if (!startsAt) return { ok: false, error: "a meeting needs its time (startsAt, ms)" };
   const tz = text(body.timezone, 60) || "UTC";
@@ -406,8 +433,8 @@ async function create(input) {
       accountId: text(row.accountId, 80), invite: "invited", remindedAt: 0,
       joinedAt: 0, leftAt: 0 });
   }
-  const record = { id: idOf(), title: title, dealId: text(body.dealId, 80),
-    requestId: text(body.requestId, 80), startsAt: startsAt, durationMin: durationMin,
+  const record = { id: idOf(), title: title, dealId: linkDeal,
+    requestId: linkCase, startsAt: startsAt, durationMin: durationMin,
     timezone: tz, status: "scheduled", agenda: text(body.agenda, 1000), minutes: "",
     docs: [],
     sourceLang: sourceLang, targetLang: targetLang, participants: participants,
@@ -451,7 +478,12 @@ async function act(input) {
   const record = await load(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown meeting" };
   const by = text(body.by, 80) || text(who.id, 80) || "owner";
-  const company = companyReader(who) || rbac.allows(who.role, "records:write");
+  /* A role that reads every row acts on every meeting; any other company role
+     acts on a meeting it is a participant of (its own account id on the row)
+     and no other, so a direct id never widens it. A participant that is not the
+     company's staff still answers and joins its own invitation only. */
+  const company = companyReader(who);
+  const staff = rbac.allows(who.role, "records:write");
   const mine = (record.participants || []).filter(function (one) {
     return one && who.id && one.accountId === who.id;
   })[0] || null;
@@ -459,6 +491,9 @@ async function act(input) {
     return { ok: false, status: 403, permission: "records:own",
       error: "this meeting is not available to this account" };
   }
+  /* The meeting's own company account manages it — invites, reminds, moves it,
+     keeps its minutes and cancels it; another account's meeting is refused. */
+  const own = company || (staff && Boolean(mine));
   const action = text(body.action, 30) || text(body.what, 30);
   const at = nowMs();
 
@@ -500,7 +535,7 @@ async function act(input) {
   }
 
   if (action === "invite") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company adds an invitation" };
     if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
     const rows = Array.isArray(body.participants) ? body.participants : [];
@@ -525,7 +560,7 @@ async function act(input) {
     return { ok: true, meeting: view(record), added: added, audit: audit };
   }
   if (action === "remind") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company sends a reminder" };
     let count = 0;
     record.participants.forEach(function (one) {
@@ -574,7 +609,7 @@ async function act(input) {
     return { ok: true, meeting: view(record), audit: audit };
   }
   if (action === "minutes") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company records the minutes" };
     if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
     if (body.agenda !== undefined) record.agenda = text(body.agenda, 1000);
@@ -587,7 +622,7 @@ async function act(input) {
     return { ok: true, meeting: view(record), audit: audit };
   }
   if (action === "reschedule") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company moves a meeting" };
     if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
     const nextStart = Number(body.startsAt !== undefined ? body.startsAt : body.at) || 0;
@@ -624,7 +659,7 @@ async function act(input) {
       storage: mode(), audit: audit };
   }
   if (action === "doc-add") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company attaches a meeting document" };
     if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
     const title = text(body.title, 160);
@@ -656,7 +691,7 @@ async function act(input) {
     return { ok: true, meeting: view(record), document: doc, storage: mode(), audit: audit };
   }
   if (action === "doc-remove") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company removes a meeting document" };
     if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
     const docId = text(body.docId || body.documentId, 80);
@@ -673,7 +708,7 @@ async function act(input) {
     return { ok: true, meeting: view(record), removed: docId, storage: mode(), audit: audit };
   }
   if (action === "cancel") {
-    if (!company) return { ok: false, status: 403, permission: "records:write",
+    if (!own) return { ok: false, status: 403, permission: "records:write",
       error: "only the company cancels a meeting" };
     if (record.status === "cancelled") return { ok: false, duplicate: true,
       error: "this meeting is already cancelled" };

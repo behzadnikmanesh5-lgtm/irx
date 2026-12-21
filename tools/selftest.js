@@ -3949,10 +3949,12 @@ ok("the audit trail can be read, and only read",
         owner)).duplicate === true);
 
     where = "private";
+    await parties.link({ id: id, account: "USR-S" }, owner);
     const all = await parties.list(sales);
     ok("another role receives no contact details",
-      all.ok === true && all.parties[0].contact === null &&
-      all.parties[0].company === "Nordhandel GmbH", String(all.parties[0].contact));
+      all.ok === true && all.parties.length === 1 && all.parties[0].contact === null &&
+      all.parties[0].company === "Nordhandel GmbH",
+      String(all.parties[0] && all.parties[0].contact));
     ok("a rejected company needs its reason",
       (await parties.move({ id: id, status: "rejected" }, owner)).ok === false);
     ok("a party is a buyer or a supplier",
