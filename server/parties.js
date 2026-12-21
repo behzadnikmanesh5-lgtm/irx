@@ -139,6 +139,9 @@ function entry(action, record, extra) {
 }
 
 function everything(who) {
+  /* `system` is the internal reader of the matching engine: it reads every
+     company and never the private contact — PRIVATE_ROLES does not name it. */
+  if (who && who.role === "system") return true;
   return rbac.allows(who && who.role, "records:all");
 }
 
