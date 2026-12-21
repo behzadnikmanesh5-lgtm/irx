@@ -235,6 +235,10 @@ const ROUTES = [
   ["GET", "/api/ai-usage", "cost:read"],
   ["GET", "/api/policy", "state:read"],
   ["POST", "/api/policy", "state:read"],
+  /* The market registry: every signed-in account reads the markets and the
+     settings of each; the module itself lets only the owner write. */
+  ["GET", "/api/markets", "state:read"],
+  ["POST", "/api/markets", "state:read"],
   /* The brokerage boundary: the position and the data contract are read, and a
      payload is answered with the rule it breaks. A check writes nothing, so it is
      read with the same right as the policy. */

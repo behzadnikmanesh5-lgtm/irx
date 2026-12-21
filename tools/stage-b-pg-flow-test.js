@@ -903,6 +903,42 @@ async function main() {
       JSON.stringify([polBefore.status, polMeta.rows.length, asstBlockedBefore.status,
         asstOfferBefore.status]).slice(0, 220));
 
+    /* ---- 10f. The market registry in this database: the owner adds a market
+       with its settings, closes it so a case for it is refused with rule
+       market-inactive, and the switch is written in the audit table. ---- */
+    const pgMktAdd = await ask(port1, "/api/markets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "add", country: "ZZ", path: "export",
+        currency: "EUR", language: "en", appearance: "dark",
+        name: "PG flow market", note: "pg flow market" }) });
+    const pgMktMeta = await pool.query("select value from meta where key = $1",
+      ["irx:market:MKT-ZZ-export"]);
+    const pgMktOpenCase = await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "ZZ" }) });
+    const pgMktOff = await ask(port1, "/api/markets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "toggle", id: "MKT-ZZ-export" }) });
+    const pgMktClosedCase = await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "ZZ" }) });
+    const pgMktAudit = await pool.query(
+      "select action, actor, source, record_id from audit_event where record_id = $1 order by id",
+      ["MKT-ZZ-export"]);
+    ok("pg-flow: a market with its settings is written to the database, closing it refuses a case with rule market-inactive and the switch is audited",
+      pgMktAdd.status === 200 && pgMktAdd.body.market.id === "MKT-ZZ-export" &&
+      pgMktAdd.body.market.currency === "EUR" &&
+      pgMktAdd.body.market.language === "en" &&
+      pgMktAdd.body.market.appearance === "dark" &&
+      pgMktMeta.rows.length === 1 &&
+      String(pgMktMeta.rows[0].value).indexOf('"appearance":"dark"') >= 0 &&
+      pgMktOpenCase.status === 200 && pgMktOff.status === 200 &&
+      pgMktOff.body.market.active === false &&
+      pgMktClosedCase.status === 400 &&
+      String(pgMktClosedCase.body.error || "").indexOf("market-inactive") > 0 &&
+      pgMktAudit.rows.some(function (one) { return one.action === "market.create"; }) &&
+      pgMktAudit.rows.some(function (one) { return one.action === "market.edit"; }),
+      JSON.stringify([pgMktAdd.status, pgMktClosedCase.status,
+        pgMktAudit.rows]).slice(0, 220));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -937,6 +973,29 @@ async function main() {
       polAfter.body.policy.default === false && asstBlockedAfter.status === 403,
       JSON.stringify([polAfter.status, polAfter.body && polAfter.body.policy,
         asstBlockedAfter.status]).slice(0, 240));
+
+    /* The market registry reads back from the database after the restart: the
+       closed market with its settings still refuses a case with its rule. */
+    const pgMktAfter = await ask(port2, "/api/markets?country=ZZ&path=export",
+      { headers: { cookie: owner2.cookie } });
+    const pgMktAfterCase = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "ZZ" }) });
+    const pgMktAfterAudit = await pool.query(
+      "select action from audit_event where record_id = $1 order by id",
+      ["MKT-ZZ-export"]);
+    ok("pg-flow: the closed market with its settings reads back from the database after the restart and still refuses a case",
+      pgMktAfter.status === 200 && pgMktAfter.body.count === 1 &&
+      pgMktAfter.body.markets[0].active === false &&
+      pgMktAfter.body.markets[0].currency === "EUR" &&
+      pgMktAfter.body.markets[0].language === "en" &&
+      pgMktAfter.body.markets[0].appearance === "dark" &&
+      pgMktAfterCase.status === 400 &&
+      String(pgMktAfterCase.body.error || "").indexOf("market-inactive") > 0 &&
+      pgMktAfterAudit.rows.some(function (one) { return one.action === "market.edit"; }),
+      JSON.stringify([pgMktAfter.status, pgMktAfter.body && pgMktAfter.body.count,
+        pgMktAfterCase.status]).slice(0, 220));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

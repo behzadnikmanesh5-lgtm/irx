@@ -2800,6 +2800,121 @@ async function ownerListsTest() {
       bkrKept.status === 200,
       JSON.stringify([bkrContacts.length, bkrDeepContacts.length, bkrCases.length,
         bkrDeepCases.length, bkrNestedKept.status]).slice(0, 160));
+
+    /* ---- round 71: the market registry and its settings. The owner adds a
+       country and trade path without a code change, sets its currency, language
+       and appearance, opens or closes it, and takes it off; every signed-in
+       account reads the list, and a case for a closed market is refused with
+       rule market-inactive. ---- */
+    const mktAnon = await askL("/api/markets");
+    const mktSalesGet = await askL("/api/markets", { headers: { cookie: a.cookie } });
+    const mktBadFilter = await askL("/api/markets?active=maybe", { headers: { cookie: owner.cookie } });
+    const mktSalesPost = await askL("/api/markets", { method: "POST", headers: a,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export",
+        currency: "EUR" }) });
+    const mktBadCountry = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DEU", path: "export" }) });
+    const mktBadPath = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "space" }) });
+    const mktBadCurrency = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export", currency: "EURO" }) });
+    const mktBadLanguage = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export", language: "de" }) });
+    const mktBadLook = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export", appearance: "neon" }) });
+    ok("the market registry is read by a signed-in account, refused without a session, and only the owner writes",
+      mktAnon.status === 401 && mktSalesGet.status === 200 &&
+      mktBadFilter.status === 400 &&
+      mktSalesPost.status === 403 && mktSalesPost.body.permission === "state:read" &&
+      String(mktSalesPost.body.error || "").indexOf("owner") > 0 &&
+      mktBadCountry.status === 400 && mktBadPath.status === 400 &&
+      mktBadCurrency.status === 400 && mktBadLanguage.status === 400 &&
+      mktBadLook.status === 400,
+      JSON.stringify([mktAnon.status, mktSalesGet.status, mktSalesPost.status,
+        mktBadCountry.status, mktBadPath.status]).slice(0, 200));
+    const mktAdded = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export",
+        currency: "EUR", language: "en", appearance: "dark",
+        name: "Germany export", note: "round 71 market" }) });
+    const mktDup = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "de", path: "export" }) });
+    const mktListed = await askL("/api/markets?country=DE&path=export&active=1",
+      { headers: { cookie: owner.cookie } });
+    const mktWrong = await askL("/api/markets?country=DE&path=domestic",
+      { headers: { cookie: owner.cookie } });
+    ok("the owner adds a country and trade path without a code change, with its currency, language and appearance",
+      mktAdded.status === 200 && mktAdded.body.market.id === "MKT-DE-export" &&
+      mktAdded.body.market.active === true &&
+      mktAdded.body.market.currency === "EUR" &&
+      mktAdded.body.market.language === "en" &&
+      mktAdded.body.market.appearance === "dark" &&
+      mktAdded.body.audit[0].action === "market.create" &&
+      mktDup.status === 409 &&
+      mktListed.status === 200 && mktListed.body.count === 1 &&
+      mktListed.body.markets[0].country === "DE" &&
+      (mktListed.body.paths || []).indexOf("export") !== -1 &&
+      mktWrong.status === 200 && mktWrong.body.count === 0,
+      JSON.stringify([mktAdded.status, mktAdded.body && mktAdded.body.market,
+        mktDup.status]).slice(0, 200));
+    const mktEdit = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", id: "MKT-DE-export", currency: "USD",
+        language: "fa", appearance: "light", name: "Germany export v2",
+        active: false }) });
+    const mktEditCountry = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", id: "MKT-DE-export", country: "AT" }) });
+    const mktEditUnknown = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", id: "MKT-XX-export", currency: "USD" }) });
+    const mktNoId = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", currency: "USD" }) });
+    const mktClosed = await askL("/api/markets?country=DE&active=0",
+      { headers: { cookie: owner.cookie } });
+    const mktOpenList = await askL("/api/markets?country=DE&active=1",
+      { headers: { cookie: owner.cookie } });
+    ok("the owner changes the settings and closes a market, and its country and path stay as they were",
+      mktEdit.status === 200 && mktEdit.body.market.currency === "USD" &&
+      mktEdit.body.market.language === "fa" &&
+      mktEdit.body.market.appearance === "light" &&
+      mktEdit.body.market.name === "Germany export v2" &&
+      mktEdit.body.market.active === false &&
+      mktEdit.body.audit[0].action === "market.edit" &&
+      mktEditCountry.status === 400 && mktEditUnknown.status === 404 &&
+      mktNoId.status === 400 &&
+      mktClosed.status === 200 && mktClosed.body.count === 1 &&
+      mktOpenList.status === 200 && mktOpenList.body.count === 0,
+      JSON.stringify([mktEdit.status, mktEditCountry.status, mktEditUnknown.status,
+        mktClosed.body && mktClosed.body.count]).slice(0, 200));
+    const mktCaseClosed = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 3, path: "export",
+        destCountry: "DE" }) });
+    ok("a case for a market the owner closed is refused with rule market-inactive",
+      mktCaseClosed.status === 400 &&
+      String(mktCaseClosed.body.error || "").indexOf("market-inactive") > 0,
+      mktCaseClosed.text.slice(0, 160));
+    const mktToggle = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "toggle", id: "MKT-DE-export" }) });
+    const mktCaseOpen = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 3, path: "export",
+        destCountry: "DE" }) });
+    ok("the owner opens the market again and the case is accepted",
+      mktToggle.status === 200 && mktToggle.body.market.active === true &&
+      mktToggle.body.audit[0].action === "market.edit" &&
+      mktCaseOpen.status === 200 && Boolean(mktCaseOpen.body.id),
+      JSON.stringify([mktToggle.status,
+        mktToggle.body && mktToggle.body.market && mktToggle.body.market.active,
+        mktCaseOpen.status]).slice(0, 160));
+    const mktRemoved = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: "MKT-DE-export" }) });
+    const mktGone = await askL("/api/markets", { headers: { cookie: owner.cookie } });
+    const mktRemoveAgain = await askL("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: "MKT-DE-export" }) });
+    ok("the owner takes the market off and it leaves the list, with its audit line",
+      mktRemoved.status === 200 && mktRemoved.body.id === "MKT-DE-export" &&
+      mktRemoved.body.audit[0].action === "market.remove" &&
+      mktGone.status === 200 && (mktGone.body.markets || []).every(function (one) {
+        return one.id !== "MKT-DE-export";
+      }) && mktRemoveAgain.status === 404,
+      JSON.stringify([mktRemoved.status, mktRemoveAgain.status,
+        mktGone.body && mktGone.body.count]).slice(0, 160));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {

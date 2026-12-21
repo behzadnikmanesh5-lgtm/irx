@@ -1824,6 +1824,79 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the market registry (server/markets.js): one record per country and
+     trade path, the settings each market reads in and the owner's open/closed
+     switch. Any signed-in account reads the list with its filters; only the
+     owner adds, edits, toggles or removes a market. A case for a market the
+     owner turned off is refused in /api/requests with rule market-inactive. ---- */
+  if (pathname === "/api/markets") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const marketWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.marketsList({
+          country: String(url.searchParams.get("country") || "").trim(),
+          path: String(url.searchParams.get("path") || "").trim(),
+          active: String(url.searchParams.get("active") || "").trim(),
+          who: marketWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the markets could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the markets could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let marketBody = null;
+    try {
+      const rawMarket = await readBody(req);
+      marketBody = rawMarket ? JSON.parse(rawMarket) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const marketAction = String((marketBody && marketBody.action) || "add")
+      .trim().toLowerCase();
+    if (["add", "edit", "toggle", "remove"].indexOf(marketAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be add, edit, toggle or remove" });
+      return;
+    }
+    if (marketAction === "edit" && !(marketBody && marketBody.id)) {
+      sendJSON(res, 400, { ok: false, error: "an edit names the market: id" });
+      return;
+    }
+    const marketShared = Object.assign({}, marketBody,
+      { action: marketAction, who: marketWho });
+    try {
+      const made = marketAction === "remove" ? await store.marketsRemove(marketShared)
+        : await store.marketsSave(marketShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the market could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the market could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the brokerage boundary (server/broker.js): the platform's position, the
      data contract of the fields it never carries, and the one check a write goes
      through. GET reads the declaration; POST answers a payload with the rule it

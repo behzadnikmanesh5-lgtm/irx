@@ -38,6 +38,7 @@ const finance = require("./finance.js");
 const expenses = require("./expenses.js");
 const pnl = require("./pnl.js");
 const broker = require("./broker.js");
+const markets = require("./markets.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -229,6 +230,8 @@ async function init() {
       await policy.attach(pool);
       /* The company's own operating costs and the profit statement over them. */
       await expenses.attach(pool);
+      /* The owner's market registry and the settings of each market. */
+      await markets.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -316,6 +319,7 @@ async function init() {
   if (!pool) await listings.attach(null);
   if (!pool) await policy.attach(null);
   if (!pool) await expenses.attach(null);
+  if (!pool) await markets.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1380,6 +1384,19 @@ async function requestOpen(input) {
       return { ok: false, status: 403, permission: "records:own",
         error: "a request is opened by a signed-in account, not by an anonymous caller" };
     }
+    /* The market the case is for: a country and trade path the owner turned
+       off is refused with its rule before the case is made; no market record
+       for the pair leaves the market open as it was. */
+    const marketCountry = String(body.destCountry || body.country || "").trim().toUpperCase();
+    const marketPath = String(body.path || "").trim().toLowerCase();
+    if (marketCountry && marketPath) {
+      const shut = await markets.closed(marketCountry, marketPath);
+      if (shut) {
+        return { ok: false, status: 400,
+          error: "the market " + marketCountry + "/" + marketPath +
+            " is not active: the owner turned it off (rule market-inactive)" };
+      }
+    }
     const partyId = String(body.partyId || "").trim();
     if (partyId) {
       const party = await parties.find(partyId);
@@ -2410,6 +2427,25 @@ async function brokerCheck(input) {
   return Object.assign({ storage: mode }, out);
 }
 
+/* ---- the market registry (server/markets.js): one record per country and
+   trade path, added and turned on or off by the owner without a code change,
+   with the settings of each market — its currency, language and appearance.
+   Any signed-in account reads the list; only the owner writes. ---- */
+async function marketsList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return markets.list(body, body.who || {});
+}
+
+async function marketsSave(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return markets.save(body, body.who || {});
+}
+
+async function marketsRemove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return markets.remove(body, body.who || {});
+}
+
 /* ---- the pilot readiness reading: one answer about this process and its
    database from the facts the server already holds; no secret, no host and
    no record is in it. ---- */
@@ -2899,6 +2935,9 @@ module.exports = {
   brokerView: brokerView,
   brokerCheck: brokerCheck,
   readinessRead: readinessRead,
+  marketsList: marketsList,
+  marketsSave: guarded(marketsSave),
+  marketsRemove: guarded(marketsRemove),
   marketList: marketList,
   marketImport: guarded(marketImport),
   marketApprove: guarded(marketApprove),

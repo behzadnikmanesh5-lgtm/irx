@@ -1638,6 +1638,72 @@ async function roomsScenario(page, viewport) {
     heldGone && heldState && heldState.held === false &&
     heldState.decision === "release" && heldState.outbox === 1,
     JSON.stringify(heldState));
+  /* the market registry on the security page: the owner adds a country and
+     trade path with its settings, closes it so a case for it is refused, opens
+     it again, edits it and removes it; every list comes from the server */
+  page.errors.length = 0;
+  await page.click("[data-room-act='mkt-load']");
+  const mktEmpty = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('No market is loaded yet.')>=0 || t.indexOf('هنوز بازاری')>=0;})()", 8000);
+  await page.fillAndSubmit("#mktForm", { mktCountryIn: "ZZ", mktPathIn: "export",
+    mktCurrencyIn: "EUR", mktLangIn: "en", mktLookIn: "dark",
+    mktNameIn: "Browser market ZZ", mktOnIn: "1", mktNoteIn: "browser market" });
+  const mktShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('ZZ / export')>=0 && " +
+    "t.indexOf('Browser market ZZ')>=0 && t.indexOf('EUR')>=0;})()", 8000);
+  const mktState = await page.ev("(async function(){var r=await fetch('/api/markets');" +
+    "var d=await r.json();var m=((d&&d.markets)||[]).filter(function(one){" +
+    "return one.id==='MKT-ZZ-export';})[0]||{};" +
+    "return {count:d&&d.count,country:m.country,path:m.path,currency:m.currency," +
+    "language:m.language,appearance:m.appearance,active:m.active};})()");
+  ok(label + ": the owner adds a market with its settings from the page and the server keeps it",
+    mktEmpty && mktShown && mktState && mktState.count === 1 &&
+    mktState.country === "ZZ" && mktState.path === "export" &&
+    mktState.currency === "EUR" && mktState.language === "en" &&
+    mktState.appearance === "dark" && mktState.active === true,
+    JSON.stringify(mktState));
+  await page.click("[data-room-act='mkt-toggle|MKT-ZZ-export']");
+  const mktClosed = await page.waitFor("(async function(){var r=await fetch('/api/markets');" +
+    "var d=await r.json();var m=((d&&d.markets)||[]).filter(function(one){" +
+    "return one.id==='MKT-ZZ-export';})[0]||{};return m.active===false && " +
+    "((document.getElementById('view')||{}).textContent||'').indexOf('ZZ / export')>=0;})()", 8000);
+  const mktCaseClosed = await page.ev("(async function(){var r=await fetch('/api/requests'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:2,path:'export',destCountry:'ZZ'})});" +
+    "var d=await r.json();return {status:r.status,error:String((d&&d.error)||'')};})()");
+  await page.click("[data-room-act='mkt-toggle|MKT-ZZ-export']");
+  const mktReopened = await page.waitFor("(async function(){var r=await fetch('/api/markets');" +
+    "var d=await r.json();var m=((d&&d.markets)||[]).filter(function(one){" +
+    "return one.id==='MKT-ZZ-export';})[0]||{};return m.active===true;})()", 8000);
+  const mktCaseOpen = await page.ev("(async function(){var r=await fetch('/api/requests'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:2,path:'export',destCountry:'ZZ'})});" +
+    "var d=await r.json();var id=String((d&&d.id)||'');" +
+    "if(r.status===200 && id){await fetch('/api/action',{method:'POST'," +
+    "headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({type:'request-delete',id:id})});}" +
+    "return {status:r.status};})()");
+  ok(label + ": a closed market refuses a case with rule market-inactive and opening it accepts the case again",
+    mktClosed && mktCaseClosed && mktCaseClosed.status === 400 &&
+    mktCaseClosed.error.indexOf("market-inactive") >= 0 &&
+    mktReopened && mktCaseOpen && mktCaseOpen.status === 200,
+    JSON.stringify([mktClosed, mktCaseClosed, mktCaseOpen]));
+  await page.click("[data-room-act='mkt-edit|MKT-ZZ-export']");
+  await page.fillAndSubmit("#mktForm", { mktIdIn: "MKT-ZZ-export", mktCountryIn: "ZZ",
+    mktPathIn: "export", mktCurrencyIn: "USD", mktLangIn: "fa", mktLookIn: "light",
+    mktNameIn: "Browser market ZZ v2", mktOnIn: "1", mktNoteIn: "edited in the browser" });
+  const mktEdited = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;return (v.textContent||'').indexOf('Browser market ZZ v2')>=0 && " +
+    "(v.textContent||'').indexOf('USD · fa · light')>=0;})()", 8000);
+  ok(label + ": the owner edits the market settings from the page", mktEdited === true);
+  await page.click("[data-room-act='mkt-remove|MKT-ZZ-export']");
+  const mktRemoved = await page.waitFor("(async function(){var r=await fetch('/api/markets');" +
+    "var d=await r.json();return d&&d.count===0;})()", 8000);
+  const mktShape = await page.ev("(function(){return {width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the owner removes the market from the page and the registry is empty",
+    mktRemoved && mktShape && mktShape.width <= mktShape.inner + 1,
+    JSON.stringify([mktRemoved, mktShape]));
   /* the email management page reads the correspondence and the outbox from the
      server, and queues one internal test row that no channel can hand to a person */
   await page.ev("location.hash = '#/emailMgmt'");

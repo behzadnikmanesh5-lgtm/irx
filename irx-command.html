@@ -1212,6 +1212,15 @@
     heldRecord: "Record", heldText: "Held text", heldFlags: "Signs and where they were found",
     heldTotal: "Held records", heldNone: "No record is held.",
     heldOwnerOnly: "Only the owner, the manager and compliance read the held evidence.",
+    mktTitle: "Markets and their settings",
+    mktHint: "One record per country and trade path. Only the owner adds a market, changes its settings, opens or closes it, or takes it off; every signed-in account reads the list. A case for a market the owner closed is refused with rule market-inactive.",
+    mktLoad: "Load the markets", mktCountry: "Country (two letters)", mktPath: "Trade path",
+    mktCurrency: "Currency (three letters)", mktLanguage: "Language", mktAppearance: "Appearance",
+    mktName: "Market name", mktActive: "Active", mktNote: "Note", mktEdit: "Edit",
+    mktSave: "Save the market", mktOpen: "Open", mktClose: "Close",
+    mktRemove: "Remove", mktNone: "No market is loaded yet.",
+    mktOwnerOnly: "Only the owner manages a market.",
+    mktYes: "active", mktNo: "closed",
     ticketHint: "One ticket of one person, its thread and its closing. A complaint or a dispute keeps the deal it is about; a closed ticket takes no reply.",
     ticketLoad: "Load the tickets", ticketCreate: "Open a ticket", ticketSubject: "Subject",
     ticketKind: "Kind", ticketPriority: "Priority", ticketDeal: "Deal id (optional)",
@@ -1295,6 +1304,15 @@
     heldRecord: "رکورد", heldText: "متن نگه‌داشته", heldFlags: "نشان‌ها و جای یافتن",
     heldTotal: "رکوردهای نگه‌داشته", heldNone: "هیچ رکوردی نگه‌داشته نشده است.",
     heldOwnerOnly: "فقط مالک، مدیر و انطباق شواهد نگه‌داشته را می‌خوانند.",
+    mktTitle: "بازارها و تنظیمات آن‌ها",
+    mktHint: "یک رکورد برای هر کشور و مسیر تجاری. فقط مالک بازار را می‌افزاید، تنظیماتش را عوض می‌کند، باز یا بسته می‌کند یا برمی‌دارد؛ هر حساب واردشده فهرست را می‌خواند. پرونده برای بازار بسته با قاعدهٔ market-inactive رد می‌شود.",
+    mktLoad: "خواندن بازارها", mktCountry: "کشور (دو حرف)", mktPath: "مسیر تجاری",
+    mktCurrency: "ارز (سه حرف)", mktLanguage: "زبان", mktAppearance: "ظاهر",
+    mktName: "نام بازار", mktActive: "فعال", mktNote: "یادداشت", mktEdit: "ویرایش",
+    mktSave: "ذخیرهٔ بازار", mktOpen: "باز کردن", mktClose: "بستن",
+    mktRemove: "برداشتن", mktNone: "هنوز بازاری خوانده نشده.",
+    mktOwnerOnly: "فقط مالک بازار را مدیریت می‌کند.",
+    mktYes: "فعال", mktNo: "بسته",
     ticketHint: "یک تیکت از یک شخص، رشتهٔ آن و بستنش. شکایت یا اختلاف معامله‌ای را که دربارهٔ آن است نگه می‌دارد؛ تیکت بسته پاسخ نمی‌پذیرد.",
     ticketLoad: "خواندن تیکت‌ها", ticketCreate: "باز کردن تیکت", ticketSubject: "موضوع",
     ticketKind: "نوع", ticketPriority: "اولویت", ticketDeal: "شناسهٔ معامله (اختیاری)",
@@ -6703,6 +6721,63 @@
           (heldRows || "<tr><td colspan='5'><div class='empty'>" + esc(t("heldNone")) +
             "</div></td></tr>") + "</tbody></table></div>"
         : "") + "</section>";
+    /* The market registry: one record per country and trade path, the owner's
+       open/closed switch and the settings of each market — its currency, its
+       language and its appearance. The server decides who may write; the list
+       is shown as it was sent. */
+    var mktOwner = Boolean(state.server && state.server.role === "owner");
+    var mktData = ROOM.data.markets;
+    var mktRows = "";
+    if (mktData && Array.isArray(mktData.markets)) {
+      mktRows = mktData.markets.map(function (one) {
+        var on = one.active === true;
+        return "<tr><td><b>" + esc(one.country + " / " + one.path) + "</b><br><small>" +
+          esc(one.name || "") + " · " + esc(one.id) + "</small></td><td>" +
+          esc(one.currency || "") + " · " + esc(one.language || "") + " · " +
+          esc(one.appearance || "") + "</td><td><span class='tag " + (on ? "good" : "warn") + "'>" +
+          esc(on ? t("mktYes") : t("mktNo")) + "</span></td><td>" +
+          "<button class='btn mini' type='button' data-room-act='mkt-toggle|" + esc(one.id) + "'>" +
+          esc(on ? t("mktClose") : t("mktOpen")) + "</button> " +
+          "<button class='btn mini' type='button' data-room-act='mkt-edit|" + esc(one.id) + "'>" +
+          esc(t("mktEdit")) + "</button> " +
+          "<button class='btn mini' type='button' data-room-act='mkt-remove|" + esc(one.id) + "'>" +
+          esc(t("mktRemove")) + "</button></td></tr>";
+      }).join("");
+    }
+    var mktPanel = "<section class='panel'><div class='head'><h2>" + esc(t("mktTitle")) +
+      "</h2>" + roomLoadButton("mkt-load", "mktLoad") + "</div>" +
+      "<p class='mut'>" + esc(mktOwner ? t("mktHint") : t("mktOwnerOnly")) + "</p>" +
+      roomNote("markets") +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("mktName")) +
+      "</th><th>" + esc(t("mktCurrency")) + " · " + esc(t("mktLanguage")) + " · " +
+      esc(t("mktAppearance")) + "</th><th>" + esc(t("mktActive")) + "</th><th></th></tr></thead><tbody>" +
+      (mktRows || "<tr><td colspan='4'><div class='empty'>" + esc(t("mktNone")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      (mktOwner
+        ? "<form id='mktForm' class='calcgrid'>" +
+          "<input type='hidden' id='mktIdIn' />" +
+          roomField("mktCountryIn", "mktCountry") +
+          "<label class='field'><span>" + esc(t("mktPath")) + "</span><select id='mktPathIn'>" +
+          ["domestic", "export", "import", "service"].map(function (one) {
+            return "<option value='" + one + "'>" + one + "</option>";
+          }).join("") + "</select></label>" +
+          roomField("mktCurrencyIn", "mktCurrency") +
+          "<label class='field'><span>" + esc(t("mktLanguage")) + "</span><select id='mktLangIn'>" +
+          ["fa", "en"].map(function (one) {
+            return "<option value='" + one + "'>" + one + "</option>";
+          }).join("") + "</select></label>" +
+          "<label class='field'><span>" + esc(t("mktAppearance")) + "</span><select id='mktLookIn'>" +
+          ["light", "dark", "auto"].map(function (one) {
+            return "<option value='" + one + "'>" + one + "</option>";
+          }).join("") + "</select></label>" +
+          roomField("mktNameIn", "mktName") +
+          "<label class='field'><span>" + esc(t("mktActive")) + "</span><select id='mktOnIn'>" +
+          "<option value='1'>" + esc(t("mktYes")) + "</option>" +
+          "<option value='0'>" + esc(t("mktNo")) + "</option></select></label>" +
+          roomField("mktNoteIn", "mktNote") +
+          "<div class='actions'><button class='btn gold' type='submit'>" +
+          esc(t("mktSave")) + "</button></div></form>"
+        : "") + "</section>";
     return pageHead("security") +
       "<p class='mut'>" + esc(t("secHint")) + "</p>" + roomNote("security") +
       "<section class='panel'><div class='head'><h2>" + esc(t("secChecks")) + "</h2>" +
@@ -6711,7 +6786,7 @@
         "</p>") + "</div>" +
       "<div class='chips'><a class='btn' href='#/users'>" + esc(t("users")) + "</a>" +
       "<a class='btn' href='#/audit'>" + esc(t("audit")) + "</a></div></section>" +
-      polPanel + heldPanel;
+      polPanel + heldPanel + mktPanel;
   };
 
   /* The correspondence and the outbox: the inbox is read with its own permission
@@ -6959,6 +7034,38 @@
 
   function roomClick(act) {
     if (act === "held-load") { roomLoad("held", heldUrl()); return; }
+    if (act === "mkt-load") { roomLoad("markets", "/api/markets"); return; }
+    if (String(act || "").indexOf("mkt-toggle|") === 0) {
+      roomSend("markets", "/api/markets", { action: "toggle", id: act.split("|")[1] },
+        "/api/markets");
+      return;
+    }
+    if (String(act || "").indexOf("mkt-remove|") === 0) {
+      roomSend("markets", "/api/markets", { action: "remove", id: act.split("|")[1] },
+        "/api/markets");
+      return;
+    }
+    if (String(act || "").indexOf("mkt-edit|") === 0) {
+      var mktPick = ((ROOM.data.markets && ROOM.data.markets.markets) || []).filter(function (one) {
+        return one && one.id === act.split("|")[1];
+      })[0] || null;
+      if (mktPick) {
+        var putMkt = function (id, value) {
+          var node = document.getElementById(id);
+          if (node) node.value = value === undefined || value === null ? "" : String(value);
+        };
+        putMkt("mktIdIn", mktPick.id);
+        putMkt("mktCountryIn", mktPick.country);
+        putMkt("mktPathIn", mktPick.path);
+        putMkt("mktCurrencyIn", mktPick.currency);
+        putMkt("mktLangIn", mktPick.language);
+        putMkt("mktLookIn", mktPick.appearance);
+        putMkt("mktNameIn", mktPick.name);
+        putMkt("mktOnIn", mktPick.active === false ? "0" : "1");
+        putMkt("mktNoteIn", mktPick.note);
+      }
+      return;
+    }
     if (act === "exp-load") { roomLoad("expenses", expUrl()); return; }
     if (act === "pnl-load") { roomLoad("pnl", pnlUrl()); return; }
     if (String(act || "").indexOf("exp-approve|") === 0) {
@@ -7616,6 +7723,22 @@
       }).filter(function (one) { return Boolean(one); });
       roomSend("policy", "/api/policy", { mode: ledgerValue("polMode"), stages: stages,
         note: ledgerValue("polNote") }, "/api/policy");
+    });
+    var mktForm = document.getElementById("mktForm");
+    if (mktForm) mktForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var mktId = ledgerValue("mktIdIn");
+      var mktBody = { action: mktId ? "edit" : "add",
+        country: ledgerValue("mktCountryIn").toUpperCase(),
+        path: ledgerValue("mktPathIn"),
+        currency: ledgerValue("mktCurrencyIn").toUpperCase(),
+        language: ledgerValue("mktLangIn"),
+        appearance: ledgerValue("mktLookIn"),
+        name: ledgerValue("mktNameIn"),
+        active: ledgerValue("mktOnIn") !== "0",
+        note: ledgerValue("mktNoteIn") };
+      if (mktId) mktBody.id = mktId;
+      roomSend("markets", "/api/markets", mktBody, "/api/markets");
     });
     var heldForm = document.getElementById("heldFilterForm");
     if (heldForm) heldForm.addEventListener("submit", function (event) {
