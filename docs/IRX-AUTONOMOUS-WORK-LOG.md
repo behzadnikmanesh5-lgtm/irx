@@ -1814,3 +1814,30 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۴۳ کامل (۷۵٫۷٪)، ۶۳ جزئی (۱۹٫۶٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰. ردیف‌های تغییرکرده: **۷، ۱۰، ۲۹ و ۲۱۱** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۷۵ ردیف** (۵۱+۹+۶+۹). ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
+
+## ۶۳. دور ۷۲ — محدودیت کشورها (ردیف ۲۳۴)
+
+### انتخاب مجموعه و دلیل آن
+
+ردیف **۲۳۴** (رعایت محدودیت‌های کشورها) از S2: پیش از این دور هیچ جایگاه سروری برای کشور محدودشده نبود؛ پرونده، پیشنهاد یا شرکت یک کشور تحریمی را نمی‌شناخت و فهرست کشورهای ممنوع با دلیل و مسیر تجاری نداشت.
+
+### پیاده‌سازی (Code)
+
+- `server/restrictions.js` (جدید): رکورد هر کشور در `meta` زیر `irx:restriction:RST-<CC>` — کشور (کد دو حرفی کامل)، دلیل الزامی، مسیرهای اختیاری از همان چهار مسیر تجاری؛ افزودن/برداشتن فقط مالک با شناسهٔ پایدار حساب؛ تکراری ۴۰۹؛ فهرست با صافی `country`/`path` برای هر حساب واردشده؛ `screen({country, path})` با رد ۴۰۳ و قاعدهٔ `country-restricted` (رکورد بی‌مسیر همه را می‌بندد و رکورد بامسیر فقط همان مسیر را؛ نبودِ رکورد، کشور را باز می‌گذارد)؛ خط‌های Audit `restriction.add`/`restriction.remove`.
+- `server/rbac.js`: `GET/POST /api/restrictions` با `state:read`.
+- `server/store.js`: `restrictionList`/`restrictionAdd`/`restrictionRemove` (پشت `guarded`)، `restrictions.attach(pool)` در init و reset، `restrictionScreen` که رد را در Audit با `restriction.block` و `source:"restriction"` ثبت می‌کند، و رد پرونده برای کشور مقصد یا مبدأ در `requestOpen` با ۴۰۳.
+- `server/index.js`: مسیر `/api/restrictions` (GET/POST با `sameOrigin` و سقف نوشتن)، و دروازهٔ کشور در `/api/parties` (ساخت شرکت) و `/api/action` (ساخت پرونده و پیشنهاد) با ۴۰۳.
+
+### آزمون‌ها (Test)
+
+- `tools/http-test.js` (سه بررسی تازه در `ownerListsTest`): فهرست با حساب واردشده، بی‌نشست ۴۰۱، نوشتن فروش ۴۰۳، دلیل/کشور/مسیر نامعتبر ۴۰۰، افزودن `ZY/export` با شناسهٔ `RST-ZY` و Audit `restriction.add`، تکراری ۴۰۹؛ رد پرونده، شرکت و هر دو کنش `/api/action` با ۴۰۳ و قاعدهٔ `country-restricted` و چهار خط `restriction.block` در `/api/audit`؛ برداشتن، پذیرش دوباره و ۴۰۴ دوباره.
+- `tools/stage-b-pg-flow-test.js` **۱۰۰** (دو بررسی تازه: نوشتن در `meta` زیر `irx:restriction:RST-ZY`، رد پرونده ۴۰۳ و Audit `audit_event`، سپس **Restart واقعی** و بازخوانی رکورد، ادامهٔ رد، برداشتن و Audit `restriction.remove`).
+- `tools/browser-test.js` ۴۱۵ (بی‌تغییر؛ این ردیف پنل رابط ندارد).
+
+### CI
+
+- `ae26bd4` (job `156739899871`، run `50790692688`) **failure** در Stage A (`http-test`) و pg-flow: کشور محدود ۴۰۳ می‌داد ولی خط Audit `restriction.block` نوشته نمی‌شد، چون `restrictionScreen` در `server/store.js` تابع `cleanText` را صدا می‌زد که در آن پرونده تعریف نشده بود و `ReferenceError` را `catch` خالی می‌بلعید؛ `71c533d` بریدن متن را مستقیم در همان پرونده انجام داد؛ job `156744357458` (run `50792023594`) روی `71c533d` **success** (2m 9s): `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۰۰، `browser-test` ۴۱۵، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact ۲۶ فایل 3,457,322 بایت (ID `17433448060`، SHA256 `1f0e6972c956902b85cdb4724782f037b3dd9e02536081f96a7abc3e2ccfba10`).
+
+### جدول ۳۲۱
+
+**۲۴۴ کامل (۷۶٫۰٪)، ۶۲ جزئی (۱۹٫۳٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰. ردیف‌های تغییرکرده: **۲۳۴** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۷۴ ردیف** (۵۰+۹+۶+۹). ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
