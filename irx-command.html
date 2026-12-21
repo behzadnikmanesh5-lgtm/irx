@@ -1404,7 +1404,13 @@
     mlAdd: "Add to a list", mlAddId: "List id", mlAddListing: "Listing id",
     mlRemove: "Remove", mlDelete: "Delete the list", mlUnavailable: "not in the catalogue",
     lstPathDomestic: "Domestic", lstPathExport: "Export", lstPathImport: "Import",
-    lstPathService: "Service", lstNoPath: "Not stated", lstRankNote: "Rank from real signals"
+    lstPathService: "Service", lstNoPath: "Not stated", lstRankNote: "Rank from real signals",
+    paths: "Trade paths",
+    pathsHint: "Each trade path has a view of its own: the cases the server returns for that path (/api/requests?path=…), its own filter and its own count. The page decides no rule; the server already answered the rows.",
+    pathsLoad: "Read the cases", pathSecOf: "Trade path",
+    pathSecSearch: "Filter this trade path",
+    pathSecEmpty: "No case in this trade path yet.",
+    pathSecNoMatch: "No case matches the filter.", pathSecRef: "Case"
   });
   Object.assign(MORE.fa, {
     listings: "فهرست کالاها",
@@ -1433,7 +1439,13 @@
     mlAdd: "افزودن به فهرست", mlAddId: "شناسهٔ فهرست", mlAddListing: "شناسهٔ کالا",
     mlRemove: "برداشتن", mlDelete: "حذف فهرست", mlUnavailable: "در کاتالوگ نیست",
     lstPathDomestic: "داخلی", lstPathExport: "صادرات", lstPathImport: "واردات",
-    lstPathService: "خدمات", lstNoPath: "تعیین‌نشده", lstRankNote: "رتبه از نشانه‌های واقعی"
+    lstPathService: "خدمات", lstNoPath: "تعیین‌نشده", lstRankNote: "رتبه از نشانه‌های واقعی",
+    paths: "مسیرهای تجاری",
+    pathsHint: "هر مسیر تجاری نمای مستقل خود را دارد: پرونده‌هایی که سرور برای همان مسیر برمی‌گرداند (‏/api/requests?path=…)، صافی و شمار خودش. صفحه هیچ قاعده‌ای را تعیین نمی‌کند؛ سرور ردیف‌ها را از پیش پاسخ داده است.",
+    pathsLoad: "خواندن پرونده‌ها", pathSecOf: "مسیر تجاری",
+    pathSecSearch: "صافی این مسیر تجاری",
+    pathSecEmpty: "هنوز پرونده‌ای در این مسیر تجاری نیست.",
+    pathSecNoMatch: "هیچ پرونده‌ای با این صافی جور نیست.", pathSecRef: "پرونده"
   });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
@@ -2021,7 +2033,7 @@
     ["gComms", [["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 0],
       ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
-    ["gProduct", [["products", 0], ["listings", 0], ["market", 0], ["globalResearch", 4],
+    ["gProduct", [["products", 0], ["listings", 0], ["paths", 0], ["market", 0], ["globalResearch", 4],
       ["opportunities", 0], ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
     ["gRegions", [["users", 0]]],
     ["gFinance", [["finance", 0], ["collections", 0], ["exportCost", 0]]],
@@ -7021,6 +7033,96 @@
       })() + "</section>";
   };
 
+  /* ---- the four trade paths, each a section and a view of its own: the cases
+     come from the server's own path filter (/api/requests?path=<key>), its
+     words filter only its own rows, and its title is the same bilingual label
+     the listings carry. The page decides no rule and reads nothing of another
+     path: the server already answered the rows of this account. ---- */
+  var PATH_KEYS = ["domestic", "export", "import", "service"];
+  var PATHQ = { domestic: "", export: "", import: "", service: "" };
+  var PATHS = { rows: { domestic: null, export: null, import: null, service: null },
+    busy: false, error: "" };
+
+  function loadPaths() {
+    if (PATHS.busy) return;
+    PATHS.busy = true;
+    PATHS.error = "";
+    Promise.all(PATH_KEYS.map(function (key) {
+      return fetch("/api/requests?path=" + encodeURIComponent(key),
+        { headers: { "Accept": "application/json" } })
+        .then(readJSON).then(function (data) {
+          PATHS.rows[key] = data && data.ok && Array.isArray(data.requests)
+            ? data.requests : [];
+        }).catch(function () { PATHS.rows[key] = []; });
+    })).then(function () {
+      PATHS.busy = false;
+      if (state.view === "paths") render();
+    });
+  }
+
+  VIEWS.paths = function () {
+    var out = "<p class='mut'>" + esc(t("pathsHint")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("paths")) + "</h2>" +
+      "<button class='btn' type='button' id='pathsLoad'>" + esc(t("pathsLoad")) +
+      "</button></div>" +
+      (PATHS.error ? "<p class='err'>" + esc(PATHS.error) + "</p>" : "") + "</section>";
+    out += PATH_KEYS.map(function (key) {
+      var rows = PATHS.rows ? PATHS.rows[key] : null;
+      var all = Array.isArray(rows) ? rows : [];
+      var q = String(PATHQ[key] || "").trim().toLowerCase();
+      var shown = q ? all.filter(function (one) {
+        return [one.id, one.code, one.product, one.qty, one.buyer].join(" ")
+          .toLowerCase().indexOf(q) >= 0;
+      }) : all;
+      var body = "";
+      if (rows === null) {
+        body = "<div class='empty'>" + esc(t("checking")) + "</div>";
+      } else if (!all.length) {
+        body = "<div class='empty'>" + esc(t("pathSecEmpty")) + "</div>";
+      } else if (!shown.length) {
+        body = "<div class='empty'>" + esc(t("pathSecNoMatch")) + "</div>";
+      } else {
+        body = "<div class='scroll'><table class='table' data-path-table='" + esc(key) +
+          "'><thead><tr><th>" + esc(t("pathSecRef")) + "</th><th>" + esc(t("lstProduct")) +
+          "</th><th>" + esc(t("lstPath")) + "</th><th>" + esc(t("lstStatus")) +
+          "</th></tr></thead><tbody>" + shown.map(function (one) {
+            return "<tr><td><b>" + esc(one.id || "") + "</b><br><small>" +
+              esc(one.code || "") + "</small></td><td>" + esc(one.product || "") +
+              "<br><small>" + esc(one.qty || "") + (one.unit ? " " + esc(one.unit) : "") +
+              "</small></td><td>" + esc(lstPathName(one.path)) + "</td><td>" +
+              esc(one.status || "") + "</td></tr>";
+          }).join("") + "</tbody></table></div>";
+      }
+      return "<section class='panel' data-path-sec='" + esc(key) + "'>" +
+        "<div class='head'><h2>" + esc(t("pathSecOf")) + ": " + esc(lstPathName(key)) +
+        " <span class='tag' data-path-count='" + esc(key) + "'>" + num(all.length) +
+        "</span></h2></div>" +
+        "<form id='pathForm-" + esc(key) + "' data-path-form='" + esc(key) + "'>" +
+        "<label class='field'><span>" + esc(t("pathSecSearch")) + "</span>" +
+        "<input id='pathQ-" + esc(key) + "' value='" + esc(PATHQ[key] || "") +
+        "' placeholder='" + esc(t("pathSecSearch")) + "' /></label>" +
+        "<button class='btn' type='submit'>" + esc(t("lstSearch")) + "</button></form>" +
+        body + "</section>";
+    }).join("");
+    return pageHead("paths") + out;
+  };
+
+  function wirePaths() {
+    var load = document.getElementById("pathsLoad");
+    if (load) load.addEventListener("click", function () { loadPaths(); });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-path-form]"),
+      function (form) {
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var key = String(form.getAttribute("data-path-form") || "");
+          var box = document.getElementById("pathQ-" + key);
+          PATHQ[key] = box ? String(box.value || "") : "";
+          render();
+        });
+      });
+    if (PATHS.rows && PATHS.rows.domestic === null && !PATHS.busy) loadPaths();
+  }
+
   /* The held evidence queue with the kind and the sign the two selects name:
      the server filters the list, never this page. */
   function heldUrl() {
@@ -8149,6 +8251,7 @@
       wireFinance();
     }
     if (view === "parties") wireParties();
+    if (view === "paths") wirePaths();
     if (view === "discovery") wireDiscovery();
     if (view === "negotiations" || view === "contracts" || view === "sanctions" ||
         view === "market" || view === "disclosure" || view === "documents" ||

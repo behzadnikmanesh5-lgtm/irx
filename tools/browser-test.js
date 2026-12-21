@@ -829,6 +829,45 @@ async function portalScenario(page, viewport, data) {
   await page.setValue("#pathPick", "");
   const allAgain = await page.waitFor("document.querySelectorAll('" + reqRows + "').length >= 2", 5000);
   ok(label + ": the filter returns to every case", allAgain);
+  /* ---- round 75: each trade path has a section and a view of its own, with
+     its own filter and its own bilingual label. ---- */
+  const pathSecReady = await page.waitFor("(function(){var keys=['domestic','export','import','service'];" +
+    "var names=['Domestic','Export','Import','Service'];" +
+    "for(var i=0;i<keys.length;i++){var s=document.querySelector(\"#app section.panel[data-path-sec='\"+keys[i]+\"']\");" +
+    "if(!s)return false;var h=s.querySelector('h2');" +
+    "if(!h||String(h.textContent||'').indexOf(names[i])<0)return false;" +
+    "if(!s.querySelector('[data-path-q]')||!s.querySelector('[data-path-form]')||" +
+    "!s.querySelector('[data-path-count]'))return false;}return true;})()", 10000);
+  ok(label + ": the portal has a section and view of its own for each of the four trade paths with its filter and label",
+    pathSecReady === true);
+  const pathSplit = await page.ev("(function(){function n(k){var s=document.querySelector(" +
+    "\"#app [data-path-sec='\"+k+\"']\");return s?s.querySelectorAll('table tbody tr').length:0;}" +
+    "var ex=document.querySelector(\"#app [data-path-sec='export'] table tbody\");" +
+    "var dox=document.querySelector(\"#app [data-path-sec='domestic'] table tbody\");" +
+    "return {export:n('export'),domestic:n('domestic'),import:n('import'),service:n('service')," +
+    "exText:ex?String(ex.textContent||'').replace(/\\s+/g,' ').trim():''," +
+    "doText:dox?String(dox.textContent||'').replace(/\\s+/g,' ').trim():''};})()");
+  ok(label + ": the export section shows only the export case and the domestic section only the domestic one",
+    pathSplit && pathSplit.export === 1 && pathSplit.domestic === 1 &&
+    pathSplit.exText.indexOf("Saffron") >= 0 && pathSplit.exText.indexOf("Dates") === -1 &&
+    pathSplit.doText.indexOf("Dates") >= 0 && pathSplit.doText.indexOf("Saffron") === -1,
+    JSON.stringify(pathSplit));
+  await page.fillAndSubmit("#pathForm-export", { "pathQ-export": "zzz-no-match" });
+  const pathFiltered = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#app [data-path-sec='export']\");if(!s)return false;" +
+    "var rows=s.querySelectorAll('table tbody tr').length;var empty=s.querySelector('.empty');" +
+    "return rows===0 && !!empty && String(empty.textContent||'').indexOf('No case matches the filter')>=0;" +
+    "})()", 8000);
+  ok(label + ": the filter of one trade path narrows only its own section", pathFiltered === true);
+  await page.fillAndSubmit("#pathForm-export", { "pathQ-export": "Saffron" });
+  const pathBack = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#app [data-path-sec='export']\");if(!s)return false;" +
+    "var rows=s.querySelectorAll('table tbody tr');return rows.length===1 && " +
+    "String(rows[0].textContent||'').indexOf('Saffron')>=0;})()", 8000);
+  ok(label + ": the filter of the export section finds its case by words again", pathBack === true);
+  await page.fillAndSubmit("#pathForm-export", { "pathQ-export": "" });
+  await page.waitFor("document.querySelectorAll(" +
+    "\"#app [data-path-sec='export'] table tbody tr\").length === 1", 8000);
   const before = await page.ev("document.querySelectorAll('" + reqRows + "').length");
   await page.setValue("#product", "Pistachio kernels");
   await page.setValue("#qty", "5 tons");
@@ -840,6 +879,16 @@ async function portalScenario(page, viewport, data) {
     " && document.body.textContent.indexOf('Pistachio kernels') >= 0", 10000);
   ok(label + ": the buyer opens a request through the page and it appears with its path label",
     created && (await page.ev("document.body.textContent.indexOf('Import') >= 0")) === true);
+  const pathImportShown = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#app [data-path-sec='import']\");if(!s)return false;" +
+    "var rows=s.querySelectorAll('table tbody tr');if(rows.length<1)return false;" +
+    "var got=false;for(var i=0;i<rows.length;i++){var t=String(rows[i].textContent||'');" +
+    "if(t.indexOf('Pistachio kernels')>=0)got=true;" +
+    "if(t.indexOf('Saffron')>=0||t.indexOf('Dates')>=0)return false;}" +
+    "var tag=s.querySelector('[data-path-count]');" +
+    "return got && !!tag && String(tag.textContent||'').trim()===String(rows.length);})()", 10000);
+  ok(label + ": the new import case appears in the import section only, with its own count",
+    pathImportShown === true);
   await layout(page, label + " after the new case");
   await page.shot("portal-" + viewport.name);
   await checkLanguageToggle(page, label);
@@ -849,6 +898,13 @@ async function portalScenario(page, viewport, data) {
     "(function(){var o=document.querySelector(\"#pathPick option[value='export']\");" +
     "return Boolean(o&&o.textContent.indexOf('صادرات')>=0);})()", 5000);
   ok(label + ": the Persian page shows the path filter in Persian", faOption === true && rtlOption);
+  const faPaths = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#app [data-path-sec='export']\");if(!s)return false;var h=s.querySelector('h2');" +
+    "var l=s.querySelector('label span');return !!h && String(h.textContent||'').indexOf('صادرات')>=0 && " +
+    "String(h.textContent||'').indexOf('مسیر تجاری')>=0 && !!l && " +
+    "String(l.textContent||'').indexOf('صافی این مسیر تجاری')>=0;})()", 5000);
+  ok(label + ": the Persian page names each trade path section and its filter in Persian",
+    faPaths === true);
   /* The step of a case is in the language on screen too: the Persian page names
      the step the case stands on, not the server's key alone. */
   const faStep = await page.waitFor("(function(){var s=document.querySelector(" +
@@ -1726,6 +1782,50 @@ async function roomsScenario(page, viewport) {
   await page.click("[data-room-act='mail-test']");
   const queued = await page.waitFor("document.getElementById('view').textContent.indexOf('internal') >= 0", 8000);
   ok(label + ": the internal test row is queued and the queue reads it back", queued);
+  /* ---- round 75: the four trade paths, each a view of its own in the command
+     page, with its own filter and its own bilingual label. ---- */
+  await page.ev("location.hash = '#/paths'");
+  const pathReady = await page.waitFor("document.querySelectorAll('#view section.panel[data-path-sec]').length === 4", 10000);
+  const pathLabels = await page.ev("(function(){var out={sections:document.querySelectorAll('#view section.panel[data-path-sec]').length," +
+    "labels:{},filter:0};" +
+    "['domestic','export','import','service'].forEach(function(k){" +
+    "var s=document.querySelector(\"#view section.panel[data-path-sec='\"+k+\"']\");if(!s)return;" +
+    "var h=s.querySelector('h2');out.labels[k]=h?String(h.textContent||'').replace(/\\s+/g,' ').trim():'';" +
+    "if(s.querySelector('[data-path-q]')&&s.querySelector('form[data-path-form]'))out.filter+=1;});" +
+    "out.width=document.documentElement.scrollWidth;out.inner=window.innerWidth;" +
+    "out.nav=Array.prototype.some.call(document.querySelectorAll('#nav a'),function(a){" +
+    "return String(a.getAttribute('href')||'')==='#/paths';});return out;})()");
+  ok(label + ": the command page has a view of its own for each of the four trade paths, with its label, its filter and its nav link",
+    pathReady && pathLabels && pathLabels.sections === 4 && pathLabels.filter === 4 &&
+    pathLabels.labels.domestic.indexOf("Domestic") >= 0 &&
+    pathLabels.labels.export.indexOf("Export") >= 0 &&
+    pathLabels.labels.import.indexOf("Import") >= 0 &&
+    pathLabels.labels.service.indexOf("Service") >= 0 &&
+    pathLabels.nav === true && pathLabels.width <= pathLabels.inner + 1,
+    JSON.stringify(pathLabels));
+  const pathData = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#view section.panel[data-path-sec='export']\");if(!s)return false;" +
+    "var rows=s.querySelectorAll('table tbody tr');if(rows.length<1)return false;" +
+    "for(var i=0;i<rows.length;i++){if(String(rows[i].textContent||'').indexOf('Export')<0)return false;}" +
+    "var tag=s.querySelector('[data-path-count]');" +
+    "return !!tag && Number(tag.textContent)>=rows.length;})()", 10000);
+  ok(label + ": the export view reads the export cases from the server path filter only", pathData === true);
+  await page.fillAndSubmit("#pathForm-export", { "pathQ-export": "zzz-no-match" });
+  const pathFiltered = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#view section.panel[data-path-sec='export']\");if(!s)return false;" +
+    "return s.querySelectorAll('table tbody tr').length===0 && " +
+    "(s.textContent||'').indexOf('No case matches the filter')>=0;})()", 8000);
+  ok(label + ": the filter of the export view narrows only its own view", pathFiltered === true);
+  await page.fillAndSubmit("#pathForm-export", { "pathQ-export": "Saffron" });
+  const pathFound = await page.waitFor("(function(){var s=document.querySelector(" +
+    "\"#view section.panel[data-path-sec='export']\");if(!s)return false;" +
+    "var rows=s.querySelectorAll('table tbody tr');if(rows.length<1)return false;" +
+    "for(var i=0;i<rows.length;i++){if(String(rows[i].textContent||'').indexOf('Saffron')<0)return false;}" +
+    "return true;})()", 8000);
+  ok(label + ": the filter of the export view finds its Saffron case by words", pathFound === true);
+  await page.fillAndSubmit("#pathForm-export", { "pathQ-export": "" });
+  await page.waitFor("document.querySelectorAll(" +
+    "\"#view section.panel[data-path-sec='export'] table tbody tr\").length >= 1", 8000);
   /* the opportunities page reads the matching engine's ranking for a case. The
      case it reads is the first one the server hands the signed-in owner, so the
      page is measured against a real record and not a name written here. */

@@ -2514,18 +2514,31 @@ async function handler(req, res) {
           return;
         }
         /* The same four taxonomy keys as the parties and the listings narrow
-           the cases this person may already read. */
+           the cases this person may already read, and `path` names one of the
+           four trade paths: its own section reads its own cases only, and a
+           word outside the four is refused rather than ignored. */
+        const requestPath = String(url.searchParams.get("path") || "").trim().toLowerCase();
+        if (requestPath && requestEngine.PATHS.indexOf(requestPath) === -1) {
+          sendJSON(res, 400, { ok: false,
+            error: "the trade path is one of: " + requestEngine.PATHS.join(", ") });
+          return;
+        }
         const requestFilters = {
           country: String(url.searchParams.get("country") || "").trim(),
           category: String(url.searchParams.get("category") || "").trim(),
           product: String(url.searchParams.get("product") || "").trim(),
           activity: String(url.searchParams.get("activity") || "").trim()
         };
-        const requestRows = taxonomy.pick(mine.rows, requestFilters).map(function (one) {
+        const picked = taxonomy.pick(mine.rows, requestFilters).filter(function (one) {
+          return !requestPath || String(one.path || "") === requestPath;
+        });
+        const requestRows = picked.map(function (one) {
           return Object.assign({}, one, { taxonomy: taxonomy.of(one) });
         });
         sendJSON(res, 200, { ok: true, storage: snap.storage,
-          filters: taxonomy.filter(requestFilters), count: requestRows.length,
+          paths: requestEngine.PATHS.slice(),
+          filters: Object.assign(taxonomy.filter(requestFilters), { path: requestPath }),
+          count: requestRows.length,
           requests: requestRows });
       } catch (err) {
         console.error("[irx] the requests could not be read:", err.message);

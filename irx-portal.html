@@ -95,6 +95,11 @@
       open: "Open a request", product: "Product", qty: "Quantity", unit: "Unit",
       currency: "Currency", dest: "Destination country", path: "Trade path",
       pathNone: "Not stated", pathAll: "All paths", filter: "Filter by trade path",
+      pathSections: "Trade paths",
+      pathSectionsHint: "Each trade path has a section and a view of its own: the cases the server returns for that path, its own filter and its own count.",
+      pathSecTitle: "Trade path", pathSecSearch: "Filter this trade path",
+      pathSecEmpty: "No case in this trade path yet.",
+      pathSecNoMatch: "No case matches the filter.",
       message: "Message to IRX", send: "Send the request",
       sent: "The request was opened.", id: "Id", status: "Status", price: "Price",
       refine: "Refresh", none: "Nothing here yet.", withheld: "Not available for this role.",
@@ -155,6 +160,11 @@
       open: "ثبت درخواست", product: "محصول", qty: "مقدار", unit: "واحد",
       currency: "ارز", dest: "کشور مقصد", path: "مسیر تجارت",
       pathNone: "تعیین‌نشده", pathAll: "همهٔ مسیرها", filter: "صافی بر پایهٔ مسیر تجارت",
+      pathSections: "مسیرهای تجاری",
+      pathSectionsHint: "هر مسیر تجاری بخش و نمای مستقل خود را دارد: پرونده‌هایی که سرور برای همان مسیر برمی‌گرداند، صافی و شمار خودش.",
+      pathSecTitle: "مسیر تجاری", pathSecSearch: "صافی این مسیر تجاری",
+      pathSecEmpty: "هنوز پرونده‌ای در این مسیر تجاری نیست.",
+      pathSecNoMatch: "هیچ پرونده‌ای با این صافی جور نیست.",
       message: "پیام به IRX", send: "ارسال درخواست",
       sent: "درخواست ثبت شد.", id: "شناسه", status: "وضعیت", price: "قیمت",
       refine: "به‌روزرسانی", none: "هنوز چیزی نیست.", withheld: "برای این نقش در دسترس نیست.",
@@ -208,7 +218,12 @@
     listings: null, myLists: null, ownListings: null, deletedLists: null,
     ask: "", editing: "", renaming: "",
     lstErr: "", lstNote: "", lstActErr: "", mlErr: "", lstErrBody: null,
-    ticket: "", pathFilter: "", error: "", note: "" };
+    ticket: "", pathFilter: "", error: "", note: "",
+    /* The four trade paths, each with its own rows from the server's path
+       filter and its own words filter. */
+    pathKeys: ["domestic", "export", "import", "service"],
+    pathRows: { domestic: null, export: null, import: null, service: null },
+    pathQ: { domestic: "", export: "", import: "", service: "" } };
   try { S.lang = localStorage.getItem("irx.portal.lang") === "fa" ? "fa" : "en"; } catch (e) {}
 
   function t(k) { return (T[S.lang] && T[S.lang][k]) || T.en[k] || k; }
@@ -374,6 +389,50 @@
         return "<option value='" + esc(key) + "'" +
           (S.pathFilter === key ? " selected" : "") + ">" + esc(pathLabel(key)) + "</option>";
       }).join("") + "</select></label>";
+  }
+
+  /* The four trade paths, each a section of its own: its rows come from the
+     server's own path filter (/api/requests?path=<key>), its words filter only
+     its own rows, and its title is the same bilingual label the picker and the
+     case row carry. Nothing here decides who may read: the server already
+     answered the rows of this account. */
+  function pathSectionsBlock() {
+    var intro = "<section class='panel'><h2>" + esc(t("pathSections")) + "</h2>" +
+      "<p class='mut'>" + esc(t("pathSectionsHint")) + "</p></section>";
+    return intro + S.pathKeys.map(function (key) {
+      var all = S.pathRows && Array.isArray(S.pathRows[key]) ? S.pathRows[key] : [];
+      var q = String((S.pathQ && S.pathQ[key]) || "").trim().toLowerCase();
+      var rows = q ? all.filter(function (r) {
+        return [r.id, r.product, r.qty, r.status, r.buyer].join(" ").toLowerCase()
+          .indexOf(q) >= 0;
+      }) : all;
+      var body = "";
+      if (!all.length) {
+        body = "<div class='empty'>" + esc(t("pathSecEmpty")) + "</div>";
+      } else if (!rows.length) {
+        body = "<div class='empty'>" + esc(t("pathSecNoMatch")) + "</div>";
+      } else {
+        body = "<div class='scroll'><table data-path-table='" + esc(key) +
+          "'><thead><tr><th scope='col'>" + esc(t("id")) + "</th><th scope='col'>" +
+          esc(t("product")) + "</th><th scope='col'>" + esc(t("qty")) +
+          "</th><th scope='col'>" + esc(t("status")) + "</th></tr></thead><tbody>" +
+          rows.map(function (one) {
+            return "<tr><td>" + esc(one.id) + "</td><td>" + esc(one.product) + "</td><td>" +
+              esc(one.qty) + "</td><td>" + esc(stepLabel(one.status)) + "</td></tr>";
+          }).join("") + "</tbody></table></div>";
+      }
+      return "<section class='panel' data-path-sec='" + esc(key) + "'>" +
+        "<h2>" + esc(t("pathSecTitle")) + ": " + esc(pathLabel(key)) + " " +
+        "<span class='tag' data-path-count='" + esc(key) + "'>" + num(all.length) +
+        "</span></h2>" +
+        "<form id='pathForm-" + esc(key) + "' data-path-form='" + esc(key) + "'>" +
+        "<label class='field'><span>" + esc(t("pathSecSearch")) + "</span>" +
+        "<input id='pathQ-" + esc(key) + "' data-path-q='" + esc(key) + "' value='" +
+        esc((S.pathQ && S.pathQ[key]) || "") + "' placeholder='" +
+        esc(t("pathSecSearch")) + "' /></label>" +
+        "<button class='btn' type='submit'>" + esc(t("filter")) + "</button></form>" +
+        body + "</section>";
+    }).join("");
   }
 
   function offerRows() {
@@ -856,7 +915,8 @@
       (S.requests === null ? "<p class='mut'>" + esc(t("withheld")) + "</p>"
         : pathPicker() + requestRows()) +
       "</section>" + followupsBlock() + offerRows() + dealsBlock() + openForm() +
-      ticketsBlock() + listingsBlock() + myListingsBlock() + myListsBlock();
+      ticketsBlock() + listingsBlock() + myListingsBlock() + myListsBlock() +
+      (S.requests === null ? "" : pathSectionsBlock());
     if (S.lstErrBody && window.IRX_ERROR) {
       IRX_ERROR.show(node("myLstErr"), S.lstErrBody, S.lstErr);
     }
@@ -870,6 +930,16 @@
     wireRequest();
     wireTickets();
     wireListings();
+    Array.prototype.forEach.call(document.querySelectorAll("[data-path-form]"),
+      function (form) {
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var key = String(form.getAttribute("data-path-form") || "");
+          var box = node("pathQ-" + key);
+          S.pathQ[key] = box ? String(box.value || "") : "";
+          render();
+        });
+      });
     Array.prototype.forEach.call(document.querySelectorAll("[data-treply]"),
       function (button) {
         button.addEventListener("click", function () {
@@ -1015,7 +1085,17 @@
       var p7 = api("/api/listings?kind=mylists&deleted=1").then(function (r) {
         S.deletedLists = r.status === 200 && Array.isArray(r.body.myLists) ? r.body.myLists : [];
       }).catch(function () { S.deletedLists = []; });
-      return Promise.all([p1, p2, p3, p4, p5, p6, p7]).then(function () { render(); });
+      /* Each trade path has its own rows from the server's own path filter:
+         the same rows the picker and the case table show, read once more for
+         the path's own section, so no section decides a rule itself. */
+      var pathLoads = S.pathKeys.map(function (key) {
+        return api("/api/requests?path=" + encodeURIComponent(key)).then(function (r) {
+          S.pathRows[key] = r.status === 200 && Array.isArray(r.body.requests)
+            ? r.body.requests : [];
+        }).catch(function () { S.pathRows[key] = []; });
+      });
+      return Promise.all([p1, p2, p3, p4, p5, p6, p7].concat(pathLoads))
+        .then(function () { render(); });
     });
   }
 

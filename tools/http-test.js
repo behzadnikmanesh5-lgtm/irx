@@ -3173,6 +3173,57 @@ async function ownerListsTest() {
       JSON.stringify([dmdAnon.status, dmdList.status,
         dmdList.body && dmdList.body.total, dmdHit.body && dmdHit.body.total,
         dmdBadPath.status]).slice(0, 200));
+
+    /* ---- round 75: each of the four trade paths has its own case list from
+       the server's own path filter: domestic, export, import and service, each
+       its own rows after the scope, and a path outside the four is refused. ---- */
+    const pathImport = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Round 75 import lot", qty: 1, path: "import",
+        destCountry: "IR" }) });
+    const pathService = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Round 75 service lot", qty: 1, path: "service",
+        destCountry: "IR" }) });
+    const pathServiceId = String((pathService.body && pathService.body.id) || "");
+    const pathDomestic = await askL("/api/requests?path=domestic",
+      { headers: { cookie: a.cookie } });
+    const pathExport = await askL("/api/requests?path=export",
+      { headers: { cookie: a.cookie } });
+    const pathImportList = await askL("/api/requests?path=import",
+      { headers: { cookie: a.cookie } });
+    const pathServiceList = await askL("/api/requests?path=service",
+      { headers: { cookie: a.cookie } });
+    ok("round 75: each of the four trade paths has its own filtered case list from the server",
+      pathImport.status === 200 && pathService.status === 200 &&
+      pathDomestic.status === 200 && pathDomestic.body.count === 1 &&
+      pathDomestic.body.filters.path === "domestic" &&
+      pathDomestic.body.paths.join(",") === "domestic,export,import,service" &&
+      pathDomestic.body.requests[0].product === "Dates" &&
+      pathDomestic.body.requests[0].path === "domestic" &&
+      pathExport.status === 200 && pathExport.body.count >= 2 &&
+      pathExport.body.requests.every(function (one) { return one.path === "export"; }) &&
+      pathExport.body.requests.some(function (one) { return one.id === taxCaseId; }) &&
+      pathImportList.status === 200 && pathImportList.body.count === 1 &&
+      pathImportList.body.requests[0].product === "Round 75 import lot" &&
+      pathImportList.body.requests[0].path === "import" &&
+      pathServiceList.status === 200 && pathServiceList.body.count === 1 &&
+      pathServiceList.body.requests[0].product === "Round 75 service lot" &&
+      pathServiceList.body.requests[0].path === "service",
+      JSON.stringify([pathDomestic.body && pathDomestic.body.count,
+        pathExport.body && pathExport.body.count,
+        pathImportList.body && pathImportList.body.count,
+        pathServiceList.body && pathServiceList.body.count]).slice(0, 200));
+    const pathBad = await askL("/api/requests?path=space", { headers: { cookie: a.cookie } });
+    const pathAnon = await askL("/api/requests?path=export");
+    const pathOwner = await askL("/api/requests?path=service",
+      { headers: { cookie: owner.cookie } });
+    ok("round 75: the path filter refuses a path outside the four, needs a session and keeps the owner's own rows",
+      pathBad.status === 400 &&
+      String(pathBad.body.error || "").indexOf("domestic, export, import, service") > 0 &&
+      pathAnon.status === 401 && pathOwner.status === 200 &&
+      pathOwner.body.count === 1 && pathOwner.body.requests[0].path === "service" &&
+      pathOwner.body.requests[0].id === pathServiceId,
+      JSON.stringify([pathBad.status, pathAnon.status,
+        pathOwner.body && pathOwner.body.count]).slice(0, 200));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {
