@@ -1668,3 +1668,43 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۲۴ کامل (۶۹٫۸٪)، ۸۳ جزئی (۲۵٫۹٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰. ردیف‌های تغییرکرده: **۱۶۶ و ۲۴۸** (جزئی ← کامل). ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد. نقشهٔ باقی‌مانده‌ها: **۹۴ ردیف** (۶۳+۱۶+۶+۹).
+
+
+## ۶۰. دور ۶۷ — اسکن واحد دورزدن و صف شواهد نگه‌داشته (ردیف‌های ۴۰، ۴۱، ۴۴ و ۴۵)
+
+### انتخاب مجموعه و دلیل آن
+
+ردیف‌های **۴۰** (شناسایی تلاش دورزدن در معماری امنیت)، **۴۱** (شواهد دورزدن ثبت و قابل بررسی)، **۴۴** (فیلترها در پیام‌ها و فایل‌ها) و **۴۵** (بررسی اطلاعات پنهان تصویر/فراداده) چهار ردیف پایانی S1 پس از دور ۶۶ هستند. تا این دور، هر ماژول نشان‌های خودش را جداگانه می‌دید (`showcase.signs` در پیام، مذاکره، قرارداد و افشا؛ سند هیچ اسکنی نداشت)، فهرست شواهد نگه‌داشته و صافی و گزارش آن نبود، نوع‌های تصویر پذیرفته‌شده در API اعلام نمی‌شد و بدنهٔ فایل/تصویر و نام فایل اسکن نمی‌شدند.
+
+### پیاده‌سازی (Code)
+
+- `server/bypass.js` (جدید): یک اسکن — `SIGNS` (`email`، `phone`، `link`، `handle`، `qr`، `logo`، `price`)، `HOLD` (شش نشان اول؛ `price` فقط ثبت می‌شود)، `SOURCES` (`text`، `fileName`، `metadata`، `body`)؛ `signs(value)`، `strings(buffer)` (رشته‌های قابل‌چاپ چهار حرفی یا بیشتر) و `scan(parts)` با پاسخ `{held, flags, sources}`.
+- `server/showcase.js`: `signs(text)` همان `bypass.signs` را برمی‌گرداند (جدول نشان‌ها یکی شد).
+- `server/evidence.js` (جدید): `KINDS` پنج خانواده، `FLAGS`، `KEEP`؛ `item`، `collect(parts)` (فقط رکوردهای `held:true`)، `filter(items, {kind, flag})` و `summary(items)` (شمارش بر اساس نوع و نشان).
+- `server/actions.js`: `message-create` با اسکن واحد و ثبت `sources` در رکورد پیام؛ `message-review` با `held:read`، رد نیازمند دلیل، ثبت `reviewReason` و خط Audit `message.release`/`message.reject`.
+- `server/negotiations.js`: `post` با `bypass.scan` و ثبت `sources`؛ `review` با `held:read` (پیام و خط Audit `negotiation.release`/`negotiation.reject`).
+- `server/contracts.js`: `scanOf` با `bypass.scan`؛ `create`/`edit`/`revise` با `sources`؛ `review` با `held:read`.
+- `server/documents.js`: `IMAGES` و `NOT_ACCEPTED` (`image/tiff`، `image/heic`، `image/heif`)؛ `types()` در `documents.list` زیر `supported`؛ `stripMetadata(buffer, mime, sink)` که بخش‌های برداشته‌شده را برای اسکن می‌دهد (و ذخیره نمی‌شود)؛ `create` با اسکن عنوان، نام فایل، فراداده و بدنه (کلمات بدنه پس از حذف کلمات فراداده) و ثبت `held`/`flags`/`sources`؛ `review` با `held:read` و خط Audit `document.release`/`document.reject`؛ `every` صادر شد.
+- `server/disclosure.js`: `scanOf` با `bypass.scan` و ثبت `sources`.
+- `server/rbac.js`: حق `held:read` برای مالک، مدیر و انطباق (نه فروش، بازرگانی، مالی، بازرس یا تأمین‌کننده) و مسیرهای `GET`/`POST /api/held`.
+- `server/store.js`: `heldList` (صف، صافی و شمارش) و `heldReview` (بازبینی از ماژول صاحب رکورد؛ پیام از `message-review`)؛ هر دو با `held:read`؛ رد نیازمند دلیل.
+- `server/index.js`: مسیر `/api/held` (۴۰۱ بی‌نشست، ۴۰۳ بی‌حق، `action: "review"`)؛ بلوک `held` در `/api/report` (برای `held:read` با صافی `kind`/`flag`؛ برای دیگر نقش‌ها `withheld` با حق `held:read`)؛ بازشدن صفحهٔ فرمان برای انطباق دارای `held:read`.
+- `server/report.js`: `heldBlock` (نوع، شناسه، نشان‌ها، منبع‌ها و زمان — بی‌متن نگه‌داشته) و ردیف‌های `.count` برای آرایه‌ها در CSV.
+- `irx-command.html`: پنل «شواهد نگه‌داشته» در اتاق امنیت با بارگذاری `held-load`، صافی `heldKind`/`heldFlag` روی سرور، `heldReason`، دکمه‌های `held-review|…|release|reject`؛ نوار نوع‌های پذیرفته‌شده (`supported.notAccepted`) و `accept` فرم بارگذاری سند؛ نشان نگه‌داشته در ردیف سند؛ کلیدهای دوزبانه.
+
+### آزمون‌ها (Test)
+
+- `tools/store-test.js` (بلوک دور ۶۷): `heldList` ۴۰۳ فروش/بازرگانی و ۲۰۰ مالک/مدیر/انطباق؛ `documentList.supported` و رد `image/tiff`؛ اسکن بدنه (تلفن)، نام فایل (ایمیل) و فرادادهٔ PNG (ایمیل) با `sources`؛ صافی نوع/نشان؛ رد بی‌دلیل ۴۰۰، ۴۰۳ فروش، `document.reject`/`document.release`، بازبینی دوم رد؛ مذاکره، قرارداد و پیام از همان صف با Audit؛ `heldReview` ۴۰۳ و ۴۰۰.
+- `tools/http-test.js` (بلوک دور ۶۷ در `round40Test`، ۲۰ بررسی تازه): `/api/held` ۴۰۱/۴۰۳/۲۰۰، نشان و منبع، صافی `kind`/`flag`، ۴۰۳ فروش، ۴۰۰ رد بی‌دلیل و نوع/کنش ناشناخته، ۴۰۹ بازبینی دوم، پیام/مذاکره/قرارداد/سند از صف، `supported` و ۴۰۰ فایل ناشناخته، اسکن نام فایل/فراداده/بدنه، گزارش JSON و CSV با بلوک `held` و `withheld` فروش و صافی گزارش؛ رد پیام بی‌دلیل ۴۰۰.
+- `tools/browser-test.js` **۳۹۵** (۸ بررسی تازه در دو اندازه): پیام با لوگو و تلفن نگه داشته می‌شود؛ صف از دکمهٔ `held-load` خوانده می‌شود؛ صافی نوع/نشان روی سرور؛ آزادسازی از دکمه با دلیل؛ خروج از صف و یک ردیف صندوق خروجی؛ بی‌خطای کنسول.
+- `tools/selftest.js`: بلوک همگام دور ۶۷ (اسکن نشان‌ها، بخش‌ها، `strings`، صف/صافی/شمارش، `types()`، `held:read`، بلوک گزارش/CSV و متن صفحه) و اصلاح بررسی رد پیام (نیاز به دلیل).
+
+### اجراهای سرخ و اصلاح (CI)
+
+- `9a0b1d5` (job `156479107357`) **failure**: `selftest` (بررسی رد پیام دو حالت ناسازگار را هم‌زمان می‌سنجید)؛ `store-test` (نام‌های تکراری `heldCase`/`msgRow`)؛ `http-test` و `browser-test` (`documents.every` صادر نشده بود و `/api/held` ۵۰۰ می‌داد).
+- `c537939`: `every` در `documents.js` صادر شد؛ نام‌های آزمون یکتا شد؛ بررسی رد پیام با snapshot پیش از رد اصلاح شد.
+- job `156483849543` (run `50711834620`) روی `c537939` **success** (1m 50s): `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۸۸، `browser-test` **۳۹۵**، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` ۲۶ فایل، 3,461,401 بایت، ID `17400208813`، SHA256 `1497027e98139ec2ccb287e8bbd71ea7751694abaedb0e8996f2005ae156f2d9`. Stage A هر چهار مجموعه با exit code ۰ گذشت.
+
+### جدول ۳۲۱
+
+**۲۲۸ کامل (۷۱٫۰٪)، ۷۸ جزئی (۲۴٫۳٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی ۹۹٫۹. ردیف‌های تغییرکرده: **۴۰، ۴۱، ۴۴ و ۴۵** (جزئی ← کامل). شمارش «جزئی» دور ۶۶ یک ردیف بیش‌آمده بود (۲۲۴+۸۳+۱۲+۳=۳۲۲؛ درست ۸۲ بود) و این‌جا اصلاح شد. نقشهٔ باقی‌مانده‌ها: **۹۰ ردیف** (۵۹+۱۶+۶+۹) و S1 کامل شد. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
