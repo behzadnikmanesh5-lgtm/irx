@@ -7099,7 +7099,8 @@
         "</span></h2></div>" +
         "<form id='pathForm-" + esc(key) + "' data-path-form='" + esc(key) + "'>" +
         "<label class='field'><span>" + esc(t("pathSecSearch")) + "</span>" +
-        "<input id='pathQ-" + esc(key) + "' value='" + esc(PATHQ[key] || "") +
+        "<input id='pathQ-" + esc(key) + "' data-path-q='" + esc(key) + "' value='" +
+        esc(PATHQ[key] || "") +
         "' placeholder='" + esc(t("pathSecSearch")) + "' /></label>" +
         "<button class='btn' type='submit'>" + esc(t("lstSearch")) + "</button></form>" +
         body + "</section>";
