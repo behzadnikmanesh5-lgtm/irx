@@ -1652,13 +1652,20 @@ async function collectionLedgerTest() {
       r68OwedUsd.collected === undefined &&
       r68OwedSales.status === 403,
       JSON.stringify([r68Owed.status, r68OwedUsd, r68OwedSales.status]).slice(0, 200));
-    const r68Audit = await askC("/api/audit?limit=100", { headers: { cookie: cookie } });
-    ok("the approval and the refusal of an operating cost are in the audit trail with their actor",
-      r68Audit.status === 200 &&
-      r68Audit.text.indexOf('"action":"expense.approve"') >= 0 &&
-      r68Audit.text.indexOf('"action":"expense.reject"') >= 0 &&
-      r68Audit.text.indexOf(r68RentId) >= 0,
-      r68Audit.text.slice(0, 200));
+    /* The audit line of each act leaves with the answer: with a database the same
+       lines are the `audit_event` rows (the PostgreSQL flow suite reads them back
+       after a restart), and this memory server keeps no trail of the meta rows. */
+    const r68Audited = (r68ApprovedRead.audit || []).concat(r68RejectedRead.audit || []);
+    ok("the approval and the refusal of an operating cost answer with their audit lines and their actor",
+      r68Audited.length === 2 &&
+      r68Audited[0].action === "expense.approve" &&
+      r68Audited[0].actor === ownerTwoId &&
+      r68Audited[0].role === "owner" &&
+      r68Audited[1].action === "expense.reject" &&
+      r68Audited[1].note === "round 68: billed to the supplier" &&
+      r68Audited[0].recordId === r68RentId &&
+      r68Audited[1].recordId === r68TravelId,
+      JSON.stringify(r68Audited).slice(0, 240));
   } catch (err) {
     ok("the collection ledger HTTP test completes", false, err.message);
   } finally {

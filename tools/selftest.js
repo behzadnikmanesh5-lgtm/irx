@@ -8900,7 +8900,8 @@ ok("the audit trail can be read, and only read",
     expenseRules.dayOf("2026-05-01") === "2026-05-01" &&
     expenseRules.dayOf("2026-02-30") === "" && expenseRules.dayOf("1 May 2026") === "");
 
-  const pnlSource = readText("server/pnl.js");
+  const pnlSource = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "pnl.js"), "utf8");
   ok("the profit statement subtracts the approved rewards and the approved operating costs from the net income, and applies no percentage to the owner's share",
     pnlSource.indexOf("row.netProfit = row.netIncome - row.rewardsApproved - row.operating") > 0 &&
     pnlSource.indexOf("row.ownerShare = row.netProfit") > 0 &&
@@ -8916,12 +8917,19 @@ ok("the audit trail can be read, and only read",
     rbacRules.allows("finance", "cost:verify") && rbacRules.allows("manager", "cost:verify") &&
     rbacRules.allows("trade", "cost:write") && !rbacRules.allows("trade", "cost:verify") &&
     !rbacRules.allows("sales", "cost:read") && !rbacRules.allows("supplier", "cost:read"));
+  const pnlText = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "pnl.js"), "utf8");
+  const indexText68 = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "index.js"), "utf8");
+  const storeText68 = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "store.js"), "utf8");
   ok("the server carries the operating cost register and the statement, in the store and on the route",
-    readPage("server/index.js").indexOf('pathname === "/api/expenses"') > 0 &&
-    readPage("server/index.js").indexOf('pathname === "/api/pnl"') > 0 &&
-    readPage("server/store.js").indexOf("expenses.attach(pool)") > 0 &&
-    readPage("server/store.js").indexOf("pnlRead: pnlRead") > 0 &&
-    readPage("server/store.js").indexOf("expenseApprove: guarded(expenseApprove)") > 0);
+    indexText68.indexOf('pathname === "/api/expenses"') > 0 &&
+    indexText68.indexOf('pathname === "/api/pnl"') > 0 &&
+    storeText68.indexOf("expenses.attach(pool)") > 0 &&
+    storeText68.indexOf("pnlRead: pnlRead") > 0 &&
+    storeText68.indexOf("expenseApprove: guarded(expenseApprove)") > 0 &&
+    pnlText.indexOf("liabilitiesOf") > 0);
   ok("the command page carries the operating cost register and the profit statement",
     pageText.indexOf("expTitle:") > 0 && pageText.indexOf("pnlTitle:") > 0 &&
     pageText.indexOf('roomLoadButton("exp-load", "expLoad")') > 0 &&

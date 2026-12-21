@@ -1760,6 +1760,14 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the profit statement is read from the server with net profit and the owner's share",
     pnlShown && pnlShape && pnlShape.err === "" &&
     pnlShape.width <= pnlShape.inner + 1, JSON.stringify(pnlShape));
+  /* The browser logs the refused self-approval as a failed resource: only that
+     entry is expected here, and it is cleared before the scenario goes on. */
+  const expErrors = page.errors.slice();
+  page.errors.length = 0;
+  ok(label + ": the block logs only the refused self-approval of the cost",
+    expErrors.length >= 1 && expErrors.every(function (one) {
+      return one.indexOf("400") >= 0 && one.indexOf("/api/expenses") >= 0;
+    }), expErrors.join(" | ").slice(0, 200));
   await cleanErrors(page, label);
   await page.ev("location.hash = '#/negotiations'");
   await page.waitFor("document.querySelector('#negOpenForm') !== null", 8000);

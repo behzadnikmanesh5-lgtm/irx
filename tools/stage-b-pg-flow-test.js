@@ -1323,14 +1323,30 @@ async function main() {
        account approves the entry it did not write, the register and the statement
        read back by currency, and the entry is a meta row of this database before
        the second restart. ---- */
-    const pgFinance = await inviteAndSignIn(port2, owner2.cookie, "PG Flow Finance",
-      "pgflow.finance@irx.test", "finance");
-    ok("pg-flow: a finance account is invited, accepts its token and signs in for the operating costs",
-      pgFinance.invited.status === 200 && pgFinance.accepted &&
-      pgFinance.accepted.status === 200 && pgFinance.signed &&
-      pgFinance.signed.status === 200 && Boolean(pgFinance.cookie),
-      JSON.stringify([pgFinance.invited.status, pgFinance.accepted && pgFinance.accepted.status,
-        pgFinance.signed && pgFinance.signed.status]).slice(0, 200));
+    const pgFinEmail = "pgflow.finance@irx.test";
+    const pgFinPass = "pg-flow-fin-pass-68";
+    const pgFinRules = require("../server/mfa.js");
+    const pgFinInvited = await ask(port2, "/api/accounts", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "invite", name: "PG Flow Finance 68",
+        email: pgFinEmail, role: "finance" }) });
+    const pgFinToken = String((pgFinInvited.body && pgFinInvited.body.token) || "");
+    const pgFinFirst = await ask(port2, "/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: pgFinToken, password: pgFinPass }) });
+    const pgFinSecret = String((pgFinFirst.body && pgFinFirst.body.secret) || "");
+    const pgFinCode = pgFinRules.code(pgFinSecret, Date.now());
+    const pgFinDone = await ask(port2, "/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: pgFinToken, password: pgFinPass,
+        mfaSecret: pgFinSecret, code: pgFinCode }) });
+    const pgFinance = await login(port2, pgFinEmail, pgFinPass);
+    ok("pg-flow: a finance account proves its authenticator and signs in for the operating costs",
+      pgFinInvited.status === 200 && pgFinToken.length >= 8 && pgFinFirst.status === 428 &&
+      pgFinSecret.length >= 10 && pgFinDone.status === 200 &&
+      pgFinance.status === 200 && Boolean(pgFinance.cookie),
+      JSON.stringify([pgFinInvited.status, pgFinFirst.status, pgFinDone.status,
+        pgFinance.status]).slice(0, 200));
     const pgExpDay = new Date().toISOString().slice(0, 10);
     const pgExpense = await ask(port2, "/api/expenses", { method: "POST",
       headers: headers(owner2.cookie),
@@ -1691,8 +1707,8 @@ async function main() {
       pgExpenseAfter.status === 200 && pgExpenseAfter.body.storage === "postgres" &&
       pgExpenseRow.id === pgExpenseId && pgExpenseRow.status === "approved" &&
       pgExpenseRow.amount === 123400 && pgExpenseRow.category === "rent" &&
-      pgExpenseRow.approvedBy === String((pgFinance.signed.body && pgFinance.signed.body.account &&
-        pgFinance.signed.body.account.id) || "") &&
+      pgExpenseRow.approvedBy === String((pgFinance.body && pgFinance.body.account &&
+        pgFinance.body.account.id) || "") &&
       pgPnlAfter.status === 200 && pgPnlAfterUsd.operating >= 123400 &&
       pgPnlAfterUsd.ownerShare === pgPnlAfterUsd.netProfit,
       JSON.stringify([pgExpenseAfter.status, pgExpenseRow.id, pgExpenseRow.status,

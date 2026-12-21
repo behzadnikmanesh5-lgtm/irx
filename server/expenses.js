@@ -229,6 +229,7 @@ async function record(input, who) {
   }
   made.fingerprint = print;
   const audit = [entry("expense.record", made, {
+    actor: by, role: text(actor.role, 30),
     after: { category: category, amount: amount, currency: currency, date: date },
     note: note })];
   await save(made, audit);
@@ -277,8 +278,9 @@ async function decide(input, who, wanted) {
   record_.history.unshift({ at: at, by: by, what: decision,
     note: decision === "rejected" ? reason : "approved" });
   const audit = [entry(decision === "approved" ? "expense.approve" : "expense.reject",
-    record_, { before: before, after: { status: decision, amount: record_.amount,
-      currency: record_.currency }, note: decision === "rejected" ? reason : "approved" })];
+    record_, { actor: by, role: text(actor.role, 30),
+      before: before, after: { status: decision, amount: record_.amount,
+        currency: record_.currency }, note: decision === "rejected" ? reason : "approved" })];
   await save(record_, audit);
   return { ok: true, expense: view(record_), storage: mode(), audit: audit };
 }
