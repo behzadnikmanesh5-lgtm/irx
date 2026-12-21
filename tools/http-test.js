@@ -3138,6 +3138,41 @@ async function ownerListsTest() {
       taxOfferRow.taxonomy.activity === "logistics" &&
       taxOfferRow.taxonomy.products.indexOf("pistachio kernels") >= 0,
       JSON.stringify([taxOffer.status, taxOfferRow.taxonomy]).slice(0, 240));
+
+    /* ---- round 74: the aggregate demand by country, product and path with no
+       identity in it: no buyer, no owner and no case id. ---- */
+    const dmdAnon = await askL("/api/demand");
+    const dmdList = await askL("/api/demand", { headers: { cookie: a.cookie } });
+    const dmdHit = await askL("/api/demand?country=ir&product=" +
+      encodeURIComponent("Pistachio kernels") + "&path=export",
+      { headers: { cookie: a.cookie } });
+    const dmdBadPath = await askL("/api/demand?path=space", { headers: { cookie: a.cookie } });
+    const dmdText = dmdList.text || "";
+    ok("round 74: the aggregate demand counts the cases by country, product and path, is refused without a session and names no buyer, owner or case id",
+      dmdAnon.status === 401 &&
+      dmdList.status === 200 && dmdList.body.ok === true &&
+      dmdList.body.anonymous === true &&
+      dmdList.body.groupBy.join(",") === "country,product,path" &&
+      dmdList.body.total.requests >= 3 &&
+      dmdList.body.rows.length >= 1 &&
+      dmdList.body.rows.every(function (one) {
+        return typeof one.country === "string" && typeof one.product === "string" &&
+          typeof one.path === "string" && typeof one.requests === "number" &&
+          one.id === undefined && one.buyer === undefined &&
+          one.ownerId === undefined && one.code === undefined;
+      }) &&
+      dmdText.indexOf("Account A") === -1 && dmdText.indexOf("REQ-") === -1 &&
+      dmdText.indexOf("IRX-REQ") === -1 && dmdText.indexOf("USR-") === -1 &&
+      dmdText.indexOf("ownerId") === -1 && dmdText.indexOf("buyerId") === -1 &&
+      dmdHit.status === 200 && dmdHit.body.total.requests === 1 &&
+      dmdHit.body.rows.length === 1 && dmdHit.body.rows[0].country === "IR" &&
+      dmdHit.body.rows[0].product === "pistachio kernels" &&
+      dmdHit.body.rows[0].path === "export" &&
+      dmdHit.body.rows[0].qty === 2 && dmdHit.body.rows[0].numeric === 1 &&
+      dmdBadPath.status === 400,
+      JSON.stringify([dmdAnon.status, dmdList.status,
+        dmdList.body && dmdList.body.total, dmdHit.body && dmdHit.body.total,
+        dmdBadPath.status]).slice(0, 200));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {
@@ -5400,7 +5435,9 @@ async function round46Test() {
       body: JSON.stringify({ product: "Round 46 showcase saffron", country: "IR",
         category: "Saffron & spices", moq: "MOQ 2 kg",
         publicAlias: "Round 46 Saffron Alias",
-        description: "Packed in tins with a lab report.", company: "Round 46 Showcase Co",
+        description: "Packed in tins with a lab report. Round 46 Showcase Co saffron, " +
+          "write to round46.showcase@example.com",
+        company: "Round 46 Showcase Co",
         contact: "Sara", email: "round46.showcase@example.com" }) });
     const moqQueue = await ask46("/api/intake", { headers: { cookie: owner.cookie } });
     const moqRow = ((moqQueue.body && moqQueue.body.items) || []).filter(function (one) {
@@ -5421,6 +5458,18 @@ async function round46Test() {
       moqShow.text.indexOf("Round 46 Showcase Co") === -1,
       JSON.stringify([moqFile.status, moqRow && moqRow.moq, moqApproved.status,
         moqCard && moqCard.moq]).slice(0, 200));
+    ok("round 74: the public card takes the brand name and the contact out of the description and shows the alias",
+      moqCard.publicAlias === "Round 46 Saffron Alias" &&
+      String(moqCard.description || "").indexOf("lab report") >= 0 &&
+      String(moqCard.description || "").indexOf("Round 46 Showcase") === -1 &&
+      String(moqCard.description || "").indexOf("Showcase Co") === -1 &&
+      String(moqCard.description || "").indexOf("@") === -1 &&
+      String(moqCard.description || "").indexOf("round46") === -1 &&
+      moqShow.text.indexOf("Round 46 Showcase Co") === -1 &&
+      moqShow.text.indexOf("round46.showcase@example.com") === -1 &&
+      moqShow.text.indexOf("Sara") === -1 &&
+      moqShow.text.indexOf('"private"') === -1,
+      JSON.stringify([moqCard.publicAlias, moqCard.description]).slice(0, 200));
     /* round 73: the public showcase filters by the same taxonomy keys as the
        parties and the cases, and the alias is shown without the company. */
     const taxShowHit = await ask46("/api/public/showcase?country=ir&category=" +

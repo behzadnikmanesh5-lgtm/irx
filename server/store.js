@@ -40,6 +40,7 @@ const pnl = require("./pnl.js");
 const broker = require("./broker.js");
 const markets = require("./markets.js");
 const restrictions = require("./restrictions.js");
+const demand = require("./demand.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -2546,6 +2547,18 @@ async function partyList(input) {
   return parties.list(body.who || body, doc || {}, body);
 }
 
+/* The aggregate demand: the cases of the whole document counted by country,
+   product and trade path. The answer names no buyer, no owner and no case id,
+   so it is read from the document as it is and never from one account's rows
+   only — a case is one demand wherever it came from. */
+async function demandRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const snap = snapshot();
+  const out = demand.report(snap && snap.data, body);
+  if (!out.ok) return out;
+  return Object.assign({ storage: (snap && snap.storage) || mode }, out);
+}
+
 async function partyCheck(input) {
   const body = input && typeof input === "object" ? input : {};
   return parties.check(body, body.who || {});
@@ -3006,6 +3019,7 @@ module.exports = {
   marketApprove: guarded(marketApprove),
   marketReject: guarded(marketReject),
   partyList: partyList,
+  demandRead: demandRead,
   partyCheck: partyCheck,
   partyCreate: guarded(partyCreate),
   partyMove: guarded(partyMove),

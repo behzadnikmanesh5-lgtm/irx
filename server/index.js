@@ -3688,6 +3688,34 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the aggregate demand: the cases counted by country, product and trade
+     path, with no buyer, no owner and no case id. It only reads, it needs a
+     session, and it carries no name, no contact and no case number: a copy of
+     it leaks no person. ---- */
+  if (pathname === "/api/demand") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    try {
+      const asked = await store.demandRead({
+        country: String(url.searchParams.get("country") || "").trim(),
+        product: String(url.searchParams.get("product") || "").trim(),
+        path: String(url.searchParams.get("path") || "").trim()
+      });
+      sendJSON(res, asked.ok ? 200 : (asked.status || 400), asked);
+    } catch (err) {
+      console.error("[irx] the aggregate demand could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the aggregate demand could not be read" });
+    }
+    return;
+  }
+
   /* ---- the owner's own report: numbers counted from the records, and the same
      numbers as a CSV. It only reads, it needs the session, and it carries no
      name, no contact and no message: a copy of it leaks nothing. ---- */

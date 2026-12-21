@@ -9311,6 +9311,108 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the aggregate demand with no identity in it, and the public projection
+   with no brand and no contact: country, product and path counts (row 39), the
+   alias shown while the company and the e-mail are taken out (rows 32, 143) */
+(async function () {
+  let where = "demand";
+  try {
+    const demand = require("../server/demand.js");
+    const showcaseRules = require("../server/showcase.js");
+    where = "demand report";
+    const demandDoc = { requests: [
+      { id: "REQ-1", code: "IRX-REQ-000001", buyer: "Buyer One", buyerId: "BUY-1",
+        ownerId: "USR-1", product: "Pistachio Kernels", qty: 10, unit: "t",
+        path: "export", destCountry: "ir" },
+      { id: "REQ-2", product: "pistachio kernels", qty: "20 t", unit: "t",
+        path: "export", destCountry: "IR", buyer: "Buyer Two" },
+      { id: "REQ-3", product: "Saffron", qty: 5, unit: "kg", path: "domestic",
+        destCountry: "IR" },
+      { id: "REQ-4", product: "Dates", qty: 3, path: "import", destCountry: "AE",
+        buyerId: "BUY-9" }
+    ] };
+    const demandAll = demand.report(demandDoc, {});
+    const demandText = JSON.stringify(demandAll);
+    ok("the demand report counts cases by country, product and path and names no buyer, no owner and no case id",
+      demandAll.ok === true && demandAll.anonymous === true &&
+      demandAll.groupBy.join(",") === "country,product,path" &&
+      demandAll.total.requests === 4 && demandAll.total.numeric === 3 &&
+      demandAll.total.text === 1 && demandAll.total.qty === 18 &&
+      demandAll.rows.length === 3 &&
+      demandAll.rows[0].country === "IR" &&
+      demandAll.rows[0].product === "pistachio kernels" &&
+      demandAll.rows[0].path === "export" && demandAll.rows[0].requests === 2 &&
+      demandAll.rows[0].qty === 10 && demandAll.rows[0].numeric === 1 &&
+      demandAll.rows[0].text === 1 && demandAll.rows[0].units.join(",") === "t" &&
+      demandAll.rows[1].product === "saffron" && demandAll.rows[1].qty === 5 &&
+      demandAll.rows[2].country === "AE" && demandAll.rows[2].qty === 3 &&
+      demandText.indexOf("Buyer") === -1 && demandText.indexOf("REQ-") === -1 &&
+      demandText.indexOf("USR-") === -1 && demandText.indexOf("BUY-") === -1 &&
+      demandDoc.requests[0].product === "Pistachio Kernels",
+      JSON.stringify(demandAll).slice(0, 240));
+    where = "demand filter";
+    const demandCountry = demand.report(demandDoc,
+      { country: "ir", product: "Pistachio kernels" });
+    const demandPath = demand.report(demandDoc, { path: "domestic" });
+    const demandBadPath = demand.report(demandDoc, { path: "space" });
+    ok("the demand report filters by country, product and path and refuses a path outside the four",
+      demandCountry.ok === true && demandCountry.rows.length === 1 &&
+      demandCountry.rows[0].requests === 2 &&
+      demandCountry.filters.country === "IR" &&
+      demandCountry.filters.product === "pistachio kernels" &&
+      demandPath.ok === true && demandPath.rows.length === 1 &&
+      demandPath.rows[0].product === "saffron" &&
+      demandBadPath.ok === false && demandBadPath.status === 400,
+      JSON.stringify(demandCountry.filters));
+    where = "brand-free projection";
+    const brandFile = { code: "IRX-SUP-1", product: "Pistachio kernels", country: "IR",
+      category: "Nuts", moq: "MOQ 2 kg", publicAlias: "Gulf Nuts Lines",
+      description: "Round 74 Brand Co saffron, packed in tins. Write to " +
+        "sales@brand.example.com or call +98 912 111 2233.",
+      status: "approved",
+      private: { company: "Round 74 Brand Co", email: "sales@brand.example.com" } };
+    const brandCard = showcaseRules.project([brandFile])[0] || {};
+    const brandCardText = JSON.stringify(brandCard);
+    ok("the public projection takes the brand name and the contact out and shows the alias without an id",
+      brandCard.product === "Pistachio kernels" &&
+      brandCard.publicAlias === "Gulf Nuts Lines" &&
+      brandCard.description.indexOf("packed in tins") >= 0 &&
+      brandCard.description.indexOf("Brand Co") === -1 &&
+      brandCard.description.indexOf("Round 74") === -1 &&
+      brandCard.description.indexOf("@") === -1 &&
+      brandCard.description.indexOf("912") === -1 &&
+      brandCardText.indexOf("brand.example.com") === -1 &&
+      brandCardText.indexOf("Round 74 Brand") === -1 &&
+      brandCardText.indexOf('"company"') === -1 &&
+      brandCardText.indexOf('"private"') === -1 &&
+      showcaseRules.stripBrand("Round 74 Brand Co saffron", "Round 74 Brand Co") === "saffron" &&
+      showcaseRules.brandOf(brandFile) === "Round 74 Brand Co" &&
+      showcaseRules.PUBLIC_FIELDS.indexOf("publicAlias") >= 0 &&
+      showcaseRules.PUBLIC_FIELDS.indexOf("company") === -1,
+      brandCardText.slice(0, 240));
+    where = "route and page";
+    const rbacRules = require("../server/rbac.js");
+    const fsRules = require("fs");
+    const rootRules = require("path").join(__dirname, "..");
+    const indexRules = fsRules.readFileSync(rootRules + "/server/index.js", "utf8");
+    const storeRules = fsRules.readFileSync(rootRules + "/server/store.js", "utf8");
+    const portalRules = fsRules.readFileSync(rootRules + "/irx-portal.html", "utf8");
+    ok("the demand route stands with state:read, and the portal shows the public alias in both languages",
+      rbacRules.permissionFor("GET", "/api/demand") === "state:read" &&
+      rbacRules.allows("sales", "state:read") &&
+      rbacRules.allows("supplier", "state:read") &&
+      indexRules.indexOf('pathname === "/api/demand"') > 0 &&
+      storeRules.indexOf('const demand = require("./demand.js")') > 0 &&
+      storeRules.indexOf("demandRead: demandRead") > 0 &&
+      portalRules.indexOf('lstAlias: "Public name"') > 0 &&
+      portalRules.indexOf('lstAlias: "نام عمومی"') > 0 &&
+      portalRules.indexOf("one.publicAlias") > 0,
+      String(rbacRules.permissionFor("GET", "/api/demand")));
+  } catch (err) {
+    ok("the demand and brand-free rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

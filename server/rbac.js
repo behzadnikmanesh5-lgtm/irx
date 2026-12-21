@@ -203,6 +203,7 @@ const ROUTES = [
   ["GET", "/api/net", "system:read"],
   ["GET", "/api/messages", "message:read"],
   ["GET", "/api/report", "report:read"],
+  ["GET", "/api/demand", "state:read"],
   ["GET", "/api/audit", "audit:read"],
   ["GET", "/api/intake", "intake:read"],
   ["GET", "/api/quote-compare", "quote:read"],

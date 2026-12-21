@@ -56,6 +56,39 @@ function signs(text) {
   return bypass.signs(text);
 }
 
+/* The brand of the supplier is not shown in the public words: the company name
+   the file carries (and the same name without its legal-form tail, "Co",
+   "Ltd", "GmbH"…) is taken out of a public text before it is shown. The
+   company is never a field of the public card; this cleans the words a
+   supplier wrote in the description. Nothing is refused for it. */
+const LEGAL_TAIL = /\b(co|company|corp|corporation|inc|ltd|limited|llc|llp|gmbh|plc|srl|sas|bv|nv|ag|kg|og)\b\.?$/i;
+
+function brandOf(record) {
+  if (!record || typeof record !== "object") return "";
+  const own = record.company || (record.private && record.private.company) || "";
+  return clean(own, 160);
+}
+
+function stripBrand(text, company) {
+  let out = String(text === null || text === undefined ? "" : text);
+  const names = [];
+  const full = clean(company, 160);
+  if (full.length >= 3) names.push(full);
+  let core = full;
+  for (let i = 0; i < 3; i += 1) {
+    const cut = core.replace(LEGAL_TAIL, "").trim();
+    if (cut === core) break;
+    core = cut;
+    if (core.length >= 3) names.push(core);
+  }
+  names.sort(function (left, right) { return right.length - left.length; });
+  names.forEach(function (name) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(escaped, "gi"), " ");
+  });
+  return out.replace(/\s{2,}/g, " ").trim();
+}
+
 /* A delivery-capability declaration: the levels a supplier or a product can
    deliver (EXW…DDP, the one Incoterms list in server/costing.js) and the
    certificates it names. A level outside that list is refused. The list never
@@ -189,7 +222,11 @@ function project(records) {
     if (!item || item.status !== "approved") return;
     const card = {};
     PUBLIC_FIELDS.forEach(function (field) {
-      const value = field === "description" ? redact(item[field]) : clean(item[field], 200);
+      /* The public words carry no brand and no way to reach the supplier: the
+         company name and the e-mail/phone/link are taken out of the text. */
+      const brand = brandOf(item);
+      const value = field === "description"
+        ? redact(stripBrand(item[field], brand)) : clean(item[field], 200);
       if (value) card[field] = value;
     });
     card.suppliers = 1;
@@ -223,5 +260,6 @@ function label(status, fa) {
 
 module.exports = { STATUSES: STATUSES, PUBLIC_FIELDS: PUBLIC_FIELDS, PRIVATE_FIELDS: PRIVATE_FIELDS,
   registration: registration, duplicate: duplicate, project: project, redact: redact,
+  brandOf: brandOf, stripBrand: stripBrand,
   delivery: delivery, answer: answer, viewFile: viewFile,
   move: move, label: label, clean: clean, signs: signs };

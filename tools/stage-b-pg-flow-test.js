@@ -1115,6 +1115,28 @@ async function main() {
         pgTaxListingAfter.status,
         pgTaxListingAfter.body && pgTaxListingAfter.body.count]).slice(0, 240));
 
+    /* The aggregate demand reads back from the database after the restart: the
+       case is counted by country, product and path, and no buyer or case id is
+       in the answer. */
+    const pgDemand = await ask(port2, "/api/demand?country=ZY&product=" +
+      encodeURIComponent("Pistachio kernels") + "&path=export",
+      { headers: { cookie: owner2.cookie } });
+    const pgDemandText = JSON.stringify(pgDemand.body || {});
+    ok("pg-flow: the aggregate demand reads back after the restart, counts the case by country, product and path and names no buyer or case id",
+      pgDemand.status === 200 && pgDemand.body.ok === true &&
+      pgDemand.body.anonymous === true &&
+      pgDemand.body.storage === "postgres" &&
+      pgDemand.body.total.requests === 1 && pgDemand.body.rows.length === 1 &&
+      pgDemand.body.rows[0].country === "ZY" &&
+      pgDemand.body.rows[0].product === "pistachio kernels" &&
+      pgDemand.body.rows[0].path === "export" &&
+      pgDemand.body.rows[0].qty === 2 &&
+      pgDemandText.indexOf("REQ-") === -1 &&
+      pgDemandText.indexOf("buyerId") === -1 &&
+      pgDemandText.indexOf("ownerId") === -1,
+      JSON.stringify([pgDemand.status, pgDemand.body && pgDemand.body.total,
+        pgDemand.body && pgDemand.body.rows]).slice(0, 240));
+
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */
     const mfaAfterAgain = await ask(port2, "/api/auth/login", { method: "POST",

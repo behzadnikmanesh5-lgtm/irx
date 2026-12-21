@@ -122,6 +122,7 @@
       lstPublishBtn: "Publish", lstArchiveBtn: "Archive", lstDraftBtn: "Back to draft",
       stDraft: "Draft", stPublished: "Published", stArchived: "Archived",
       stDeleted: "Deleted", lstCategory: "Category", lstMoq: "MOQ",
+      lstAlias: "Public name",
       lstDesc: "Description", lstSpecs: "Specifications (one per line: label: value)",
       mlRename: "Rename", mlRenameTitle: "Rename the list",
       mlDeleted: "Deleted lists",
@@ -181,6 +182,7 @@
       lstPublishBtn: "انتشار", lstArchiveBtn: "بایگانی", lstDraftBtn: "بازگشت به پیش‌نویس",
       stDraft: "پیش‌نویس", stPublished: "منتشرشده", stArchived: "بایگانی‌شده",
       stDeleted: "حذف‌شده", lstCategory: "دسته", lstMoq: "حداقل سفارش",
+      lstAlias: "نام عمومی",
       lstDesc: "توضیح", lstSpecs: "مشخصات (هر خط: برچسب: مقدار)",
       mlRename: "تغییر نام", mlRenameTitle: "تغییر نام فهرست",
       mlDeleted: "فهرست‌های حذف‌شده",
@@ -464,7 +466,10 @@
     var rows = (S.listings || []).filter(function (one) {
       return one && one.status === "published";
     }).map(function (one) {
-      return "<tr><td><b>" + esc(one.product || "") + "</b><br><small>" + esc(one.id || "") +
+      return "<tr><td><b>" + esc(one.product || "") + "</b>" +
+        (one.publicAlias ? "<br><small>" + esc(t("lstAlias")) + ": " +
+          esc(one.publicAlias) + "</small>" : "") +
+        "<br><small>" + esc(one.id || "") +
         "</small></td><td>" + esc(one.country || "") + "<br><small>" + esc(one.category || "") +
         "</small></td><td>" + esc(pathLabel(one.path)) + "</td><td>" + esc(one.moq || "—") +
         (one.unit ? " " + esc(one.unit) : "") + "</td><td><b>" + esc(one.rank) + "</b></td><td>" +
