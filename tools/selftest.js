@@ -7577,11 +7577,12 @@ ok("the audit trail can be read, and only read",
     to: "12345", channel: "telegram", person: sellerA });
   const rejectedNoReason = actions.applyAction(msgDoc2, { type: "message-review",
     id: heldMsg2.id, decision: "reject", person: boss });
+  const stillHeld = msgDoc2.messages[0].held === true && msgDoc2.messages[0].rejected !== true;
   const rejected = actions.applyAction(msgDoc2, { type: "message-review",
     id: heldMsg2.id, decision: "reject", reason: "a leaked address", person: boss });
   ok("a rejected message stays out of the outbox, needs its reason and is recorded as rejected",
     heldMsg2.ok === true && heldMsg2.flags.email === true &&
-    rejectedNoReason.ok === false && msgDoc2.messages[0].held === true &&
+    rejectedNoReason.ok === false && stillHeld &&
     rejected.ok === true && msgDoc2.outbox.length === 1 &&
     msgDoc2.messages[0].rejected === true && msgDoc2.messages[0].held === false &&
     msgDoc2.messages[0].reviewReason === "a leaked address" &&

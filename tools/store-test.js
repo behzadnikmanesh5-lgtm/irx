@@ -682,12 +682,12 @@ async function main() {
     "the release is written as an audit line");
 
   /* the negotiation message and the contract version through the same queue */
-  const heldCase = await store.requestOpen({ product: "Raisins", qty: 2, unit: "kg",
+  const heldQueueCase = await store.requestOpen({ product: "Raisins", qty: 2, unit: "kg",
     path: "export", who: paySales, buyer: "Round 67 Buyer" });
-  assert.strictEqual(heldCase.ok, true, "the case for the held queue is opened");
-  await store.act({ type: "request-supplier-add", id: heldCase.id, supplierId: "SUP-2",
+  assert.strictEqual(heldQueueCase.ok, true, "the case for the held queue is opened");
+  await store.act({ type: "request-supplier-add", id: heldQueueCase.id, supplierId: "SUP-2",
     person: payWho });
-  const heldNeg = await store.negotiationOpen({ requestId: heldCase.id, supplierId: "SUP-2",
+  const heldNeg = await store.negotiationOpen({ requestId: heldQueueCase.id, supplierId: "SUP-2",
     who: payWho });
   const heldNegId = heldNeg.negotiation.id;
   const heldPost = await store.negotiationPost({ id: heldNegId, side: "buyer",
@@ -703,7 +703,7 @@ async function main() {
   assert.ok(Array.isArray(heldNegReject.audit) &&
     heldNegReject.audit[0].action === "negotiation.reject",
     "the negotiation rejection is written as an audit line");
-  const heldCtr = await store.contractCreate({ requestId: heldCase.id, supplierId: "SUP-2",
+  const heldCtr = await store.contractCreate({ requestId: heldQueueCase.id, supplierId: "SUP-2",
     kind: "contract", title: "Round 67 held contract", terms: ["FOB Bandar Abbas"],
     text: "questions: call +98 912 000 7777", who: payWho });
   assert.strictEqual(heldCtr.ok, true, "the contract for the held queue is drafted");
@@ -735,12 +735,12 @@ async function main() {
     decision: "reject", reason: "round 67: a logo in the message", who: heldManagerWho });
   assert.strictEqual(msgRejected.ok, true, "the manager rejects a held message");
   assert.strictEqual(msgRejected.kind, "messages", "the answer names the message family");
-  const msgRow = (store.snapshot().data.messages || []).filter(function (one) {
+  const heldMsgRow = (store.snapshot().data.messages || []).filter(function (one) {
     return one.id === heldMsgId;
   })[0] || {};
-  assert.strictEqual(msgRow.held, false, "the rejected message is no longer held");
-  assert.strictEqual(msgRow.rejected, true, "the rejected message is recorded as rejected");
-  assert.strictEqual(msgRow.reviewReason, "round 67: a logo in the message");
+  assert.strictEqual(heldMsgRow.held, false, "the rejected message is no longer held");
+  assert.strictEqual(heldMsgRow.rejected, true, "the rejected message is recorded as rejected");
+  assert.strictEqual(heldMsgRow.reviewReason, "round 67: a logo in the message");
   const heldTrail = await store.auditTrail(50);
   assert.ok((heldTrail.trail || []).some(function (one) {
     return one.action === "message.reject" && one.recordId === heldMsgId;

@@ -586,6 +586,7 @@ module.exports = {
   mode: mode,
   attach: attach,
   load: load,
+  every: every,
   view: view,
   list: list,
   types: types,
