@@ -38,6 +38,7 @@ const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
 const showcase = require("./showcase.js");
+const taxonomy = require("./taxonomy.js");
 
 const PREFIX = "irx:listing:";
 const LIST_PREFIX = "irx:mylist:";
@@ -252,7 +253,11 @@ function normalise(body, base) {
     levels = given.levels;
   }
   const flags = showcase.signs([product, description, conditions].join(" "));
+  /* The name the public sees instead of the company's own name: an alias the
+     supplier chose for the listing, empty until it writes one. */
+  const publicAlias = pickText("publicAlias", 80);
   return { ok: true, fields: { product: product, country: country, category: category,
+    publicAlias: publicAlias,
     path: path, description: description, moq: moq, unit: unit, conditions: conditions,
     specs: specs, levels: levels, flags: flags } };
 }
@@ -295,6 +300,10 @@ function publicView(record, now) {
     product: record.product,
     country: record.country,
     category: record.category || "",
+    publicAlias: record.publicAlias || "",
+    /* The same four keys the party and the case carry: the country, the
+       category and the product of this listing (server/taxonomy.js). */
+    taxonomy: taxonomy.of(record),
     path: record.path,
     description: showcase.redact(record.description || ""),
     moq: record.moq || "",
@@ -588,8 +597,10 @@ async function read(input, who) {
       rank: rankOf(record, at), rankNote: RANK_NOTE, storage: mode() };
   }
   const q = text(body.q || body.query, 120).toLowerCase();
-  const country = text(body.country, 80).toLowerCase();
-  const category = text(body.category, 80).toLowerCase();
+  /* The country, the category and the product read as the same four keys of
+     server/taxonomy.js the parties and the cases read: "ir" finds "IR" and
+     "Nuts" is the same category as "nuts". */
+  const f = taxonomy.filter(body);
   const path = text(body.path, 20).toLowerCase();
   const status = text(body.status, 20).toLowerCase();
   const mine = body.mine === true || body.mine === "1" || body.mine === 1;
@@ -599,8 +610,7 @@ async function read(input, who) {
     if (mine && !mayManage(record, actor)) return false;
     if (status && record.status !== status) return false;
     if (path && record.path !== path) return false;
-    if (country && String(record.country || "").toLowerCase() !== country) return false;
-    if (category && String(record.category || "").toLowerCase() !== category) return false;
+    if (!taxonomy.matches(record, f)) return false;
     if (q) {
       /* The words a visitor reads are the words searched: the description is
          the redacted one, so a contact detail that is not shown is not found
@@ -619,7 +629,7 @@ async function read(input, who) {
     const rightAt = Number(right.publishedAt || right.updated || 0);
     return rightAt - leftAt;
   });
-  return { ok: true, storage: mode(), count: rows.length,
+  return { ok: true, storage: mode(), count: rows.length, filters: f,
     listings: rows.slice(0, KEEP).map(function (record) {
       return mayManage(record, actor) ? adminView(record, at) : publicView(record, at);
     }),

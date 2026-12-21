@@ -1447,6 +1447,8 @@ async function requestOpen(input) {
         buyerId: buyerRow ? buyerRow.id : "",
         buyer: buyerRow ? String(buyerRow.company || "") : String(body.buyer || body.by || ""),
         product: body.product,
+        category: body.category,
+        activity: body.activity !== undefined ? body.activity : body.sector,
         qty: body.qty,
         unit: body.unit,
         quality: body.quality,
@@ -2539,7 +2541,9 @@ async function marketReject(input) {
 
 async function partyList(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.list(body.who || body, doc || {});
+  /* The kind and the four taxonomy keys narrow the list inside the registry,
+     after the account's own scope: a filter never widens what is read. */
+  return parties.list(body.who || body, doc || {}, body);
 }
 
 async function partyCheck(input) {

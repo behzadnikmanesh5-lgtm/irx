@@ -549,6 +549,7 @@ async function main() {
       headers: headers(supplier.cookie),
       body: JSON.stringify({ action: "create", product: "PG flow pistachio kernels",
         country: "IR", category: "Nuts", path: "export", moq: "20 t", unit: "t",
+        publicAlias: "PG Flow Alias",
         description: "PG flow listing: 25 kg bags, packing list with every lot.",
         conditions: "FOB Bandar Abbas", specs: [["Grade", "Akbari"]],
         levels: ["CIF"] }) });
@@ -965,6 +966,44 @@ async function main() {
       JSON.stringify([pgRstAdd.status, pgRstCase.status, pgRstAudit.rows.length,
         pgRstBlock.rows.length]).slice(0, 220));
 
+    /* ---- 10h. The one party registry and the one taxonomy in this database:
+       a provider is a party row with its kind, its alias and the four keys,
+       and the party and listing filters find it before the restart. ---- */
+    const pgTaxAdd = await ask(port1, "/api/parties", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", kind: "provider",
+        company: "PG Flow Lines Co", country: "de", category: "Logistics",
+        activity: "Freight", publicAlias: "PG Alias Lines" }) });
+    const pgTaxId = String((pgTaxAdd.body && pgTaxAdd.body.party &&
+      pgTaxAdd.body.party.id) || "");
+    const pgTaxProduct = await ask(port1, "/api/parties", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "product", id: pgTaxId,
+        product: "Customs clearance" }) });
+    const pgTaxMeta = await pool.query("select value from meta where key = $1",
+      ["irx:party:" + pgTaxId]);
+    const pgTaxParty = await ask(port1, "/api/parties?kind=provider&country=de" +
+      "&activity=freight&product=" + encodeURIComponent("Customs clearance"),
+      { headers: { cookie: owner.cookie } });
+    const pgTaxListing = await ask(port1, "/api/listings?country=IR&category=Nuts&product=" +
+      encodeURIComponent("PG flow pistachio kernels"),
+      { headers: { cookie: owner.cookie } });
+    ok("pg-flow: a provider party is a party row in the database with its alias and the one taxonomy, and the party and listing filters find it",
+      pgTaxAdd.status === 200 && pgTaxId.indexOf("PRV-") === 0 &&
+      pgTaxAdd.body.party.publicAlias === "PG Alias Lines" &&
+      pgTaxAdd.body.party.taxonomy.country === "DE" &&
+      pgTaxAdd.body.party.taxonomy.activity === "freight" &&
+      pgTaxProduct.status === 200 && pgTaxMeta.rows.length === 1 &&
+      String(pgTaxMeta.rows[0].value).indexOf("PG Alias Lines") >= 0 &&
+      pgTaxParty.status === 200 && pgTaxParty.body.parties.length === 1 &&
+      pgTaxParty.body.parties[0].id === pgTaxId &&
+      pgTaxListing.status === 200 && pgTaxListing.body.count >= 1 &&
+      pgTaxListing.body.listings.some(function (one) {
+        return one.id === lstId && one.publicAlias === "PG Flow Alias" &&
+          one.taxonomy.product === "pg flow pistachio kernels";
+      }),
+      JSON.stringify([pgTaxAdd.status, pgTaxParty.status,
+        (pgTaxParty.body.parties || []).length,
+        pgTaxListing.body && pgTaxListing.body.count]).slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -1051,6 +1090,30 @@ async function main() {
       pgRstRemoveAudit.rows.some(function (one) { return one.action === "restriction.remove"; }),
       JSON.stringify([pgRstAfter.status, pgRstAfterCase.status,
         pgRstAfterRemove.status, pgRstAfterOpen.status]).slice(0, 220));
+
+    /* The provider party, its alias and the taxonomy keys read back from the
+       database after the restart, and the filters still find them. */
+    const pgTaxAfter = await ask(port2, "/api/parties?kind=provider&country=DE" +
+      "&product=" + encodeURIComponent("Customs clearance"),
+      { headers: { cookie: owner2.cookie } });
+    const pgTaxListingAfter = await ask(port2, "/api/listings?country=IR&category=Nuts" +
+      "&product=" + encodeURIComponent("PG flow pistachio kernels"),
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the provider party, its alias and the taxonomy keys read back after the restart, and the filters still find the party and the listing",
+      pgTaxAfter.status === 200 && pgTaxAfter.body.parties.length === 1 &&
+      pgTaxAfter.body.parties[0].id === pgTaxId &&
+      pgTaxAfter.body.parties[0].publicAlias === "PG Alias Lines" &&
+      pgTaxAfter.body.parties[0].taxonomy.category === "logistics" &&
+      pgTaxAfter.body.parties[0].taxonomy.products.indexOf("customs clearance") >= 0 &&
+      pgTaxListingAfter.status === 200 && pgTaxListingAfter.body.count >= 1 &&
+      pgTaxListingAfter.body.listings.some(function (one) {
+        return one.id === lstId && one.publicAlias === "PG Flow Alias" &&
+          one.taxonomy.country === "IR" && one.taxonomy.category === "nuts" &&
+          one.taxonomy.product === "pg flow pistachio kernels";
+      }),
+      JSON.stringify([pgTaxAfter.status, (pgTaxAfter.body.parties || []).length,
+        pgTaxListingAfter.status,
+        pgTaxListingAfter.body && pgTaxListingAfter.body.count]).slice(0, 240));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

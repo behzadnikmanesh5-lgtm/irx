@@ -15,6 +15,7 @@ const scope = require("./scope.js");
 const rbac = require("./rbac.js");
 const requestEngine = require("./request.js");
 const broker = require("./broker.js");
+const taxonomy = require("./taxonomy.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const STARTED_AT = new Date().toISOString();
@@ -2211,6 +2212,8 @@ async function handler(req, res) {
           q: String(url.searchParams.get("q") || "").trim(),
           country: String(url.searchParams.get("country") || "").trim(),
           category: String(url.searchParams.get("category") || "").trim(),
+          product: String(url.searchParams.get("product") || "").trim(),
+          activity: String(url.searchParams.get("activity") || "").trim(),
           path: String(url.searchParams.get("path") || "").trim(),
           status: String(url.searchParams.get("status") || "").trim(),
           mine: url.searchParams.get("mine") === "1",
@@ -2365,7 +2368,18 @@ async function handler(req, res) {
       }
       if (refuses(req, res, "party:read")) return;
       try {
-        sendJSON(res, 200, await store.partyList({ who: who }));
+        /* The kind and the four taxonomy keys (country, category, product,
+           activity) narrow the list inside the registry, after the scope. */
+        const partyFilters = {
+          who: who,
+          kind: String(url.searchParams.get("kind") || "").trim().toLowerCase(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          category: String(url.searchParams.get("category") || "").trim(),
+          product: String(url.searchParams.get("product") || "").trim(),
+          activity: String(url.searchParams.get("activity") || "").trim()
+        };
+        const partyRead = await store.partyList(partyFilters);
+        sendJSON(res, partyRead.ok ? 200 : (partyRead.status || 400), partyRead);
       } catch (err) {
         console.error("[irx] the parties could not be read:", err.message);
         sendJSON(res, 500, { ok: false, error: "the parties could not be read" });
@@ -2499,7 +2513,20 @@ async function handler(req, res) {
           sendJSON(res, 403, mine);
           return;
         }
-        sendJSON(res, 200, { ok: true, storage: snap.storage, requests: mine.rows });
+        /* The same four taxonomy keys as the parties and the listings narrow
+           the cases this person may already read. */
+        const requestFilters = {
+          country: String(url.searchParams.get("country") || "").trim(),
+          category: String(url.searchParams.get("category") || "").trim(),
+          product: String(url.searchParams.get("product") || "").trim(),
+          activity: String(url.searchParams.get("activity") || "").trim()
+        };
+        const requestRows = taxonomy.pick(mine.rows, requestFilters).map(function (one) {
+          return Object.assign({}, one, { taxonomy: taxonomy.of(one) });
+        });
+        sendJSON(res, 200, { ok: true, storage: snap.storage,
+          filters: taxonomy.filter(requestFilters), count: requestRows.length,
+          requests: requestRows });
       } catch (err) {
         console.error("[irx] the requests could not be read:", err.message);
         sendJSON(res, 500, { ok: false, error: "the requests could not be read" });
@@ -3857,9 +3884,22 @@ async function handler(req, res) {
       return;
     }
     const snap = store.snapshot();
+    const showcaseLib = require("./showcase.js");
+    const cards = showcaseLib.project((snap.data && snap.data.intake) || []);
+    /* The visitor's own filter: the same four keys of server/taxonomy.js the
+       parties and the cases carry, over the public words only. */
+    const showcaseFilters = {
+      country: String(url.searchParams.get("country") || "").trim(),
+      category: String(url.searchParams.get("category") || "").trim(),
+      product: String(url.searchParams.get("product") || "").trim(),
+      activity: String(url.searchParams.get("activity") || "").trim()
+    };
+    const shown = taxonomy.pick(cards, showcaseFilters);
     sendJSON(res, 200, {
       ok: true,
-      items: require("./showcase.js").project((snap.data && snap.data.intake) || [])
+      count: shown.length,
+      filters: taxonomy.filter(showcaseFilters),
+      items: shown
     });
     return;
   }

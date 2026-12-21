@@ -3009,6 +3009,135 @@ async function ownerListsTest() {
       rstRemoveAgain.status === 404,
       JSON.stringify([rstRemoved.status, rstOfferOpen.status, rstCaseOpen.status,
         rstGone.body && rstGone.body.count, rstRemoveAgain.status]).slice(0, 160));
+
+    /* ---- round 73: the one party registry with its kinds (buyer, supplier,
+       provider, forwarder) and the one taxonomy — country, category, product,
+       activity — in the parties, the cases, the listings and the offers. A
+       filter narrows only what the caller already reads. ---- */
+    const taxBuyer = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "Round 73 Buyer Co",
+        country: "IR", category: "Nuts", activity: "Wholesale",
+        products: ["Pistachio kernels"] }) });
+    const taxProvider = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "provider", company: "Round 73 Lines Co",
+        country: "ir", category: "Nuts", activity: "Logistics",
+        products: ["Pistachio kernels"], publicAlias: "Gulf Nuts Lines" }) });
+    const taxForwarder = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "forwarder", company: "Round 73 Forwarder Co",
+        country: "TR", activity: "Logistics", products: ["Saffron"] }) });
+    const taxBadKind = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "broker", company: "Round 73 Broker Co",
+        country: "IR" }) });
+    const taxProviderId = String((taxProvider.body && taxProvider.body.party &&
+      taxProvider.body.party.id) || "");
+    const taxForwarderId = String((taxForwarder.body && taxForwarder.body.party &&
+      taxForwarder.body.party.id) || "");
+    /* The products of a party are its own verified/pending list, not the words
+       of its registration: each one is added through the same action. */
+    const taxProviderProduct = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "product", id: taxProviderId,
+        product: "Pistachio kernels" }) });
+    const taxForwarderProduct = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "product", id: taxForwarderId,
+        product: "Saffron" }) });
+    ok("round 73: the one registry registers a buyer, a provider and a forwarder with a public alias and refuses another kind",
+      taxBuyer.status === 200 &&
+      String((taxBuyer.body.party && taxBuyer.body.party.id) || "").indexOf("BUY-") === 0 &&
+      taxProvider.status === 200 && taxProviderId.indexOf("PRV-") === 0 &&
+      taxProvider.body.party.publicAlias === "Gulf Nuts Lines" &&
+      taxProvider.body.party.taxonomy.country === "IR" &&
+      taxProvider.body.party.taxonomy.category === "nuts" &&
+      taxProvider.body.party.taxonomy.activity === "logistics" &&
+      taxProviderProduct.status === 200 && taxForwarderProduct.status === 200 &&
+      taxForwarder.status === 200 && taxForwarderId.indexOf("FWD-") === 0 &&
+      taxBadKind.status === 400 &&
+      String(taxBadKind.body.error || "").indexOf("provider or a forwarder") > 0,
+      JSON.stringify([taxBuyer.status, taxProvider.status, taxForwarder.status,
+        taxBadKind.status]).slice(0, 200));
+    const taxPartyHit = await askL("/api/parties?kind=provider&country=ir&product=" +
+      encodeURIComponent("Pistachio kernels") + "&activity=logistics",
+      { headers: { cookie: owner.cookie } });
+    const taxPartyMiss = await askL("/api/parties?kind=provider&country=TR",
+      { headers: { cookie: owner.cookie } });
+    const taxPartyBad = await askL("/api/parties?kind=broker",
+      { headers: { cookie: owner.cookie } });
+    const taxSalesParties = await askL("/api/parties?kind=provider&country=IR",
+      { headers: { cookie: a.cookie } });
+    ok("round 73: the party list filters by kind, country, product and activity after the scope, and another account reads none of the owner's",
+      taxPartyHit.status === 200 && taxPartyHit.body.parties.length === 1 &&
+      taxPartyHit.body.parties[0].id === taxProviderId &&
+      taxPartyHit.body.kinds.indexOf("forwarder") >= 0 &&
+      taxPartyHit.body.filters.country === "IR" &&
+      taxPartyMiss.status === 200 && taxPartyMiss.body.parties.length === 0 &&
+      taxPartyBad.status === 400 &&
+      taxSalesParties.status === 200 && taxSalesParties.body.parties.length === 0,
+      JSON.stringify([taxPartyHit.status, (taxPartyHit.body.parties || []).length,
+        (taxPartyMiss.body.parties || []).length,
+        (taxSalesParties.body.parties || []).length]).slice(0, 200));
+    const taxCase = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "IR", category: "Nuts", activity: "Logistics" }) });
+    const taxCaseId = String((taxCase.body && taxCase.body.id) || "");
+    const taxCasesHit = await askL("/api/requests?country=ir&product=" +
+      encodeURIComponent("Pistachio kernels") + "&activity=logistics",
+      { headers: { cookie: a.cookie } });
+    const taxCasesMiss = await askL("/api/requests?product=saffron",
+      { headers: { cookie: a.cookie } });
+    ok("round 73: the case carries its category and activity, and the case list filters by the same keys",
+      taxCase.status === 200 && Boolean(taxCaseId) &&
+      taxCasesHit.status === 200 && taxCasesHit.body.count === 1 &&
+      taxCasesHit.body.requests[0].id === taxCaseId &&
+      taxCasesHit.body.requests[0].taxonomy.category === "nuts" &&
+      taxCasesHit.body.requests[0].taxonomy.country === "IR" &&
+      taxCasesMiss.status === 200 && taxCasesMiss.body.count === 0,
+      JSON.stringify([taxCase.status, taxCasesHit.status,
+        taxCasesHit.body && taxCasesHit.body.count,
+        taxCasesMiss.body && taxCasesMiss.body.count]).slice(0, 200));
+    const taxListing = await askL("/api/listings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", product: "Pistachio kernels", country: "ir",
+        category: "nuts", path: "export", publicAlias: "Round 73 Alias" }) });
+    const taxListingId = String((taxListing.body && taxListing.body.listing &&
+      taxListing.body.listing.id) || "");
+    const taxPublished = await askL("/api/listings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "publish", id: taxListingId }) });
+    const taxListingsHit = await askL("/api/listings?country=IR&category=Nuts&product=" +
+      encodeURIComponent("Pistachio kernels"),
+      { headers: { cookie: owner.cookie } });
+    const taxListingsMiss = await askL("/api/listings?product=saffron",
+      { headers: { cookie: owner.cookie } });
+    ok("round 73: the listing reads the same taxonomy keys, its filter finds it, and its public alias is carried",
+      taxListing.status === 200 && Boolean(taxListingId) &&
+      taxPublished.status === 200 &&
+      taxListingsHit.status === 200 && taxListingsHit.body.count >= 1 &&
+      taxListingsHit.body.listings.every(function (one) {
+        return one.taxonomy && one.taxonomy.country === "IR" &&
+          one.taxonomy.category === "nuts" &&
+          one.taxonomy.product === "pistachio kernels";
+      }) &&
+      taxListingsHit.body.listings.some(function (one) {
+        return one.id === taxListingId && one.publicAlias === "Round 73 Alias";
+      }) &&
+      taxListingsMiss.status === 200 && taxListingsMiss.body.count === 0,
+      JSON.stringify([taxListing.status, taxListingsHit.status,
+        taxListingsHit.body && taxListingsHit.body.count,
+        taxListingsMiss.body && taxListingsMiss.body.count]).slice(0, 200));
+    const taxOffer = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "offer-create", caseId: taxCaseId, side: "buyer",
+        price: "1500", currency: "USD" }) });
+    const taxOfferId = String((taxOffer.body && taxOffer.body.id) || "");
+    const taxState = await askL("/api/state", { headers: { cookie: owner.cookie } });
+    const taxOfferRow = (((taxState.body && taxState.body.data &&
+      taxState.body.data.offers) || []).filter(function (one) {
+      return one && one.id === taxOfferId;
+    })[0]) || {};
+    ok("round 73: the offer carries the four keys of its case, and the same filter finds it with the case",
+      taxOffer.status === 200 && taxOfferId.indexOf("OFF-") === 0 &&
+      taxOfferRow.taxonomy && taxOfferRow.taxonomy.country === "IR" &&
+      taxOfferRow.taxonomy.category === "nuts" &&
+      taxOfferRow.taxonomy.product === "pistachio kernels" &&
+      taxOfferRow.taxonomy.activity === "logistics" &&
+      taxOfferRow.taxonomy.products.indexOf("pistachio kernels") >= 0,
+      JSON.stringify([taxOffer.status, taxOfferRow.taxonomy]).slice(0, 240));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {
@@ -5270,6 +5399,7 @@ async function round46Test() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ product: "Round 46 showcase saffron", country: "IR",
         category: "Saffron & spices", moq: "MOQ 2 kg",
+        publicAlias: "Round 46 Saffron Alias",
         description: "Packed in tins with a lab report.", company: "Round 46 Showcase Co",
         contact: "Sara", email: "round46.showcase@example.com" }) });
     const moqQueue = await ask46("/api/intake", { headers: { cookie: owner.cookie } });
@@ -5286,10 +5416,29 @@ async function round46Test() {
       moqFile.status === 200 && Boolean(moqRow.id) && moqRow.moq === "MOQ 2 kg" &&
       moqApproved.status === 200 && moqShow.status === 200 &&
       moqCard.moq === "MOQ 2 kg" &&
+      moqCard.publicAlias === "Round 46 Saffron Alias" &&
       moqShow.text.indexOf("round46.showcase@example.com") === -1 &&
       moqShow.text.indexOf("Round 46 Showcase Co") === -1,
       JSON.stringify([moqFile.status, moqRow && moqRow.moq, moqApproved.status,
         moqCard && moqCard.moq]).slice(0, 200));
+    /* round 73: the public showcase filters by the same taxonomy keys as the
+       parties and the cases, and the alias is shown without the company. */
+    const taxShowHit = await ask46("/api/public/showcase?country=ir&category=" +
+      encodeURIComponent("Saffron & spices") + "&product=" +
+      encodeURIComponent("Round 46 showcase saffron"));
+    const taxShowMiss = await ask46("/api/public/showcase?product=" +
+      encodeURIComponent("Round 73 no such product"));
+    ok("round 73: the public showcase filters by country, category and product with the one taxonomy, and the alias stands without the company",
+      taxShowHit.status === 200 && taxShowHit.body.count === 1 &&
+      (taxShowHit.body.items || []).length === 1 &&
+      taxShowHit.body.items[0].publicAlias === "Round 46 Saffron Alias" &&
+      taxShowHit.body.filters.country === "IR" &&
+      taxShowHit.body.filters.category === "saffron & spices" &&
+      taxShowMiss.status === 200 && taxShowMiss.body.count === 0 &&
+      taxShowMiss.body.items.length === 0 &&
+      taxShowHit.text.indexOf("Round 46 Showcase Co") === -1,
+      JSON.stringify([taxShowHit.status, taxShowHit.body && taxShowHit.body.count,
+        taxShowMiss.body && taxShowMiss.body.count]).slice(0, 200));
 
     /* ---- 9. the audit trail holds the listing's and the list's own lines ---- */
     const audit = await ask46("/api/audit?limit=200", { headers: { cookie: owner.cookie } });

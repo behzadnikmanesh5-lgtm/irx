@@ -13,6 +13,7 @@
 /* The seventeen steps of the cycle the owner works through. A case moves
    forward, one step at a time; it never jumps over a step. */
 const paymentterms = require("./paymentterms.js");
+const taxonomy = require("./taxonomy.js");
 
 const STEPS = ["received", "buyer_check", "validated", "sourcing", "supplier_check",
   "quotes", "offer_prepared", "negotiating", "agreed", "risk_documents", "contract",
@@ -38,6 +39,10 @@ const REQUIRED = ["product", "qty"];
    field is changed when one of them is refused. */
 const EDITABLE = {
   product: { field: "product", max: 120, required: true },
+  /* The case's own category and activity: the same two keys the party, the
+     listing and the offer carry (server/taxonomy.js). */
+  category: { field: "category", max: 60 },
+  activity: { field: "activity", max: 80 },
   qty: { field: "qty", max: 40, required: true },
   unit: { field: "unit", max: 20 },
   quality: { field: "quality", max: 120 },
@@ -111,6 +116,8 @@ function create(input, seq, now) {
       buyerId: clean(body.buyerId, 80),
       buyer: clean(body.buyer, 120),
       product: clean(body.product, 120),
+      category: clean(body.category, 60),
+      activity: clean(body.activity !== undefined ? body.activity : body.sector, 80),
       /* A number is kept as a number and the words a buyer wrote are kept as they
          were written: a quantity nobody has fixed yet is not a zero. */
       qty: num(body.qty) === null ? clean(body.qty, 40) : num(body.qty),

@@ -20,6 +20,7 @@ const outbox = require("./outbox.js");
 const scope = require("./scope.js");
 const rbac = require("./rbac.js");
 const registry = require("./registry.js");
+const taxonomy = require("./taxonomy.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 
@@ -164,6 +165,8 @@ function applyAction(doc, action) {
       buyerId: buyer.id,
       buyer: cleanText(buyer.company, 120),
       product: product,
+      category: cleanText(action && action.category, 60),
+      activity: cleanText(action && (action.activity || action.sector), 80),
       qty: cleanText(action && action.qty, 40),
       unit: cleanText(action && action.unit, 20),
       path: cleanText(action && action.path, 20).toLowerCase(),
@@ -1077,6 +1080,10 @@ function applyAction(doc, action) {
     const record = {
       id: nextId(doc, "offer", "OFF"),
       requestId: request.id,
+      /* The four keys of the case this offer is made on: the offer carries the
+         same country, category, product and activity the case carries, kept in
+         server/taxonomy.js, so a filter finds the offer with its case. */
+      taxonomy: taxonomy.of(request),
       supplierId: supplierId,
       side: side,
       price: price,

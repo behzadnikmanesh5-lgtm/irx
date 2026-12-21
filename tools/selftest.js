@@ -9112,6 +9112,205 @@ ok("the audit trail can be read, and only read",
     String(brokerGuards));
 })();
 
+/* ---- the one party registry and the one taxonomy: the buyer, the supplier,
+   the provider and the forwarder are one record with a kind; the four keys —
+   country, category, product, activity — are the same words in the parties,
+   the cases, the listings and the offers, and a filter narrows only what the
+   caller may already read (rows 21, 22, 27, 28, 32, 49) ---- */
+(async function () {
+  let where = "taxonomy";
+  try {
+    const taxonomy = require("../server/taxonomy.js");
+    const partiesRules = require("../server/parties.js");
+    const requestRules = require("../server/request.js");
+    const listingsRules = require("../server/listings.js");
+    const registryOwner = { role: "owner", id: "USR-OWNER" };
+    const registrySales = { role: "sales", id: "USR-R73-S" };
+    where = "taxonomy keys";
+    const taxPartyRecord = { country: " ir ", category: "Nuts", sector: "Food",
+      products: [{ name: "Pistachio   kernels" }, { name: "Saffron" }] };
+    const taxCaseRecord = { destCountry: "ir", category: "nuts",
+      product: "Pistachio Kernels", activity: "LOGISTICS" };
+    const taxListingRecord = { country: "IR", category: "NUTS",
+      product: "pistachio kernels" };
+    const taxOfferRecord = { taxonomy: taxonomy.of(taxCaseRecord) };
+    const taxPartyBefore = JSON.stringify(taxPartyRecord);
+    ok("the taxonomy is the same four keys in every family and writes both sides the same way",
+      taxonomy.KEYS.join(",") === "country,category,product,activity" &&
+      taxonomy.country(" ir ") === "IR" &&
+      taxonomy.key("category", "  Nuts  & Spices ") === "nuts & spices" &&
+      taxonomy.key("product", "Pistachio   Kernels") === "pistachio kernels" &&
+      taxonomy.key("activity", "Freight   Forwarding") === "freight forwarding" &&
+      taxonomy.key("unknown", "x") === "" &&
+      taxonomy.filter({ sector: "Food" }).activity === "food" &&
+      taxonomy.filter({}).product === "" &&
+      taxonomy.named({}) === false && taxonomy.named({ country: "IR" }) === true,
+      JSON.stringify(taxonomy.of(taxPartyRecord)));
+    where = "taxonomy keys of a record";
+    const taxPartyKeys = taxonomy.of(taxPartyRecord);
+    const taxCaseKeys = taxonomy.of(taxCaseRecord);
+    const taxListingKeys = taxonomy.of(taxListingRecord);
+    const taxOfferKeys = taxonomy.of(taxOfferRecord);
+    ok("the four keys of a party, a case, a listing and an offer are the same words",
+      taxPartyKeys.country === "IR" && taxPartyKeys.category === "nuts" &&
+      taxPartyKeys.activity === "food" &&
+      taxPartyKeys.products.join(",") === "pistachio kernels,saffron" &&
+      taxCaseKeys.country === "IR" && taxCaseKeys.product === "pistachio kernels" &&
+      taxCaseKeys.category === "nuts" && taxCaseKeys.activity === "logistics" &&
+      taxListingKeys.country === "IR" && taxListingKeys.category === "nuts" &&
+      taxListingKeys.product === "pistachio kernels" &&
+      taxOfferKeys.country === "IR" && taxOfferKeys.category === "nuts" &&
+      taxOfferKeys.product === "pistachio kernels" &&
+      taxOfferKeys.activity === "logistics" &&
+      taxOfferKeys.products.indexOf("pistachio kernels") >= 0 &&
+      JSON.stringify(taxPartyRecord) === taxPartyBefore,
+      JSON.stringify([taxPartyKeys, taxOfferKeys]).slice(0, 240));
+    where = "taxonomy filter";
+    ok("a filter narrows by any of the four keys, and a filter that names nothing keeps every row",
+      taxonomy.matches(taxPartyRecord, {}) === true &&
+      taxonomy.matches(taxPartyRecord, { country: "ir", product: "Saffron",
+        activity: "FOOD" }) === true &&
+      taxonomy.matches(taxCaseRecord, { country: "IR", product: "pistachio kernels",
+        activity: "logistics" }) === true &&
+      taxonomy.matches(taxListingRecord, { country: "ir", category: "nuts",
+        product: "PISTACHIO KERNELS" }) === true &&
+      taxonomy.matches(taxOfferRecord, { country: "IR", product: "pistachio kernels" }) === true &&
+      taxonomy.matches(taxCaseRecord, { country: "DE" }) === false &&
+      taxonomy.matches(taxPartyRecord, { category: "spices" }) === false &&
+      taxonomy.matches(taxListingRecord, { product: "saffron" }) === false &&
+      taxonomy.matches(taxCaseRecord, { activity: "food" }) === false &&
+      taxonomy.pick([taxPartyRecord, taxCaseRecord, taxListingRecord, taxOfferRecord],
+        { country: "IR", activity: "logistics" }).length === 2 &&
+      taxonomy.pick([taxPartyRecord, taxCaseRecord, taxListingRecord, taxOfferRecord],
+        { product: "saffron" }).length === 1 &&
+      taxonomy.pick([taxPartyRecord, taxCaseRecord], {}).length === 2,
+      JSON.stringify(taxonomy.filter({ country: "ir", product: "Saffron" })));
+
+    where = "party registry kinds";
+    partiesRules.forget();
+    const regBuyer = await partiesRules.create({ kind: "buyer", company: "R73 Buyer Co",
+      country: "IR", category: "Nuts", activity: "Wholesale" }, registryOwner);
+    const regSupplier = await partiesRules.create({ kind: "supplier",
+      company: "R73 Supplier Co", country: "DE", category: "Spices",
+      activity: "Wholesale" }, registryOwner);
+    const regProvider = await partiesRules.create({ kind: "provider",
+      company: "R73 Lines Co", country: "ir", category: "Nuts", activity: "Logistics",
+      publicAlias: "Gulf Nuts Lines" }, registryOwner);
+    const regForwarder = await partiesRules.create({ kind: "forwarder",
+      company: "R73 Forwarder Co", country: "TR", activity: "Logistics" }, registryOwner);
+    const regBadKind = await partiesRules.create({ kind: "agent", company: "R73 Agent Co",
+      country: "IR" }, registryOwner);
+    const regProviderId = String((regProvider.party && regProvider.party.id) || "");
+    const regForwarderId = String((regForwarder.party && regForwarder.party.id) || "");
+    await partiesRules.product({ id: regProviderId, product: "Pistachio kernels" }, registryOwner);
+    await partiesRules.product({ id: regForwarderId, product: "Saffron" }, registryOwner);
+    const regProviderNow = await partiesRules.find(regProviderId);
+    ok("the one registry registers a buyer, a supplier, a provider and a forwarder with its own kind, its alias and the same keys",
+      regBuyer.ok === true && regBuyer.party.id.indexOf("BUY-") === 0 &&
+      regSupplier.ok === true && regSupplier.party.id.indexOf("SUP-") === 0 &&
+      regProvider.ok === true && regProviderId.indexOf("PRV-") === 0 &&
+      regProvider.party.kind === "provider" &&
+      regProvider.party.publicAlias === "Gulf Nuts Lines" &&
+      regProvider.party.taxonomy.country === "IR" &&
+      regProvider.party.taxonomy.category === "nuts" &&
+      regProvider.party.taxonomy.activity === "logistics" &&
+      taxonomy.of(regProviderNow).products.indexOf("pistachio kernels") >= 0 &&
+      regForwarder.ok === true && regForwarderId.indexOf("FWD-") === 0 &&
+      regBadKind.ok === false &&
+      String(regBadKind.error || "").indexOf("provider or a forwarder") > 0,
+      JSON.stringify([regProvider.party && regProvider.party.taxonomy,
+        regBadKind.error]).slice(0, 240));
+
+    where = "party filters";
+    const regAll = await partiesRules.list(registryOwner, {}, { kind: "provider" });
+    const regByKey = await partiesRules.list(registryOwner, {},
+      { kind: "provider", country: "ir", product: "Pistachio kernels",
+        activity: "Logistics" });
+    const regByProduct = await partiesRules.list(registryOwner, {}, { product: "saffron" });
+    const regByCountry = await partiesRules.list(registryOwner, {},
+      { country: "TR", activity: "logistics" });
+    const regBadList = await partiesRules.list(registryOwner, {}, { kind: "agent" });
+    const regSalesBefore = await partiesRules.list(registrySales, {},
+      { kind: "provider", country: "IR" });
+    await partiesRules.link({ id: regProviderId, account: registrySales.id }, registryOwner);
+    const regSalesAfter = await partiesRules.list(registrySales, {},
+      { kind: "provider", country: "IR" });
+    const regSalesOther = await partiesRules.list(registrySales, {}, { kind: "buyer" });
+    ok("a party filter narrows by kind, country, product and activity after the scope, and another account reads none of the owner's",
+      regAll.ok === true && regAll.parties.length === 1 &&
+      regAll.parties[0].id === regProviderId &&
+      regAll.kinds.join(",") === "buyer,supplier,provider,forwarder" &&
+      regAll.filters.country === "" &&
+      regByKey.ok === true && regByKey.parties.length === 1 &&
+      regByKey.filters.country === "IR" && regByKey.filters.activity === "logistics" &&
+      regByProduct.ok === true && regByProduct.parties.length === 1 &&
+      regByProduct.parties[0].id === regForwarderId &&
+      regByCountry.ok === true && regByCountry.parties.length === 1 &&
+      regByCountry.parties[0].id === regForwarderId &&
+      regBadList.ok === false && regBadList.status === 400 &&
+      regSalesBefore.ok === true && regSalesBefore.parties.length === 0 &&
+      regSalesAfter.ok === true && regSalesAfter.parties.length === 1 &&
+      regSalesAfter.parties[0].id === regProviderId &&
+      regSalesAfter.parties[0].contact === null &&
+      regSalesOther.ok === true && regSalesOther.parties.length === 0,
+      JSON.stringify([regAll.parties.length, regByKey.parties.length,
+        regByProduct.parties.length, regSalesBefore.parties.length,
+        regSalesAfter.parties.length]).slice(0, 240));
+
+    where = "case taxonomy";
+    const taxCaseMade = requestRules.create({ product: "Pistachio kernels", qty: 2,
+      path: "export", destCountry: "IR", category: "Nuts", activity: "Logistics" },
+      1, Date.now());
+    const taxCaseKeysMade = taxCaseMade.ok ? taxonomy.of(taxCaseMade.record) : {};
+    ok("a case keeps its category and activity and carries the same four keys",
+      taxCaseMade.ok === true && taxCaseMade.record.category === "Nuts" &&
+      taxCaseMade.record.activity === "Logistics" &&
+      taxCaseKeysMade.country === "IR" && taxCaseKeysMade.category === "nuts" &&
+      taxCaseKeysMade.product === "pistachio kernels" &&
+      taxCaseKeysMade.activity === "logistics" &&
+      taxonomy.matches(taxCaseMade.record, { country: "ir", activity: "logistics" }) === true &&
+      taxonomy.matches(taxCaseMade.record, { product: "saffron" }) === false,
+      JSON.stringify(taxCaseKeysMade));
+
+    where = "listing taxonomy";
+    listingsRules.forget();
+    const taxListingMade = await listingsRules.create({ product: "Pistachio kernels",
+      country: "ir", category: "nuts", path: "export",
+      publicAlias: "Gulf Nuts Lines" }, registryOwner);
+    const taxListingRead = await listingsRules.read({ country: "IR", category: "Nuts",
+      product: "Pistachio kernels" }, registryOwner);
+    const taxListingMiss = await listingsRules.read({ product: "saffron" }, registryOwner);
+    ok("a listing keeps its public alias and the same four keys, and its filter finds it",
+      taxListingMade.ok === true &&
+      String(taxListingMade.listing.id || "").indexOf("LST-") === 0 &&
+      taxListingMade.listing.publicAlias === "Gulf Nuts Lines" &&
+      taxListingMade.listing.taxonomy.country === "IR" &&
+      taxListingMade.listing.taxonomy.category === "nuts" &&
+      taxListingMade.listing.taxonomy.product === "pistachio kernels" &&
+      taxListingRead.ok === true && taxListingRead.count === 1 &&
+      taxListingRead.listings[0].id === taxListingMade.listing.id &&
+      taxListingMiss.ok === true && taxListingMiss.count === 0,
+      JSON.stringify([taxListingMade.listing && taxListingMade.listing.taxonomy,
+        taxListingRead.count, taxListingMiss.count]).slice(0, 240));
+
+    where = "offer taxonomy";
+    const taxOfferKeysMade = taxonomy.of({ taxonomy: taxonomy.of(taxCaseMade.record) });
+    ok("an offer reads the four keys of the case it was made on, and the same filter finds it with the case",
+      taxOfferKeysMade.country === "IR" && taxOfferKeysMade.category === "nuts" &&
+      taxOfferKeysMade.product === "pistachio kernels" &&
+      taxOfferKeysMade.activity === "logistics" &&
+      taxonomy.matches({ taxonomy: taxonomy.of(taxCaseMade.record) },
+        { country: "ir", product: "Pistachio kernels", activity: "logistics" }) === true &&
+      taxonomy.matches({ taxonomy: taxonomy.of(taxCaseMade.record) },
+        { category: "spices" }) === false,
+      JSON.stringify(taxOfferKeysMade));
+    partiesRules.forget();
+    listingsRules.forget();
+  } catch (err) {
+    ok("the party registry and taxonomy rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

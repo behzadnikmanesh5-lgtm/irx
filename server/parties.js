@@ -34,13 +34,18 @@ const registry = require("./registry.js");
 const acquisition = require("./acquisition.js");
 const costing = require("./costing.js");
 const requestRules = require("./request.js");
+const taxonomy = require("./taxonomy.js");
 
 const PREFIX = "irx:party:";
 /* The claim of one promoted lead: a lead is turned into one party record, also
    when two promotions of it arrive at the same moment. It is not the company
    claim, so promoting a lead never takes the claim of the company's name. */
 const PROMOTE_PREFIX = "irx:leadpromote:";
-const KINDS = ["buyer", "supplier"];
+/* One registry for the whole trade: the buyer, the supplier, the service
+   provider and the forwarder are one record with a kind, the same keys and the
+   same rules — a provider is not a second registry beside the buyer's. */
+const KINDS = ["buyer", "supplier", "provider", "forwarder"];
+const KIND_PREFIX = { buyer: "BUY", supplier: "SUP", provider: "PRV", forwarder: "FWD" };
 const STATUSES = ["registered", "under_review", "verified", "rejected", "suspended"];
 const PRIVATE_ROLES = ["owner", "manager", "compliance"];
 
@@ -67,7 +72,7 @@ function strings(value, max, limit) {
 }
 
 function idOf(kind) {
-  return (kind === "buyer" ? "BUY" : "SUP") + "-" +
+  return (KIND_PREFIX[kind] || "PTY") + "-" +
     nowMs().toString(36).toUpperCase() + "-" +
     crypto.randomBytes(2).toString("hex").toUpperCase();
 }
@@ -216,6 +221,9 @@ function view(record, who, doc) {
   const id = text(who && who.id, 80);
   const out = { id: record.id, kind: record.kind, company: record.company,
     officialName: record.officialName || record.company,
+    /* The name the public sees instead of the company's own name: an alias the
+       company chose, empty until it writes one. */
+    publicAlias: record.publicAlias || "",
     aliases: (record.aliases || []).slice(0, 20),
     website: record.website || "",
     domain: registry.domainOf(record.website || ""),
@@ -225,6 +233,10 @@ function view(record, who, doc) {
     group: record.group || "", category: record.category || "",
     subcategory: record.subcategory || "",
     country: record.country, city: record.city, sector: record.sector,
+    activity: record.activity || record.sector || "",
+    /* The four keys of the one taxonomy, the same words a case, a listing and
+       an offer carry. */
+    taxonomy: taxonomy.of(record),
     status: record.status, path: record.path || "",
     levels: (record.levels || []).slice(),
     certificates: (record.certificates || []).slice(),
@@ -248,16 +260,28 @@ function view(record, who, doc) {
 }
 
 /* The companies this person may read: every one for a role that reads every
-   row, and for any other account only its own rows. */
-async function list(who, doc) {
+   row, and for any other account only its own rows. A filter names the kind of
+   the party or one of the four taxonomy keys and narrows only what the caller
+   may already read: another account's company is never found by a filter. */
+async function list(who, doc, input) {
   await load();
+  const q = input && typeof input === "object" ? input : {};
+  const kind = text(q.kind, 20).toLowerCase();
+  if (kind && KINDS.indexOf(kind) === -1) {
+    return { ok: false, status: 400, error: "the kind is one of: " + KINDS.join(", ") };
+  }
+  const f = taxonomy.filter(q);
   const all = Array.from(parties.values());
-  const rows = everything(who) ? all : all.filter(function (one) {
+  const rows = (everything(who) ? all : all.filter(function (one) {
     return sees(one, who, doc);
+  })).filter(function (one) {
+    if (kind && one.kind !== kind) return false;
+    return taxonomy.matches(one, f);
   });
-  return { ok: true, storage: mode(), parties: rows.map(function (one) {
-    return view(one, who, doc);
-  }) };
+  return { ok: true, storage: mode(), kinds: KINDS.slice(), filters: f,
+    parties: rows.map(function (one) {
+      return view(one, who, doc);
+    }) };
 }
 
 /* Raw records for the central registry check (server/registry.js), without a
@@ -277,9 +301,15 @@ async function create(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || {};
   const kind = text(body.kind, 20);
-  if (KINDS.indexOf(kind) === -1) return { ok: false, error: "a party is a buyer or a supplier" };
+  if (KINDS.indexOf(kind) === -1) {
+    return { ok: false, error: "a party is a buyer, a supplier, a provider or a forwarder" };
+  }
   const company = text(body.company, 160);
   if (company.length < 2) return { ok: false, error: "the company name is required" };
+  /* The name the public sees instead of the company's own name: an alias the
+     company chose; empty until it writes one, and never a second company name
+     in the duplicate check. */
+  const publicAlias = text(body.publicAlias, 80);
   const country = text(body.country, 2).toUpperCase();
   if (!/^[A-Z]{2}$/.test(country)) return { ok: false, error: "a country is two letters: IR, AE, TR…" };
   /* A trade path, when the company states one, is one of the four of
@@ -306,7 +336,7 @@ async function create(input, who) {
     website: text(body.website || body.domain, 300),
     registryIds: strings(body.registryIds, 80, 20),
     contact: body.contact && typeof body.contact === "object" ? body.contact : {},
-    sector: text(body.sector, 80) || text(body.area, 80),
+    sector: text(body.sector, 80) || text(body.area, 80) || text(body.activity, 80),
     category: text(body.category, 60), products: strings(body.products, 120, 40),
     services: strings(body.services, 120, 40), relatedTo: strings(body.relatedTo, 120, 20) };
 
@@ -432,11 +462,13 @@ async function create(input, who) {
   const id = idOf(kind);
   const record = { id: id, kind: kind, company: company,
     officialName: candidate.officialName || company, aliases: candidate.aliases,
+    publicAlias: publicAlias,
     website: candidate.website, registryIds: candidate.registryIds,
     registeredBy: registeredBy, relatedTo: candidate.relatedTo,
     group: text(body.group, 20).toLowerCase(), category: candidate.category,
     subcategory: text(body.subcategory, 80), country: country,
-    city: text(body.city, 80), sector: text(body.sector, 80), status: "registered",
+    city: text(body.city, 80), sector: candidate.sector,
+    activity: text(body.activity, 80) || candidate.sector, status: "registered",
     path: path, levels: delivery.levels, certificates: certificates,
     contact: { name: text(body.contact && body.contact.name, 120),
       email: text(body.contact && body.contact.email, 160).toLowerCase(),
