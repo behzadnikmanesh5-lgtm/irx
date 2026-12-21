@@ -1340,11 +1340,19 @@ async function main() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token: pgFinToken, password: pgFinPass,
         mfaSecret: pgFinSecret, code: pgFinCode }) });
-    const pgFinance = await login(port2, pgFinEmail, pgFinPass);
+    /* The code of the accept step is spent; the next step's code signs in, as a
+       person's authenticator would hand it. */
+    const pgFinLoginCode = pgFinRules.code(pgFinSecret, Date.now() + 30000);
+    const pgFinance = await ask(port2, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: pgFinEmail, password: pgFinPass,
+        code: pgFinLoginCode }) });
+    const pgFinanceCookie = String(pgFinance.headers.get("set-cookie") || "")
+      .split(";")[0];
     ok("pg-flow: a finance account proves its authenticator and signs in for the operating costs",
       pgFinInvited.status === 200 && pgFinToken.length >= 8 && pgFinFirst.status === 428 &&
       pgFinSecret.length >= 10 && pgFinDone.status === 200 &&
-      pgFinance.status === 200 && Boolean(pgFinance.cookie),
+      pgFinance.status === 200 && Boolean(pgFinanceCookie),
       JSON.stringify([pgFinInvited.status, pgFinFirst.status, pgFinDone.status,
         pgFinance.status]).slice(0, 200));
     const pgExpDay = new Date().toISOString().slice(0, 10);
@@ -1366,7 +1374,7 @@ async function main() {
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "approve", id: pgExpenseId }) });
     const pgExpenseApproved = await ask(port2, "/api/expenses", { method: "POST",
-      headers: headers(pgFinance.cookie),
+      headers: headers(pgFinanceCookie),
       body: JSON.stringify({ action: "approve", id: pgExpenseId }) });
     ok("pg-flow: the cost is approved by another person and not by the one who recorded it",
       pgExpenseSelf.status === 400 && pgExpenseApproved.status === 200 &&
