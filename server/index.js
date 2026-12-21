@@ -14,6 +14,7 @@ const auth = require("./auth.js");
 const scope = require("./scope.js");
 const rbac = require("./rbac.js");
 const requestEngine = require("./request.js");
+const broker = require("./broker.js");
 
 const PORT = Number(process.env.PORT || 8080);
 const STARTED_AT = new Date().toISOString();
@@ -1823,6 +1824,52 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the brokerage boundary (server/broker.js): the platform's position, the
+     data contract of the fields it never carries, and the one check a write goes
+     through. GET reads the declaration; POST answers a payload with the rule it
+     breaks and changes nothing, so it is read with `state:read` like the policy.
+     The same rule refuses a write in the case, listing, company, service and
+     record routes below, with its rule name and a 400. ---- */
+  if (pathname === "/api/broker") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const brokerWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const declared = await store.brokerView({ who: brokerWho });
+        sendJSON(res, declared.ok ? 200 : (declared.status || 403), declared);
+      } catch (err) {
+        console.error("[irx] the brokerage boundary could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the brokerage boundary could not be read" });
+      }
+      return;
+    }
+    let brokerBody = null;
+    try {
+      const rawBroker = await readBody(req);
+      brokerBody = rawBroker ? JSON.parse(rawBroker) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const checked = await store.brokerCheck(Object.assign({}, brokerBody,
+        { who: brokerWho }));
+      sendJSON(res, checked.ok ? 200 : (checked.status || 400), checked);
+    } catch (err) {
+      console.error("[irx] the brokerage boundary could not be asked:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the brokerage boundary could not be asked" });
+    }
+    return;
+  }
+
   /* ---- the company's own operating costs (server/expenses.js): one register
      apart from the cost file of a deal, with the approval that is not the act of
      the one who recorded the entry. A role without `cost:read` reads none of it;
@@ -2060,6 +2107,13 @@ async function handler(req, res) {
       return;
     }
     const lstShared = Object.assign({}, lstBody, { who: lstWho });
+    /* A listing offers a supplier's goods: IRX is not their owner and keeps no
+       stock of them. */
+    const lstBoundary = broker.refuse(lstBody);
+    if (lstBoundary) {
+      sendJSON(res, lstBoundary.status, lstBoundary);
+      return;
+    }
     try {
       const made = await store.listingAct(lstShared);
       sendJSON(res, made.ok ? 200 : (made.conflict ? 409 :
@@ -2198,6 +2252,13 @@ async function handler(req, res) {
     }
     const action = String((body && body.action) || "");
     const shared = Object.assign({}, body, { who: who });
+    /* A company is the buyer or the supplier of the trade, never IRX's own
+       stock and never a title IRX holds. */
+    const partyBoundary = broker.refuse(body);
+    if (partyBoundary) {
+      sendJSON(res, partyBoundary.status, partyBoundary);
+      return;
+    }
     try {
       let made = null;
       if (action === "create") made = await store.partyCreate(shared);
@@ -2314,6 +2375,12 @@ async function handler(req, res) {
     if (CASE_ACTIONS.indexOf(action) === -1) {
       sendJSON(res, 400, { ok: false, error: "action must be create, edit, supplier-add, " +
         "supplier-remove, offer-add or supplier-note" });
+      return;
+    }
+    /* The brokerage boundary: a case is an introduction, not a purchase by IRX. */
+    const caseBoundary = broker.refuse(body);
+    if (caseBoundary) {
+      sendJSON(res, caseBoundary.status, caseBoundary);
       return;
     }
     const person = personOf(req);
@@ -3007,6 +3074,13 @@ async function handler(req, res) {
     }
     const action = String((body && body.action) || "");
     const shared = Object.assign({}, body, { person: withName });
+    /* A service request asks a provider for a quote: IRX buys nothing and stores
+       nothing on the way. */
+    const svcBoundary = broker.refuse(body);
+    if (svcBoundary) {
+      sendJSON(res, svcBoundary.status, svcBoundary);
+      return;
+    }
     /* Reading a comparison and opening a request are the trade desk's; approving and
        awarding are the owner's or the manager's, with the second factor. */
     try {
@@ -3797,6 +3871,15 @@ async function handler(req, res) {
 
     if (!body || typeof body.type !== "string") {
       sendJSON(res, 400, { ok: false, error: "missing action type" });
+      return;
+    }
+
+    /* The brokerage boundary, before anything is written: a record may not make
+       IRX the owner of the goods, give it an inventory or a warehouse, or ask for
+       a resale. The refusal names the rule and the field. */
+    const actBoundary = broker.refuse(body);
+    if (actBoundary) {
+      sendJSON(res, actBoundary.status, actBoundary);
       return;
     }
 

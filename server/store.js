@@ -37,6 +37,7 @@ const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
 const pnl = require("./pnl.js");
+const broker = require("./broker.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -2386,6 +2387,29 @@ async function liabilitiesRead(input) {
   return Object.assign({ ok: true, storage: expenses.mode() }, await pnl.liabilities());
 }
 
+/* ---- the brokerage boundary: the position, the data contract of its fields and
+   the one check a write goes through (server/broker.js). Nothing is stored and
+   nothing is changed here: the rule is read, and a payload is answered. ---- */
+async function brokerView(input) {
+  const body = input && typeof input === "object" ? input : {};
+  if (!rbac.allows((body.who || {}).role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the model of the platform" };
+  }
+  return Object.assign(broker.view(), { storage: mode });
+}
+
+async function brokerCheck(input) {
+  const body = input && typeof input === "object" ? input : {};
+  if (!rbac.allows((body.who || {}).role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not ask the brokerage boundary" };
+  }
+  const record = body.record && typeof body.record === "object" ? body.record : body;
+  const out = broker.check(record);
+  return Object.assign({ storage: mode }, out);
+}
+
 /* ---- the pilot readiness reading: one answer about this process and its
    database from the facts the server already holds; no secret, no host and
    no record is in it. ---- */
@@ -2872,6 +2896,8 @@ module.exports = {
   expenseReject: guarded(expenseReject),
   pnlRead: pnlRead,
   liabilitiesRead: liabilitiesRead,
+  brokerView: brokerView,
+  brokerCheck: brokerCheck,
   readinessRead: readinessRead,
   marketList: marketList,
   marketImport: guarded(marketImport),

@@ -8937,6 +8937,72 @@ ok("the audit trail can be read, and only read",
     pageText.indexOf("pnlForm") > 0 && pageText.indexOf("pnlOwnerShare") > 0 &&
     pageText.indexOf("'exp-approve|") > 0 && pageText.indexOf("'exp-reject|") > 0 &&
     pageText.indexOf("function expUrl()") > 0 && pageText.indexOf("function pnlUrl()") > 0);
+
+  /* ---- round 69: the brokerage boundary — the model, its data contract and the
+     one check a write goes through (server/broker.js). Pure rules: no server, no
+     database and no record is touched here. ---- */
+  const brokerRules = require("../server/broker.js");
+  ok("the platform declares itself an introducer: no goods owned, no resale, no warehouse and no inventory",
+    brokerRules.MODEL.role === "introducer" && brokerRules.MODEL.ownsGoods === false &&
+    brokerRules.MODEL.resellsGoods === false && brokerRules.MODEL.holdsInventory === false &&
+    brokerRules.MODEL.runsWarehouse === false &&
+    brokerRules.statement().prohibitions.length === 3 &&
+    brokerRules.statement().prohibitions.map(function (one) { return one.rule; }).join(",") ===
+      "no-goods-ownership,no-inventory,no-resale" &&
+    String(brokerRules.statement().statement).indexOf("owns no goods") > 0,
+    JSON.stringify(brokerRules.statement().prohibitions));
+  ok("the data contract names the goods-owning and inventory fields with what each one accepts and refuses",
+    brokerRules.contract().version === 1 &&
+    brokerRules.contract().irx.ownsGoods === false &&
+    brokerRules.contract().fields.length === brokerRules.FIELDS.length &&
+    brokerRules.contract().fields.every(function (one) {
+      return Boolean(one.name) && Boolean(one.accepts) && Boolean(one.refused) &&
+        brokerRules.RULES.some(function (rule) { return rule.rule === one.rule; });
+    }) &&
+    brokerRules.contract().fields.map(function (one) { return one.name; })
+      .indexOf("goodsOwnership") !== -1 &&
+    brokerRules.contract().fields.map(function (one) { return one.name; })
+      .indexOf("inventory") !== -1 &&
+    brokerRules.contract().fields.map(function (one) { return one.name; })
+      .indexOf("resale") !== -1);
+  const brokerOwnership = brokerRules.check({ goodsOwnership: "IRX" });
+  const brokerSupplier = brokerRules.check({ goodsOwnership: "supplier", resale: false });
+  const brokerBool = brokerRules.check({ ownsGoods: true });
+  const brokerStock = brokerRules.check({ stock: 0 });
+  const brokerWarehouse = brokerRules.check({ warehouse: "Bandar Abbas" });
+  const brokerNested = brokerRules.check({ product: "Pistachio", goods: { inventory: 10 } });
+  const brokerResale = brokerRules.check({ resalePrice: 1200 });
+  const brokerWords = brokerRules.check({ title: "stock of goods", note: "inventory" });
+  const brokerClean = brokerRules.check({ product: "Pistachio kernels", qty: 12,
+    goods: { origin: "Iran", owner: "supplier" } });
+  ok("a record that makes IRX the owner, an inventory holder or a reseller is refused with its rule, and a broker record passes",
+    brokerOwnership.ok === false && brokerOwnership.rule === "no-goods-ownership" &&
+    brokerOwnership.field === "goodsOwnership" && brokerOwnership.status === 400 &&
+    String(brokerOwnership.error).indexOf("no-goods-ownership") > 0 &&
+    brokerSupplier.ok === true &&
+    brokerBool.ok === false && brokerBool.rule === "no-goods-ownership" &&
+    brokerStock.ok === false && brokerStock.rule === "no-inventory" &&
+    brokerWarehouse.ok === false && brokerWarehouse.rule === "no-inventory" &&
+    brokerNested.ok === false && brokerNested.rule === "no-inventory" &&
+    brokerNested.field === "inventory" &&
+    brokerResale.ok === false && brokerResale.rule === "no-resale" &&
+    brokerWords.ok === true && brokerClean.ok === true,
+    JSON.stringify([brokerOwnership, brokerStock, brokerNested]).slice(0, 240));
+  const brokerIndex = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "index.js"), "utf8");
+  const brokerStore = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "server", "store.js"), "utf8");
+  const brokerGuards = (brokerIndex.match(/broker\.refuse\(/g) || []).length;
+  ok("the boundary is a route with the platform's own right, and every write route asks it before a record is made",
+    rbacRules.permissionFor("GET", "/api/broker") === "state:read" &&
+    rbacRules.permissionFor("POST", "/api/broker") === "state:read" &&
+    rbacRules.allows("owner", "state:read") && rbacRules.allows("sales", "state:read") &&
+    rbacRules.allows("supplier", "state:read") &&
+    brokerIndex.indexOf('pathname === "/api/broker"') > 0 &&
+    brokerGuards === 5 &&
+    brokerStore.indexOf("brokerView: brokerView") > 0 &&
+    brokerStore.indexOf("brokerCheck: brokerCheck") > 0,
+    String(brokerGuards));
 })();
 
 if (failures.length) {

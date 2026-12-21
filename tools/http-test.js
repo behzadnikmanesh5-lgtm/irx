@@ -2658,6 +2658,87 @@ async function ownerListsTest() {
     ok("a scoped account reads no invoice register and no invoice of its deal: the money is the company's",
       sameInvoices.status === 403 && sameInvoices.body.permission === "cost:read" &&
       sameInvoiceDeal.status === 403, sameInvoices.text.slice(0, 140));
+
+    /* ---- round 69: the brokerage boundary over HTTP. IRX introduces the two
+       sides of a trade and owns no goods, holds no inventory and runs no
+       warehouse, and buys nothing to resell: the model and its data contract are
+       published, a payload is answered with the rule it breaks, and the five
+       write routes refuse a record that makes IRX an owner or a stockholder
+       before anything is written. ---- */
+    const bkrAnon = await askL("/api/broker");
+    const bkrOwner = await askL("/api/broker", { headers: { cookie: owner.cookie } });
+    const bkrModel = (bkrOwner.body && bkrOwner.body.model) || {};
+    const bkrStatement = (bkrOwner.body && bkrOwner.body.statement) || {};
+    const bkrContract = (bkrOwner.body && bkrOwner.body.contract) || {};
+    ok("the platform publishes its brokerage model and the data contract of the fields it never carries",
+      bkrAnon.status === 401 && bkrOwner.status === 200 &&
+      bkrOwner.body.ok === true && bkrModel.role === "introducer" &&
+      bkrModel.ownsGoods === false && bkrModel.resellsGoods === false &&
+      bkrModel.holdsInventory === false && bkrModel.runsWarehouse === false &&
+      String(bkrStatement.statement || "").indexOf("owns no goods") > 0 &&
+      (bkrStatement.prohibitions || []).length === 3 &&
+      (bkrStatement.prohibitions || []).map(function (one) { return one.rule; })
+        .join(",") === "no-goods-ownership,no-inventory,no-resale" &&
+      Array.isArray(bkrContract.fields) && bkrContract.fields.length >= 6 &&
+      bkrContract.fields.every(function (one) {
+        return Boolean(one.name) && Boolean(one.accepts) && Boolean(one.refused);
+      }),
+      bkrOwner.text.slice(0, 220));
+    const bkrOwnership = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { goodsOwnership: "IRX" } }) });
+    const bkrInventory = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { inventory: 500 } }) });
+    const bkrResale = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { goods: { resalePrice: 1200 } } }) });
+    const bkrClean = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { product: "Pistachio kernels", qty: 12,
+        goodsOwnership: "supplier", resale: false, inventory: null } }) });
+    ok("a payload is answered with the rule it breaks, and one that names the counterparty passes",
+      bkrOwnership.status === 400 && bkrOwnership.body.rule === "no-goods-ownership" &&
+      bkrOwnership.body.field === "goodsOwnership" &&
+      bkrInventory.status === 400 && bkrInventory.body.rule === "no-inventory" &&
+      bkrResale.status === 400 && bkrResale.body.rule === "no-resale" &&
+      bkrResale.body.field === "resalePrice" &&
+      bkrClean.status === 200 && bkrClean.body.allowed === true,
+      JSON.stringify([bkrOwnership.body, bkrInventory.body, bkrResale.body]).slice(0, 240));
+    const bkrContact = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "contact-create", name: "Round 69 owner",
+        goodsOwnership: "IRX" }) });
+    const bkrCase = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio", qty: 5, inventory: 100 }) });
+    const bkrListing = await askL("/api/listings", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", product: "Round 69 stock lot",
+        stock: 40, currency: "USD" }) });
+    const bkrParty = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer",
+        company: "Round 69 reseller", resale: true }) });
+    const bkrService = await askL("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Round 69 warehouse lot", warehouse: "Bandar Abbas" }) });
+    ok("the record, case, listing, company and service routes refuse a goods-owning or inventory field with its rule",
+      bkrContact.status === 400 && bkrContact.body.rule === "no-goods-ownership" &&
+      bkrCase.status === 400 && bkrCase.body.rule === "no-inventory" &&
+      bkrListing.status === 400 && bkrListing.body.rule === "no-inventory" &&
+      bkrParty.status === 400 && bkrParty.body.rule === "no-resale" &&
+      bkrService.status === 400 && bkrService.body.rule === "no-inventory",
+      JSON.stringify([bkrContact.status, bkrCase.status, bkrListing.status,
+        bkrParty.status, bkrService.status]).slice(0, 200));
+    const bkrState = await askL("/api/state", { headers: { cookie: owner.cookie } });
+    const bkrContacts = ((bkrState.body && bkrState.body.data &&
+      bkrState.body.data.contacts) || []).filter(function (one) {
+      return one && one.name === "Round 69 owner";
+    });
+    const bkrCases = ((bkrState.body && bkrState.body.data &&
+      bkrState.body.data.requests) || []).filter(function (one) {
+      return one && one.product === "Pistachio" && Number(one.qty) === 5 &&
+        one.inventory !== undefined;
+    });
+    const bkrKept = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "contact-create", name: "Round 69 broker",
+        company: "Round 69 introduced company", email: "round69.broker@example.com" }) });
+    ok("a refused write leaves no record behind and an introducing record is still kept",
+      bkrContacts.length === 0 && bkrCases.length === 0 && bkrKept.status === 200,
+      JSON.stringify([bkrContacts.length, bkrCases.length, bkrKept.status]).slice(0, 160));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {

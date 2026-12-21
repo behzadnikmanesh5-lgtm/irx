@@ -235,6 +235,11 @@ const ROUTES = [
   ["GET", "/api/ai-usage", "cost:read"],
   ["GET", "/api/policy", "state:read"],
   ["POST", "/api/policy", "state:read"],
+  /* The brokerage boundary: the position and the data contract are read, and a
+     payload is answered with the rule it breaks. A check writes nothing, so it is
+     read with the same right as the policy. */
+  ["GET", "/api/broker", "state:read"],
+  ["POST", "/api/broker", "state:read"],
   ["GET", "/api/logistics", "service:read"],
   ["POST", "/api/logistics", "service:write"],
   ["GET", "/api/tickets", "message:read"],
