@@ -1823,6 +1823,112 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the company's own operating costs (server/expenses.js): one register
+     apart from the cost file of a deal, with the approval that is not the act of
+     the one who recorded the entry. A role without `cost:read` reads none of it;
+     recording is `cost:write`, approving or refusing is `cost:verify`. ---- */
+  if (pathname === "/api/expenses") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const expWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "cost:read")) return;
+      try {
+        const listed = await store.expenseList({
+          category: String(url.searchParams.get("category") || "").trim(),
+          status: String(url.searchParams.get("status") || "").trim(),
+          currency: String(url.searchParams.get("currency") || "").trim(),
+          from: String(url.searchParams.get("from") || "").trim(),
+          to: String(url.searchParams.get("to") || "").trim(),
+          who: expWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the operating costs could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the operating costs could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "cost:write")) return;
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let expBody = null;
+    try {
+      const rawExp = await readBody(req);
+      expBody = rawExp ? JSON.parse(rawExp) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const expAction = String((expBody && expBody.action) || "");
+    if (["record", "approve", "reject"].indexOf(expAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be record, approve or reject" });
+      return;
+    }
+    if (needsCode(req, res)) return;
+    const expShared = Object.assign({}, expBody, { who: expWho,
+      /* The recording and approving person is the account, never the display
+         name: two accounts may carry the same name, and the approval of a cost
+         is a different person from the one who wrote it. */
+      by: String((expWho && expWho.id) || "") || actorName(req) });
+    try {
+      let madeExp = null;
+      if (expAction === "record") madeExp = await store.expenseRecord(expShared);
+      else if (expAction === "approve") madeExp = await store.expenseApprove(expShared);
+      else madeExp = await store.expenseReject(expShared);
+      sendJSON(res, madeExp.ok ? 200 : (madeExp.duplicate ? 409 : (madeExp.status || 400)),
+        madeExp);
+    } catch (err) {
+      console.error("[irx] the operating cost could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the operating cost could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the profit and loss statement and the liabilities beside it
+     (server/pnl.js): one reading of the collection ledgers, the commission
+     invoices, the representative payments, the owner's reward approvals and the
+     operating costs, by currency. Nothing is paid and no record is changed. ---- */
+  if (pathname === "/api/pnl" || pathname === "/api/liabilities") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "cost:read")) return;
+    try {
+      const readPnl = pathname === "/api/pnl"
+        ? await store.pnlRead({
+          from: String(url.searchParams.get("from") || "").trim(),
+          to: String(url.searchParams.get("to") || "").trim(),
+          who: personOf(req) })
+        : await store.liabilitiesRead({ who: personOf(req) });
+      sendJSON(res, readPnl.ok ? 200 : (readPnl.status || 403), readPnl);
+    } catch (err) {
+      console.error("[irx] the profit statement could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the profit statement could not be read" });
+    }
+    return;
+  }
+
   /* ---- the market data store: price records and the review of a CSV import.
      The owner, the manager or trade hands in a CSV; every line is read into a
      price record or named as failed or skipped, and nothing is recorded until

@@ -218,6 +218,13 @@ const ROUTES = [
   ["POST", "/api/cost", "cost:write"],
   ["GET", "/api/collections", "cost:read"],
   ["POST", "/api/collections", "cost:write"],
+  /* The company's own operating costs and the profit statement over them: read
+     with the money right, recorded with the cost writer's, approved with the
+     verifier's (the module refuses an approval by the one who recorded it). */
+  ["GET", "/api/expenses", "cost:read"],
+  ["POST", "/api/expenses", "cost:write"],
+  ["GET", "/api/pnl", "cost:read"],
+  ["GET", "/api/liabilities", "cost:read"],
   ["GET", "/api/parties", "party:read"],
   ["POST", "/api/parties", "party:write"],
   ["GET", "/api/requests", "records:own"],

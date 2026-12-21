@@ -8868,6 +8868,67 @@ ok("the audit trail can be read, and only read",
     pageText.indexOf("heldTitle:") > 0 &&
     pageText.indexOf("docTypes") > 0 &&
     pageText.indexOf("supported.notAccepted") > 0);
+
+  /* ---- round 68: the operating cost register and the profit statement ---- */
+  const expenseRules = require("../server/expenses.js");
+  const expenseRows = [
+    { status: "approved", amount: 120000, currency: "usd", date: "2026-05-01", category: "rent" },
+    { status: "recorded", amount: 5000, currency: "USD", date: "2026-05-02", category: "travel" },
+    { status: "rejected", amount: 30000, currency: "USD", date: "2026-05-02", category: "software" },
+    { status: "approved", amount: 900, currency: "EUR", date: "2026-05-03", category: "bank" }
+  ];
+  const expenseSum = expenseRules.totals(expenseRows, { from: "2026-05-01", to: "2026-05-31" });
+  const expenseUsd = expenseSum.currencies.filter(function (one) {
+    return one.currency === "USD";
+  })[0] || {};
+  const expenseLater = expenseRules.totals(expenseRows, { from: "2026-05-02", to: "2026-05-31" });
+  const expenseLaterUsd = expenseLater.currencies.filter(function (one) {
+    return one.currency === "USD";
+  })[0] || {};
+  ok("the operating cost register adds the approved entries, names the waiting ones apart and keeps two currencies apart",
+    expenseRules.CATEGORIES.indexOf("rent") !== -1 &&
+    expenseRules.CATEGORIES.indexOf("salary") !== -1 &&
+    expenseRules.STATUSES.join(",") === "recorded,approved,rejected" &&
+    expenseSum.currencies.length === 2 && expenseSum.approved === 2 &&
+    expenseSum.pending === 1 && expenseSum.rejected === 1 &&
+    expenseUsd.approved === 120000 && expenseUsd.approvedCount === 1 &&
+    expenseUsd.pending === 5000 && expenseUsd.pendingCount === 1 &&
+    expenseUsd.byCategory.rent === 120000 &&
+    expenseLaterUsd.approved === 0 && expenseLaterUsd.pending === 5000,
+    JSON.stringify(expenseSum));
+  ok("an operating cost names a real day, and a day that is not a day is refused",
+    expenseRules.dayOf("2026-05-01") === "2026-05-01" &&
+    expenseRules.dayOf("2026-02-30") === "" && expenseRules.dayOf("1 May 2026") === "");
+
+  const pnlSource = readText("server/pnl.js");
+  ok("the profit statement subtracts the approved rewards and the approved operating costs from the net income, and applies no percentage to the owner's share",
+    pnlSource.indexOf("row.netProfit = row.netIncome - row.rewardsApproved - row.operating") > 0 &&
+    pnlSource.indexOf("row.ownerShare = row.netProfit") > 0 &&
+    pnlSource.indexOf("no percentage is applied to it") > 0 &&
+    pnlSource.indexOf("finance.summary") > 0 &&
+    pnlSource.indexOf("cheques") > 0 && pnlSource.indexOf("payables") > 0 &&
+    pnlSource.indexOf("receivables") > 0);
+  ok("the operating costs and the statement are routes with the money rights",
+    rbacRules.permissionFor("GET", "/api/expenses") === "cost:read" &&
+    rbacRules.permissionFor("POST", "/api/expenses") === "cost:write" &&
+    rbacRules.permissionFor("GET", "/api/pnl") === "cost:read" &&
+    rbacRules.permissionFor("GET", "/api/liabilities") === "cost:read" &&
+    rbacRules.allows("finance", "cost:verify") && rbacRules.allows("manager", "cost:verify") &&
+    rbacRules.allows("trade", "cost:write") && !rbacRules.allows("trade", "cost:verify") &&
+    !rbacRules.allows("sales", "cost:read") && !rbacRules.allows("supplier", "cost:read"));
+  ok("the server carries the operating cost register and the statement, in the store and on the route",
+    readPage("server/index.js").indexOf('pathname === "/api/expenses"') > 0 &&
+    readPage("server/index.js").indexOf('pathname === "/api/pnl"') > 0 &&
+    readPage("server/store.js").indexOf("expenses.attach(pool)") > 0 &&
+    readPage("server/store.js").indexOf("pnlRead: pnlRead") > 0 &&
+    readPage("server/store.js").indexOf("expenseApprove: guarded(expenseApprove)") > 0);
+  ok("the command page carries the operating cost register and the profit statement",
+    pageText.indexOf("expTitle:") > 0 && pageText.indexOf("pnlTitle:") > 0 &&
+    pageText.indexOf('roomLoadButton("exp-load", "expLoad")') > 0 &&
+    pageText.indexOf("expFilterForm") > 0 && pageText.indexOf("expForm") > 0 &&
+    pageText.indexOf("pnlForm") > 0 && pageText.indexOf("pnlOwnerShare") > 0 &&
+    pageText.indexOf("'exp-approve|") > 0 && pageText.indexOf("'exp-reject|") > 0 &&
+    pageText.indexOf("function expUrl()") > 0 && pageText.indexOf("function pnlUrl()") > 0);
 })();
 
 if (failures.length) {

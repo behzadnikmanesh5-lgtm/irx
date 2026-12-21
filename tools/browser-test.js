@@ -1707,6 +1707,60 @@ async function roomsScenario(page, viewport) {
     "document.getElementById('chqAct') !== null", 8000);
   ok(label + ": the finance page holds the periodic summary and the invoice cheque forms",
     finReady);
+  /* the company's operating costs and the profit statement on the same page:
+     the register is written from its own form, the row is read back from the
+     server, the self-approval is refused by the server and said on the page, the
+     register is filtered by its category, and the statement is read for the day —
+     every figure the server's, no overflow in either size */
+  page.errors.length = 0;
+  const expFormShown = await page.waitFor("document.getElementById('expForm') !== null && " +
+    "document.getElementById('expFilterForm') !== null && " +
+    "document.getElementById('expCategoryFilter') !== null && " +
+    "document.getElementById('pnlForm') !== null && " +
+    "document.getElementById('pnlOut') !== null", 8000);
+  const expNote = "browser rent 68 " + viewport.name;
+  await page.fillAndSubmit("#expForm", { expCat: "rent", expAmountIn: "99000",
+    expCurrencyIn: "USD", expDateIn: "", expVendorIn: "Tower Co", expRefIn: "LEASE-B",
+    expNoteIn: expNote });
+  const expShown = await page.waitFor("(function(){var t=document.getElementById('view').textContent||'';" +
+    "return t.indexOf(" + JSON.stringify(expNote) + ") >= 0;})()", 8000);
+  const expShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "button:Boolean(document.querySelector(\"[data-room-act^='exp-approve|']\"))," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": an operating cost is written from the page's form and read back in the register",
+    expFormShown && expShown && expShape && expShape.rows >= 1 && expShape.err === "" &&
+    expShape.button === true && expShape.width <= expShape.inner + 1,
+    JSON.stringify(expShape));
+  const approveAct = await page.ev("(function(){var b=document.querySelector(" +
+    "\"[data-room-act^='exp-approve|']\");return b?String(b.getAttribute('data-room-act')):'';})()");
+  await page.click("[data-room-act='" + String(approveAct || "") + "']");
+  const expSelfRefused = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;return (v.textContent||'').indexOf('someone other than the one who recorded it') >= 0;})()", 8000);
+  ok(label + ": the server refuses the one who recorded a cost approving it, and the page says so",
+    typeof approveAct === "string" && approveAct.length > 0 && expSelfRefused === true,
+    String(approveAct));
+  await page.fillAndSubmit("#expFilterForm", { expCategoryFilter: "rent", expStatusFilter: "" });
+  const expFiltered = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" + JSON.stringify(expNote) +
+    ") >= 0;})()", 8000);
+  const expFilteredShape = await page.ev("(function(){return {width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the operating cost register is filtered by the server with no overflow",
+    expFiltered && expFilteredShape && expFilteredShape.width <= expFilteredShape.inner + 1,
+    JSON.stringify(expFilteredShape));
+  await page.fillAndSubmit("#pnlForm", { pnlFrom: "", pnlTo: "" });
+  const pnlShown = await page.waitFor("(function(){var t=document.getElementById('view').textContent||'';" +
+    "return (t.indexOf('Net profit') >= 0 || t.indexOf('سود خالص') >= 0) && " +
+    "(t.indexOf(\"Owner's share\") >= 0 || t.indexOf('سهم مالک') >= 0);})()", 8000);
+  const pnlShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the profit statement is read from the server with net profit and the owner's share",
+    pnlShown && pnlShape && pnlShape.err === "" &&
+    pnlShape.width <= pnlShape.inner + 1, JSON.stringify(pnlShape));
+  await cleanErrors(page, label);
   await page.ev("location.hash = '#/negotiations'");
   await page.waitFor("document.querySelector('#negOpenForm') !== null", 8000);
   await page.click("#lang [data-lang='fa']");

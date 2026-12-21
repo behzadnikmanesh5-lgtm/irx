@@ -35,6 +35,8 @@ const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
+const expenses = require("./expenses.js");
+const pnl = require("./pnl.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -224,6 +226,8 @@ async function init() {
       await disclosure.attach(pool);
       await listings.attach(pool);
       await policy.attach(pool);
+      /* The company's own operating costs and the profit statement over them. */
+      await expenses.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -310,6 +314,7 @@ async function init() {
   if (!pool) await disclosure.attach(null);
   if (!pool) await listings.attach(null);
   if (!pool) await policy.attach(null);
+  if (!pool) await expenses.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -2344,6 +2349,43 @@ async function financeSummary(input) {
   return finance.summary(body, body.who || {});
 }
 
+/* ---- the company's operating costs and the profit statement over them ----
+   The register is server/expenses.js and the statement is server/pnl.js; both
+   read the records the other modules already keep, and nothing is copied here. */
+async function expenseList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return expenses.list(body, body.who || {});
+}
+
+async function expenseRecord(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return expenses.record(body, body.who || {});
+}
+
+async function expenseApprove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return expenses.approve(body, body.who || {});
+}
+
+async function expenseReject(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return expenses.reject(body, body.who || {});
+}
+
+async function pnlRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return pnl.statement(body, body.who || {});
+}
+
+async function liabilitiesRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  if (!rbac.allows((body.who || {}).role, "cost:read")) {
+    return { ok: false, status: 403, permission: "cost:read",
+      error: "this role may not read the money the company owes and is owed" };
+  }
+  return Object.assign({ ok: true, storage: expenses.mode() }, await pnl.liabilities());
+}
+
 /* ---- the pilot readiness reading: one answer about this process and its
    database from the facts the server already holds; no secret, no host and
    no record is in it. ---- */
@@ -2824,6 +2866,12 @@ module.exports = {
   listingAct: guarded(listingAct),
   myListRead: myListRead,
   financeSummary: financeSummary,
+  expenseList: expenseList,
+  expenseRecord: guarded(expenseRecord),
+  expenseApprove: guarded(expenseApprove),
+  expenseReject: guarded(expenseReject),
+  pnlRead: pnlRead,
+  liabilitiesRead: liabilitiesRead,
   readinessRead: readinessRead,
   marketList: marketList,
   marketImport: guarded(marketImport),

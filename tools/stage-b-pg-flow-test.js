@@ -1318,6 +1318,86 @@ async function main() {
         sales.signed && sales.signed.status]).slice(0, 240));
     if (!sales.cookie) return;
 
+    /* ---- 12a (round 68). The company's operating costs, the profit statement
+       and the liabilities over PostgreSQL: the owner records an entry, a finance
+       account approves the entry it did not write, the register and the statement
+       read back by currency, and the entry is a meta row of this database before
+       the second restart. ---- */
+    const pgFinance = await inviteAndSignIn(port2, owner2.cookie, "PG Flow Finance",
+      "pgflow.finance@irx.test", "finance");
+    ok("pg-flow: a finance account is invited, accepts its token and signs in for the operating costs",
+      pgFinance.invited.status === 200 && pgFinance.accepted &&
+      pgFinance.accepted.status === 200 && pgFinance.signed &&
+      pgFinance.signed.status === 200 && Boolean(pgFinance.cookie),
+      JSON.stringify([pgFinance.invited.status, pgFinance.accepted && pgFinance.accepted.status,
+        pgFinance.signed && pgFinance.signed.status]).slice(0, 200));
+    const pgExpDay = new Date().toISOString().slice(0, 10);
+    const pgExpense = await ask(port2, "/api/expenses", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "record", category: "rent", amount: 123400,
+        currency: "USD", date: pgExpDay, note: "PG flow office rent", vendor: "Tower Co" }) });
+    const pgExpenseId = String((pgExpense.body && pgExpense.body.expense &&
+      pgExpense.body.expense.id) || "");
+    const pgExpenseSales = await ask(port2, "/api/expenses",
+      { headers: { cookie: sales.cookie } });
+    ok("pg-flow: the owner records an operating cost in the database and a sales account reads none of it",
+      pgExpense.status === 200 && pgExpenseId.indexOf("EXP-") === 0 &&
+      pgExpense.body.expense.status === "recorded" &&
+      pgExpense.body.storage === "postgres" &&
+      pgExpenseSales.status === 403 && pgExpenseSales.body.permission === "cost:read",
+      JSON.stringify([pgExpense.status, pgExpenseId, pgExpenseSales.status]).slice(0, 200));
+    const pgExpenseSelf = await ask(port2, "/api/expenses", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "approve", id: pgExpenseId }) });
+    const pgExpenseApproved = await ask(port2, "/api/expenses", { method: "POST",
+      headers: headers(pgFinance.cookie),
+      body: JSON.stringify({ action: "approve", id: pgExpenseId }) });
+    ok("pg-flow: the cost is approved by another person and not by the one who recorded it",
+      pgExpenseSelf.status === 400 && pgExpenseApproved.status === 200 &&
+      pgExpenseApproved.body.expense.status === "approved" &&
+      Array.isArray(pgExpenseApproved.body.audit) &&
+      pgExpenseApproved.body.audit[0].action === "expense.approve",
+      JSON.stringify([pgExpenseSelf.status, pgExpenseApproved.status]).slice(0, 160));
+    const pgExpenseList = await ask(port2, "/api/expenses?status=approved",
+      { headers: { cookie: owner2.cookie } });
+    const pgExpenseUsd = ((pgExpenseList.body && pgExpenseList.body.totals) || [])
+      .filter(function (one) { return one.currency === "USD"; })[0] || {};
+    ok("pg-flow: the register adds the approved entry by currency",
+      pgExpenseList.status === 200 && pgExpenseUsd.approved >= 123400 &&
+      pgExpenseUsd.approvedCount >= 1, JSON.stringify(pgExpenseUsd).slice(0, 180));
+    const pgPnl = await ask(port2, "/api/pnl?from=" + pgExpDay + "&to=" + pgExpDay,
+      { headers: { cookie: owner2.cookie } });
+    const pgPnlUsd = ((pgPnl.body && pgPnl.body.currencies) || [])
+      .filter(function (one) { return one.currency === "USD"; })[0] || {};
+    ok("pg-flow: the profit statement applies its formula by currency on this database",
+      pgPnl.status === 200 && pgPnl.body.ok === true &&
+      String(pgPnl.body.formula || "").indexOf("net profit") === 0 &&
+      pgPnlUsd.operating >= 123400 &&
+      pgPnlUsd.netProfit ===
+        pgPnlUsd.netIncome - pgPnlUsd.rewardsApproved - pgPnlUsd.operating &&
+      pgPnlUsd.ownerShare === pgPnlUsd.netProfit,
+      JSON.stringify([pgPnl.status, pgPnlUsd.netProfit]).slice(0, 180));
+    const pgOwed = await ask(port2, "/api/liabilities",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the liabilities name their parts and add up on this database",
+      pgOwed.status === 200 && Array.isArray(pgOwed.body.currencies) &&
+      Array.isArray(pgOwed.body.cheques) && Array.isArray(pgOwed.body.payables) &&
+      (pgOwed.body.currencies || []).every(function (one) {
+        return one.incoming === one.cheques + one.receivables &&
+          one.net === one.incoming - one.outgoing;
+      }),
+      JSON.stringify([pgOwed.status, (pgOwed.body && pgOwed.body.currencies || [])
+        .length]).slice(0, 160));
+    const pgExpenseMeta = await pool.query("select key from meta where key = $1",
+      ["irx:expense:" + pgExpenseId]);
+    const pgExpenseAudit = await pool.query(
+      "select count(*)::int as n from audit_event where action = $1 and record_id = $2",
+      ["expense.approve", pgExpenseId]);
+    ok("pg-flow: the operating cost is a meta row of this database and its approval an audit row",
+      pgExpenseMeta.rows.length === 1 && pgExpenseAudit.rows[0].n >= 1,
+      JSON.stringify([pgExpenseMeta.rows.length,
+        pgExpenseAudit.rows[0].n]).slice(0, 160));
+
     const supplierAgain = await login(port2, SUP_EMAIL, PASS);
     ok("pg-flow: the supplier's own account signs in again after the restart",
       supplierAgain.status === 200 && Boolean(supplierAgain.cookie),
@@ -1597,6 +1677,26 @@ async function main() {
       String((sameA2.body && sameA2.body.account && sameA2.body.account.id) || "") === sameAId &&
       String((sameB2.body && sameB2.body.account && sameB2.body.account.id) || "") === sameBId,
       JSON.stringify([owner3.status, sameA2.status, sameB2.status]).slice(0, 140));
+    /* The approved operating cost written before this second restart, and the
+       statement over it, read back from the database by the new process. */
+    const pgExpenseAfter = await ask(port2, "/api/expenses",
+      { headers: { cookie: owner3.cookie } });
+    const pgExpenseRow = ((pgExpenseAfter.body && pgExpenseAfter.body.items) || [])
+      .filter(function (one) { return one && one.id === pgExpenseId; })[0] || {};
+    const pgPnlAfter = await ask(port2, "/api/pnl?from=" + pgExpDay + "&to=" + pgExpDay,
+      { headers: { cookie: owner3.cookie } });
+    const pgPnlAfterUsd = ((pgPnlAfter.body && pgPnlAfter.body.currencies) || [])
+      .filter(function (one) { return one.currency === "USD"; })[0] || {};
+    ok("pg-flow: the approved operating cost and the profit statement read back after the second restart",
+      pgExpenseAfter.status === 200 && pgExpenseAfter.body.storage === "postgres" &&
+      pgExpenseRow.id === pgExpenseId && pgExpenseRow.status === "approved" &&
+      pgExpenseRow.amount === 123400 && pgExpenseRow.category === "rent" &&
+      pgExpenseRow.approvedBy === String((pgFinance.signed.body && pgFinance.signed.body.account &&
+        pgFinance.signed.body.account.id) || "") &&
+      pgPnlAfter.status === 200 && pgPnlAfterUsd.operating >= 123400 &&
+      pgPnlAfterUsd.ownerShare === pgPnlAfterUsd.netProfit,
+      JSON.stringify([pgExpenseAfter.status, pgExpenseRow.id, pgExpenseRow.status,
+        pgPnlAfterUsd.operating]).slice(0, 220));
     const pgAParties = await ask(port2, "/api/parties", { headers: { cookie: sameA2.cookie } });
     const pgBParties = await ask(port2, "/api/parties", { headers: { cookie: sameB2.cookie } });
     const pgARow = ((pgAParties.body && pgAParties.body.parties) || []).filter(function (one) {

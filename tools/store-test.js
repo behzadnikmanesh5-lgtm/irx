@@ -787,6 +787,165 @@ async function main() {
   assert.strictEqual(finEmpty.ok, true, "a period with no event is an empty summary");
   assert.strictEqual(finEmpty.currencies.length, 0, "no currency is invented for an empty period");
 
+  /* ---- round 68: the operating cost register, the profit statement and the
+     liabilities beside it ----
+     The company's own costs live apart from the cost file of a deal; the person
+     who records an entry is not the one who approves it; a refusal carries its
+     reason and is kept; net profit is the collected net income less the approved
+     rewards and the approved operating costs, and the owner's share is that
+     remainder; the liabilities are what stands as a whole today. ---- */
+  const expFinanceWho = { id: "USR-R68-F", role: "finance" };
+  const expComplianceWho = { id: "USR-R68-C", role: "compliance" };
+  const expRefusedWrite = await store.expenseRecord({ category: "rent", amount: 1000,
+    currency: "USD", note: "Round 68 refused", who: paySales });
+  assert.strictEqual(expRefusedWrite.status, 403, "a sales account records no operating cost");
+  assert.strictEqual(expRefusedWrite.permission, "cost:write", "the refusal names the right");
+  const expBadCategory = await store.expenseRecord({ category: "yacht", amount: 1000,
+    currency: "USD", note: "Round 68 bad category", who: stageOwner });
+  assert.strictEqual(expBadCategory.ok, false, "a category outside the list is refused");
+  assert.ok(String(expBadCategory.error).indexOf("rent") >= 0,
+    "the refusal names the categories the register keeps");
+  const expBadAmount = await store.expenseRecord({ category: "rent", amount: 0,
+    currency: "USD", note: "Round 68 zero", who: stageOwner });
+  assert.strictEqual(expBadAmount.ok, false, "a cost of nothing is no cost");
+  const expNoNote = await store.expenseRecord({ category: "rent", amount: 1000,
+    currency: "USD", who: stageOwner });
+  assert.strictEqual(expNoNote.ok, false, "an entry says what it was for");
+
+  const expRent = await store.expenseRecord({ category: "rent", amount: 120000,
+    currency: "USD", date: finToday, note: "Round 68 office rent", vendor: "Tower Co",
+    ref: "LEASE-1", who: stageOwner });
+  assert.strictEqual(expRent.ok, true, "the owner records an operating cost");
+  assert.strictEqual(expRent.expense.status, "recorded", "a new entry waits for its approval");
+  assert.strictEqual(expRent.storage, "memory", "the memory copy says so");
+  assert.ok(Array.isArray(expRent.audit) && expRent.audit[0].action === "expense.record",
+    "the entry is written as an audit line");
+  const expRentId = expRent.expense.id;
+  const expTwin = await store.expenseRecord({ category: "rent", amount: 120000,
+    currency: "USD", date: finToday, note: "Round 68 office rent", vendor: "Tower Co",
+    ref: "LEASE-1", who: stageOwner });
+  assert.strictEqual(expTwin.duplicate, true, "the same cost twice is one cost");
+  const expSelfApprove = await store.expenseApprove({ id: expRentId, who: stageOwner });
+  assert.strictEqual(expSelfApprove.ok, false,
+    "the one who recorded the cost is not the one who approves it");
+  const expByFinance = await store.expenseApprove({ id: expRentId, who: expFinanceWho });
+  assert.strictEqual(expByFinance.ok, true, "finance approves the entry it did not record");
+  assert.strictEqual(expByFinance.expense.status, "approved", "the approval is kept");
+  assert.strictEqual(expByFinance.expense.approvedBy, "USR-R68-F", "the approver is named");
+  assert.ok(Array.isArray(expByFinance.audit) &&
+    expByFinance.audit[0].action === "expense.approve", "the approval is an audit line");
+  const expAgain = await store.expenseApprove({ id: expRentId, who: expFinanceWho });
+  assert.strictEqual(expAgain.duplicate, true, "an approved cost is not approved again");
+  assert.strictEqual((await store.expenseApprove({ id: "EXP-UNKNOWN",
+    who: expFinanceWho })).status, 404, "an unknown entry is not found");
+
+  const expSoftware = await store.expenseRecord({ category: "software", amount: 30000,
+    currency: "USD", date: finToday, note: "Round 68 hosting", who: stageOwner });
+  const expSoftwareId = expSoftware.expense.id;
+  const expPending = await store.expenseRecord({ category: "travel", amount: 5000,
+    currency: "USD", date: finToday, note: "Round 68 a trip waiting", who: stageOwner });
+  const expNoReason = await store.expenseReject({ id: expSoftwareId, who: expFinanceWho });
+  assert.strictEqual(expNoReason.ok, false, "refusing an operating cost needs its reason");
+  const expRejected = await store.expenseReject({ id: expSoftwareId,
+    reason: "Round 68: billed to the supplier", who: expFinanceWho });
+  assert.strictEqual(expRejected.ok, true, "finance refuses the entry with its reason");
+  assert.strictEqual(expRejected.expense.status, "rejected", "the refusal is kept");
+  assert.strictEqual(expRejected.expense.rejectReason, "Round 68: billed to the supplier");
+  assert.ok(Array.isArray(expRejected.audit) &&
+    expRejected.audit[0].action === "expense.reject", "the refusal is an audit line");
+  const expRejectApproved = await store.expenseApprove({ id: expSoftwareId,
+    who: expFinanceWho });
+  assert.strictEqual(expRejectApproved.status, 409, "a rejected cost is not approved after it");
+
+  const expListRefused = await store.expenseList({ who: paySales });
+  assert.strictEqual(expListRefused.status, 403, "a sales account reads no operating cost");
+  assert.strictEqual(expListRefused.permission, "cost:read", "the refusal names the right");
+  const expAll = await store.expenseList({ who: stageOwner });
+  assert.strictEqual(expAll.ok, true, "the owner reads the register");
+  assert.ok(expAll.categories.indexOf("rent") !== -1 && expAll.statuses.indexOf("approved") !== -1,
+    "the register names its categories and its states");
+  assert.strictEqual(expAll.counts.total, 3, "three entries were recorded in this round");
+  const expUsdTotal = (expAll.totals || []).filter(function (one) {
+    return one.currency === "USD";
+  })[0] || {};
+  assert.strictEqual(expUsdTotal.approved, 120000, "the approved total counts the approved entry");
+  assert.strictEqual(expUsdTotal.approvedCount, 1, "one entry is approved");
+  assert.strictEqual(expUsdTotal.pending, 5000, "an entry waiting is named apart, not in the total");
+  assert.strictEqual(expUsdTotal.pendingCount, 1, "one entry waits for its approval");
+  const expRentOnly = await store.expenseList({ who: stageOwner, category: "rent" });
+  assert.strictEqual(expRentOnly.count, 1, "the category filter keeps one entry");
+  assert.strictEqual(expRentOnly.items[0].id, expRentId, "the kept entry is the rent");
+  const expApprovedOnly = await store.expenseList({ who: stageOwner, status: "approved" });
+  assert.ok(expApprovedOnly.items.every(function (one) { return one.status === "approved"; }),
+    "the status filter keeps the approved entries only");
+  const expOtherDay = await store.expenseList({ who: stageOwner, from: "2019-01-01",
+    to: "2019-01-02" });
+  assert.strictEqual(expOtherDay.count, 0, "a period the costs are not in keeps nothing");
+  assert.strictEqual((await store.expenseList({ who: stageOwner, from: "2026-02-30" })).ok,
+    false, "a day that is not a day is refused");
+  assert.strictEqual((await store.expenseList({ who: expComplianceWho })).ok, true,
+    "compliance reads the register with its money right");
+
+  const pnlRefused = await store.pnlRead({ who: paySales });
+  assert.strictEqual(pnlRefused.status, 403, "a sales account reads no profit statement");
+  assert.strictEqual(pnlRefused.permission, "cost:read", "the refusal names the right");
+  assert.strictEqual((await store.pnlRead({ from: "2026-02-30", who: stageOwner })).status,
+    400, "the period is the summary's own and a bad day is refused");
+  const pnlToday = await store.pnlRead({ from: finToday, to: finToday, who: stageOwner });
+  assert.strictEqual(pnlToday.ok, true, "the owner reads the profit statement of the day");
+  assert.strictEqual(pnlToday.storage, "memory", "the memory copy says so");
+  assert.ok(String(pnlToday.formula || "").indexOf("net profit") === 0,
+    "the statement names the formula it applies");
+  const pnlUsd = (pnlToday.currencies || []).filter(function (one) {
+    return one.currency === "USD";
+  })[0] || {};
+  assert.strictEqual(pnlUsd.collected, 30000, "the money collected in the day is named");
+  assert.strictEqual(pnlUsd.deductions, 6000, "the tax, the pass-through and the refund are deductions");
+  assert.strictEqual(pnlUsd.netIncome, 24000, "the net income is what IRX kept of the collections");
+  assert.strictEqual(pnlUsd.operating, 120000, "the approved operating cost of the day is a cost");
+  assert.strictEqual(pnlUsd.rewardsApproved, 0, "no reward was approved in the day");
+  assert.strictEqual(pnlUsd.netProfit, 24000 - 120000,
+    "net profit is the net income less the rewards and the approved operating costs");
+  assert.strictEqual(pnlUsd.ownerShare, pnlUsd.netProfit,
+    "the owner's share is the remainder, with no percentage applied to it");
+  assert.strictEqual(pnlUsd.operatingPending, 5000,
+    "the entry waiting for its approval is named, and counts in no profit");
+  assert.ok(pnlToday.counts.expenses >= 2, "the statement counts the entries of the period");
+
+  const pnlLiabilities = pnlToday.liabilities || {};
+  assert.ok(pnlLiabilities.at === finToday, "the liabilities are dated with the day they are read");
+  assert.ok(Array.isArray(pnlLiabilities.currencies) && Array.isArray(pnlLiabilities.cheques) &&
+    Array.isArray(pnlLiabilities.payables), "the liabilities name their three parts");
+  const owedUsd = (pnlLiabilities.currencies || []).filter(function (one) {
+    return one.currency === "USD";
+  })[0] || {};
+  assert.ok(owedUsd.receivables >= 7000,
+    "the unpaid balance of the issued invoice is what is still to come in");
+  assert.strictEqual(owedUsd.incoming, owedUsd.cheques + owedUsd.receivables,
+    "what is to come in is the pending cheques and the unpaid balances");
+  assert.strictEqual(owedUsd.net, owedUsd.incoming - owedUsd.outgoing,
+    "the net of the liabilities is what comes in less what is owed");
+  assert.strictEqual((await store.liabilitiesRead({ who: paySales })).status, 403,
+    "a sales account reads no liabilities");
+  const owedAlone = await store.liabilitiesRead({ who: stageOwner });
+  assert.strictEqual(owedAlone.ok, true, "the owner reads the liabilities on their own");
+  assert.ok(owedAlone.currencies.every(function (one) {
+    return one.netIncome === undefined && one.collected === undefined;
+  }), "a liability is never read as an income");
+
+  const expTrail = await store.auditTrail(80);
+  assert.ok((expTrail.trail || []).some(function (one) {
+    return one.action === "expense.record" && one.recordId === expRentId;
+  }), "the recorded entry is in the audit trail");
+  assert.ok((expTrail.trail || []).some(function (one) {
+    return one.action === "expense.approve" && one.recordId === expRentId;
+  }), "the approval is in the audit trail");
+  assert.ok((expTrail.trail || []).some(function (one) {
+    return one.action === "expense.reject" && one.recordId === expSoftwareId;
+  }), "the refusal is in the audit trail");
+  assert.strictEqual(expPending.expense.status, "recorded",
+    "the entry that waits is recorded until someone else approves it");
+
   /* ---- round 42: the pilot readiness reading in memory ---- */
   const readyMemory = await store.readinessRead({ who: stageOwner });
   assert.strictEqual(readyMemory.ok, true, "the readiness reading is answered in memory");

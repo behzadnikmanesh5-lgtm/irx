@@ -1512,6 +1512,153 @@ async function collectionLedgerTest() {
       chqClearAgain.status === 409 && chqBounceNo.status === 400 &&
       chqBounce.status === 200 && JSON.parse(chqBounce.text).cheque.status === "bounced",
       chqOne.text.slice(0, 160));
+
+    /* ---- round 68: the company's operating costs, the profit statement and the
+       liabilities beside it, over HTTP. The register is apart from the cost file
+       of a deal, the person who records an entry is not the one who approves it,
+       a refusal carries its reason, net profit is the collected net income less
+       the approved rewards and the approved operating costs, and the owner's
+       share is that remainder. ---- */
+    const r68Today = new Date().toISOString().slice(0, 10);
+    const r68Anon = await askC("/api/expenses");
+    const r68SalesGet = await askC("/api/expenses", { headers: { cookie: salesHeaders.cookie } });
+    const r68SalesPost = await askC("/api/expenses", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "record", category: "rent", amount: 1000,
+        currency: "USD", note: "round 68 refused" }) });
+    ok("the operating cost register is refused without a session and to a role without the money right",
+      r68Anon.status === 401 && r68SalesGet.status === 403 &&
+      JSON.parse(r68SalesGet.text).permission === "cost:read" &&
+      r68SalesPost.status === 403 &&
+      JSON.parse(r68SalesPost.text).permission === "cost:write",
+      JSON.stringify([r68Anon.status, r68SalesGet.status, r68SalesPost.status]));
+    const r68RentBody = JSON.stringify({ action: "record", category: "rent", amount: 250000,
+      currency: "USD", date: r68Today, note: "round 68 office rent", vendor: "Tower Co",
+      ref: "LEASE-68" });
+    const r68Rent = await askC("/api/expenses", { method: "POST", headers: owner,
+      body: r68RentBody });
+    const r68RentRead = JSON.parse(r68Rent.text);
+    const r68RentId = String((r68RentRead.expense && r68RentRead.expense.id) || "");
+    ok("the owner records an operating cost and it waits for its approval as an audit line",
+      r68Rent.status === 200 && r68RentRead.ok === true &&
+      r68RentId.indexOf("EXP-") === 0 && r68RentRead.expense.status === "recorded" &&
+      r68RentRead.storage === "memory" && Array.isArray(r68RentRead.audit) &&
+      r68RentRead.audit[0].action === "expense.record",
+      r68Rent.text.slice(0, 180));
+    const r68Twin = await askC("/api/expenses", { method: "POST", headers: owner,
+      body: r68RentBody });
+    const r68SelfApprove = await askC("/api/expenses", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", id: r68RentId }) });
+    const r68TradeApprove = await askC("/api/expenses", { method: "POST", headers: tradeHeaders,
+      body: JSON.stringify({ action: "approve", id: r68RentId }) });
+    ok("the same cost twice is one cost, and its approval is neither the recorder's nor a role without cost:verify",
+      r68Twin.status === 409 && r68SelfApprove.status === 400 &&
+      r68TradeApprove.status === 403 &&
+      JSON.parse(r68TradeApprove.text).permission === "cost:verify",
+      JSON.stringify([r68Twin.status, r68SelfApprove.status, r68TradeApprove.status]));
+    const r68Approved = await askC("/api/expenses", { method: "POST", headers: ownerTwoHeaders,
+      body: JSON.stringify({ action: "approve", id: r68RentId }) });
+    const r68ApprovedRead = JSON.parse(r68Approved.text);
+    ok("the second person approves the cost and the register names who approved it",
+      r68Approved.status === 200 && r68ApprovedRead.ok === true &&
+      r68ApprovedRead.expense.status === "approved" &&
+      r68ApprovedRead.expense.approvedBy === ownerTwoId &&
+      Array.isArray(r68ApprovedRead.audit) &&
+      r68ApprovedRead.audit[0].action === "expense.approve",
+      r68Approved.text.slice(0, 180));
+    const r68AgainApprove = await askC("/api/expenses", { method: "POST", headers: ownerTwoHeaders,
+      body: JSON.stringify({ action: "approve", id: r68RentId }) });
+    const r68Travel = await askC("/api/expenses", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "record", category: "travel", amount: 30000,
+        currency: "USD", date: r68Today, note: "round 68 a trip billed elsewhere" }) });
+    const r68TravelId = String((JSON.parse(r68Travel.text).expense &&
+      JSON.parse(r68Travel.text).expense.id) || "");
+    const r68NoReason = await askC("/api/expenses", { method: "POST", headers: ownerTwoHeaders,
+      body: JSON.stringify({ action: "reject", id: r68TravelId }) });
+    const r68Rejected = await askC("/api/expenses", { method: "POST", headers: ownerTwoHeaders,
+      body: JSON.stringify({ action: "reject", id: r68TravelId,
+        reason: "round 68: billed to the supplier" }) });
+    const r68RejectedRead = JSON.parse(r68Rejected.text);
+    ok("a refusal needs its reason, is decided once and never counts in a total",
+      r68AgainApprove.status === 409 && r68NoReason.status === 400 &&
+      r68Rejected.status === 200 &&
+      r68RejectedRead.expense.status === "rejected" &&
+      r68RejectedRead.expense.rejectReason === "round 68: billed to the supplier" &&
+      Array.isArray(r68RejectedRead.audit) &&
+      r68RejectedRead.audit[0].action === "expense.reject",
+      JSON.stringify([r68AgainApprove.status, r68NoReason.status, r68Rejected.status]));
+    const r68List = await askC("/api/expenses?status=approved", { headers: { cookie: cookie } });
+    const r68ListBody = JSON.parse(r68List.text);
+    const r68UsdTotal = ((r68ListBody.totals || []).filter(function (one) {
+      return one.currency === "USD";
+    })[0]) || {};
+    ok("the register is filtered and added by the server, the approved total apart from the waiting one",
+      r68List.status === 200 && r68ListBody.ok === true &&
+      (r68ListBody.items || []).every(function (one) { return one.status === "approved"; }) &&
+      r68UsdTotal.approved >= 250000 && r68UsdTotal.approvedCount >= 1 &&
+      Array.isArray(r68ListBody.categories) &&
+      r68ListBody.categories.indexOf("rent") !== -1,
+      r68List.text.slice(0, 180));
+    const r68BadDay = await askC("/api/expenses?from=2026-02-30&to=" + r68Today,
+      { headers: { cookie: cookie } });
+    ok("the register refuses a day that is not a day", r68BadDay.status === 400,
+      r68BadDay.text.slice(0, 140));
+    const r68PnlAnon = await askC("/api/pnl");
+    const r68PnlSales = await askC("/api/pnl", { headers: { cookie: salesHeaders.cookie } });
+    const r68PnlBad = await askC("/api/pnl?from=2026-02-30", { headers: { cookie: cookie } });
+    const r68Pnl = await askC("/api/pnl?from=" + r68Today + "&to=" + r68Today,
+      { headers: { cookie: cookie } });
+    const r68PnlBody = JSON.parse(r68Pnl.text);
+    const r68PnlUsd = ((r68PnlBody.currencies || []).filter(function (one) {
+      return one.currency === "USD";
+    })[0]) || {};
+    ok("the profit statement is refused without a session and to sales, names its formula and applies it by currency",
+      r68PnlAnon.status === 401 && r68PnlSales.status === 403 &&
+      JSON.parse(r68PnlSales.text).permission === "cost:read" &&
+      r68PnlBad.status === 400 && r68Pnl.status === 200 && r68PnlBody.ok === true &&
+      String(r68PnlBody.formula || "").indexOf("net profit") === 0 &&
+      r68PnlUsd.operating >= 250000 &&
+      r68PnlUsd.netProfit ===
+        r68PnlUsd.netIncome - r68PnlUsd.rewardsApproved - r68PnlUsd.operating &&
+      r68PnlUsd.ownerShare === r68PnlUsd.netProfit &&
+      r68PnlUsd.deductions ===
+        r68PnlUsd.tax + r68PnlUsd.refunds + r68PnlUsd.chargebacks + r68PnlUsd.passThrough,
+      JSON.stringify([r68PnlAnon.status, r68PnlSales.status, r68PnlBad.status,
+        r68PnlUsd.netProfit]).slice(0, 180));
+    /* a fresh invoice with a pending cheque: the liabilities are what stands as a
+       whole today, never a figure of the period */
+    const r68Bill = await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 400000, dueDate: "2027-01-01" }) });
+    const r68BillId = String((JSON.parse(r68Bill.text).invoice &&
+      JSON.parse(r68Bill.text).invoice.id) || "");
+    await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: r68BillId }) });
+    await askC("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: r68BillId, chequeNo: "CHQ-R68-1",
+        bank: "Bank Melli", dueDate: "2027-02-01", amount: 150000 }) });
+    const r68Owed = await askC("/api/liabilities", { headers: { cookie: cookie } });
+    const r68OwedBody = JSON.parse(r68Owed.text);
+    const r68OwedUsd = ((r68OwedBody.currencies || []).filter(function (one) {
+      return one.currency === "USD";
+    })[0]) || {};
+    const r68OwedSales = await askC("/api/liabilities",
+      { headers: { cookie: salesHeaders.cookie } });
+    ok("the liabilities name the pending cheques, the unpaid balances and what IRX owes, and add up",
+      r68Owed.status === 200 && r68OwedBody.ok === true &&
+      Array.isArray(r68OwedBody.cheques) && Array.isArray(r68OwedBody.payables) &&
+      r68OwedUsd.receivables >= 400000 && r68OwedUsd.cheques >= 150000 &&
+      r68OwedUsd.incoming === r68OwedUsd.cheques + r68OwedUsd.receivables &&
+      r68OwedUsd.net === r68OwedUsd.incoming - r68OwedUsd.outgoing &&
+      r68OwedUsd.collected === undefined &&
+      r68OwedSales.status === 403,
+      JSON.stringify([r68Owed.status, r68OwedUsd, r68OwedSales.status]).slice(0, 200));
+    const r68Audit = await askC("/api/audit?limit=100", { headers: { cookie: cookie } });
+    ok("the approval and the refusal of an operating cost are in the audit trail with their actor",
+      r68Audit.status === 200 &&
+      r68Audit.text.indexOf('"action":"expense.approve"') >= 0 &&
+      r68Audit.text.indexOf('"action":"expense.reject"') >= 0 &&
+      r68Audit.text.indexOf(r68RentId) >= 0,
+      r68Audit.text.slice(0, 200));
   } catch (err) {
     ok("the collection ledger HTTP test completes", false, err.message);
   } finally {

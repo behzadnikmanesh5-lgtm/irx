@@ -1090,6 +1090,25 @@
     finFrom: "From (YYYY-MM-DD)", finTo: "To (YYYY-MM-DD)", finLoad: "Read the period",
     finReceived: "Received", finOutstanding: "Outstanding", finInvoiced: "Invoiced",
     finPaidOut: "Paid out",
+    expTitle: "Operating cost ledger",
+    expHint: "What running IRX itself costs, apart from the cost file of a deal: the category, the amount, the currency, the day and what it was for. The person who records an entry is not the person who approves it, a refusal carries its reason, and every act is written in the audit trail. Nothing here pays anything.",
+    expLoad: "Load the register", expFilter: "Filter the register",
+    expCategory: "Category", expAmount: "Amount (minor unit)", expCurrency: "Currency",
+    expDate: "Date", expNote: "What it was for", expVendor: "Vendor",
+    expRef: "Reference", expRecord: "Record the cost", expApprove: "Approve",
+    expReject: "Refuse", expReason: "Reason for the refusal", expStatus: "Status",
+    expTotals: "Approved and waiting, by currency", expApprovedTotal: "Approved",
+    expPending: "Waiting for approval", expNoList: "No operating cost is recorded yet.",
+    pnlTitle: "Profit and loss",
+    pnlHint: "Net income from the money actually collected, less the representative rewards the owner approved and the approved operating costs of the period; the remainder is the owner's share. Nothing is paid and no record is changed, and two currencies are never added together.",
+    pnlLoad: "Read the statement", pnlFrom: "From (YYYY-MM-DD)", pnlTo: "To (YYYY-MM-DD)",
+    pnlCollected: "Collected", pnlDeductions: "Deductions", pnlNetIncome: "Net income",
+    pnlOperating: "Operating costs", pnlRewards: "Rewards approved",
+    pnlRewardsPaid: "Rewards paid", pnlNetProfit: "Net profit",
+    pnlOwnerShare: "Owner's share", pnlNoData: "No figure in this period.",
+    pnlLiabilities: "Liabilities and what is to come in", pnlCheques: "Pending cheques",
+    pnlPayables: "Owed (rewards not deposited)", pnlReceivables: "Unpaid invoices",
+    pnlIncoming: "To come in", pnlOutgoing: "Owed", pnlNet: "Net", pnlAt: "As a whole on",
     chqT: "Invoice cheques",
     chqHint: "A cheque holds the unpaid balance until it is settled: a cleared cheque names the collection event and becomes a payment; a bounced cheque names its reason. The same number and bank twice is refused.",
     chqInv: "Invoice id", chqAct: "Cheque action", chqId: "Cheque id",
@@ -1148,6 +1167,25 @@
     finFrom: "از (YYYY-MM-DD)", finTo: "تا (YYYY-MM-DD)", finLoad: "خواندن دوره",
     finReceived: "دریافتی", finOutstanding: "باقی‌مانده", finInvoiced: "صورتحساب‌شده",
     finPaidOut: "پرداخت‌شده",
+    expTitle: "دفتر هزینهٔ عملیاتی",
+    expHint: "هزینهٔ ادارهٔ خود IRX، جدا از فایل هزینهٔ یک معامله: دسته، مبلغ، ارز، تاریخ و اینکه برای چه بوده است. کسی که هزینه را ثبت می‌کند همان کسی نیست که تأییدش می‌کند، رد هزینه دلیل می‌خواهد و هر اقدام در سابقهٔ ممیزی نوشته می‌شود. هیچ چیزی اینجا پرداخت نمی‌شود.",
+    expLoad: "خواندن دفتر", expFilter: "صافی دفتر",
+    expCategory: "دسته", expAmount: "مبلغ (واحد خرد)", expCurrency: "ارز",
+    expDate: "تاریخ", expNote: "برای چه بوده", expVendor: "طرف هزینه",
+    expRef: "مرجع", expRecord: "ثبت هزینه", expApprove: "تأیید",
+    expReject: "رد", expReason: "دلیل رد", expStatus: "وضعیت",
+    expTotals: "تأییدشده و در انتظار، به تفکیک ارز", expApprovedTotal: "تأییدشده",
+    expPending: "در انتظار تأیید", expNoList: "هنوز هزینهٔ عملیاتی‌ای ثبت نشده است.",
+    pnlTitle: "سود و زیان",
+    pnlHint: "درآمد خالص از وجه واقعاً وصول‌شده، منهای پاداش نمایندگانی که مالک تأیید کرده و هزینه‌های عملیاتی تأییدشدهٔ دوره؛ باقی‌مانده سهم مالک است. چیزی پرداخت نمی‌شود و رکوردی تغییر نمی‌کند و دو ارز هرگز با هم جمع نمی‌شوند.",
+    pnlLoad: "خواندن صورت", pnlFrom: "از (YYYY-MM-DD)", pnlTo: "تا (YYYY-MM-DD)",
+    pnlCollected: "وصول‌شده", pnlDeductions: "کسرها", pnlNetIncome: "درآمد خالص",
+    pnlOperating: "هزینهٔ عملیاتی", pnlRewards: "پاداش تأییدشده",
+    pnlRewardsPaid: "پاداش پرداخت‌شده", pnlNetProfit: "سود خالص",
+    pnlOwnerShare: "سهم مالک", pnlNoData: "در این دوره رقمی نیست.",
+    pnlLiabilities: "بدهی‌ها و آنچه باید بیاید", pnlCheques: "چک‌های معلق",
+    pnlPayables: "بدهی (پاداش واریزنشده)", pnlReceivables: "صورتحساب پرداخت‌نشده",
+    pnlIncoming: "درآمدنی", pnlOutgoing: "بدهی", pnlNet: "خالص", pnlAt: "به‌صورت کلی در",
     chqT: "چک‌های صورتحساب",
     chqHint: "چک تا تسویه، ماندهٔ پرداخت‌نشده را نگه می‌دارد: چک وصول‌شده رویداد وصول را نام می‌برد و پرداخت می‌شود؛ چک برگشتی دلیل می‌خواهد. همان شماره و بانک دو بار پذیرفته نیست.",
     chqInv: "شناسهٔ صورتحساب", chqAct: "اقدام چک", chqId: "شناسهٔ چک",
@@ -3382,7 +3420,59 @@
       "<input id='finTo' type='date' /></label>" +
       "<div class='actions'><button class='btn gold' type='submit'>" +
       esc(t("finLoad")) + "</button></div></form>" +
-      "<div id='finSumOut'>" + finSummaryOut() + "</div></section>";
+      "<div id='finSumOut'>" + finSummaryOut() + "</div></section>" +
+      /* The company's own operating costs (server/expenses.js) and the profit
+         statement over them (server/pnl.js). The page offers the form, the list
+         and the decisions; the server decides the right, the approval of another
+         person, the totals and who reads them. */
+      "<section class='panel'><div class='head'><h2>" + esc(t("expTitle")) +
+      "</h2>" + roomLoadButton("exp-load", "expLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("expHint")) + "</p>" + roomNote("expenses") +
+      "<form id='expFilterForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("expCategory")) + "</span><select id='expCategoryFilter'>" +
+      ["", "rent", "salary", "software", "travel", "marketing", "bank", "legal", "office",
+        "utilities", "tax", "other"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(one || t("all")) + "</option>";
+      }).join("") + "</select></label>" +
+      "<label class='field'><span>" + esc(t("expStatus")) + "</span><select id='expStatusFilter'>" +
+      ["", "recorded", "approved", "rejected"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(one || t("all")) + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("expCurrencyFilter", "expCurrency", " maxlength='3'") +
+      "<label class='field'><span>" + esc(t("expDate")) + "</span>" +
+      "<input id='expFromFilter' type='date' /></label>" +
+      "<label class='field'><span>" + esc(t("finTo")) + "</span>" +
+      "<input id='expToFilter' type='date' /></label>" +
+      "<div class='actions'><button class='btn' type='submit'>" + esc(t("expFilter")) +
+      "</button></div></form>" +
+      "<div id='expOut'>" + expOut() + "</div>" +
+      "<form id='expForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("expCategory")) + "</span><select id='expCat'>" +
+      ["rent", "salary", "software", "travel", "marketing", "bank", "legal", "office",
+        "utilities", "tax", "other"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(one) + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("expAmountIn", "expAmount", " inputmode='numeric'") +
+      roomField("expCurrencyIn", "expCurrency", " maxlength='3' placeholder='USD'") +
+      "<label class='field'><span>" + esc(t("expDate")) + "</span>" +
+      "<input id='expDateIn' type='date' /></label>" +
+      roomField("expVendorIn", "expVendor") +
+      roomField("expRefIn", "expRef") +
+      roomField("expNoteIn", "expNote") +
+      roomField("expReason", "expReason") +
+      "<p class='err' id='expErr'></p>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("expRecord")) + "</button></div></form></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("pnlTitle")) +
+      "</h2></div><p class='mut'>" + esc(t("pnlHint")) + "</p>" + roomNote("pnl") +
+      "<form id='pnlForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("pnlFrom")) + "</span>" +
+      "<input id='pnlFrom' type='date' /></label>" +
+      "<label class='field'><span>" + esc(t("pnlTo")) + "</span>" +
+      "<input id='pnlTo' type='date' /></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("pnlLoad")) + "</button></div></form>" +
+      "<div id='pnlOut'>" + pnlOut() + "</div></section>";
   };
 
   /* ---- the collection ledger: the server's own record of the money IRX keeps
@@ -3988,6 +4078,40 @@
       if (from) query += "from=" + encodeURIComponent(from) + "&";
       if (to) query += "to=" + encodeURIComponent(to);
       roomLoad("financeSummary", "/api/finance-summary" + (query ? "?" + query : ""));
+    });
+    var expFilter = document.getElementById("expFilterForm");
+    if (expFilter) expFilter.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("expenses", expUrl());
+    });
+    var expForm = document.getElementById("expForm");
+    if (expForm) expForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var err = document.getElementById("expErr");
+      if (err) err.textContent = "";
+      fetch("/api/expenses", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "record",
+          category: (document.getElementById("expCat") || {}).value || "",
+          amount: Number((document.getElementById("expAmountIn") || {}).value),
+          currency: ((document.getElementById("expCurrencyIn") || {}).value || "").toUpperCase(),
+          date: (document.getElementById("expDateIn") || {}).value || "",
+          vendor: (document.getElementById("expVendorIn") || {}).value || "",
+          ref: (document.getElementById("expRefIn") || {}).value || "",
+          note: (document.getElementById("expNoteIn") || {}).value || "" })
+      }).then(readJSON).then(function (data) {
+        if (!data || !data.ok) {
+          if (err) err.textContent = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
+          return;
+        }
+        if (expForm) expForm.reset();
+        roomLoad("expenses", expUrl());
+      }).catch(function () { if (err) err.textContent = t("notReachable"); });
+    });
+    var pnlForm = document.getElementById("pnlForm");
+    if (pnlForm) pnlForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("pnl", pnlUrl());
     });
   }
 
@@ -6835,6 +6959,19 @@
 
   function roomClick(act) {
     if (act === "held-load") { roomLoad("held", heldUrl()); return; }
+    if (act === "exp-load") { roomLoad("expenses", expUrl()); return; }
+    if (act === "pnl-load") { roomLoad("pnl", pnlUrl()); return; }
+    if (String(act || "").indexOf("exp-approve|") === 0) {
+      roomSend("expenses", "/api/expenses",
+        { action: "approve", id: act.split("|")[1] }, expUrl());
+      return;
+    }
+    if (String(act || "").indexOf("exp-reject|") === 0) {
+      var expWhy = ledgerValue("expReason");
+      roomSend("expenses", "/api/expenses",
+        { action: "reject", id: act.split("|")[1], reason: expWhy }, expUrl());
+      return;
+    }
     if (act === "lst-load") { roomLoad("listings", "/api/listings"); return; }
     if (act === "ml-load") { roomLoad("myLists", "/api/listings?kind=mylists"); return; }
     if (act === "ml-deleted") {
@@ -7340,6 +7477,126 @@
       "</th></tr></thead><tbody>" + (rows || "<tr><td colspan='5'><div class='empty'>" +
         esc(t("emptyTitle")) + "</div></td></tr>") + "</tbody></table></div>" +
       "<p class='mut'>" + esc(d.note || "") + "</p>";
+  }
+
+  /* The operating cost register (server/expenses.js): the entries, their state,
+     the two decisions and the totals by currency. The page never adds a figure
+     itself: every number here is the server's answer. */
+  function expOut() {
+    var d = ROOM.data.expenses;
+    if (!d) return "";
+    var rights = (state.server && state.server.rights) || [];
+    var canVerify = rights.indexOf("cost:verify") !== -1;
+    var rows = (d.items || []).map(function (one) {
+      var kind = one.status === "approved" ? "good"
+        : (one.status === "rejected" ? "bad" : "warn");
+      var act = "";
+      if (one.status === "recorded" && canVerify) {
+        act = "<button class='btn mini' type='button' data-room-act='exp-approve|" +
+          esc(one.id) + "'>" + esc(t("expApprove")) + "</button> " +
+          "<button class='btn mini' type='button' data-room-act='exp-reject|" +
+          esc(one.id) + "'>" + esc(t("expReject")) + "</button>";
+      }
+      return "<tr><td><b>" + esc(one.category) + "</b><br><small>" + esc(one.id) + " · " +
+        esc(one.date) + "</small></td><td>" + esc(one.note) +
+        (one.vendor ? "<br><small>" + esc(one.vendor) + "</small>" : "") +
+        (one.ref ? "<br><small>" + esc(one.ref) + "</small>" : "") +
+        (one.rejectReason ? "<br><small class='err'>" + esc(one.rejectReason) + "</small>" : "") +
+        "</td><td>" + num(one.amount) + " " + esc(one.currency) + "</td><td>" +
+        "<span class='tag " + kind + "'>" + esc(one.status) + "</span>" +
+        (one.by ? "<br><small>" + esc(one.by) + "</small>" : "") +
+        (one.approvedBy ? "<br><small>" + esc(one.approvedBy) + "</small>" : "") +
+        "</td><td>" + act + "</td></tr>";
+    }).join("");
+    var totals = (d.totals || []).map(function (one) {
+      return "<tr><td>" + esc(one.currency) + "</td><td>" + num(one.approved) + "</td><td>" +
+        num(one.approvedCount) + "</td><td>" + num(one.pending) + "</td><td>" +
+        num(one.pendingCount) + "</td></tr>";
+    }).join("");
+    return "<p class='mut'>" + esc(String(d.note || "")) + " · " +
+      num(d.counts && d.counts.total ? d.counts.total : 0) + " · " +
+      esc(t("expApprovedTotal")) + ": " + num(d.counts ? d.counts.approved : 0) + " · " +
+      esc(t("expPending")) + ": " + num(d.counts ? d.counts.pending : 0) + "</p>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("expCategory")) +
+      "</th><th>" + esc(t("expNote")) + "</th><th>" + esc(t("expAmount")) + "</th><th>" +
+      esc(t("expStatus")) + "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='5'><div class='empty'>" + esc(t("expNoList")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("expTotals")) +
+      "</th><th>" + esc(t("expApprovedTotal")) + "</th><th>" +
+      esc(pick({ fa: "تعداد", en: "count" })) + "</th><th>" + esc(t("expPending")) +
+      "</th><th>" + esc(pick({ fa: "تعداد", en: "count" })) + "</th></tr></thead><tbody>" +
+      (totals || "<tr><td colspan='5'><div class='empty'>" + esc(t("expNoList")) +
+        "</div></td></tr>") + "</tbody></table></div>";
+  }
+
+  /* The profit statement (server/pnl.js): the income of the period, its costs and
+     rewards, the owner's share, and the liabilities beside it. Every figure is
+     the server's; the page only lays them out. */
+  function pnlOut() {
+    var d = ROOM.data.pnl;
+    if (!d) return "";
+    var rows = (d.currencies || []).map(function (one) {
+      return "<tr><td><b>" + esc(one.currency) + "</b></td><td>" + num(one.collected) +
+        "</td><td>" + num(one.deductions) + "</td><td>" + num(one.netIncome) +
+        "</td><td>" + num(one.operating) + "</td><td>" + num(one.rewardsApproved) +
+        "</td><td>" + num(one.rewardsPaid) + "</td><td><b>" + num(one.netProfit) +
+        "</b></td><td><b>" + num(one.ownerShare) + "</b></td></tr>";
+    }).join("");
+    var liabilities = (d.liabilities && d.liabilities.currencies) || [];
+    var owed = liabilities.map(function (one) {
+      return "<tr><td><b>" + esc(one.currency) + "</b></td><td>" + num(one.cheques) +
+        "</td><td>" + num(one.receivables) + "</td><td>" + num(one.payables) + "</td><td>" +
+        num(one.incoming) + "</td><td>" + num(one.outgoing) + "</td><td>" +
+        num(one.net) + "</td></tr>";
+    }).join("");
+    return "<p class='mut'>" + esc(d.from) + " → " + esc(d.to) + " · " + esc(t("days")) +
+      ": " + num(d.days) + "</p>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("expCurrency")) +
+      "</th><th>" + esc(t("pnlCollected")) + "</th><th>" + esc(t("pnlDeductions")) +
+      "</th><th>" + esc(t("pnlNetIncome")) + "</th><th>" + esc(t("pnlOperating")) +
+      "</th><th>" + esc(t("pnlRewards")) + "</th><th>" + esc(t("pnlRewardsPaid")) +
+      "</th><th>" + esc(t("pnlNetProfit")) + "</th><th>" + esc(t("pnlOwnerShare")) +
+      "</th></tr></thead><tbody>" + (rows || "<tr><td colspan='9'><div class='empty'>" +
+        esc(t("pnlNoData")) + "</div></td></tr>") + "</tbody></table></div>" +
+      "<p class='mut'>" + esc(String(d.formula || "")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("pnlLiabilities")) +
+      "</h2><small>" + esc(t("pnlAt")) + " " +
+      esc(d.liabilities && d.liabilities.at ? d.liabilities.at : "") + "</small></div>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("expCurrency")) +
+      "</th><th>" + esc(t("pnlCheques")) + "</th><th>" + esc(t("pnlReceivables")) +
+      "</th><th>" + esc(t("pnlPayables")) + "</th><th>" + esc(t("pnlIncoming")) +
+      "</th><th>" + esc(t("pnlOutgoing")) + "</th><th>" + esc(t("pnlNet")) +
+      "</th></tr></thead><tbody>" + (owed || "<tr><td colspan='7'><div class='empty'>" +
+        esc(t("pnlNoData")) + "</div></td></tr>") + "</tbody></table></div>" +
+      "<p class='mut'>" + esc(String((d.liabilities && d.liabilities.note) || "")) +
+      "</p></section>";
+  }
+
+  /* The register and the statement, with the filters the server names: this page
+     never filters a money list itself. */
+  function expUrl() {
+    var query = "";
+    var category = ledgerValue("expCategoryFilter");
+    var status = ledgerValue("expStatusFilter");
+    var currency = ledgerValue("expCurrencyFilter");
+    var from = ledgerValue("expFromFilter");
+    var to = ledgerValue("expToFilter");
+    if (category) query += "category=" + encodeURIComponent(category) + "&";
+    if (status) query += "status=" + encodeURIComponent(status) + "&";
+    if (currency) query += "currency=" + encodeURIComponent(currency) + "&";
+    if (from) query += "from=" + encodeURIComponent(from) + "&";
+    if (to) query += "to=" + encodeURIComponent(to);
+    return "/api/expenses" + (query ? "?" + query.replace(/&$/, "") : "");
+  }
+
+  function pnlUrl() {
+    var query = "";
+    var from = ledgerValue("pnlFrom");
+    var to = ledgerValue("pnlTo");
+    if (from) query += "from=" + encodeURIComponent(from) + "&";
+    if (to) query += "to=" + encodeURIComponent(to);
+    return "/api/pnl" + (query ? "?" + query.replace(/&$/, "") : "");
   }
 
   function wireRooms(view) {
