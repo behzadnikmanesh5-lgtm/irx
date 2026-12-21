@@ -1456,6 +1456,7 @@ async function requestOpen(input) {
     });
     if (!change.saved) return change.result;
     if (partyId) await parties.link({ id: partyId, requestId: change.result.id,
+      requests: (doc && doc.requests) || [], deals: (doc && doc.deals) || [],
       who: who }, who);
     return { ok: true, id: change.result.id, request: change.result.request,
       version: version, storage: mode, sanctionHold: partyHeld,
@@ -1762,6 +1763,7 @@ async function acqPromote(input) {
   let party = made.party;
   if (requestId) {
     const linked = await parties.link({ id: made.party.id, requestId: requestId,
+      requests: (doc && doc.requests) || [], deals: (doc && doc.deals) || [],
       who: who }, who);
     if (linked.ok) party = linked.party;
   }
