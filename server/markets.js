@@ -103,7 +103,7 @@ async function list(input, who) {
     return { ok: false, status: 403, permission: "state:read",
       error: "this role may not read the markets" };
   }
-  const country = text(body.country, 2).toUpperCase();
+  const country = text(body.country, 20).toUpperCase();
   const path = text(body.path, 20).toLowerCase();
   const open = text(body.active, 8).toLowerCase();
   if (open && ["1", "true", "0", "false"].indexOf(open) === -1) {
@@ -160,10 +160,10 @@ async function save(input, who) {
   const id = text(body.id, 120);
   const current = id ? await load(id) : null;
   if (id && !current) return { ok: false, status: 404, error: "unknown market: " + id };
-  let country = current ? current.country : text(body.country, 2).toUpperCase();
+  let country = current ? current.country : text(body.country, 20).toUpperCase();
   let path = current ? current.path : text(body.path, 20).toLowerCase();
   if (current) {
-    if (given(body, "country") && text(body.country, 2).toUpperCase() !== current.country) {
+    if (given(body, "country") && text(body.country, 20).toUpperCase() !== current.country) {
       return { ok: false, status: 400,
         error: "a market's country stays as it was; add another market instead" };
     }
@@ -179,7 +179,7 @@ async function save(input, who) {
       return { ok: false, status: 400, error: "the trade path is one of: " + PATHS.join(", ") };
     }
   }
-  const currency = given(body, "currency") ? text(body.currency, 3).toUpperCase()
+  const currency = given(body, "currency") ? text(body.currency, 20).toUpperCase()
     : (current ? current.currency : "USD");
   if (!/^[A-Z]{3}$/.test(currency)) {
     return { ok: false, status: 400, error: "the currency is a three-letter code (e.g. USD)" };
@@ -255,7 +255,7 @@ async function remove(input, who) {
    for the pair means the market stays as it was, so an older book keeps
    working and no code list decides. */
 async function closed(country, path) {
-  const wanted = text(country, 2).toUpperCase();
+  const wanted = text(country, 20).toUpperCase();
   const way = text(path, 20).toLowerCase();
   if (!wanted || !way) return null;
   const all = await every();
