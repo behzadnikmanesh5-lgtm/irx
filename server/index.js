@@ -607,8 +607,11 @@ async function serveStatic(req, res, pathname) {
 
   /* The owner's screens are not only the owner's: the right table says which role
      may open them, so a seller without `page:owner` is refused the page itself and
-     not only its link. */
-  if (OWNER_PAGES.indexOf(clean) !== -1 && !rbac.allows(roleOf(req), "page:owner")) {
+     not only its link. The command center is also the page of the held evidence
+     queue: compliance, which holds `held:read`, opens it and reads that queue. */
+  const pageRight = rbac.allows(roleOf(req), "page:owner") ||
+    (clean === "/irx-command.html" && rbac.allows(roleOf(req), "held:read"));
+  if (OWNER_PAGES.indexOf(clean) !== -1 && !pageRight) {
     res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
     res.end("Forbidden: this role may not open this page");
     return;
@@ -2595,7 +2598,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
-    const docWho = { id: actorName(req), role: roleOf(req) };
+    const docWho = personOf(req);
     if (req.method === "GET") {
       if (refuses(req, res, "doc:read")) return;
       const raw = String(url.searchParams.get("raw") || "").trim();
@@ -2659,6 +2662,71 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the document could not be changed:", err.message);
       sendJSON(res, 500, { ok: false, error: "the document could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the held evidence of the bypass scan: one queue over the messages,
+     the negotiation messages, the contract versions, the documents (and their
+     images) and the disclosures the scan held for review, with its filter by
+     kind and by sign. Only the owner, the manager and compliance read it
+     (`held:read`); the same three release or reject one held record, with its
+     reason when rejected, and the decision is written in the Audit trail. ---- */
+  if (pathname === "/api/held") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "held:read")) return;
+    const heldWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.heldList({
+          kind: String(url.searchParams.get("kind") || "").trim(),
+          flag: String(url.searchParams.get("flag") || "").trim(),
+          who: heldWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the held evidence could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the held evidence could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let heldBody = null;
+    try {
+      const rawHeld = await readBody(req);
+      heldBody = rawHeld ? JSON.parse(rawHeld) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    if (String((heldBody && heldBody.action) || "") !== "review") {
+      sendJSON(res, 400, { ok: false, error: "action must be review" });
+      return;
+    }
+    const heldShared = Object.assign({}, heldBody, { who: heldWho });
+    try {
+      const made = await store.heldReview(heldShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the held evidence could not be reviewed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the held evidence could not be reviewed" });
     }
     return;
   }
@@ -3310,7 +3378,23 @@ async function handler(req, res) {
         commission: truth.commission, dealCommission: truth.dealCommission,
         differs: differs });
     }
-    const out = report.summary(scoped.data, snap, truths);
+    /* The held evidence of the bypass scan belongs to the three roles that
+       hold it (`held:read`): the report then names the counts by kind and by
+       sign and lists the held records, narrowed by the kind and the sign the
+       caller names. Any other role's report says the block is withheld. */
+    let held = null;
+    if (rbac.allows(roleOf(req), "held:read")) {
+      try {
+        const listed = await store.heldList({
+          kind: String(url.searchParams.get("kind") || "").trim(),
+          flag: String(url.searchParams.get("flag") || "").trim(),
+          who: personOf(req) });
+        if (listed && listed.ok) held = listed;
+      } catch (err) {
+        held = null;
+      }
+    }
+    const out = report.summary(scoped.data, snap, truths, held);
     out.withheld = scoped.withheld;
     if (format === "json") {
       out.commissionTruthRows = truths;

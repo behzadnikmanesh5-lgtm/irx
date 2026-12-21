@@ -2699,15 +2699,19 @@ async function round40Test() {
     const heldMsg2 = await askR("/api/message", { method: "POST", headers: owner,
       body: JSON.stringify({ fa: "ایمیل من a@b.example", en: "My email is a@b.example",
         chat: "12345", channel: "telegram", requestId: "round40-hold-2" }) });
-    const rejected = await act("message-review", { id: heldMsg2.body.id, decision: "reject" });
+    const rejectNoReason = await act("message-review", { id: heldMsg2.body.id, decision: "reject" });
+    const rejected = await act("message-review", { id: heldMsg2.body.id, decision: "reject",
+      reason: "round 40: a private e-mail" });
     const stateRejected = await contactsState();
     const rejectedRow = stateRejected.messages.filter(function (one) {
       return one.id === heldMsg2.body.id;
     })[0] || {};
-    ok("a rejected message stays out of the outbox and is recorded as rejected",
-      heldMsg2.body.held === true && rejected.status === 200 &&
-      stateRejected.outbox.length === 1 && rejectedRow.rejected === true &&
-      rejectedRow.held === false);
+    ok("a rejected message needs its reason, stays out of the outbox and is recorded as rejected",
+      heldMsg2.body.held === true && rejectNoReason.status === 400 &&
+      rejected.status === 200 && stateRejected.outbox.length === 1 &&
+      rejectedRow.rejected === true && rejectedRow.held === false &&
+      rejectedRow.reviewReason === "round 40: a private e-mail",
+      JSON.stringify([rejectNoReason.status, rejected.status, rejectedRow.held]));
 
     /* ---- the negotiation room: one thread per case and supplier ---- */
     const salesCase = await askR("/api/requests", { method: "POST", headers: sales,
@@ -2982,6 +2986,385 @@ async function round40Test() {
       }),
       JSON.stringify([ctrRevise.status, ctrFinalTwo.status, ctrArchive.status,
         ctrArchiveTwice.status, ctrReviseArchived.status]));
+
+    /* ---- round 67: the one bypass scan, the held evidence queue and its
+       review over HTTP: a message, a negotiation message, a contract version
+       and a document whose text, file name, text metadata or body carries a
+       way to reach someone round IRX. Only the owner, the manager and
+       compliance read the queue and decide; the kinds the API accepts are
+       declared and an unknown image type is refused with 400. ---- */
+    const heldLogo = await askR("/api/message", { method: "POST", headers: owner,
+      body: JSON.stringify({ fa: "لوگو و ایمیل ما: round67.owner@example.com",
+        en: "Our logo and mail: round67.owner@example.com", chat: "12345",
+        channel: "telegram", requestId: "round67-hold-logo" }) });
+    const heldLogoId = String((heldLogo.body && heldLogo.body.id) || "");
+    const heldAnon = await askR("/api/held");
+    const heldSalesGet = await askR("/api/held", { headers: { cookie: sales.cookie } });
+    const heldOwnerGet = await askR("/api/held", { headers: { cookie: owner.cookie } });
+    const heldItems = (heldOwnerGet.body && heldOwnerGet.body.items) || [];
+    const heldQueueRow = heldItems.filter(function (one) { return one.id === heldLogoId; })[0] || {};
+    ok("the held evidence queue is refused without a session and to sales, and the owner reads the held message with its signs and where they were found",
+      heldAnon.status === 401 && heldSalesGet.status === 403 &&
+      heldOwnerGet.status === 200 && heldOwnerGet.body.ok === true &&
+      heldLogo.status === 200 && heldLogo.body.held === true &&
+      heldLogo.body.flags && heldLogo.body.flags.logo === true &&
+      heldLogo.body.flags.email === true && heldLogo.body.queued === false &&
+      (heldOwnerGet.body.kinds || []).length === 5 &&
+      heldOwnerGet.body.kinds.indexOf("messages") !== -1 &&
+      heldOwnerGet.body.flags.indexOf("logo") !== -1 &&
+      heldOwnerGet.body.flags.indexOf("price") !== -1 &&
+      heldQueueRow.kind === "messages" && heldQueueRow.flags && heldQueueRow.flags.logo === true &&
+      heldQueueRow.flags.email === true && heldQueueRow.sources && heldQueueRow.sources.text &&
+      heldQueueRow.sources.text.indexOf("logo") !== -1 &&
+      heldQueueRow.sources.text.indexOf("email") !== -1 &&
+      typeof heldOwnerGet.body.total === "number" && heldOwnerGet.body.total >= 1 &&
+      heldOwnerGet.body.byFlag && heldOwnerGet.body.byFlag.logo >= 1,
+      JSON.stringify([heldAnon.status, heldSalesGet.status, heldOwnerGet.status,
+        heldOwnerGet.body && heldOwnerGet.body.total]).slice(0, 180));
+    const heldKindOnly = await askR("/api/held?kind=contracts", { headers: { cookie: owner.cookie } });
+    const heldLogoOnly = await askR("/api/held?flag=logo", { headers: { cookie: owner.cookie } });
+    const heldPriceOnly = await askR("/api/held?flag=price", { headers: { cookie: owner.cookie } });
+    ok("the held evidence is filtered by kind and by sign on the server",
+      heldKindOnly.status === 200 &&
+      (heldKindOnly.body.items || []).every(function (one) { return one.kind === "contracts"; }) &&
+      (heldKindOnly.body.items || []).every(function (one) { return one.id !== heldLogoId; }) &&
+      heldLogoOnly.status === 200 &&
+      (heldLogoOnly.body.items || []).some(function (one) { return one.id === heldLogoId; }) &&
+      heldPriceOnly.status === 200 &&
+      (heldPriceOnly.body.items || []).every(function (one) { return one.id !== heldLogoId; }),
+      JSON.stringify([heldKindOnly.body && heldKindOnly.body.total,
+        heldLogoOnly.body && heldLogoOnly.body.total]).slice(0, 160));
+    const heldPostSales = await askR("/api/held", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "review", kind: "messages", id: heldLogoId,
+        decision: "reject", reason: "round 67: sales" }) });
+    const heldPostNoReason = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "messages", id: heldLogoId,
+        decision: "reject" }) });
+    const heldPostBadKind = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "price", id: heldLogoId,
+        decision: "release" }) });
+    const heldPostBadAction = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "approve", kind: "messages", id: heldLogoId }) });
+    ok("the held review is the three holder roles', a rejection needs its reason, and another action or kind is refused",
+      heldPostSales.status === 403 && heldPostSales.body.permission === "held:read" &&
+      heldPostNoReason.status === 400 && heldPostBadKind.status === 400 &&
+      heldPostBadAction.status === 400,
+      JSON.stringify([heldPostSales.status, heldPostNoReason.status, heldPostBadKind.status,
+        heldPostBadAction.status]));
+    const heldPostReject = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "messages", id: heldLogoId,
+        decision: "reject", reason: "round 67: a logo in the message" }) });
+    const heldPostAgain = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "messages", id: heldLogoId,
+        decision: "release" }) });
+    const stateHeldDone = await contactsState();
+    const heldDoneRow = stateHeldDone.messages.filter(function (one) {
+      return one.id === heldLogoId;
+    })[0] || {};
+    const heldAuditGet = await askR("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
+    const heldAuditRow = ((heldAuditGet.body && heldAuditGet.body.trail) || []).filter(function (one) {
+      return one.action === "message.reject" && one.recordId === heldLogoId;
+    })[0] || {};
+    ok("the held message is rejected once with its reason, leaves the queue and the decision is written in the Audit trail",
+      heldPostReject.status === 200 && heldPostReject.body.ok === true &&
+      heldPostReject.body.decision === "reject" &&
+      heldPostReject.body.answer && heldPostReject.body.answer.decision === "reject" &&
+      heldPostAgain.status === 400 &&
+      heldDoneRow.held === false && heldDoneRow.rejected === true &&
+      heldDoneRow.reviewReason === "round 67: a logo in the message" &&
+      heldDoneRow.reviewedBy === "USR-OWNER" &&
+      heldAuditRow.action === "message.reject" && heldAuditRow.role === "owner" &&
+      heldAuditRow.actor === "USR-OWNER",
+      JSON.stringify([heldPostReject.status, heldPostAgain.status, heldDoneRow]).slice(0, 200));
+    const heldAfterReject = await askR("/api/held?flag=logo", { headers: { cookie: owner.cookie } });
+    ok("the rejected message leaves the held evidence queue",
+      heldAfterReject.status === 200 && (heldAfterReject.body.items || []).every(function (one) {
+        return one.id !== heldLogoId;
+      }));
+
+    /* a held negotiation message through the same queue */
+    const queueNeg = await askR("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "open", requestId: caseId, supplierId: "SUP-2" }) });
+    const queueNegId = String((queueNeg.body && queueNeg.body.negotiation &&
+      queueNeg.body.negotiation.id) || "");
+    const queueNegPost = await askR("/api/negotiations", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "post", id: queueNegId, side: "supplier",
+        account: "@round67_sup", channel: "telegram",
+        text: "mail us at round67.neg@example.com", requestId: "r67-neg-1" }) });
+    const queueNegEvent = String((queueNegPost.body && queueNegPost.body.event &&
+      queueNegPost.body.event.id) || "");
+    const queueNegList = await askR("/api/held?kind=negotiations&flag=email",
+      { headers: { cookie: owner.cookie } });
+    const queueNegRow = (queueNegList.body && queueNegList.body.items || []).filter(function (one) {
+      return one.id === queueNegEvent;
+    })[0] || {};
+    ok("a negotiation message with an e-mail is held and listed under its record and signs",
+      queueNeg.status === 200 && queueNegPost.status === 200 &&
+      queueNegPost.body.held === true && queueNegPost.body.flags.email === true &&
+      queueNegList.status === 200 && queueNegRow.kind === "negotiations" &&
+      queueNegRow.recordId === queueNegId && queueNegRow.flags.email === true &&
+      queueNegRow.sources && queueNegRow.sources.text &&
+      queueNegRow.sources.text.indexOf("email") !== -1,
+      JSON.stringify([queueNeg.status, queueNegPost.body && queueNegPost.body.held,
+        queueNegRow]).slice(0, 200));
+    const queueNegSales = await askR("/api/held", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "review", kind: "negotiations", id: queueNegEvent,
+        decision: "release" }) });
+    const queueNegReject = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "negotiations", id: queueNegEvent,
+        decision: "reject", reason: "round 67: reached outside the room" }) });
+    ok("the held negotiation message is rejected once by the owner and the audit line names it",
+      queueNegSales.status === 403 &&
+      queueNegReject.status === 200 && queueNegReject.body.ok === true &&
+      queueNegReject.body.kind === "negotiations" &&
+      queueNegReject.body.event && queueNegReject.body.event.held === false &&
+      queueNegReject.body.event.decision === "reject" &&
+      Array.isArray(queueNegReject.body.audit) &&
+      queueNegReject.body.audit[0].action === "negotiation.reject",
+      JSON.stringify([queueNegSales.status, queueNegReject.status,
+        queueNegReject.body && queueNegReject.body.event]).slice(0, 200));
+
+    /* a held contract version through the same queue: the digest never moves */
+    const queueCtr = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", requestId: caseId, supplierId: "SUP-2",
+        kind: "contract", title: "Round 67 held contract", amount: 800, currency: "USD",
+        terms: ["FOB Bandar Abbas"], text: "questions: call +98 912 000 7777" }) });
+    const queueCtrId = String((queueCtr.body && queueCtr.body.contract &&
+      queueCtr.body.contract.id) || "");
+    const queueCtrFinal = await askR("/api/contracts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "finalize", id: queueCtrId }) });
+    const queueCtrSha = String((queueCtrFinal.body && queueCtrFinal.body.contract &&
+      queueCtrFinal.body.contract.sha256) || "");
+    const queueCtrList = await askR("/api/held?kind=contracts&flag=phone",
+      { headers: { cookie: owner.cookie } });
+    const queueCtrListed = (queueCtrList.body && queueCtrList.body.items || []).some(function (one) {
+      return one.id === queueCtrId && one.flags.phone === true &&
+        one.sources && one.sources.text && one.sources.text.indexOf("phone") !== -1;
+    });
+    const queueCtrNoReason = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "contracts", id: queueCtrId,
+        decision: "reject" }) });
+    const queueCtrReject = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "contracts", id: queueCtrId,
+        decision: "reject", reason: "round 67: a phone in the text" }) });
+    const queueCtrRead = await askR("/api/contracts?id=" + encodeURIComponent(queueCtrId),
+      { headers: { cookie: owner.cookie } });
+    ok("the held contract is rejected once through the queue, needs its reason and its digest never moves",
+      queueCtr.status === 200 && queueCtr.body.contract.held === true &&
+      queueCtrFinal.status === 200 && queueCtrSha.length === 64 &&
+      queueCtrList.status === 200 && queueCtrListed === true &&
+      queueCtrNoReason.status === 400 &&
+      queueCtrReject.status === 200 && queueCtrReject.body.ok === true &&
+      queueCtrReject.body.kind === "contracts" &&
+      queueCtrReject.body.contract.held === false &&
+      queueCtrReject.body.contract.sha256 === queueCtrSha &&
+      Array.isArray(queueCtrReject.body.audit) &&
+      queueCtrReject.body.audit[0].action === "contract.reject" &&
+      queueCtrRead.status === 200 &&
+      queueCtrRead.body.contract.review.decision === "reject",
+      JSON.stringify([queueCtr.status, queueCtrNoReason.status, queueCtrReject.status,
+        queueCtrRead.body && queueCtrRead.body.contract && queueCtrRead.body.contract.held]).slice(0, 200));
+
+    /* the document types the API declares, and the document held by its body,
+       its file name and its image metadata */
+    const docTypesGet = await askR("/api/documents", { headers: { cookie: owner.cookie } });
+    const docSupported = (docTypesGet.body && docTypesGet.body.supported) || {};
+    ok("the documents API declares the image types it accepts and names TIFF and HEIC as not accepted yet",
+      docTypesGet.status === 200 && Array.isArray(docSupported.mime) &&
+      docSupported.mime.indexOf("application/pdf") !== -1 &&
+      docSupported.mime.indexOf("image/jpeg") !== -1 &&
+      Array.isArray(docSupported.images) &&
+      docSupported.images.indexOf("image/jpeg") !== -1 &&
+      docSupported.images.indexOf("image/png") !== -1 &&
+      docSupported.images.indexOf("image/webp") !== -1 &&
+      docSupported.images.indexOf("image/gif") !== -1 &&
+      Array.isArray(docSupported.notAccepted) &&
+      docSupported.notAccepted.indexOf("image/tiff") !== -1 &&
+      docSupported.notAccepted.indexOf("image/heic") !== -1 &&
+      docSupported.notAccepted.indexOf("image/heif") !== -1 &&
+      docSupported.maxBytes === 256 * 1024,
+      JSON.stringify(docSupported).slice(0, 200));
+    const tiffDoc = await askR("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 67 TIFF", kind: "other",
+        dealId: "DEAL-R67", fileName: "scan.tiff", mime: "image/tiff",
+        data: Buffer.from("II*\u0000", "latin1").toString("base64") }) });
+    ok("an unknown image type is refused with 400 and the accepted types are named",
+      tiffDoc.status === 400 && tiffDoc.body.ok === false &&
+      String(tiffDoc.body.error || "").indexOf("image/jpeg") >= 0,
+      JSON.stringify([tiffDoc.status, tiffDoc.body && tiffDoc.body.error]).slice(0, 160));
+    const bodyDocHttp = await askR("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 67 lab report", kind: "other",
+        dealId: "DEAL-R67", fileName: "lab-r67.txt", mime: "text/plain",
+        data: Buffer.from("Call +98 912 345 6789 before Thursday", "utf8").toString("base64") }) });
+    const bodyDocHttpId = String((bodyDocHttp.body && bodyDocHttp.body.document &&
+      bodyDocHttp.body.document.id) || "");
+    const bodyDocHttpSha = String((bodyDocHttp.body && bodyDocHttp.body.document &&
+      bodyDocHttp.body.document.file && bodyDocHttp.body.document.file.sha256) || "");
+    ok("a document with a phone in its body is held and its body is named",
+      bodyDocHttp.status === 200 && bodyDocHttp.body.document.held === true &&
+      bodyDocHttp.body.document.flags.phone === true &&
+      bodyDocHttp.body.document.sources && bodyDocHttp.body.document.sources.body &&
+      bodyDocHttp.body.document.sources.body.indexOf("phone") !== -1,
+      JSON.stringify([bodyDocHttp.status, bodyDocHttp.body.document &&
+        bodyDocHttp.body.document.sources]).slice(0, 180));
+    const nameDocHttp = await askR("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 67 terms", kind: "contract",
+        partyId: "PTY-R67", fileName: "terms-r67.buyer@example.com.pdf",
+        mime: "application/pdf", data: Buffer.from("%PDF-1.4 terms", "latin1").toString("base64") }) });
+    const nameDocHttpId = String((nameDocHttp.body && nameDocHttp.body.document &&
+      nameDocHttp.body.document.id) || "");
+    ok("a document with an e-mail in its file name is held and its file name is named",
+      nameDocHttp.status === 200 && nameDocHttp.body.document.held === true &&
+      nameDocHttp.body.document.flags.email === true &&
+      nameDocHttp.body.document.sources && nameDocHttp.body.document.sources.fileName &&
+      nameDocHttp.body.document.sources.fileName.indexOf("email") !== -1,
+      JSON.stringify([nameDocHttp.status, nameDocHttp.body.document &&
+        nameDocHttp.body.document.sources]).slice(0, 180));
+    const pngHead = function (type, data) {
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(data.length, 0);
+      head.write(type, 4, 4, "ascii");
+      return Buffer.concat([head, data, Buffer.alloc(4, 1)]);
+    };
+    const pngDoc = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngHead("IHDR", Buffer.alloc(13, 2)),
+      pngHead("tEXt", Buffer.from("Author\u0000camera.buyer@example.com", "latin1")),
+      pngHead("IEND", Buffer.alloc(0))]);
+    const metaDocHttp = await askR("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 67 receipt", kind: "receipt",
+        dealId: "DEAL-R67", fileName: "receipt-r67.png", mime: "image/png",
+        data: pngDoc.toString("base64") }) });
+    const metaDocHttpId = String((metaDocHttp.body && metaDocHttp.body.document &&
+      metaDocHttp.body.document.id) || "");
+    const metaRawHttp = await askR("/api/documents?raw=" + encodeURIComponent(metaDocHttpId),
+      { headers: { cookie: owner.cookie } });
+    ok("an image whose text metadata carries an e-mail is held by its metadata, and the metadata is taken off before it is kept",
+      metaDocHttp.status === 200 && metaDocHttp.body.document.held === true &&
+      metaDocHttp.body.document.file.withoutMetadata === true &&
+      metaDocHttp.body.document.flags.email === true &&
+      metaDocHttp.body.document.sources && metaDocHttp.body.document.sources.metadata &&
+      metaDocHttp.body.document.sources.metadata.indexOf("email") !== -1 &&
+      metaRawHttp.status === 200 && metaRawHttp.text.indexOf("Author") === -1 &&
+      metaRawHttp.text.indexOf("camera.buyer@example.com") === -1,
+      JSON.stringify([metaDocHttp.status, metaDocHttp.body.document &&
+        metaDocHttp.body.document.sources]).slice(0, 180));
+    const heldDocList = await askR("/api/held?kind=documents&flag=email",
+      { headers: { cookie: owner.cookie } });
+    const heldDocRow = (heldDocList.body && heldDocList.body.items || []).filter(function (one) {
+      return one.id === metaDocHttpId;
+    })[0] || {};
+    ok("the document held by its metadata is listed in the held evidence queue with its source",
+      heldDocList.status === 200 && heldDocRow.kind === "documents" &&
+      heldDocRow.flags.email === true && heldDocRow.sources &&
+      heldDocRow.sources.metadata &&
+      heldDocRow.sources.metadata.indexOf("email") !== -1,
+      JSON.stringify(heldDocRow).slice(0, 200));
+    const docReviewSales = await askR("/api/held", { method: "POST", headers: sales,
+      body: JSON.stringify({ action: "review", kind: "documents", id: bodyDocHttpId,
+        decision: "release" }) });
+    const docReviewNoReason = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "documents", id: bodyDocHttpId,
+        decision: "reject" }) });
+    const docReviewReject = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "documents", id: bodyDocHttpId,
+        decision: "reject", reason: "round 67: a phone in the body" }) });
+    const docReviewAgain = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "documents", id: bodyDocHttpId,
+        decision: "release" }) });
+    const docRelease = await askR("/api/held", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "review", kind: "documents", id: nameDocHttpId,
+        decision: "release" }) });
+    const docRejectedRead = await askR("/api/documents?deal=DEAL-R67",
+      { headers: { cookie: owner.cookie } });
+    const docRejectedRow = (docRejectedRead.body && docRejectedRead.body.documents || []).filter(function (one) {
+      return one.id === bodyDocHttpId;
+    })[0] || {};
+    ok("the held document is rejected once through the queue with its reason, and the digest never moves",
+      docReviewSales.status === 403 && docReviewSales.body.permission === "held:read" &&
+      docReviewNoReason.status === 400 && docReviewReject.status === 200 &&
+      docReviewReject.body.ok === true && docReviewReject.body.kind === "documents" &&
+      docReviewReject.body.document.held === false &&
+      docReviewReject.body.document.review.decision === "reject" &&
+      docReviewReject.body.document.file.sha256 === bodyDocHttpSha &&
+      Array.isArray(docReviewReject.body.audit) &&
+      docReviewReject.body.audit[0].action === "document.reject" &&
+      docReviewAgain.status === 409 &&
+      docRejectedRow.held === false &&
+      docRejectedRow.review.reason === "round 67: a phone in the body",
+      JSON.stringify([docReviewSales.status, docReviewNoReason.status, docReviewReject.status,
+        docReviewAgain.status]).slice(0, 180));
+    const heldDocAfterRelease = await askR("/api/held?kind=documents",
+      { headers: { cookie: owner.cookie } });
+    ok("the held document is released through the queue with its audit line and leaves it",
+      docRelease.status === 200 && docRelease.body.ok === true &&
+      docRelease.body.kind === "documents" &&
+      docRelease.body.document.held === false &&
+      Array.isArray(docRelease.body.audit) &&
+      docRelease.body.audit[0].action === "document.release" &&
+      heldDocAfterRelease.status === 200 &&
+      (heldDocAfterRelease.body.items || []).every(function (one) {
+        return one.id !== nameDocHttpId && one.id !== bodyDocHttpId;
+      }) &&
+      (heldDocAfterRelease.body.items || []).some(function (one) {
+        return one.id === metaDocHttpId;
+      }),
+      JSON.stringify([docRelease.status, heldDocAfterRelease.body &&
+        (heldDocAfterRelease.body.items || []).map(function (one) { return one.id; })]).slice(0, 180));
+
+    /* the report names the held evidence for the three holder roles and the
+       CSV counts it, without the held words; any other role is told it is
+       withheld */
+    const heldReportOwner = await askR("/api/report", { headers: { cookie: owner.cookie } });
+    const heldReportBlock = (heldReportOwner.body && heldReportOwner.body.held) || {};
+    const heldReportItem = (heldReportBlock.items || []).filter(function (one) {
+      return one.id === metaDocHttpId;
+    })[0] || {};
+    ok("the owner's report names the held evidence by kind and sign, never the held words",
+      heldReportOwner.status === 200 && heldReportBlock.total >= 1 &&
+      heldReportBlock.byKind && heldReportBlock.byKind.documents >= 1 &&
+      heldReportBlock.byFlag && heldReportBlock.byFlag.email >= 1 &&
+      heldReportItem.kind === "documents" && heldReportItem.flags.email === true &&
+      heldReportItem.sources && heldReportItem.sources.metadata &&
+      heldReportItem.sources.metadata.indexOf("email") !== -1 &&
+      heldReportItem.title === undefined && heldReportItem.text === undefined &&
+      heldReportOwner.text.indexOf("Round 67 receipt") === -1 &&
+      heldReportOwner.text.indexOf("camera.buyer@example.com") === -1 &&
+      heldReportOwner.text.indexOf("@") === -1,
+      JSON.stringify(heldReportItem).slice(0, 200));
+    const heldReportCsv = await askR("/api/report?format=csv",
+      { headers: { cookie: owner.cookie, "x-irx-csrf": "1" } });
+    ok("the CSV report counts the held evidence by kind and sign and carries no held words",
+      heldReportCsv.status === 200 &&
+      heldReportCsv.text.indexOf("held,byKind.documents,") >= 0 &&
+      heldReportCsv.text.indexOf("held,byFlag.email,") >= 0 &&
+      heldReportCsv.text.indexOf("held,items.count,") >= 0 &&
+      heldReportCsv.text.indexOf("Round 67 receipt") === -1 &&
+      heldReportCsv.text.indexOf("camera.buyer@example.com") === -1,
+      heldReportCsv.text.slice(0, 120));
+    const heldReportSales = await askR("/api/report", { headers: { cookie: sales.cookie } });
+    ok("a role without held:read reads the report with the held block withheld",
+      heldReportSales.status === 200 &&
+      heldReportSales.body.held && heldReportSales.body.held.withheld === true &&
+      heldReportSales.body.held.permission === "held:read" &&
+      heldReportSales.body.held.items === undefined,
+      JSON.stringify(heldReportSales.body && heldReportSales.body.held).slice(0, 160));
+    const heldReportFiltered = await askR("/api/report?kind=documents&flag=email",
+      { headers: { cookie: owner.cookie } });
+    const heldReportNoKind = await askR("/api/report?kind=messages",
+      { headers: { cookie: owner.cookie } });
+    ok("the report narrows its held block by the kind and the sign the caller names",
+      heldReportFiltered.status === 200 &&
+      heldReportFiltered.body.held && heldReportFiltered.body.held.total >= 1 &&
+      (heldReportFiltered.body.held.items || []).every(function (one) {
+        return one.kind === "documents";
+      }) &&
+      heldReportNoKind.status === 200 &&
+      heldReportNoKind.body.held && heldReportNoKind.body.held.total === 0 &&
+      (heldReportNoKind.body.held.items || []).length === 0 &&
+      heldReportNoKind.body.held.byFlag && heldReportNoKind.body.held.byFlag.email === 0,
+      JSON.stringify([heldReportFiltered.body && heldReportFiltered.body.held &&
+        heldReportFiltered.body.held.total, heldReportNoKind.body && heldReportNoKind.body.held &&
+        heldReportNoKind.body.held.total]).slice(0, 160));
 
     /* ---- the market data store: a CSV import with review and owner approval ---- */
     const mktHead = "product,kindClass,value,currency,unit,sourceId,publishedAt,fetchedAt,supplierRef,validUntil\n";

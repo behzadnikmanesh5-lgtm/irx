@@ -65,6 +65,7 @@ const PERMISSIONS = [
   "doc:read",          // /api/documents — the Document Center metadata and its raw file
   "doc:write",         // attaching a document and uploading a new version
   "doc:verify",        // marking a document verified or rejected, with its reason
+  "held:read",         // /api/held — the held evidence of the bypass scan and its review
   "assistant:use"     // /api/assistant, /api/translate — the owner's model key
 ];
 
@@ -82,7 +83,7 @@ const ROLES = {
     "quote:read", "assistant:use", "account:read", "records:all",
     "cost:read", "cost:write", "cost:verify", "cost:final", "margin:read",
     "rate:read", "rate:write", "rep:read", "rep:write", "party:read", "party:write",
-    "doc:read", "doc:write", "doc:verify",
+    "doc:read", "doc:write", "doc:verify", "held:read",
     "service:read", "service:write", "service:approve", "service:award"
   ] },
 
@@ -117,7 +118,8 @@ const ROLES = {
   compliance: { fa: "انطباق و ریسک", en: "Compliance", permissions: [
     "state:read", "audit:read", "report:read", "docs:read", "intake:read",
     "backup:read", "quote:read", "outbox:read", "account:read",
-    "cost:read", "rate:read", "records:all", "party:read", "doc:read", "doc:verify"
+    "cost:read", "rate:read", "records:all", "party:read", "doc:read", "doc:verify",
+    "held:read"
   ] },
 
   /* Finance: the cost file, its verification and the final offer, the commission
@@ -235,6 +237,10 @@ const ROUTES = [
   ["POST", "/api/invoices", "cost:write"],
   ["GET", "/api/documents", "doc:read"],
   ["POST", "/api/documents", "doc:write"],
+  /* The held evidence of the bypass scan: only the owner, the manager and
+     compliance read the queue and release or reject a held record. */
+  ["GET", "/api/held", "held:read"],
+  ["POST", "/api/held", "held:read"],
   ["GET", "/api/rates", "rate:read"],
   ["POST", "/api/rates", "rate:write"],
   ["GET", "/api/reps", "rep:read"],

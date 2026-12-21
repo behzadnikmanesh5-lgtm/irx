@@ -27,12 +27,17 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
+const bypass = require("./bypass.js");
 
 const PREFIX = "irx:doc:";
 const KINDS = ["contract", "invoice", "certificate", "receipt", "other"];
 const STATUSES = ["pending", "verified", "rejected", "superseded"];
 const MIME = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif",
   "text/plain"];
+/* The image types this file reads and keeps without their metadata. Any other
+   image type — TIFF, HEIC, HEIF — is named as not accepted, never half-kept. */
+const IMAGES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const NOT_ACCEPTED = ["image/tiff", "image/heic", "image/heif"];
 const MAX_BYTES = 256 * 1024;
 const VERIFIERS = ["owner", "manager", "compliance"];
 const KEEP = 200;
@@ -133,6 +138,12 @@ function view(record) {
     file: { name: record.file.name, mime: record.file.mime,
       bytes: record.file.bytes, sha256: record.file.sha256,
       withoutMetadata: Boolean(record.file.withoutMetadata) },
+    /* The bypass scan of the file: whether it is held for review, the signs
+       that were found and the parts that carried them. */
+    held: Boolean(record.held), flags: record.flags || null,
+    sources: record.sources || null,
+    review: record.review && typeof record.review === "object"
+      ? Object.assign({}, record.review) : null,
     by: record.by, at: record.at, updated: record.updated, verifiedBy: record.verifiedBy || "",
     verifiedAt: record.verifiedAt || 0,
     history: (record.history || []).slice(0, 20) };
@@ -141,6 +152,18 @@ function view(record) {
 function denied(permission) {
   return { ok: false, status: 403, permission: permission,
     error: "this role may not " + permission };
+}
+
+/* The file types this API accepts, as one answer a page can show instead of a
+   list written twice: the whole allow-list, the image types among it, the types
+   whose metadata is taken off before the file is kept, and the image types that
+   are named as not accepted yet (TIFF, HEIC, HEIF). */
+function types() {
+  return { mime: MIME.slice(),
+    images: MIME.filter(function (one) { return one.indexOf("image/") === 0; }),
+    documents: MIME.filter(function (one) { return one.indexOf("image/") !== 0; }),
+    stripped: IMAGES.slice(), notAccepted: NOT_ACCEPTED.slice(),
+    maxBytes: MAX_BYTES };
 }
 
 async function list(input) {
@@ -155,7 +178,8 @@ async function list(input) {
     if (partyId && one.partyId !== partyId) return false;
     return true;
   }).sort(function (left, right) { return Number(right.at || 0) - Number(left.at || 0); });
-  return { ok: true, storage: mode(), documents: rows.slice(0, KEEP).map(view) };
+  return { ok: true, storage: mode(), supported: types(),
+    documents: rows.slice(0, KEEP).map(view) };
 }
 
 /* The metadata an image carries is taken off before it is kept: a JPEG loses its
@@ -164,7 +188,7 @@ async function list(input) {
    so the camera, the place, the time and the author do not travel with the file
    to a page or a download. The pixels are untouched; anything this file cannot
    read with confidence is left exactly as it arrived. */
-function stripJpeg(buffer) {
+function stripJpeg(buffer, sink) {
   if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return buffer;
   const parts = [buffer.slice(0, 2)];
   let at = 2;
@@ -177,6 +201,7 @@ function stripJpeg(buffer) {
     const end = at + 2 + length;
     /* APP1 is EXIF or XMP: the one segment that names the camera and the place. */
     if (marker !== 0xe1) parts.push(buffer.slice(at, end));
+    else if (sink) sink.push(buffer.slice(at, end));
     at = end;
   }
   if (at < buffer.length) parts.push(buffer.slice(at));
@@ -185,7 +210,7 @@ function stripJpeg(buffer) {
 
 const PNG_METADATA = ["tEXt", "iTXt", "zTXt", "eXIf"];
 
-function stripPng(buffer) {
+function stripPng(buffer, sink) {
   if (buffer.length < 8 || buffer.readUInt32BE(0) !== 0x89504e47) return buffer;
   const parts = [buffer.slice(0, 8)];
   let at = 8;
@@ -195,6 +220,7 @@ function stripPng(buffer) {
     if (end > buffer.length) return buffer;
     const type = buffer.toString("ascii", at + 4, at + 8);
     if (PNG_METADATA.indexOf(type) === -1) parts.push(buffer.slice(at, end));
+    else if (sink) sink.push(buffer.slice(at, end));
     at = end;
     if (type === "IEND") break;
   }
@@ -210,7 +236,7 @@ function stripPng(buffer) {
    other chunk (the image itself, its alpha, its colour profile) stays byte for
    byte. A container whose size does not match its bytes, or a chunk that runs
    past the end, is left exactly as it arrived. */
-function stripWebp(buffer) {
+function stripWebp(buffer, sink) {
   if (buffer.length < 12 || buffer.toString("ascii", 0, 4) !== "RIFF" ||
       buffer.toString("ascii", 8, 12) !== "WEBP") return buffer;
   const end = buffer.readUInt32LE(4) + 8;
@@ -224,6 +250,7 @@ function stripWebp(buffer) {
     const next = at + 8 + length + (length % 2);
     if (next > end) return buffer;
     if (name === "EXIF" || name === "XMP ") {
+      if (sink) sink.push(buffer.slice(at, next));
       changed = true;
       at = next;
       continue;
@@ -266,7 +293,7 @@ function gifBlocksEnd(buffer, at) {
    other byte stays as it arrived. An XMP application extension is not laid out
    as sub-blocks, so a file that has one is copied whole from there; a block
    this file cannot read with confidence leaves the file as it arrived. */
-function stripGif(buffer) {
+function stripGif(buffer, sink) {
   if (buffer.length < 13) return buffer;
   const head = buffer.toString("ascii", 0, 6);
   if (head !== "GIF87a" && head !== "GIF89a") return buffer;
@@ -295,7 +322,12 @@ function stripGif(buffer) {
       }
       const end = gifBlocksEnd(buffer, at + 2);
       if (end === -1) return buffer;
-      if (label === 0xfe) { changed = true; at = end; continue; }
+      if (label === 0xfe) {
+        if (sink) sink.push(buffer.slice(at, end));
+        changed = true;
+        at = end;
+        continue;
+      }
       parts.push(buffer.slice(at, end));
       at = end;
       continue;
@@ -320,13 +352,13 @@ function stripGif(buffer) {
   return Buffer.concat(parts);
 }
 
-function stripMetadata(buffer, mime) {
+function stripMetadata(buffer, mime, sink) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) return buffer;
   try {
-    const out = mime === "image/jpeg" ? stripJpeg(buffer)
-      : (mime === "image/png" ? stripPng(buffer)
-        : (mime === "image/webp" ? stripWebp(buffer)
-          : (mime === "image/gif" ? stripGif(buffer) : buffer)));
+    const out = mime === "image/jpeg" ? stripJpeg(buffer, sink)
+      : (mime === "image/png" ? stripPng(buffer, sink)
+        : (mime === "image/webp" ? stripWebp(buffer, sink)
+          : (mime === "image/gif" ? stripGif(buffer, sink) : buffer)));
     return out.length ? out : buffer;
   } catch (err) {
     return buffer;
@@ -376,13 +408,33 @@ async function create(input) {
   const content = decode(body.data);
   if (!content.ok) return { ok: false, error: content.error };
   /* The metadata the image arrived with is taken off before it is kept: the stored
-     bytes and the checksum are those of the file without it. */
+     bytes and the checksum are those of the file without it. The removed
+     segments are kept for this one scan and are never stored. */
   const original = Buffer.from(String(body.data), "base64");
-  const stripped = stripMetadata(original, mime);
+  const removed = [];
+  const stripped = stripMetadata(original, mime, removed);
   const bytes = stripped.length;
   const sha256 = crypto.createHash("sha256").update(stripped).digest("hex");
   const dataBase64 = stripped.toString("base64");
   const withoutMetadata = !stripped.equals(original);
+  /* The file is read for a way to reach someone round IRX before it is kept:
+     its title and its file name, the text its metadata carried and the words
+     of its body — a text file's words, or an image's words including any
+     hidden or appended ones. One scan: server/bypass.js. A file with a sign
+     is held for review (owner, manager or compliance) and the sign, the part
+     that carried it and the held state are written with the record. */
+  const metaWords = bypass.strings(removed.length ? Buffer.concat(removed) : Buffer.alloc(0));
+  const metaSeen = {};
+  metaWords.forEach(function (one) { metaSeen[one] = true; });
+  const bodyWords = bypass.strings(original).filter(function (one) {
+    return metaSeen[one] !== true;
+  });
+  const scan = bypass.scan({
+    text: [title],
+    fileName: [name],
+    metadata: metaWords,
+    body: bodyWords
+  });
   const validUntil = text(body.validUntil, 10);
   if (validUntil && !/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) {
     return { ok: false, error: "the validity date is YYYY-MM-DD" };
@@ -410,11 +462,13 @@ async function create(input) {
     status: "pending", validUntil: validUntil, version: version, replaces: replaces,
     file: { name: name, mime: mime, bytes: bytes, sha256: sha256,
       withoutMetadata: withoutMetadata, data: dataBase64 },
+    held: scan.held, flags: scan.held ? scan.flags : null,
+    sources: scan.held ? scan.sources : null, review: null,
     by: by, at: at, updated: at,
     history: [{ at: at, by: by, what: "uploaded", reason: name + " (" + bytes + " bytes)" }] };
   const audit = [entry("document.create", record, { after: { title: title, kind: kind,
-    dealId: dealId, partyId: partyId, version: version, bytes: bytes, sha256: sha256 },
-    note: name })];
+    dealId: dealId, partyId: partyId, version: version, bytes: bytes, sha256: sha256,
+    held: scan.held, flags: scan.held ? scan.flags : null }, note: name })];
   if (old) {
     old.status = "superseded";
     old.supersededBy = record.id;
@@ -463,6 +517,45 @@ async function verify(input) {
   return { ok: true, document: view(record), storage: mode(), audit: audit };
 }
 
+/* A document held by the bypass scan is released or rejected by the owner, the
+   manager or compliance (`held:read`), once, with its reason when rejected;
+   the file, its checksum and its version stay as they are, and the decision is
+   written in the audit trail. A document that is not held takes no review. */
+async function review(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who && who.role, "held:read")) {
+    return { ok: false, status: 403, permission: "held:read",
+      error: "only the owner, the manager or compliance reviews a held document" };
+  }
+  const record = await load(body.id);
+  if (!record) return { ok: false, status: 404, error: "unknown document" };
+  if (!record.held) {
+    return { ok: false, conflict: true, error: "this document is not held for review" };
+  }
+  const decision = text(body.decision || body.act, 20).toLowerCase() || "release";
+  if (["release", "reject"].indexOf(decision) === -1) {
+    return { ok: false, status: 400, error: "the decision is release or reject" };
+  }
+  const reason = text(body.reason || body.why, 300);
+  if (decision === "reject" && !reason) {
+    return { ok: false, status: 400, error: "rejecting a held document needs its reason" };
+  }
+  const at = nowMs();
+  const by = text(who.id, 80) || "owner";
+  record.held = false;
+  record.review = { decision: decision, by: by, role: text(who.role, 40), at: at, reason: reason };
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: by, what: decision === "reject" ? "rejected" : "released",
+    reason: reason || ("a held document was " + decision + "d for disclosure") });
+  const audit = [entry(decision === "reject" ? "document.reject" : "document.release", record, {
+    after: { decision: decision, reason: reason },
+    note: reason || "a held document was released" })];
+  await save(record, audit);
+  return { ok: true, document: view(record), decision: decision, storage: mode(), audit: audit };
+}
+
 /* The raw file: only after the read permission, and only for the document that was
    asked for by its own id. The bytes are returned as base64 for the route to send
    as an attachment, never as a JSON field of a list. */
@@ -486,6 +579,8 @@ module.exports = {
   KINDS: KINDS,
   STATUSES: STATUSES,
   MIME: MIME,
+  IMAGES: IMAGES,
+  NOT_ACCEPTED: NOT_ACCEPTED,
   MAX_BYTES: MAX_BYTES,
   VERIFIERS: VERIFIERS,
   mode: mode,
@@ -493,8 +588,10 @@ module.exports = {
   load: load,
   view: view,
   list: list,
+  types: types,
   create: create,
   verify: verify,
+  review: review,
   file: file,
   stripMetadata: stripMetadata,
   forget: forget

@@ -4,6 +4,7 @@
 
 const RISK = require("./risk.js");
 const showcase = require("./showcase.js");
+const bypass = require("./bypass.js");
 const p1 = require("../shared/p1.js");
 /* The reverse auction's rules are here and only here: this file keeps what the
    engine says and writes it down, so a rule cannot differ between the page, the
@@ -237,14 +238,18 @@ function applyAction(doc, action) {
     const to = cleanText(body.chat || body.to, 120);
     const requestId = cleanText(body.requestId, 120);
     /* A message that carries a way to reach someone round IRX - an e-mail, a
-       phone number, a link, a messenger handle or a QR code - is held for the
-       owner before it is queued, so nothing reaches a channel unseen. Nothing is
-       delivered by this action; the release queues it. */
-    const flags = showcase.signs([fa, en, message.buyer].join(" "));
-    const held = Boolean(flags.email || flags.phone || flags.link || flags.handle || flags.qr);
+       phone number, a link, a messenger handle, a QR code or a logo - is held
+       for review before it is queued, so nothing reaches a channel unseen.
+       Nothing is delivered by this action; the release queues it. One scan
+       (server/bypass.js) reads the words and records which part carried the
+       sign. */
+    const scan = bypass.scan({ text: [fa, en, message.buyer] });
+    const flags = scan.flags;
+    const held = scan.held;
     if (held) {
       message.held = true;
       message.flags = flags;
+      message.sources = scan.sources;
       message.to = to;
       message.channel = cleanText(body.channel, 20) || "internal";
       logBoth(doc, "پیام دارای راه تماس برای بررسی مالک کنار گذاشته شد",
@@ -577,33 +582,46 @@ function applyAction(doc, action) {
     return { ok: true, id: taskId };
   }
 
-  /* A message held for the owner is released or rejected by a role that reads
-     every row (`records:all`): the release queues it once, the rejection keeps
-     it out of the outbox, and a second review is refused. Holding is recorded,
-     so a page cannot release a message nobody looked at. */
+  /* A message held by the bypass scan is released or rejected by a role that
+     holds the held evidence (owner, manager, compliance: `held:read`): the
+     release queues it once, the rejection keeps it out of the outbox, a
+     rejection needs its reason, and the decision is written in the audit trail.
+     A second review is refused. */
   if (type === "message-review") {
     const list = Array.isArray(doc.messages) ? doc.messages : [];
     const row = findById(list, id);
     if (!row) return fail("unknown message");
     const person = action && action.person;
-    if (person && person.role && !rbac.allows(person.role, "records:all")) {
-      return { ok: false, permission: "records:all",
-        error: "only a role that reads every row may review a held message" };
+    if (person && person.role && !rbac.allows(person.role, "held:read")) {
+      return { ok: false, permission: "held:read",
+        error: "only the owner, the manager or compliance reviews a held message" };
     }
     if (!row.held) return fail("this message is not held for review");
     const decision = cleanText(action && action.decision, 20).toLowerCase() || "release";
     if (decision !== "release" && decision !== "reject") {
       return fail("the decision is release or reject");
     }
+    const reason = cleanText(action && action.reason, 300);
+    if (decision === "reject" && !reason) {
+      return fail("rejecting a held message needs its reason");
+    }
     const by = cleanText(person && person.id, 80) || "owner";
     row.held = false;
     row.reviewedBy = by;
     row.reviewedAt = Date.now();
     row.reviewDecision = decision;
+    row.reviewReason = reason;
+    const audit = [{
+      action: decision === "reject" ? "message.reject" : "message.release",
+      recordTable: "messages", recordId: row.id,
+      actor: by, role: cleanText(person && person.role, 40) || "owner",
+      source: "action", after: { decision: decision, reason: reason },
+      note: reason || "a held message was released"
+    }];
     if (decision === "reject") {
       row.rejected = true;
       logBoth(doc, "پیام مشکوک توسط مالک رد شد", "A held message was rejected by the owner");
-      return { ok: true, id: row.id, decision: decision };
+      return { ok: true, id: row.id, decision: decision, audit: audit };
     }
     row.rejected = false;
     let queued = null;
@@ -621,7 +639,7 @@ function applyAction(doc, action) {
     logBoth(doc, "پیام مشکوک توسط مالک آزاد شد", "A held message was released by the owner");
     return { ok: true, id: row.id, decision: decision,
       outbox: queued && queued.entry ? queued.entry.id : "",
-      queued: Boolean(queued && queued.entry && !queued.repeated) };
+      queued: Boolean(queued && queued.entry && !queued.repeated), audit: audit };
   }
 
   /* A message is moved to the trash whole, so it can be put back exactly as it

@@ -6,6 +6,7 @@
    No dependency, no cost. */
 
 const costing = require("./costing.js");
+const bypass = require("./bypass.js");
 
 const STATUSES = ["submitted", "under_review", "needs_info", "evaluating", "approved", "rejected"];
 
@@ -49,21 +50,9 @@ function redact(text) {
    an email, a phone number, a link, a messenger handle or a QR code. Nothing is
    refused for it - the text is redacted before it is shown - but the owner sees
    it in the queue, because a supplier who tries to go round IRX is a fact about
-   the file, not a typo. */
+   the file, not a typo. The signs are the one table of server/bypass.js. */
 function signs(text) {
-  const value = String(text === null || text === undefined ? "" : text);
-  /* A date is not a phone number: the ISO dates are taken out before the phone
-     is looked for, and a phone has at least seven digits (with spaces, dashes or
-     brackets between them). */
-  const plain = value.replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ");
-  return {
-    email: /[\w.+-]+@[\w-]+\.[\w.-]+/.test(value),
-    phone: /\d(?:[\s()\-]*\d){6,}/.test(plain),
-    link: /(https?:\/\/|www\.)\S+/i.test(value),
-    handle: /(?:@|t\.me\/|wa\.me\/|instagram\.com\/)\S+/i.test(value),
-    qr: /\bqr\b|کیو‌?آر|بارکد|barcode/i.test(value),
-    price: /(?:€|\$|usd|eur|یورو|دلار)\s?\d|\d\s?(?:€|\$|usd|eur)/i.test(value)
-  };
+  return bypass.signs(text);
 }
 
 /* A delivery-capability declaration: the levels a supplier or a product can

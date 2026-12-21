@@ -1160,12 +1160,20 @@
     docHint: "A private document of a deal or a company is uploaded whole, kept in the database without its image metadata, and verified by the owner, the manager or compliance.",
     docLoad: "Load the documents", docUpload: "Upload a document",
     docTitle: "Document title", docKind: "Kind", docDeal: "Deal id", docParty: "Party id",
-    docFile: "The file (PDF, PNG, JPEG, WebP, GIF or text; 256 KB at most)",
+    docFile: "The file (PDF; images JPEG, PNG, WebP, GIF; or text; 256 KB at most — TIFF and HEIC are not accepted yet)",
     docMime: "File type if the browser names none", docList: "Documents",
     docVerifyYes: "Verify", docVerifyNo: "Reject", docReason: "Reason for rejecting",
     docRaw: "Open the file", docId: "Document id", docStatus: "Status",
     docNoList: "No document is loaded yet.", docVersion: "Version", docBy: "By",
     docWithoutMeta: "metadata removed",
+    docTypes: "The server names the types it accepts: PDF, JPEG, PNG, WebP, GIF and plain text; TIFF and HEIC are not accepted yet and an unknown file is refused with 400.",
+    heldTitle: "Held evidence (bypass scan)",
+    heldHint: "Records the bypass scan held for review: a message, a negotiation message, a contract version, a document (and its image) or a disclosure whose text, file name, text metadata or image body carried an email, a phone, a link, a handle, a QR code or a logo. Only the owner, the manager and compliance read this queue; a release or a rejection needs a reason and is written in the audit trail.",
+    heldLoad: "Load the held evidence", heldFilter: "Filter",
+    heldKind: "Kind", heldFlag: "Sign", heldReason: "Reason for the rejection",
+    heldRecord: "Record", heldText: "Held text", heldFlags: "Signs and where they were found",
+    heldTotal: "Held records", heldNone: "No record is held.",
+    heldOwnerOnly: "Only the owner, the manager and compliance read the held evidence.",
     ticketHint: "One ticket of one person, its thread and its closing. A complaint or a dispute keeps the deal it is about; a closed ticket takes no reply.",
     ticketLoad: "Load the tickets", ticketCreate: "Open a ticket", ticketSubject: "Subject",
     ticketKind: "Kind", ticketPriority: "Priority", ticketDeal: "Deal id (optional)",
@@ -1235,12 +1243,20 @@
     docHint: "سند خصوصی یک معامله یا شرکت کامل بارگذاری و بدون متادیتای تصویر در پایگاه‌داده نگه داشته می‌شود و مالک، مدیر یا انطباق آن را تأیید می‌کند.",
     docLoad: "خواندن اسناد", docUpload: "بارگذاری سند",
     docTitle: "عنوان سند", docKind: "نوع", docDeal: "شناسهٔ معامله", docParty: "شناسهٔ شرکت",
-    docFile: "فایل (PDF، PNG، JPEG، WebP، GIF یا متن؛ حداکثر ۲۵۶ کیلوبایت)",
+    docFile: "فایل (PDF؛ تصویر JPEG، PNG، WebP، GIF؛ یا متن؛ حداکثر ۲۵۶ کیلوبایت — TIFF و HEIC هنوز پذیرفته نمی‌شوند)",
     docMime: "نوع فایل اگر مرورگر نتواند بگوید", docList: "اسناد",
     docVerifyYes: "تأیید", docVerifyNo: "رد", docReason: "دلیل رد",
     docRaw: "باز کردن فایل", docId: "شناسهٔ سند", docStatus: "وضعیت",
     docNoList: "هنوز سندی خوانده نشده.", docVersion: "نسخه", docBy: "توسط",
     docWithoutMeta: "متادیتا برداشته شد",
+    docTypes: "سرور نوع‌های پذیرفته‌شده را اعلام می‌کند: PDF، JPEG، PNG، WebP، GIF و متن ساده؛ TIFF و HEIC هنوز پذیرفته نمی‌شوند و فایل ناشناخته با ۴۰۰ رد می‌شود.",
+    heldTitle: "شواهد نگه‌داشته (اسکن ضد دورزدن)",
+    heldHint: "رکوردهایی که اسکن ضد دورزدن برای بازبینی نگه داشته است: پیام، پیام مذاکره، نسخهٔ قرارداد، سند (و تصویر آن) یا افشایی که متن، نام فایل، فرادادهٔ متنی یا بدنهٔ تصویرش ایمیل، تلفن، پیوند، شناسهٔ پیام‌رسان، کد QR یا لوگو داشته است. فقط مالک، مدیر و انطباق این صف را می‌خوانند؛ آزادسازی یا رد دلیل می‌خواهد و در سابقهٔ ممیزی نوشته می‌شود.",
+    heldLoad: "خواندن شواهد نگه‌داشته", heldFilter: "صافی",
+    heldKind: "نوع", heldFlag: "نشان", heldReason: "دلیل رد",
+    heldRecord: "رکورد", heldText: "متن نگه‌داشته", heldFlags: "نشان‌ها و جای یافتن",
+    heldTotal: "رکوردهای نگه‌داشته", heldNone: "هیچ رکوردی نگه‌داشته نشده است.",
+    heldOwnerOnly: "فقط مالک، مدیر و انطباق شواهد نگه‌داشته را می‌خوانند.",
     ticketHint: "یک تیکت از یک شخص، رشتهٔ آن و بستنش. شکایت یا اختلاف معامله‌ای را که دربارهٔ آن است نگه می‌دارد؛ تیکت بسته پاسخ نمی‌پذیرد.",
     ticketLoad: "خواندن تیکت‌ها", ticketCreate: "باز کردن تیکت", ticketSubject: "موضوع",
     ticketKind: "نوع", ticketPriority: "اولویت", ticketDeal: "شناسهٔ معامله (اختیاری)",
@@ -6156,7 +6172,8 @@
           esc(file.name) + "<br><small>" + esc(file.mime) + " · " + num(file.bytes) + " B" +
           (file.withoutMetadata ? " · " + esc(t("docWithoutMeta")) : "") + "</small></td><td>" +
           esc(one.dealId || one.partyId || "—") + "</td><td><span class='tag " + kind + "'>" +
-          esc(one.status) + "</span></td><td>" +
+          esc(one.status) + "</span>" + (one.held ? " " + heldBadge(true, one.flags) : "") +
+          "</td><td>" +
           "<a class='btn mini' href='/api/documents?raw=" + encodeURIComponent(one.id) +
           "' target='_blank' rel='noopener'>" + esc(t("docRaw")) + "</a> " +
           (one.status === "pending"
@@ -6167,10 +6184,16 @@
             : "") + "</td></tr>";
       }).join("");
     }
+    var supported = d && d.supported && typeof d.supported === "object" ? d.supported : null;
+    var typesLine = supported
+      ? "<p class='mut' dir='ltr'>" + esc((supported.mime || []).join(", ")) +
+        (supported.notAccepted && supported.notAccepted.length
+          ? " · not accepted: " + esc(supported.notAccepted.join(", ")) : "") + "</p>"
+      : "<p class='mut'>" + esc(t("docTypes")) + "</p>";
     return pageHead("documents") +
       "<p class='mut'>" + esc(t("docHint")) + "</p>" + roomNote("documents") +
       "<section class='panel'><div class='head'><h2>" + esc(t("docList")) + "</h2>" +
-      roomLoadButton("doc-load", "docLoad") + "</div>" +
+      roomLoadButton("doc-load", "docLoad") + "</div>" + typesLine +
       "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("docTitle")) +
       "</th><th>" + esc(t("docFile")) + "</th><th>" + esc(t("deals")) + " / " +
       esc(t("parties")) + "</th><th>" + esc(t("docStatus")) + "</th><th></th></tr></thead><tbody>" +
@@ -6186,7 +6209,7 @@
       }).join("") + "</select></label>" +
       roomField("docDealIn", "docDeal") + roomField("docPartyIn", "docParty") +
       "<label class='field'><span>" + esc(t("docFile")) + "</span>" +
-      "<input id='docFileIn' type='file' /></label>" +
+      "<input id='docFileIn' type='file' accept='application/pdf,image/png,image/jpeg,image/webp,image/gif,text/plain' /></label>" +
       roomField("docMimeIn", "docMime", " placeholder='image/png'") +
       "<p class='err' id='docErr'></p>" +
       "<div class='actions'><button class='btn gold' type='submit'>" +
@@ -6486,6 +6509,76 @@
           esc(t("polSave")) + "</button></div></form>"
         : "<p class='mut'>" + esc(t("polOwnerOnly")) + "</p>") +
       "</section>";
+    /* The held evidence of the bypass scan: one queue over the five families
+       the scan can hold (a message, a negotiation message, a contract version,
+       a document and its image, a disclosure), read with its filter by kind
+       and by sign. The server decides who may read it (owner, manager,
+       compliance: held:read), shows it as the server sent it, and releases or
+       rejects one record with its reason. */
+    var heldRole = Boolean(state.server && state.server.role &&
+      ["owner", "manager", "compliance"].indexOf(state.server.role) !== -1);
+    var heldData = ROOM.data.held;
+    var heldRows = "";
+    if (heldData && Array.isArray(heldData.items)) {
+      heldRows = heldData.items.map(function (one) {
+        var flags = one.flags || {};
+        var signs = [];
+        ["email", "phone", "link", "handle", "qr", "logo", "price"].forEach(function (key) {
+          if (flags[key] === true) signs.push(key);
+        });
+        var places = [];
+        Object.keys(one.sources || {}).forEach(function (part) {
+          places.push(part + ": " + (one.sources[part] || []).join(", "));
+        });
+        var at = one.at
+          ? new Date(Number(one.at)).toISOString().slice(0, 16).replace("T", " ") : "—";
+        var bits = "held-review|" + esc(one.kind) + "|" + esc(one.id) + "|" +
+          esc(one.recordId || "") + "|";
+        return "<tr><td><b>" + esc(one.kind) + "</b><br><small>" + esc(one.id) +
+          (one.recordId && one.recordId !== one.id ? " · " + esc(one.recordId) : "") +
+          "</small></td><td>" + esc(String(one.title || "").slice(0, 160)) +
+          (one.text && one.text !== one.title
+            ? "<br><small dir='ltr'>" + esc(String(one.text).slice(0, 200)) + "</small>" : "") +
+          "</td><td><span class='tag warn'>" + esc(signs.join(", ") || "held") + "</span>" +
+          (places.length ? "<br><small dir='ltr'>" + esc(places.join(" · ")) + "</small>" : "") +
+          "</td><td>" + esc(at) + "</td><td>" +
+          "<button class='btn mini' type='button' data-room-act='" + bits + "release'>" +
+          esc(t("negRelease")) + "</button> " +
+          "<button class='btn mini' type='button' data-room-act='" + bits + "reject'>" +
+          esc(t("negReject")) + "</button></td></tr>";
+      }).join("");
+    }
+    var heldSummary = heldData && typeof heldData.total === "number"
+      ? "<p class='mut'><b>" + esc(t("heldTotal")) + ":</b> " + num(heldData.total) +
+        (heldData.byKind ? " · " + esc(Object.keys(heldData.byKind).map(function (kind) {
+          return kind + " " + num(heldData.byKind[kind]);
+        }).join(" · ")) : "") + "</p>"
+      : "";
+    var heldPanel = "<section class='panel'><div class='head'><h2>" + esc(t("heldTitle")) +
+      "</h2>" + roomLoadButton("held-load", "heldLoad") + "</div>" +
+      "<p class='mut'>" + esc(heldRole ? t("heldHint") : t("heldOwnerOnly")) + "</p>" +
+      roomNote("held") + heldSummary +
+      (heldRole
+        ? "<form id='heldFilterForm' class='calcgrid'>" +
+          "<label class='field'><span>" + esc(t("heldKind")) + "</span><select id='heldKind'>" +
+          "<option value=''>all</option>" +
+          ["messages", "negotiations", "contracts", "documents", "disclosures"].map(function (one) {
+            return "<option value='" + one + "'>" + one + "</option>";
+          }).join("") + "</select></label>" +
+          "<label class='field'><span>" + esc(t("heldFlag")) + "</span><select id='heldFlag'>" +
+          "<option value=''>all</option>" +
+          ["email", "phone", "link", "handle", "qr", "logo", "price"].map(function (one) {
+            return "<option value='" + one + "'>" + one + "</option>";
+          }).join("") + "</select></label>" +
+          "<div class='actions'><button class='btn' type='submit'>" +
+          esc(t("heldFilter")) + "</button></div></form>" +
+          roomField("heldReason", "heldReason") +
+          "<div class='scroll'><table class='table'><thead><tr><th>" +
+          esc(t("heldRecord")) + "</th><th>" + esc(t("heldText")) + "</th><th>" +
+          esc(t("heldFlags")) + "</th><th>" + esc(t("due")) + "</th><th></th></tr></thead><tbody>" +
+          (heldRows || "<tr><td colspan='5'><div class='empty'>" + esc(t("heldNone")) +
+            "</div></td></tr>") + "</tbody></table></div>"
+        : "") + "</section>";
     return pageHead("security") +
       "<p class='mut'>" + esc(t("secHint")) + "</p>" + roomNote("security") +
       "<section class='panel'><div class='head'><h2>" + esc(t("secChecks")) + "</h2>" +
@@ -6494,7 +6587,7 @@
         "</p>") + "</div>" +
       "<div class='chips'><a class='btn' href='#/users'>" + esc(t("users")) + "</a>" +
       "<a class='btn' href='#/audit'>" + esc(t("audit")) + "</a></div></section>" +
-      polPanel;
+      polPanel + heldPanel;
   };
 
   /* The correspondence and the outbox: the inbox is read with its own permission
@@ -6729,7 +6822,19 @@
       })() + "</section>";
   };
 
+  /* The held evidence queue with the kind and the sign the two selects name:
+     the server filters the list, never this page. */
+  function heldUrl() {
+    var out = "";
+    var kind = ledgerValue("heldKind");
+    var flag = ledgerValue("heldFlag");
+    if (kind) out += (out ? "&" : "") + "kind=" + encodeURIComponent(kind);
+    if (flag) out += (out ? "&" : "") + "flag=" + encodeURIComponent(flag);
+    return "/api/held" + (out ? "?" + out : "");
+  }
+
   function roomClick(act) {
+    if (act === "held-load") { roomLoad("held", heldUrl()); return; }
     if (act === "lst-load") { roomLoad("listings", "/api/listings"); return; }
     if (act === "ml-load") { roomLoad("myLists", "/api/listings?kind=mylists"); return; }
     if (act === "ml-deleted") {
@@ -6859,6 +6964,16 @@
       var dscBody = { action: "release", id: bits[1], decision: bits[2] };
       if (bits[2] === "reject") dscBody.reason = ledgerValue("dscReason");
       roomSend("disclosure", "/api/disclosure", dscBody);
+      return;
+    }
+    if (bits[0] === "held-review") {
+      /* The held evidence of the bypass scan: the release or the rejection is
+         the server's, with its reason, and the list is read again from it. */
+      var heldBody = { action: "review", kind: bits[1], id: bits[2],
+        recordId: bits[3], decision: bits[4] };
+      var heldWhy = ledgerValue("heldReason");
+      if (heldWhy) heldBody.reason = heldWhy;
+      roomSend("held", "/api/held", heldBody, heldUrl());
       return;
     }
   }
@@ -7244,6 +7359,11 @@
       }).filter(function (one) { return Boolean(one); });
       roomSend("policy", "/api/policy", { mode: ledgerValue("polMode"), stages: stages,
         note: ledgerValue("polNote") }, "/api/policy");
+    });
+    var heldForm = document.getElementById("heldFilterForm");
+    if (heldForm) heldForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("held", heldUrl());
     });
     var lstSearch = document.getElementById("lstSearchForm");
     if (lstSearch) lstSearch.addEventListener("submit", function (event) {

@@ -45,7 +45,7 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
-const showcase = require("./showcase.js");
+const bypass = require("./bypass.js");
 const sanctions = require("./sanctions.js");
 
 const PREFIX = "irx:contract:";
@@ -255,19 +255,17 @@ function contentOf(record) {
 
 /* The words of a contract that could carry a way round IRX: its title, its
    terms, its text and the titles and notes of its obligations. A way to reach
-   someone found there holds the version for the owner until it is released; the
+   someone found there holds the version for review until it is released; the
    hold is kept beside the frozen snapshot, so the digest and the acceptances
-   of a version never move. */
+   of a version never move. One scan: server/bypass.js. */
 function scanOf(record) {
   const obligations = (record && Array.isArray(record.obligations) ? record.obligations : [])
     .map(function (one) {
       return (one && one.title || "") + " " + (one && one.note || "");
     }).join(" ");
-  const flags = showcase.signs([record && record.title || "",
+  return bypass.scan({ text: [record && record.title || "",
     termsOf(record && record.terms).join(" "), record && record.text || "",
-    obligations].join(" "));
-  return { held: Boolean(flags.email || flags.phone || flags.link ||
-    flags.handle || flags.qr), flags: flags };
+    obligations] });
 }
 
 function digest(input) {
@@ -308,6 +306,7 @@ function view(record) {
       supplier: Boolean(record.accepts && record.accepts.supplier) },
     agreedAt: record.agreedAt || 0,
     held: Boolean(record.held), flags: record.flags || null,
+    sources: record.sources || null,
     review: record.review && typeof record.review === "object"
       ? Object.assign({}, record.review) : null,
     sanctionHold: Boolean(record.sanctionHold), sanctionFlag: record.sanctionFlag || "",
@@ -417,7 +416,8 @@ async function create(input, who) {
     text: bodyText, sha256: "", frozen: null,
     obligations: obligations.list,
     accepts: { buyer: null, supplier: null }, agreedAt: 0,
-    held: scan.held, flags: scan.held ? scan.flags : null, review: null,
+    held: scan.held, flags: scan.held ? scan.flags : null,
+    sources: scan.held ? scan.sources : null, review: null,
     sanctionHold: supplierHeld, sanctionFlag: supplierHeld ? flagged.id : "",
     archivedBy: "", archivedAt: 0, archivedReason: "",
     createdBy: by, created: at, updated: at,
@@ -518,6 +518,7 @@ async function edit(input, who) {
   const scan = scanOf(record);
   record.held = scan.held;
   record.flags = scan.held ? scan.flags : null;
+  record.sources = scan.held ? scan.sources : null;
   if (!scan.held) record.review = null;
   record.updated = at;
   record.history = Array.isArray(record.history) ? record.history : [];
@@ -597,7 +598,8 @@ async function revise(input, who) {
     currency: old.currency || "", terms: freshTerms, text: freshText,
     sha256: "", frozen: null, obligations: pendingObligations(old.obligations),
     accepts: { buyer: null, supplier: null }, agreedAt: 0,
-    held: scan.held, flags: scan.held ? scan.flags : null, review: null,
+    held: scan.held, flags: scan.held ? scan.flags : null,
+    sources: scan.held ? scan.sources : null, review: null,
     sanctionHold: Boolean(old.sanctionHold), sanctionFlag: old.sanctionFlag || "",
     archivedBy: "", archivedAt: 0, archivedReason: "", createdBy: by, created: at,
     updated: at, history: [{ at: at, by: by, what: "created", to: "draft",
@@ -734,10 +736,9 @@ async function archive(input, who) {
 async function review(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
-  if (REVIEWERS.indexOf(String(actor.role || "")) === -1 &&
-      !rbac.allows(actor.role, "records:all")) {
-    return denied("only the owner, the manager or compliance reviews a held contract",
-      "doc:verify");
+  if (!rbac.allows(actor.role, "held:read")) {
+    return { ok: false, status: 403, permission: "held:read",
+      error: "only the owner, the manager or compliance reviews a held contract" };
   }
   const record = await load(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown contract" };

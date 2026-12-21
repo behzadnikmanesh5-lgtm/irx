@@ -7567,20 +7567,26 @@ ok("the audit trail can be read, and only read",
     id: heldMsg.id, decision: "release", person: boss });
   const releasedAgain = actions.applyAction(msgDoc2, { type: "message-review",
     id: heldMsg.id, decision: "release", person: boss });
-  ok("only a role that reads every row releases a held message, and the release queues it once",
-    reviewBySales.ok === false && reviewBySales.permission === "records:all" &&
+  ok("only a role that holds the held evidence releases a held message, and the release queues it once",
+    reviewBySales.ok === false && reviewBySales.permission === "held:read" &&
     released.ok === true && released.queued === true && msgDoc2.outbox.length === 1 &&
     msgDoc2.outbox[0].messageId === heldMsg.id &&
     releasedAgain.ok === false, JSON.stringify([reviewBySales, released]));
   const heldMsg2 = actions.applyAction(msgDoc2, { type: "message-create",
     fa: "ایمیل من a@b.example است", en: "My email is a@b.example",
     to: "12345", channel: "telegram", person: sellerA });
-  const rejected = actions.applyAction(msgDoc2, { type: "message-review",
+  const rejectedNoReason = actions.applyAction(msgDoc2, { type: "message-review",
     id: heldMsg2.id, decision: "reject", person: boss });
-  ok("a rejected message stays out of the outbox and is recorded as rejected",
+  const rejected = actions.applyAction(msgDoc2, { type: "message-review",
+    id: heldMsg2.id, decision: "reject", reason: "a leaked address", person: boss });
+  ok("a rejected message stays out of the outbox, needs its reason and is recorded as rejected",
     heldMsg2.ok === true && heldMsg2.flags.email === true &&
+    rejectedNoReason.ok === false && msgDoc2.messages[0].held === true &&
     rejected.ok === true && msgDoc2.outbox.length === 1 &&
-    msgDoc2.messages[0].rejected === true && msgDoc2.messages[0].held === false);
+    msgDoc2.messages[0].rejected === true && msgDoc2.messages[0].held === false &&
+    msgDoc2.messages[0].reviewReason === "a leaked address" &&
+    rejected.audit && rejected.audit[0].action === "message.reject",
+    JSON.stringify([heldMsg2.flags, rejectedNoReason, rejected.ok, msgDoc2.outbox.length]));
 
   const docs = require("../server/documents.js");
   const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0x00, 0x12]),
@@ -8733,6 +8739,134 @@ ok("the audit trail can be read, and only read",
     }
   })();
 
+})();
+
+/* ---- round 67: the one bypass scan, the held evidence queue, the document
+   types the API declares and the report's held block. Pure rules: no server,
+   no database and no channel is reached here. ---- */
+(function () {
+  const bypass = require("../server/bypass.js");
+  const evidence = require("../server/evidence.js");
+  const documentRules = require("../server/documents.js");
+  const rbacRules = require("../server/rbac.js");
+  const reportRules = require("../server/report.js");
+  const pageText = require("fs").readFileSync(
+    require("path").join(__dirname, "..", "irx-command.html"), "utf8");
+
+  ok("the one scan finds every sign: an e-mail, a phone, a link, a handle, a QR code, a logo and a price",
+    bypass.signs("mail buyer@example.com").email === true &&
+    bypass.signs("call +98 912 345 6789").phone === true &&
+    bypass.signs("see https://example.org/x").link === true &&
+    bypass.signs("write to @irx_buyer").handle === true &&
+    bypass.signs("scan the QR code").qr === true &&
+    bypass.signs("our logo is on the box").logo === true &&
+    bypass.signs("price 1200 USD").price === true &&
+    bypass.signs("pistachio kernels 20 t").email === false &&
+    bypass.signs("pistachio kernels 20 t").logo === false &&
+    bypass.signs("pistachio kernels 20 t").price === false &&
+    bypass.signs("delivered on 2026-03-01").phone === false);
+  const byFileName = bypass.scan({ fileName: ["our-logo.png"] });
+  const byMetadata = bypass.scan({ metadata: ["call +98 912 345 6789"] });
+  const byBody = bypass.scan({ body: ["write to buyer@example.com"] });
+  const onlyPrice = bypass.scan({ text: ["1200 USD"] });
+  const cleanScan = bypass.scan({ text: ["pistachio kernels 20 t CIF Hamburg"] });
+  ok("the scan holds a record by its text, file name, metadata or body and names where the sign was found",
+    byFileName.held === true && byFileName.flags.logo === true &&
+    byFileName.sources.fileName.indexOf("logo") !== -1 &&
+    byMetadata.held === true && byMetadata.flags.phone === true &&
+    byMetadata.sources.metadata.indexOf("phone") !== -1 &&
+    byBody.held === true && byBody.flags.email === true &&
+    byBody.sources.body.indexOf("email") !== -1 &&
+    onlyPrice.held === false && onlyPrice.flags.price === true &&
+    cleanScan.held === false && cleanScan.sources.text === undefined);
+  const words = bypass.strings(Buffer.from("a\u0000hello\u0001worldwide\u0002ab", "latin1"));
+  ok("the scan reads the printable words of a file body, four letters or more",
+    words.indexOf("hello") !== -1 && words.indexOf("worldwide") !== -1 &&
+    words.indexOf("ab") === -1 && words.indexOf("a") === -1, words.join(","));
+
+  const heldItem = { id: "MSG-1", held: true, en: "secret@example.com", fa: "",
+    flags: { email: true, phone: false, link: false, handle: false, qr: false,
+      logo: false, price: false }, sources: { text: ["email"] }, at: 1000 };
+  const collected = evidence.collect({
+    messages: [heldItem, { id: "MSG-2", held: false, en: "plain" }],
+    negotiations: [{ id: "NEG-1", events: [{ id: "NE-1", held: true, text: "x",
+      flags: { phone: true }, sources: { text: ["phone"] }, side: "buyer", at: 2000 }] }],
+    contracts: [{ id: "CTR-1", held: true, title: "T", flags: { logo: true },
+      sources: { text: ["logo"] }, status: "draft", updated: 3000 }],
+    documents: [], disclosures: []
+  });
+  const filteredKinds = evidence.filter(collected, { kind: "messages" });
+  const filteredFlags = evidence.filter(collected, { flag: "phone,logo" });
+  const badFilter = evidence.filter(collected, { kind: "nonsense", flag: "nonsense" });
+  const countedHeld = evidence.summary(collected);
+  const firstHeldMessage = collected.filter(function (one) {
+    return one.kind === "messages";
+  })[0] || {};
+  ok("the held evidence is one queue over the five families, filtered by kind and by sign and counted",
+    collected.length === 3 && filteredKinds.length === 1 &&
+    filteredKinds[0].kind === "messages" &&
+    filteredFlags.length === 2 && filteredFlags.every(function (one) {
+      return one.kind === "negotiations" || one.kind === "contracts";
+    }) && badFilter.length === 3 &&
+    countedHeld.total === 3 && countedHeld.byKind.messages === 1 &&
+    countedHeld.byKind.negotiations === 1 && countedHeld.byKind.contracts === 1 &&
+    countedHeld.byKind.documents === 0 && countedHeld.byFlag.email === 1 &&
+    countedHeld.byFlag.phone === 1 && countedHeld.byFlag.logo === 1 &&
+    firstHeldMessage.title === "secret@example.com" &&
+    firstHeldMessage.sources.text[0] === "email",
+    JSON.stringify([collected.length, filteredKinds.length, countedHeld]));
+
+  const declared = documentRules.types();
+  ok("the document API declares the image types it accepts and names TIFF, HEIC and HEIF as not accepted yet",
+    declared.mime.indexOf("application/pdf") !== -1 &&
+    declared.images.indexOf("image/jpeg") !== -1 &&
+    declared.images.indexOf("image/png") !== -1 &&
+    declared.images.indexOf("image/webp") !== -1 &&
+    declared.images.indexOf("image/gif") !== -1 &&
+    declared.images.indexOf("image/tiff") === -1 &&
+    declared.notAccepted.indexOf("image/tiff") !== -1 &&
+    declared.notAccepted.indexOf("image/heic") !== -1 &&
+    declared.notAccepted.indexOf("image/heif") !== -1 &&
+    declared.maxBytes === 256 * 1024);
+
+  ok("only the owner, the manager and compliance hold the held evidence",
+    rbacRules.allows("owner", "held:read") && rbacRules.allows("manager", "held:read") &&
+    rbacRules.allows("compliance", "held:read") &&
+    !rbacRules.allows("sales", "held:read") && !rbacRules.allows("trade", "held:read") &&
+    !rbacRules.allows("finance", "held:read") && !rbacRules.allows("auditor", "held:read") &&
+    !rbacRules.allows("supplier", "held:read") &&
+    rbacRules.permissionFor("GET", "/api/held") === "held:read" &&
+    rbacRules.permissionFor("POST", "/api/held") === "held:read");
+
+  const heldReport = reportRules.summary({ messages: [{ id: "MSG-1" }] },
+    { storage: "memory", version: 1 }, [],
+    { ok: true, items: [{ kind: "messages", id: "MSG-1", recordId: "MSG-1",
+      flags: { email: true }, sources: { text: ["email"] }, at: 1000,
+      title: "secret@example.com", text: "secret@example.com" }],
+      byKind: { messages: 1 }, byFlag: { email: 1 } });
+  const heldCsv = reportRules.csv(heldReport);
+  const heldWithheld = reportRules.summary({}, { storage: "memory", version: 1 }, [], null);
+  ok("the report lists the held evidence by kind and sign, never the held words, and withholds it from other roles",
+    heldReport.held.total === 1 && heldReport.held.byKind.messages === 1 &&
+    heldReport.held.byFlag.email === 1 && heldReport.held.items[0].kind === "messages" &&
+    heldReport.held.items[0].title === undefined &&
+    heldReport.held.items[0].text === undefined &&
+    heldCsv.indexOf("held,total,1") >= 0 && heldCsv.indexOf("held,byKind.messages,1") >= 0 &&
+    heldCsv.indexOf("held,byFlag.email,1") >= 0 && heldCsv.indexOf("held,items.count,1") >= 0 &&
+    heldCsv.indexOf("secret@example.com") === -1 &&
+    heldWithheld.held.withheld === true && heldWithheld.held.permission === "held:read" &&
+    heldWithheld.held.items === undefined, heldCsv.slice(0, 200));
+
+  ok("the command page carries the held evidence queue, its filter and its review",
+    pageText.indexOf('"/api/held"') > 0 &&
+    pageText.indexOf('roomLoadButton("held-load", "heldLoad")') > 0 &&
+    pageText.indexOf("heldFilterForm") > 0 &&
+    pageText.indexOf("heldKind") > 0 && pageText.indexOf("heldFlag") > 0 &&
+    pageText.indexOf("heldReason") > 0 &&
+    pageText.indexOf('"held-review|"') > 0 &&
+    pageText.indexOf("heldTitle:") > 0 &&
+    pageText.indexOf("docTypes") > 0 &&
+    pageText.indexOf("supported.notAccepted") > 0);
 })();
 
 if (failures.length) {

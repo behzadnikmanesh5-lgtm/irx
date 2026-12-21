@@ -95,7 +95,29 @@ function truthBlock(truths) {
   };
 }
 
-function summary(doc, meta, truths) {
+/* The held evidence of the bypass scan: the counts by kind and by the sign
+   that held a record, and the list of the records waiting for a decision.
+   The list carries the kind, the id, the signs and the parts that carried
+   them and the moment — never the held words themselves, so a copy of the
+   report still carries no e-mail, no phone and no message body. A caller
+   without `held:read` is told the block is withheld and given nothing of it. */
+function heldBlock(held) {
+  if (!held || held.ok !== true) {
+    return { withheld: true, permission: "held:read" };
+  }
+  const items = Array.isArray(held.items) ? held.items : [];
+  return {
+    total: items.length,
+    byKind: Object.assign({}, held.byKind || {}),
+    byFlag: Object.assign({}, held.byFlag || {}),
+    items: items.map(function (one) {
+      return { kind: one.kind, id: one.id, recordId: one.recordId,
+        flags: one.flags, sources: one.sources, at: one.at };
+    })
+  };
+}
+
+function summary(doc, meta, truths, held) {
   const buyers = list(doc, "buyers");
   const suppliers = list(doc, "suppliers");
   const rfqs = list(doc, "rfqs");
@@ -174,7 +196,10 @@ function summary(doc, meta, truths) {
       deals: duplicateIds(deals),
       contacts: duplicateIds(contacts),
       supplierFiles: duplicateIds(intake)
-    }
+    },
+    /* The held evidence of the bypass scan, counted and listed: the same
+       numbers the command page reads, and never the held words. */
+    held: heldBlock(held)
   };
 }
 
@@ -194,6 +219,10 @@ function rows(report) {
     if (!block || typeof block !== "object") return;
     Object.keys(block).forEach(function (key) {
       const value = block[key];
+      if (Array.isArray(value)) {
+        add(section, key + ".count", value.length);
+        return;
+      }
       if (value && typeof value === "object") {
         Object.keys(value).forEach(function (inner) {
           add(section, key + "." + inner, value[inner]);

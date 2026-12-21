@@ -1581,6 +1581,63 @@ async function roomsScenario(page, viewport) {
   const polBack = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "if(!v)return false;return (v.textContent||'').indexOf('Current policy: allowed')>=0;})()", 8000);
   ok(label + ": the owner sets the AI policy back to allowed", polBack === true);
+  /* the held evidence of the bypass scan: a message with a logo and a phone
+     is held, read from the server on the security page, filtered by its sign
+     and released with its reason; it leaves the queue and is queued once */
+  page.errors.length = 0;
+  const heldMade = await page.ev("(async function(){var r=await fetch('/api/message'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({fa:'لوگو و تماس +98 912 345 6789',en:'Our logo and call +98 912 345 6789'," +
+    "chat:'12345',channel:'telegram',requestId:'browser-r67-held-" + viewport.name + "'})});" +
+    "var d=await r.json();return {status:r.status,id:String((d&&d.id)||'')," +
+    "held:Boolean(d&&d.held),logo:Boolean(d&&d.flags&&d.flags.logo)," +
+    "phone:Boolean(d&&d.flags&&d.flags.phone)};})()");
+  ok(label + ": a message with a logo and a phone is held by the one bypass scan",
+    heldMade && heldMade.status === 200 && heldMade.held === true &&
+    heldMade.logo === true && heldMade.phone === true && heldMade.id.length > 0,
+    JSON.stringify(heldMade));
+  const heldId = heldMade ? heldMade.id : "";
+  await page.ev("location.hash = '#/security'");
+  const heldButton = await page.waitFor("document.querySelector(\"[data-room-act='held-load']\") !== null && " +
+    "document.getElementById('heldFilterForm') !== null", 8000);
+  await page.click("[data-room-act='held-load']");
+  const heldShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "return v && (v.textContent||'').indexOf(" + JSON.stringify(heldId) + ") >= 0;})()", 8000);
+  const heldShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "kind:Boolean(document.getElementById('heldKind'))," +
+    "flag:Boolean(document.getElementById('heldFlag'))," +
+    "reason:Boolean(document.getElementById('heldReason'))," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the held evidence queue is read from the server with its filter and no error",
+    heldButton && heldShown && heldShape && heldShape.rows >= 1 && heldShape.err === "" &&
+    heldShape.kind && heldShape.flag && heldShape.reason &&
+    heldShape.width <= heldShape.inner + 1, JSON.stringify(heldShape));
+  await page.fillAndSubmit("#heldFilterForm", { heldKind: "documents", heldFlag: "" });
+  const heldFilteredOut = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" + JSON.stringify(heldId) +
+    ") === -1 && (t.indexOf('No record is held.') >= 0 || t.indexOf('هیچ رکوردی') >= 0);})()", 8000);
+  await page.fillAndSubmit("#heldFilterForm", { heldKind: "", heldFlag: "phone" });
+  const heldFilteredIn = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;return (v.textContent||'').indexOf(" + JSON.stringify(heldId) +
+    ") >= 0;})()", 8000);
+  ok(label + ": the held evidence filter is the server's by kind and by sign",
+    heldFilteredOut && heldFilteredIn, JSON.stringify([heldFilteredOut, heldFilteredIn]));
+  await page.setValue("#heldReason", "browser release");
+  await page.click("[data-room-act='held-review|messages|" + heldId + "|" + heldId + "|release']");
+  const heldGone = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "return v && (v.textContent||'').indexOf(" + JSON.stringify(heldId) + ") === -1;})()", 8000);
+  const heldState = await page.ev("(async function(){var r=await fetch('/api/state');" +
+    "var d=await r.json();var m=((d&&d.data&&d.data.messages)||[]).filter(function(one){" +
+    "return one.id===" + JSON.stringify(heldId) + ";})[0]||{};" +
+    "var o=((d&&d.data&&d.data.outbox)||[]).filter(function(one){" +
+    "return one&&one.messageId===" + JSON.stringify(heldId) + ";});" +
+    "return {held:m.held,decision:m.reviewDecision,outbox:o.length};})()");
+  ok(label + ": the held message is released from the page with its reason, leaves the queue and is queued once",
+    heldGone && heldState && heldState.held === false &&
+    heldState.decision === "release" && heldState.outbox === 1,
+    JSON.stringify(heldState));
   /* the email management page reads the correspondence and the outbox from the
      server, and queues one internal test row that no channel can hand to a person */
   await page.ev("location.hash = '#/emailMgmt'");

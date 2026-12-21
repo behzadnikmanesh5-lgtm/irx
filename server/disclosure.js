@@ -24,7 +24,7 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
-const showcase = require("./showcase.js");
+const bypass = require("./bypass.js");
 const parties = require("./parties.js");
 
 const PREFIX = "irx:disclose:";
@@ -124,7 +124,7 @@ function view(record) {
   return { id: record.id, subjectKind: record.subjectKind, subjectId: record.subjectId,
     fields: (record.fields || []).slice(0, MAX_FIELDS), recipient: record.recipient || "",
     purpose: record.purpose || "", held: Boolean(record.held),
-    flags: record.flags || null,
+    flags: record.flags || null, sources: record.sources || null,
     review: record.review && typeof record.review === "object"
       ? Object.assign({}, record.review) : null,
     by: record.by || "", at: record.at || 0, updated: record.updated || 0,
@@ -176,8 +176,9 @@ function sees(record, who, subject) {
 }
 
 /* The words of the released fields, read by the one bypass filter: a text that
-   carries a way to reach someone round IRX holds the disclosure for the owner
-   until it is released. An object value is read as its own JSON words. */
+   carries a way to reach someone round IRX holds the disclosure for review
+   until it is released. An object value is read as its own JSON words. One
+   scan: server/bypass.js. */
 function scanOf(subject, fields) {
   const parts = [];
   fields.forEach(function (field) {
@@ -186,9 +187,7 @@ function scanOf(subject, fields) {
     if (typeof value === "object") parts.push(JSON.stringify(value));
     else parts.push(String(value));
   });
-  const flags = showcase.signs(parts.join(" "));
-  return { held: Boolean(flags.email || flags.phone || flags.link ||
-    flags.handle || flags.qr), flags: flags };
+  return bypass.scan({ text: parts });
 }
 
 function fieldsOf(kind, value) {
@@ -257,7 +256,8 @@ async function mark(input, who) {
   const record = { id: idOf(), subjectKind: kind, subjectId: subjectId,
     ownerId: kind === "request" ? text(subject.ownerId, 80) : "",
     fields: picked.fields, recipient: recipient, purpose: purpose,
-    held: scan.held, flags: scan.held ? scan.flags : null, review: null,
+    held: scan.held, flags: scan.held ? scan.flags : null,
+    sources: scan.held ? scan.sources : null, review: null,
     by: by, at: at, updated: at, note: text(body.note, 300) };
   const audit = [entry("disclosure.mark", record, actor, {
     after: { subjectKind: kind, subjectId: subjectId, fields: picked.fields,

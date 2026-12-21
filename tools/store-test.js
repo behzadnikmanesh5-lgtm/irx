@@ -546,6 +546,210 @@ async function main() {
   assert.strictEqual(discRead.released.buyerMessage, undefined,
     "a field the disclosure did not name does not leave");
 
+  /* ---- round 67: the one bypass scan, the held evidence queue and its review ----
+     A document, a negotiation message, a contract version and a message carry a
+     way to reach someone round IRX in their text, file name, text metadata or
+     body: one scan holds them, the queue lists them for the owner, the manager
+     and compliance only, the filter is the server's, and the release or the
+     rejection needs its reason and is written in the audit trail. ---- */
+  const heldSalesWho = { id: "USR-R67-S", role: "sales" };
+  const heldTradeWho = { id: "USR-R67-T", role: "trade" };
+  const heldManagerWho = { id: "USR-R67-M", role: "manager" };
+  const heldComplianceWho = { id: "USR-R67-C", role: "compliance" };
+  const heldKnown = await store.heldList({ who: payWho });
+  assert.strictEqual(heldKnown.ok, true, "the owner reads the held evidence queue");
+  assert.deepStrictEqual(heldKnown.kinds,
+    ["messages", "negotiations", "contracts", "documents", "disclosures"],
+    "the queue names its five families");
+  assert.ok(heldKnown.flags.indexOf("logo") !== -1 && heldKnown.flags.indexOf("price") !== -1,
+    "the queue names every sign of the one scan, a logo and a price among them");
+  const heldSalesList = await store.heldList({ who: heldSalesWho });
+  assert.strictEqual(heldSalesList.status, 403, "a sales account is refused the held evidence");
+  assert.strictEqual(heldSalesList.permission, "held:read", "the refusal names the right");
+  assert.strictEqual((await store.heldList({ who: heldTradeWho })).status, 403,
+    "a trade account is refused the held evidence");
+  assert.strictEqual((await store.heldList({ who: heldManagerWho })).ok, true,
+    "the manager reads the held evidence");
+  assert.strictEqual((await store.heldList({ who: heldComplianceWho })).ok, true,
+    "compliance reads the held evidence");
+
+  /* the document types the API declares, and an unknown image type refused */
+  const docTypesList = await store.documentList({ who: payWho });
+  assert.strictEqual(docTypesList.ok, true, "the document list is read by the owner");
+  assert.ok(docTypesList.supported && Array.isArray(docTypesList.supported.mime) &&
+    docTypesList.supported.mime.indexOf("application/pdf") !== -1 &&
+    docTypesList.supported.images.indexOf("image/jpeg") !== -1 &&
+    docTypesList.supported.images.indexOf("image/png") !== -1 &&
+    docTypesList.supported.images.indexOf("image/webp") !== -1 &&
+    docTypesList.supported.images.indexOf("image/gif") !== -1 &&
+    docTypesList.supported.notAccepted.indexOf("image/tiff") !== -1 &&
+    docTypesList.supported.notAccepted.indexOf("image/heic") !== -1 &&
+    docTypesList.supported.notAccepted.indexOf("image/heif") !== -1 &&
+    docTypesList.supported.maxBytes === 256 * 1024,
+    "the document list declares the image types it accepts and the TIFF, HEIC and HEIF not accepted yet");
+  const tiffRefused = await store.documentCreate({ title: "A TIFF scan", kind: "other",
+    dealId: "DEAL-R67", fileName: "scan.tiff", mime: "image/tiff",
+    data: Buffer.from("II*\u0000", "latin1").toString("base64"), who: payWho });
+  assert.strictEqual(tiffRefused.ok, false, "an unknown image type is refused, not half-kept");
+  assert.ok(String(tiffRefused.error || "").indexOf("image/jpeg") >= 0,
+    "the refusal names the types that are accepted");
+
+  /* a text document with a phone in its body, an e-mail in its file name, and a
+     PNG whose text metadata carries an e-mail */
+  const bodyDoc = await store.documentCreate({ title: "Lab report", kind: "other",
+    dealId: "DEAL-R67", fileName: "lab.txt", mime: "text/plain",
+    data: Buffer.from("Call +98 912 345 6789 before Thursday", "utf8").toString("base64"),
+    who: payWho });
+  assert.strictEqual(bodyDoc.ok, true, "the text document is kept");
+  assert.strictEqual(bodyDoc.document.held, true, "a phone in the body holds the document");
+  assert.strictEqual(bodyDoc.document.flags.phone, true, "the phone sign is recorded");
+  assert.ok(bodyDoc.document.sources && bodyDoc.document.sources.body &&
+    bodyDoc.document.sources.body.indexOf("phone") !== -1,
+    "the scan names the body as the part that carried the phone");
+  const nameDoc = await store.documentCreate({ title: "Commercial terms", kind: "contract",
+    partyId: "PTY-R67", fileName: "terms-r67.buyer@example.com.pdf", mime: "application/pdf",
+    data: Buffer.from("%PDF-1.4 terms", "latin1").toString("base64"), who: payWho });
+  assert.strictEqual(nameDoc.ok, true, "the document with an e-mail in its name is kept");
+  assert.strictEqual(nameDoc.document.held, true, "an e-mail in the file name holds the document");
+  assert.ok(nameDoc.document.sources && nameDoc.document.sources.fileName &&
+    nameDoc.document.sources.fileName.indexOf("email") !== -1,
+    "the scan names the file name as the part that carried the e-mail");
+  const pngChunk = function (type, data) {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 4, "ascii");
+    return Buffer.concat([head, data, Buffer.alloc(4, 1)]);
+  };
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", Buffer.alloc(13, 2)),
+    pngChunk("tEXt", Buffer.from("Author\u0000camera.buyer@example.com", "latin1")),
+    pngChunk("IEND", Buffer.alloc(0))]);
+  const metaDoc = await store.documentCreate({ title: "Scanned receipt", kind: "receipt",
+    dealId: "DEAL-R67", fileName: "receipt.png", mime: "image/png",
+    data: png.toString("base64"), who: payWho });
+  assert.strictEqual(metaDoc.ok, true, "the PNG document is kept");
+  assert.strictEqual(metaDoc.document.file.withoutMetadata, true, "its text metadata is taken off");
+  assert.strictEqual(metaDoc.document.held, true, "an e-mail in the image metadata holds the document");
+  assert.strictEqual(metaDoc.document.flags.email, true, "the e-mail sign is recorded");
+  assert.ok(metaDoc.document.sources && metaDoc.document.sources.metadata &&
+    metaDoc.document.sources.metadata.indexOf("email") !== -1,
+    "the scan names the metadata as the part that carried the e-mail");
+  const nameDocId = nameDoc.document.id;
+  const bodyDocId = bodyDoc.document.id;
+  const heldDocs = await store.heldList({ who: payWho, kind: "documents", flag: "email" });
+  assert.strictEqual(heldDocs.ok, true, "the document evidence is filtered by its kind and sign");
+  assert.ok(heldDocs.items.some(function (one) {
+    return one.kind === "documents" && one.id === nameDocId && one.flags.email === true;
+  }), "the document held by its file name is in the filtered queue");
+  assert.ok(heldDocs.items.every(function (one) { return one.kind === "documents"; }),
+    "the kind filter drops every other family");
+  const heldPhones = await store.heldList({ who: payWho, kind: "documents", flag: "phone" });
+  assert.ok(heldPhones.items.some(function (one) { return one.id === bodyDocId; }) &&
+    heldPhones.items.every(function (one) { return one.id !== nameDocId; }),
+    "the sign filter keeps the phone document and drops the e-mail one");
+
+  /* the review of a held document: only the three roles that hold it, a
+     rejection needs its reason, the digest never moves and it is reviewed once */
+  const heldReviewSales = await store.heldReview({ kind: "documents", id: nameDocId,
+    decision: "release", who: heldSalesWho });
+  assert.strictEqual(heldReviewSales.status, 403, "a sales account is refused the held review");
+  assert.strictEqual(heldReviewSales.permission, "held:read", "the review refusal names the right");
+  const heldReviewNoReason = await store.heldReview({ kind: "documents", id: nameDocId,
+    decision: "reject", who: heldManagerWho });
+  assert.strictEqual(heldReviewNoReason.status, 400, "rejecting a held document needs its reason");
+  const heldReviewUnknown = await store.heldReview({ kind: "price", id: nameDocId,
+    decision: "release", who: heldManagerWho });
+  assert.strictEqual(heldReviewUnknown.status, 400, "a kind that is not one of the five is refused");
+  const heldSha = nameDoc.document.file.sha256;
+  const heldRejected = await store.heldReview({ kind: "documents", id: nameDocId,
+    decision: "reject", reason: "round 67: an e-mail in the file name", who: heldManagerWho });
+  assert.strictEqual(heldRejected.ok, true, "the manager rejects a held document with its reason");
+  assert.strictEqual(heldRejected.kind, "documents", "the answer names the family");
+  assert.strictEqual(heldRejected.document.held, false, "the rejected document is no longer held");
+  assert.strictEqual(heldRejected.document.review.decision, "reject", "the decision is kept");
+  assert.strictEqual(heldRejected.document.review.reason, "round 67: an e-mail in the file name");
+  assert.strictEqual(heldRejected.document.file.sha256, heldSha, "the digest does not move");
+  assert.ok(Array.isArray(heldRejected.audit) && heldRejected.audit[0].action === "document.reject",
+    "the rejection is written as an audit line");
+  const heldReviewAgain = await store.heldReview({ kind: "documents", id: nameDocId,
+    decision: "release", who: heldManagerWho });
+  assert.strictEqual(heldReviewAgain.ok, false, "a reviewed document takes no second review");
+  const heldReleased = await store.heldReview({ kind: "documents", id: bodyDocId,
+    decision: "release", who: heldComplianceWho });
+  assert.strictEqual(heldReleased.ok, true, "compliance releases a held document");
+  assert.strictEqual(heldReleased.document.held, false, "the released document is no longer held");
+  assert.ok(Array.isArray(heldReleased.audit) && heldReleased.audit[0].action === "document.release",
+    "the release is written as an audit line");
+
+  /* the negotiation message and the contract version through the same queue */
+  const heldCase = await store.requestOpen({ product: "Raisins", qty: 2, unit: "kg",
+    path: "export", who: paySales, buyer: "Round 67 Buyer" });
+  assert.strictEqual(heldCase.ok, true, "the case for the held queue is opened");
+  await store.act({ type: "request-supplier-add", id: heldCase.id, supplierId: "SUP-2",
+    person: payWho });
+  const heldNeg = await store.negotiationOpen({ requestId: heldCase.id, supplierId: "SUP-2",
+    who: payWho });
+  const heldNegId = heldNeg.negotiation.id;
+  const heldPost = await store.negotiationPost({ id: heldNegId, side: "buyer",
+    account: "@r67_buyer", channel: "telegram", text: "write to r67.neg@example.com",
+    requestId: "r67-neg-1", who: payWho });
+  assert.strictEqual(heldPost.held, true, "the negotiation message with an e-mail is held");
+  const heldNegReject = await store.heldReview({ kind: "negotiations", id: heldPost.event.id,
+    decision: "reject", reason: "round 67: reached outside the room", who: heldManagerWho });
+  assert.strictEqual(heldNegReject.ok, true, "the manager rejects a held negotiation message");
+  assert.strictEqual(heldNegReject.kind, "negotiations", "the answer names the negotiation family");
+  assert.strictEqual(heldNegReject.event.held, false, "the rejected message is no longer held");
+  assert.strictEqual(heldNegReject.event.decision, "reject", "the negotiation decision is kept");
+  assert.ok(Array.isArray(heldNegReject.audit) &&
+    heldNegReject.audit[0].action === "negotiation.reject",
+    "the negotiation rejection is written as an audit line");
+  const heldCtr = await store.contractCreate({ requestId: heldCase.id, supplierId: "SUP-2",
+    kind: "contract", title: "Round 67 held contract", terms: ["FOB Bandar Abbas"],
+    text: "questions: call +98 912 000 7777", who: payWho });
+  assert.strictEqual(heldCtr.ok, true, "the contract for the held queue is drafted");
+  assert.strictEqual(heldCtr.contract.held, true, "the contract text with a phone is held");
+  const heldCtrReleased = await store.heldReview({ kind: "contracts",
+    id: heldCtr.contract.id, decision: "release", who: heldComplianceWho });
+  assert.strictEqual(heldCtrReleased.ok, true, "compliance releases a held contract");
+  assert.strictEqual(heldCtrReleased.kind, "contracts", "the answer names the contract family");
+  assert.strictEqual(heldCtrReleased.contract.held, false, "the released contract is no longer held");
+  assert.ok(Array.isArray(heldCtrReleased.audit) &&
+    heldCtrReleased.audit[0].action === "contract.release",
+    "the contract release is written as an audit line");
+
+  /* a message of the command center through the same queue */
+  const heldMsg = await store.act({ type: "message-create", fa: "لوگو و ایمیل r67.msg@example.com",
+    en: "Our logo and mail r67.msg@example.com", chat: "12345", channel: "telegram",
+    requestId: "r67-held-msg", person: payWho });
+  assert.strictEqual(heldMsg.ok, true, "the message with a logo and an e-mail is recorded");
+  assert.strictEqual(heldMsg.answer.held, true, "the message with a logo and an e-mail is held");
+  assert.strictEqual(heldMsg.answer.flags.logo, true, "the logo sign is recorded on the message");
+  const heldMsgId = heldMsg.answer.id;
+  const msgSalesReview = await store.heldReview({ kind: "messages", id: heldMsgId,
+    decision: "release", who: heldSalesWho });
+  assert.strictEqual(msgSalesReview.status, 403, "sales is refused the held message review");
+  const msgNoReason = await store.heldReview({ kind: "messages", id: heldMsgId,
+    decision: "reject", who: payWho });
+  assert.strictEqual(msgNoReason.status, 400, "rejecting a held message needs its reason");
+  const msgRejected = await store.heldReview({ kind: "messages", id: heldMsgId,
+    decision: "reject", reason: "round 67: a logo in the message", who: heldManagerWho });
+  assert.strictEqual(msgRejected.ok, true, "the manager rejects a held message");
+  assert.strictEqual(msgRejected.kind, "messages", "the answer names the message family");
+  const msgRow = (store.snapshot().data.messages || []).filter(function (one) {
+    return one.id === heldMsgId;
+  })[0] || {};
+  assert.strictEqual(msgRow.held, false, "the rejected message is no longer held");
+  assert.strictEqual(msgRow.rejected, true, "the rejected message is recorded as rejected");
+  assert.strictEqual(msgRow.reviewReason, "round 67: a logo in the message");
+  const heldTrail = await store.auditTrail(50);
+  assert.ok((heldTrail.trail || []).some(function (one) {
+    return one.action === "message.reject" && one.recordId === heldMsgId;
+  }), "the message rejection is in the audit trail");
+
+  const heldDone = await store.heldList({ who: payWho, kind: "documents" });
+  assert.ok(heldDone.items.every(function (one) { return one.id !== nameDocId; }),
+    "the rejected document leaves the queue");
+
   /* the periodic finance summary, by currency */
   const finToday = new Date().toISOString().slice(0, 10);
   const finDeal = "DEAL-STORE-FIN";

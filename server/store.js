@@ -39,6 +39,7 @@ const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
 const stage = require("./stage.js");
+const evidence = require("./evidence.js");
 const db = require("./db.js");
 const auth = require("./auth.js");
 const mfa = require("./mfa.js");
@@ -2587,6 +2588,94 @@ async function documentFile(input) {
   return documents.file(body);
 }
 
+/* ---- the held evidence of the bypass scan: one queue over the five families
+   that can be held for review (server/evidence.js), with its list and its
+   filter, and the release or the rejection of one held record through the
+   module that owns it. Only the owner, the manager and compliance read the
+   queue and decide (`held:read`); a rejection needs its reason, and the
+   decision is written in the Audit trail by the module's own review (or by the
+   action for a message of the document). ---- */
+
+async function heldList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who && who.role, "held:read")) {
+    return { ok: false, status: 403, permission: "held:read",
+      error: "only the owner, the manager or compliance reads the held evidence" };
+  }
+  const all = evidence.collect({
+    messages: (doc && Array.isArray(doc.messages)) ? doc.messages : [],
+    negotiations: await negotiations.every(),
+    contracts: await contracts.every(),
+    documents: await documents.every(),
+    disclosures: await disclosure.every()
+  });
+  const rows = evidence.filter(all, { kind: body.kind, flag: body.flag });
+  return Object.assign({ ok: true, storage: mode, kinds: evidence.KINDS.slice(),
+    flags: evidence.FLAGS.slice(), items: rows }, evidence.summary(rows));
+}
+
+async function heldReview(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who && who.role, "held:read")) {
+    return { ok: false, status: 403, permission: "held:read",
+      error: "only the owner, the manager or compliance reviews the held evidence" };
+  }
+  const kind = String(body.kind || "").trim().toLowerCase();
+  if (evidence.KINDS.indexOf(kind) === -1) {
+    return { ok: false, status: 400,
+      error: "the kind is one of: " + evidence.KINDS.join(", ") };
+  }
+  const decision = String(body.decision || "").trim().toLowerCase() || "release";
+  if (decision !== "release" && decision !== "reject") {
+    return { ok: false, status: 400, error: "the decision is release or reject" };
+  }
+  const reason = String(body.reason || body.why || "").trim().slice(0, 300);
+  if (decision === "reject" && !reason) {
+    return { ok: false, status: 400, error: "rejecting held evidence needs its reason" };
+  }
+  const id = String(body.id || "").trim();
+  if (!id) return { ok: false, status: 400, error: "name the held record: id" };
+  const actor = { id: who.id || "", role: who.role || "" };
+  if (kind === "messages") {
+    const made = await act({ type: "message-review", id: id, decision: decision,
+      reason: reason, person: actor });
+    if (!made.ok) return made;
+    return { ok: true, kind: kind, id: id, decision: decision,
+      answer: made.answer || null, storage: mode };
+  }
+  if (kind === "negotiations") {
+    let recordId = String(body.recordId || "").trim();
+    if (!recordId) {
+      const all = await negotiations.every();
+      const found = all.filter(function (one) {
+        return one && (one.events || []).some(function (event) {
+          return event && event.id === id;
+        });
+      })[0];
+      recordId = found ? found.id : "";
+    }
+    return Object.assign({}, await negotiationReview({ id: recordId, eventId: id,
+      decision: decision, reason: reason, who: actor }), { kind: kind });
+  }
+  if (kind === "contracts") {
+    return Object.assign({}, await contractReview({ id: id, decision: decision,
+      reason: reason, who: actor }), { kind: kind });
+  }
+  if (kind === "documents") {
+    return Object.assign({}, await documentReview({ id: id, decision: decision,
+      reason: reason, who: actor }), { kind: kind });
+  }
+  return Object.assign({}, await disclosureRelease({ id: id, decision: decision,
+    reason: reason, who: actor }), { kind: kind });
+}
+
+async function documentReview(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return documents.review(body);
+}
+
 /* A live process with no database accepts no change: a change kept in this
    process only is lost on the next restart, and the page that made it would have
    been told it succeeded. The refusal is 503, names the reason, and leaves the
@@ -2750,6 +2839,8 @@ module.exports = {
   documentCreate: guarded(documentCreate),
   documentVerify: guarded(stageGate("document", "verify", documentVerify)),
   documentFile: documentFile,
+  heldList: heldList,
+  heldReview: guarded(heldReview),
   matchRequest: matchRequest,
   acqList: acqList,
   acqDiscover: guarded(acqDiscover),

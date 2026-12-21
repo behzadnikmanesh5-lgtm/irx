@@ -22,7 +22,7 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
-const showcase = require("./showcase.js");
+const bypass = require("./bypass.js");
 const sanctions = require("./sanctions.js");
 
 const PREFIX = "irx:neg:";
@@ -226,14 +226,17 @@ async function post(input, who) {
   }
   const at = nowMs();
   /* A message that carries a way to reach someone round IRX - an e-mail, a
-     phone number, a link, a messenger handle or a QR code - is held for the
-     owner before the other side reads it. The words are kept as written; the
-     hold, the flags found and the owner's release or rejection live beside it. */
-  const flags = showcase.signs(message);
-  const held = Boolean(flags.email || flags.phone || flags.link || flags.handle || flags.qr);
+     phone number, a link, a messenger handle, a QR code or a logo - is held
+     for review before the other side reads it. The words are kept as written;
+     the hold, the signs found, the part that carried them and the decision
+     live beside it. One scan: server/bypass.js. */
+  const scan = bypass.scan({ text: [message] });
+  const flags = scan.flags;
+  const held = scan.held;
   const made = { id: eventId(), at: at, side: side, by: text(actor.id, 80),
     role: text(actor.role, 40), account: account, channel: channel, text: message,
     requestId: requestId, held: held, flags: held ? flags : null,
+    sources: held ? scan.sources : null,
     decision: "", reviewedBy: "", reviewedAt: 0, reviewReason: "" };
   record.events = Array.isArray(record.events) ? record.events : [];
   record.events.unshift(made);
@@ -280,9 +283,9 @@ async function close(input, who) {
 async function review(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
-  if (CLOSERS.indexOf(String(actor.role || "")) === -1 &&
-      !rbac.allows(actor.role, "records:all")) {
-    return denied("only the owner or the manager reviews a held negotiation message");
+  if (!rbac.allows(actor.role, "held:read")) {
+    return { ok: false, status: 403, permission: "held:read",
+      error: "only the owner, the manager or compliance reviews a held negotiation message" };
   }
   const record = await load(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown negotiation" };
