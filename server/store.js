@@ -2487,12 +2487,15 @@ async function restrictionScreen(input) {
   const body = input && typeof input === "object" ? input : {};
   const out = await restrictions.screen({ country: body.country, path: body.path });
   if (!out.blocked) return out;
+  const cut = function (value, max) {
+    return String(value === null || value === undefined ? "" : value).trim().slice(0, max);
+  };
   try {
     await recordEvent({ action: "restriction.block",
-      actor: cleanText(body.actor, 80) || "owner",
-      role: cleanText(body.role, 40) || "owner", result: "refused",
-      recordTable: cleanText(body.table, 40) || "requests",
-      recordId: cleanText(body.recordId, 120), source: "restriction",
+      actor: cut(body.actor, 80) || "owner",
+      role: cut(body.role, 40) || "owner", result: "refused",
+      recordTable: cut(body.table, 40) || "requests",
+      recordId: cut(body.recordId, 120), source: "restriction",
       note: "country " + out.country + " is restricted (rule country-restricted)" });
   } catch (err) { /* the trail never blocks the refusal itself */ }
   return out;
