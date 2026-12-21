@@ -8952,8 +8952,12 @@ ok("the audit trail can be read, and only read",
     String(brokerRules.statement().statement).indexOf("owns no goods") > 0,
     JSON.stringify(brokerRules.statement().prohibitions));
   ok("the data contract names the goods-owning and inventory fields with what each one accepts and refuses",
-    brokerRules.contract().version === 1 &&
+    brokerRules.contract().version === 2 &&
     brokerRules.contract().irx.ownsGoods === false &&
+    brokerRules.contract().limits &&
+    brokerRules.contract().limits.maxDepth === 8 &&
+    brokerRules.contract().limits.maxNodes === 12000 &&
+    String(brokerRules.contract().walk).indexOf("every object and array") > 0 &&
     brokerRules.contract().fields.length === brokerRules.FIELDS.length &&
     brokerRules.contract().fields.every(function (one) {
       return Boolean(one.name) && Boolean(one.accepts) && Boolean(one.refused) &&
@@ -8988,6 +8992,109 @@ ok("the audit trail can be read, and only read",
     brokerResale.ok === false && brokerResale.rule === "no-resale" &&
     brokerWords.ok === true && brokerClean.ok === true,
     JSON.stringify([brokerOwnership, brokerStock, brokerNested]).slice(0, 240));
+  /* round 70: the boundary walks the whole payload, not only the first level:
+     nested objects and arrays at any depth, the alternate names of the fields,
+     the allowed values and the free text, the limits of depth and size, and a
+     payload the check never changes. */
+  const brokerAliasSnake = brokerRules.check({ goods_ownership: "IRX" });
+  const brokerAliasDash = brokerRules.check({ "goods-ownership": "platform" });
+  const brokerAliasCaps = brokerRules.check({ Inventory_Qty: 5 });
+  const brokerAliasSpace = brokerRules.check({ "Stock On Hand": 2 });
+  const brokerDeep = brokerRules.check({ order: { lines: [{ sku: "A", tags: ["x"] },
+    { lots: [{ warehouse_id: "W-1" }] }] } });
+  const brokerInArray = brokerRules.check({ items: [{ sku: "A" }, { for_resale: true }] });
+  const brokerRootArray = brokerRules.check([{ stockLevel: 3 }]);
+  const brokerWrapped = brokerRules.check({ payload: { data: [{ record: {
+    nested: [{ bin_location: "A-1" }] } }] } });
+  const brokerPersian = brokerRules.check({ meta: { "موجودی": 4 } });
+  const brokerPersianOwner = brokerRules.check({ goods: { "مالکیت کالا": "IRX" } });
+  const brokerPersianSeller = brokerRules.check({ goods: { "مالکیت کالا": "تأمین‌کننده" } });
+  const brokerAltRefuse = [
+    brokerRules.check({ owns_goods: true }),
+    brokerRules.check({ owner_of_goods: "IRX" }),
+    brokerRules.check({ Title_Holder: "IRX" }),
+    brokerRules.check({ on_hand: 4 }),
+    brokerRules.check({ stock_on_hand: 0 }),
+    brokerRules.check({ quantity_in_stock: 1 }),
+    brokerRules.check({ warehouse_name: "A" }),
+    brokerRules.check({ storage_location: "B" }),
+    brokerRules.check({ stock: 0 }),
+    brokerRules.check({ buy_for_resale: true }),
+    brokerRules.check({ resale_price: 9 }),
+    brokerRules.check({ reseller_price: 10 })
+  ];
+  const brokerAllowedNested = brokerRules.check({
+    product: "Pistachio kernels", qty: 12,
+    goodsOwnership: "supplier", ownsGoods: false, inventory: null, stock: "none",
+    warehouse: "", resale: false, resalePrice: null,
+    description: "stock of goods in a warehouse for resale",
+    order: { lines: [{ sku: "A", note: "inventory and warehouse free text",
+      goodsOwnership: "buyer", owner: "supplier", resale: false }] },
+    items: [[{ goodsOwnership: "provider" }], null, "stock of goods"]
+  });
+  const brokerPayload = { goods: { items: [{ inventory: 3, note: "as written" }] },
+    title: "stock and warehouse", tags: ["resale"] };
+  const brokerBefore = JSON.stringify(brokerPayload);
+  const brokerMut = brokerRules.check(brokerPayload);
+  const brokerAfter = JSON.stringify(brokerPayload);
+  ok("the boundary walks every object and array at any depth and matches the alternate names",
+    brokerAliasSnake.ok === false && brokerAliasSnake.rule === "no-goods-ownership" &&
+    brokerAliasSnake.field === "goods_ownership" && brokerAliasDash.ok === false &&
+    brokerAliasDash.field === "goods-ownership" && brokerAliasCaps.ok === false &&
+    brokerAliasCaps.rule === "no-inventory" && brokerAliasCaps.field === "Inventory_Qty" &&
+    brokerAliasSpace.ok === false && brokerAliasSpace.field === "Stock On Hand" &&
+    brokerDeep.ok === false && brokerDeep.rule === "no-inventory" &&
+    brokerDeep.field === "warehouse_id" &&
+    brokerDeep.path === "order.lines[1].lots[0].warehouse_id" &&
+    brokerInArray.ok === false && brokerInArray.rule === "no-resale" &&
+    brokerInArray.path === "items[1].for_resale" &&
+    brokerRootArray.ok === false && brokerRootArray.path === "[0].stockLevel" &&
+    brokerWrapped.ok === false && brokerWrapped.path ===
+      "payload.data[0].record.nested[0].bin_location" &&
+    brokerPersian.ok === false && brokerPersian.rule === "no-inventory" &&
+    brokerPersianOwner.ok === false && brokerPersianOwner.rule === "no-goods-ownership" &&
+    brokerPersianSeller.ok === true,
+    JSON.stringify([brokerDeep, brokerInArray, brokerWrapped]).slice(0, 260));
+  ok("every alternate name of the ownership, inventory, warehouse and resale fields is refused with its rule",
+    brokerAltRefuse.slice(0, 3).every(function (one) {
+      return one.ok === false && one.rule === "no-goods-ownership";
+    }) &&
+    brokerAltRefuse.slice(3, 8).every(function (one) {
+      return one.ok === false && one.rule === "no-inventory";
+    }) &&
+    brokerAltRefuse[8].ok === false && brokerAltRefuse[8].rule === "no-inventory" &&
+    brokerAltRefuse[9].ok === false && brokerAltRefuse[9].rule === "no-resale" &&
+    brokerAltRefuse[10].ok === false && brokerAltRefuse[10].rule === "no-resale" &&
+    brokerAltRefuse[11].ok === false && brokerAltRefuse[11].rule === "no-resale",
+    JSON.stringify(brokerAltRefuse.map(function (one) { return one.rule; })));
+  ok("the check never changes the payload, and free text and the allowed values pass at any depth",
+    brokerMut.ok === false && brokerBefore === brokerAfter &&
+    brokerMut.field === "inventory" && brokerMut.path === "goods.items[0].inventory" &&
+    brokerAllowedNested.ok === true && brokerAllowedNested.allowed === true,
+    JSON.stringify([brokerMut, brokerAllowedNested]).slice(0, 240));
+  let brokerDeepOk = { inventory: null };
+  for (let i = 0; i < 7; i += 1) brokerDeepOk = { layer: brokerDeepOk };
+  let brokerDeepHit = { inventory: 1 };
+  for (let i = 0; i < 7; i += 1) brokerDeepHit = { layer: brokerDeepHit };
+  let brokerDeepToo = { inventory: 1 };
+  for (let i = 0; i < 8; i += 1) brokerDeepToo = { layer: brokerDeepToo };
+  const brokerTooDeep = brokerRules.check(brokerDeepToo);
+  const brokerDepthEdge = brokerRules.check(brokerDeepHit);
+  const brokerBoundaryOk = brokerRules.check(brokerDeepOk);
+  const brokerBig = brokerRules.check({ rows: new Array(12001).fill(0) });
+  const brokerSmall = brokerRules.check({ rows: new Array(100).fill(0) });
+  ok("a payload deeper than the limit or larger than it is refused, and a payload at the edge passes",
+    brokerDepthEdge.ok === false && brokerDepthEdge.rule === "no-inventory" &&
+    brokerBoundaryOk.ok === true &&
+    brokerTooDeep.ok === false && brokerTooDeep.rule === "payload-too-deep" &&
+    brokerTooDeep.status === 400 &&
+    brokerBig.ok === false && brokerBig.rule === "payload-too-large" &&
+    brokerBig.status === 413 &&
+    brokerSmall.ok === true &&
+    brokerRules.MAX_DEPTH === 8 && brokerRules.MAX_NODES === 12000 &&
+    brokerRules.refuse({ deep: { stock: 1 } }) !== null &&
+    brokerRules.refuse({ deep: { note: "stock" } }) === null,
+    JSON.stringify([brokerDepthEdge.rule, brokerTooDeep, brokerBig]).slice(0, 240));
   const brokerIndex = require("fs").readFileSync(
     require("path").join(__dirname, "..", "server", "index.js"), "utf8");
   const brokerStore = require("fs").readFileSync(

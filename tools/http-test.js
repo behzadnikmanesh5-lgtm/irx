@@ -2680,6 +2680,8 @@ async function ownerListsTest() {
       (bkrStatement.prohibitions || []).map(function (one) { return one.rule; })
         .join(",") === "no-goods-ownership,no-inventory,no-resale" &&
       Array.isArray(bkrContract.fields) && bkrContract.fields.length >= 6 &&
+      bkrContract.version === 2 && bkrContract.limits &&
+      bkrContract.limits.maxDepth === 8 && bkrContract.limits.maxNodes === 12000 &&
       bkrContract.fields.every(function (one) {
         return Boolean(one.name) && Boolean(one.accepts) && Boolean(one.refused);
       }),
@@ -2701,6 +2703,34 @@ async function ownerListsTest() {
       bkrResale.body.field === "resalePrice" &&
       bkrClean.status === 200 && bkrClean.body.allowed === true,
       JSON.stringify([bkrOwnership.body, bkrInventory.body, bkrResale.body]).slice(0, 240));
+    /* round 70: the check walks the whole payload — nested objects and arrays
+       at any depth, alternate names and the limits of depth and size — and a
+       clean nested payload still passes */
+    const bkrDeep = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { order: { lines: [{ sku: "A" },
+        { lots: [{ Inventory_Qty: 5 }] }] } } }) });
+    const bkrAlias = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { goods_ownership: "IRX" } }) });
+    const bkrArray = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { items: [{ resale_price: 99 }] } }) });
+    let bkrTooDeepBody = { inventory: 1 };
+    for (let d = 0; d < 8; d += 1) bkrTooDeepBody = { layer: bkrTooDeepBody };
+    const bkrTooDeep = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: bkrTooDeepBody }) });
+    const bkrDeepClean = await askL("/api/broker", { method: "POST", headers: owner,
+      body: JSON.stringify({ record: { order: { lines: [{ goodsOwnership: "supplier",
+        note: "stock of goods", inventory: null, resale: false }] } } }) });
+    ok("the boundary walks nested objects and arrays to any depth, matches every alternate name and refuses a payload past its limits",
+      bkrDeep.status === 400 && bkrDeep.body.rule === "no-inventory" &&
+      bkrDeep.body.field === "Inventory_Qty" &&
+      bkrDeep.body.path === "order.lines[1].lots[0].Inventory_Qty" &&
+      bkrAlias.status === 400 && bkrAlias.body.rule === "no-goods-ownership" &&
+      bkrAlias.body.field === "goods_ownership" &&
+      bkrArray.status === 400 && bkrArray.body.rule === "no-resale" &&
+      bkrArray.body.field === "resale_price" &&
+      bkrTooDeep.status === 400 && bkrTooDeep.body.rule === "payload-too-deep" &&
+      bkrDeepClean.status === 200 && bkrDeepClean.body.allowed === true,
+      JSON.stringify([bkrDeep.body, bkrAlias.body, bkrArray.body, bkrTooDeep.body]).slice(0, 260));
     const bkrContact = await askL("/api/action", { method: "POST", headers: owner,
       body: JSON.stringify({ type: "contact-create", name: "Round 69 owner",
         goodsOwnership: "IRX" }) });
@@ -2723,22 +2753,53 @@ async function ownerListsTest() {
       bkrService.status === 400 && bkrService.body.rule === "no-inventory",
       JSON.stringify([bkrContact.status, bkrCase.status, bkrListing.status,
         bkrParty.status, bkrService.status]).slice(0, 200));
+    const bkrDeepWrite = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "contact-create", name: "Round 70 nested",
+        meta: { order: { lines: [{ Inventory_Qty: 2 }] } } }) });
+    const bkrDeepCase = await askL("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio", qty: 7,
+        delivery: { notes: [{ bin_location: "B-2" }] } }) });
+    ok("a forbidden field nested in an object or an array refuses the record and the case before anything is written",
+      bkrDeepWrite.status === 400 && bkrDeepWrite.body.rule === "no-inventory" &&
+      bkrDeepWrite.body.field === "Inventory_Qty" &&
+      bkrDeepWrite.body.path === "meta.order.lines[0].Inventory_Qty" &&
+      bkrDeepCase.status === 400 && bkrDeepCase.body.rule === "no-inventory" &&
+      bkrDeepCase.body.field === "bin_location" &&
+      bkrDeepCase.body.path === "delivery.notes[0].bin_location",
+      JSON.stringify([bkrDeepWrite.body, bkrDeepCase.body]).slice(0, 220));
+    const bkrNestedKept = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "contact-create", name: "Round 70 broker",
+        company: "Round 70 introduced company", email: "round70.broker@example.com",
+        meta: { order: { lines: [{ goodsOwnership: "supplier",
+          note: "stock of goods", inventory: null }] } } }) });
     const bkrState = await askL("/api/state", { headers: { cookie: owner.cookie } });
-    const bkrContacts = ((bkrState.body && bkrState.body.data &&
-      bkrState.body.data.contacts) || []).filter(function (one) {
+    const bkrData = (bkrState.body && bkrState.body.data) || {};
+    const bkrContacts = (bkrData.contacts || []).filter(function (one) {
       return one && one.name === "Round 69 owner";
     });
-    const bkrCases = ((bkrState.body && bkrState.body.data &&
-      bkrState.body.data.requests) || []).filter(function (one) {
+    const bkrDeepContacts = (bkrData.contacts || []).filter(function (one) {
+      return one && one.name === "Round 70 nested";
+    });
+    const bkrCases = (bkrData.requests || []).filter(function (one) {
       return one && one.product === "Pistachio" && Number(one.qty) === 5 &&
         one.inventory !== undefined;
+    });
+    const bkrDeepCases = (bkrData.requests || []).filter(function (one) {
+      return one && one.product === "Pistachio" && Number(one.qty) === 7;
+    });
+    const bkrNestedRow = (bkrData.contacts || []).filter(function (one) {
+      return one && one.name === "Round 70 broker";
     });
     const bkrKept = await askL("/api/action", { method: "POST", headers: owner,
       body: JSON.stringify({ type: "contact-create", name: "Round 69 broker",
         company: "Round 69 introduced company", email: "round69.broker@example.com" }) });
-    ok("a refused write leaves no record behind and an introducing record is still kept",
-      bkrContacts.length === 0 && bkrCases.length === 0 && bkrKept.status === 200,
-      JSON.stringify([bkrContacts.length, bkrCases.length, bkrKept.status]).slice(0, 160));
+    ok("a refused write leaves no record behind, a clean nested write is kept and an introducing record is still kept",
+      bkrContacts.length === 0 && bkrDeepContacts.length === 0 &&
+      bkrCases.length === 0 && bkrDeepCases.length === 0 &&
+      bkrNestedKept.status === 200 && bkrNestedRow.length === 1 &&
+      bkrKept.status === 200,
+      JSON.stringify([bkrContacts.length, bkrDeepContacts.length, bkrCases.length,
+        bkrDeepCases.length, bkrNestedKept.status]).slice(0, 160));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {
