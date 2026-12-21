@@ -939,6 +939,32 @@ async function main() {
       JSON.stringify([pgMktAdd.status, pgMktClosedCase.status,
         pgMktAudit.rows]).slice(0, 220));
 
+    /* ---- 10g. The country restrictions in this database: the owner restricts
+       a country with its reason and paths; a case for it is refused with 403
+       and rule country-restricted; the refusal is in the audit table. ---- */
+    const pgRstAdd = await ask(port1, "/api/restrictions", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "add", country: "ZY", reason: "pg flow restriction",
+        paths: ["export"] }) });
+    const pgRstMeta = await pool.query("select value from meta where key = $1",
+      ["irx:restriction:RST-ZY"]);
+    const pgRstCase = await ask(port1, "/api/requests", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "ZY" }) });
+    const pgRstAudit = await pool.query(
+      "select action from audit_event where record_id = $1 order by id", ["RST-ZY"]);
+    const pgRstBlock = await pool.query(
+      "select action from audit_event where action = $1 and source = $2",
+      ["restriction.block", "restriction"]);
+    ok("pg-flow: a country restriction is written to the database, a case for it is refused with rule country-restricted and the refusal is audited",
+      pgRstAdd.status === 200 && pgRstAdd.body.restriction.id === "RST-ZY" &&
+      pgRstMeta.rows.length === 1 &&
+      String(pgRstMeta.rows[0].value).indexOf("pg flow restriction") >= 0 &&
+      pgRstCase.status === 403 && pgRstCase.body.rule === "country-restricted" &&
+      pgRstAudit.rows.some(function (one) { return one.action === "restriction.add"; }) &&
+      pgRstBlock.rows.length >= 1,
+      JSON.stringify([pgRstAdd.status, pgRstCase.status, pgRstAudit.rows.length,
+        pgRstBlock.rows.length]).slice(0, 220));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -996,6 +1022,35 @@ async function main() {
       pgMktAfterAudit.rows.some(function (one) { return one.action === "market.edit"; }),
       JSON.stringify([pgMktAfter.status, pgMktAfter.body && pgMktAfter.body.count,
         pgMktAfterCase.status]).slice(0, 220));
+
+    /* The country restriction reads back from the database after the restart:
+       the case is still refused, and taking the restriction off opens it. */
+    const pgRstAfter = await ask(port2, "/api/restrictions?country=ZY",
+      { headers: { cookie: owner2.cookie } });
+    const pgRstAfterCase = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "ZY" }) });
+    const pgRstAfterRemove = await ask(port2, "/api/restrictions", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "remove", id: "RST-ZY" }) });
+    const pgRstAfterOpen = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, path: "export",
+        destCountry: "ZY" }) });
+    const pgRstRemoveAudit = await pool.query(
+      "select action from audit_event where record_id = $1 order by id", ["RST-ZY"]);
+    ok("pg-flow: the country restriction reads back after the restart, still refuses a case, and its removal is audited",
+      pgRstAfter.status === 200 && pgRstAfter.body.count === 1 &&
+      pgRstAfter.body.restrictions[0].country === "ZY" &&
+      pgRstAfter.body.restrictions[0].reason === "pg flow restriction" &&
+      pgRstAfterCase.status === 403 &&
+      pgRstAfterCase.body.rule === "country-restricted" &&
+      pgRstAfterRemove.status === 200 &&
+      pgRstAfterOpen.status === 200 &&
+      pgRstRemoveAudit.rows.some(function (one) { return one.action === "restriction.remove"; }),
+      JSON.stringify([pgRstAfter.status, pgRstAfterCase.status,
+        pgRstAfterRemove.status, pgRstAfterOpen.status]).slice(0, 220));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

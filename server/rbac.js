@@ -239,6 +239,10 @@ const ROUTES = [
      settings of each; the module itself lets only the owner write. */
   ["GET", "/api/markets", "state:read"],
   ["POST", "/api/markets", "state:read"],
+  /* The country restrictions: every signed-in account reads the list; the
+     module itself lets only the owner add or take a restriction off. */
+  ["GET", "/api/restrictions", "state:read"],
+  ["POST", "/api/restrictions", "state:read"],
   /* The brokerage boundary: the position and the data contract are read, and a
      payload is answered with the rule it breaks. A check writes nothing, so it is
      read with the same right as the policy. */

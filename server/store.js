@@ -39,6 +39,7 @@ const expenses = require("./expenses.js");
 const pnl = require("./pnl.js");
 const broker = require("./broker.js");
 const markets = require("./markets.js");
+const restrictions = require("./restrictions.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -232,6 +233,8 @@ async function init() {
       await expenses.attach(pool);
       /* The owner's market registry and the settings of each market. */
       await markets.attach(pool);
+      /* The owner's country restrictions and the refusal they carry. */
+      await restrictions.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -320,6 +323,7 @@ async function init() {
   if (!pool) await policy.attach(null);
   if (!pool) await expenses.attach(null);
   if (!pool) await markets.attach(null);
+  if (!pool) await restrictions.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1397,6 +1401,19 @@ async function requestOpen(input) {
             " is not active: the owner turned it off (rule market-inactive)" };
       }
     }
+    /* A country the owner restricted is refused for a case its destination or
+       its origin names, with 403, the rule and an Audit line. */
+    const originCountry = String(body.originCountry || "").trim().toUpperCase();
+    if (marketCountry) {
+      const blockedDest = await restrictionScreen({ country: marketCountry, path: marketPath,
+        actor: who.id, role: who.role, table: "requests" });
+      if (blockedDest.blocked) return blockedDest;
+    }
+    if (originCountry) {
+      const blockedOrigin = await restrictionScreen({ country: originCountry, path: marketPath,
+        actor: who.id, role: who.role, table: "requests" });
+      if (blockedOrigin.blocked) return blockedOrigin;
+    }
     const partyId = String(body.partyId || "").trim();
     if (partyId) {
       const party = await parties.find(partyId);
@@ -2446,6 +2463,41 @@ async function marketsRemove(input) {
   return markets.remove(body, body.who || {});
 }
 
+/* ---- the country restrictions (server/restrictions.js): one record per country
+   the owner restricted, with its reason and optional trade paths. Only the owner
+   adds or takes one off; any signed-in account reads the list. `restrictionScreen`
+   is the one gate the case, offer and party writes ask, and a refusal is written
+   in the Audit trail before anything is stored. ---- */
+async function restrictionList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return restrictions.list(body, body.who || {});
+}
+
+async function restrictionAdd(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return restrictions.add(body, body.who || {});
+}
+
+async function restrictionRemove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return restrictions.remove(body, body.who || {});
+}
+
+async function restrictionScreen(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const out = await restrictions.screen({ country: body.country, path: body.path });
+  if (!out.blocked) return out;
+  try {
+    await recordEvent({ action: "restriction.block",
+      actor: cleanText(body.actor, 80) || "owner",
+      role: cleanText(body.role, 40) || "owner", result: "refused",
+      recordTable: cleanText(body.table, 40) || "requests",
+      recordId: cleanText(body.recordId, 120), source: "restriction",
+      note: "country " + out.country + " is restricted (rule country-restricted)" });
+  } catch (err) { /* the trail never blocks the refusal itself */ }
+  return out;
+}
+
 /* ---- the pilot readiness reading: one answer about this process and its
    database from the facts the server already holds; no secret, no host and
    no record is in it. ---- */
@@ -2938,6 +2990,10 @@ module.exports = {
   marketsList: marketsList,
   marketsSave: guarded(marketsSave),
   marketsRemove: guarded(marketsRemove),
+  restrictionList: restrictionList,
+  restrictionAdd: guarded(restrictionAdd),
+  restrictionRemove: guarded(restrictionRemove),
+  restrictionScreen: restrictionScreen,
   marketList: marketList,
   marketImport: guarded(marketImport),
   marketApprove: guarded(marketApprove),

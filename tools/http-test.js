@@ -2915,6 +2915,100 @@ async function ownerListsTest() {
       }) && mktRemoveAgain.status === 404,
       JSON.stringify([mktRemoved.status, mktRemoveAgain.status,
         mktGone.body && mktGone.body.count]).slice(0, 160));
+
+    /* ---- round 72: the country restrictions the owner keeps. One record per
+       country with its reason and optional paths; only the owner adds or takes
+       it off; a restricted country is refused in a case, an offer and a company
+       with 403 and rule country-restricted, and the refusal is in the Audit
+       trail. ---- */
+    const rstCase = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 4, path: "export",
+        destCountry: "ZY" }) });
+    const rstCaseId = String((rstCase.body && rstCase.body.id) || "");
+    const rstAnon = await askL("/api/restrictions");
+    const rstSalesGet = await askL("/api/restrictions", { headers: { cookie: a.cookie } });
+    const rstSalesAdd = await askL("/api/restrictions", { method: "POST", headers: a,
+      body: JSON.stringify({ action: "add", country: "ZY", reason: "sales" }) });
+    const rstNoReason = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "ZY", reason: "" }) });
+    const rstBadCountry = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "ZYA", reason: "test" }) });
+    const rstBadPath = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "ZY", reason: "test", paths: ["space"] }) });
+    const rstAdded = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "ZY", reason: "round 72 restriction",
+        paths: ["export"] }) });
+    const rstDup = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "zy", reason: "again" }) });
+    ok("the country restriction list is read by a signed-in account, refused without a session, and only the owner writes",
+      rstCase.status === 200 && rstAnon.status === 401 && rstSalesGet.status === 200 &&
+      rstSalesAdd.status === 403 && rstSalesAdd.body.permission === "state:read" &&
+      rstNoReason.status === 400 && rstBadCountry.status === 400 &&
+      rstBadPath.status === 400 &&
+      rstAdded.status === 200 && rstAdded.body.restriction.id === "RST-ZY" &&
+      rstAdded.body.restriction.country === "ZY" &&
+      rstAdded.body.restriction.paths.join(",") === "export" &&
+      rstAdded.body.audit[0].action === "restriction.add" && rstDup.status === 409,
+      JSON.stringify([rstAnon.status, rstSalesAdd.status, rstNoReason.status,
+        rstBadCountry.status, rstAdded.status, rstDup.status]).slice(0, 200));
+    const rstListed = await askL("/api/restrictions?country=ZY",
+      { headers: { cookie: owner.cookie } });
+    const rstCaseBlocked = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 4, path: "export",
+        destCountry: "ZY" }) });
+    const rstPartyBlocked = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "ZY Trading",
+        country: "ZY" }) });
+    const rstActionBlocked = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "request-create", product: "Pistachio kernels",
+        qty: 4, path: "export", destCountry: "ZY", buyer: "ZY Buyer" }) });
+    const rstOfferBlocked = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "offer-create", caseId: rstCaseId, side: "buyer",
+        price: "1200", currency: "USD" }) });
+    const rstAudit = await askL("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
+    const rstBlocks = ((rstAudit.body && rstAudit.body.trail) || []).filter(function (one) {
+      return one.action === "restriction.block" && one.source === "restriction" &&
+        String(one.note || "").indexOf("country-restricted") > 0;
+    });
+    ok("a restricted country is refused in a case, an offer and a company with 403 and its rule, and the refusal is in the Audit trail",
+      rstListed.status === 200 && rstListed.body.count === 1 &&
+      rstCaseBlocked.status === 403 && rstCaseBlocked.body.rule === "country-restricted" &&
+      String(rstCaseBlocked.body.error || "").indexOf("round 72 restriction") > 0 &&
+      rstPartyBlocked.status === 403 && rstPartyBlocked.body.rule === "country-restricted" &&
+      rstActionBlocked.status === 403 && rstActionBlocked.body.rule === "country-restricted" &&
+      rstOfferBlocked.status === 403 && rstOfferBlocked.body.rule === "country-restricted" &&
+      rstBlocks.length >= 4,
+      JSON.stringify([rstCaseBlocked.status, rstPartyBlocked.status,
+        rstActionBlocked.status, rstOfferBlocked.status,
+        rstBlocks.length]).slice(0, 200));
+    const rstRemoved = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: "RST-ZY" }) });
+    const rstOfferOpen = await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "offer-create", caseId: rstCaseId, side: "buyer",
+        price: "1200", currency: "USD" }) });
+    const rstCaseOpen = await askL("/api/requests", { method: "POST", headers: a,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 4, path: "export",
+        destCountry: "ZY" }) });
+    const rstCaseOpenId = String((rstCaseOpen.body && rstCaseOpen.body.id) || "");
+    const rstGone = await askL("/api/restrictions", { headers: { cookie: owner.cookie } });
+    const rstRemoveAgain = await askL("/api/restrictions", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: "RST-ZY" }) });
+    await askL("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "request-delete", id: rstCaseId,
+        requestId: "round72-rm-1" }) });
+    if (rstCaseOpenId && rstCaseOpenId !== rstCaseId) {
+      await askL("/api/action", { method: "POST", headers: owner,
+        body: JSON.stringify({ type: "request-delete", id: rstCaseOpenId,
+          requestId: "round72-rm-2" }) });
+    }
+    ok("the owner takes the restriction off and the case, the offer and the case again are accepted",
+      rstRemoved.status === 200 && rstRemoved.body.id === "RST-ZY" &&
+      rstRemoved.body.audit[0].action === "restriction.remove" &&
+      rstOfferOpen.status === 200 && rstCaseOpen.status === 200 &&
+      rstGone.status === 200 && rstGone.body.count === 0 &&
+      rstRemoveAgain.status === 404,
+      JSON.stringify([rstRemoved.status, rstOfferOpen.status, rstCaseOpen.status,
+        rstGone.body && rstGone.body.count, rstRemoveAgain.status]).slice(0, 160));
   } catch (err) {
     ok("the owner-lists HTTP test completes", false, err.message);
   } finally {

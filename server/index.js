@@ -1824,6 +1824,72 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the country restrictions (server/restrictions.js): one record per
+     country the owner restricted, with its reason and optional trade paths.
+     Any signed-in account reads the list; only the owner adds or takes one off;
+     a restricted country is refused in a case, an offer and a company with 403
+     and rule country-restricted, in the Audit trail. ---- */
+  if (pathname === "/api/restrictions") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const rstWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.restrictionList({
+          country: String(url.searchParams.get("country") || "").trim(),
+          path: String(url.searchParams.get("path") || "").trim(),
+          who: rstWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the country restrictions could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the country restrictions could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let rstBody = null;
+    try {
+      const rawRst = await readBody(req);
+      rstBody = rawRst ? JSON.parse(rawRst) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const rstAction = String((rstBody && rstBody.action) || "add").trim().toLowerCase();
+    if (["add", "remove"].indexOf(rstAction) === -1) {
+      sendJSON(res, 400, { ok: false, error: "action must be add or remove" });
+      return;
+    }
+    const rstShared = Object.assign({}, rstBody, { who: rstWho });
+    try {
+      const made = rstAction === "remove" ? await store.restrictionRemove(rstShared)
+        : await store.restrictionAdd(rstShared);
+      sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the country restriction could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the country restriction could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the market registry (server/markets.js): one record per country and
      trade path, the settings each market reads in and the owner's open/closed
      switch. Any signed-in account reads the list with its filters; only the
@@ -2331,6 +2397,17 @@ async function handler(req, res) {
     if (partyBoundary) {
       sendJSON(res, partyBoundary.status, partyBoundary);
       return;
+    }
+    /* A company of a restricted country is refused with 403, the rule and an
+       Audit line before anything is stored. */
+    if (action === "create" && String((body && body.country) || "").trim()) {
+      const partyRestriction = await store.restrictionScreen({
+        country: String(body.country || "").trim().toUpperCase(), path: "",
+        actor: who.id, role: who.role, table: "parties" });
+      if (partyRestriction.blocked) {
+        sendJSON(res, partyRestriction.status, partyRestriction);
+        return;
+      }
     }
     try {
       let made = null;
@@ -3954,6 +4031,41 @@ async function handler(req, res) {
     if (actBoundary) {
       sendJSON(res, actBoundary.status, actBoundary);
       return;
+    }
+
+    /* A restricted country: a case whose destination or origin names it, and an
+       offer on a case of that country, are refused with 403 and the rule before
+       anything is written; the refusal is written in the Audit trail. */
+    const rstActor = personOf(req);
+    const rstSnap = store.snapshot();
+    const rstData = (rstSnap && rstSnap.data) || {};
+    let rstCountry = "";
+    let rstPath = "";
+    if (body.type === "request-create") {
+      rstCountry = String(body.destCountry || body.country || "").trim().toUpperCase();
+      rstPath = String(body.path || "").trim().toLowerCase();
+    } else if (body.type === "offer-create") {
+      const caseKey = String(body.caseId || body.requestId || "").trim();
+      const rfqKey = String(body.rfqId || caseKey.replace(/^REQ-/, "")).trim();
+      const foundCase = (rstData.requests || []).filter(function (one) {
+        return one && one.id === caseKey;
+      })[0] || null;
+      const foundRfq = (rstData.rfqs || []).filter(function (one) {
+        return one && one.id === rfqKey;
+      })[0] || null;
+      rstCountry = String((foundCase && (foundCase.destCountry || foundCase.country)) ||
+        (foundRfq && ((foundRfq.dest && (foundRfq.dest.en || foundRfq.dest.fa)) ||
+          foundRfq.destCountry || foundRfq.country)) || "").trim().toUpperCase();
+      rstPath = String((foundCase && foundCase.path) || (foundRfq && foundRfq.path) ||
+        body.path || "").trim().toLowerCase();
+    }
+    if (rstCountry) {
+      const rstHit = await store.restrictionScreen({ country: rstCountry, path: rstPath,
+        actor: rstActor.id, role: rstActor.role, table: "requests" });
+      if (rstHit.blocked) {
+        sendJSON(res, rstHit.status, rstHit);
+        return;
+      }
     }
 
     /* A role without `records:all` may change only a record it owns, and only an
