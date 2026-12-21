@@ -1742,3 +1742,29 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۳۶ کامل (۷۳٫۵٪)، ۷۰ جزئی (۲۱٫۸٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰. ردیف‌های تغییرکرده: **۱۱، ۱۱۵، ۱۲۰، ۱۲۱، ۱۲۲، ۱۲۴، ۲۰۲ و ۲۰۳** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۸۲ ردیف** (۵۷+۱۰+۶+۹) و S4 کامل شد. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
+
+## ۶۲. دور ۶۹ — تثبیت مدل واسطهٔ بدون مالکیت کالا (ردیف‌های ۲، ۳ و ۴)
+
+### انتخاب مجموعه و دلیل آن
+
+پس از S1 و S4، نقشه S2 را اولویت بعدی می‌داند و سه ردیف نخست آن، مرز کسب‌وکار را می‌بندند: ردیف ۲ (IRX مرکز هوشمند و واسطهٔ معرفی)، ردیف ۳ (مالک کالا و فروشندهٔ مجدد نیست) و ردیف ۴ (انبار و موجودی ندارد). پیش از این دور، این مرز فقط در متن صفحهٔ اصلی و در سیاست مالک آمده بود؛ در داده و API هیچ اعلام، قرارداد داده یا رد صریحی نداشت: یک payload می‌توانست `goodsOwnership` یا `inventory` را بفرستد و کسی آن را نمی‌دید.
+
+### پیاده‌سازی (Code)
+
+- `server/broker.js` (جدید): `MODEL` (`role:"introducer"`، `ownsGoods:false`، `resellsGoods:false`، `holdsInventory:false`، `runsWarehouse:false`)؛ `RULES` سه منع با نام قاعده و فهرست فیلدها؛ `FIELDS` قرارداد داده (`goodsOwnership`، `ownsGoods`، `inventory`، `stock`، `warehouse`، `resale`، `resalePrice` با «چه می‌پذیرد» و «چه رد می‌کند»)؛ `NESTED` (`goods`، `data`، `record`) برای کاوش یک‌سطحی؛ `statement()`، `contract()`، `view()`، `check(payload)`، `refuse(payload)`؛ مقادیر «هیچ» (`null`، `""`، `false`، `"none"`) و در فیلد مالکیت طرف مقابل (`counterparty`، `supplier`، `buyer`، `provider`، `third-party` — بی`seller`/`platform` که می‌تواند IRX را نام ببرد).
+- `server/index.js`: مسیر `/api/broker` (GET اعلام مدل و قرارداد، POST پاسخ یک payload با قاعده؛ هر دو با `state:read` چون چیزی نمی‌نویسند) و پنج دروازهٔ `broker.refuse` پیش از نوشتن در `/api/action`، `/api/requests`، `/api/listings`، `/api/parties` و `/api/services` — پاسخ ۴۰۰ با `rule` و `field` و بدون ساختن رکورد.
+- `server/rbac.js`: `GET`/`POST /api/broker` با `state:read` (حق جدیدی ساخته نشد).
+- `server/store.js`: `brokerView` و `brokerCheck`.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` (چهار بررسی): مدل و سه منع؛ قرارداد داده و پیوند هر فیلد به قاعده‌اش؛ رد/پذیرش مقادیر (`goodsOwnership:"IRX"` رد، `"supplier"` پذیرفته، `ownsGoods:true` رد، `stock:0` رد، `warehouse` رد، `goods:{inventory:10}` رد، `resalePrice` رد، واژه‌های آزاد در مقدار پذیرفته) و مسیر/دروازه‌ها (پنج فراخوان `broker.refuse` در پنج مسیر و صادرشدن دو تابع store).
+- `tools/http-test.js` (سه بررسی در `ownerListsTest`): ۴۰۱ بی‌نشست و اعلام مدل/قرارداد برای مالک؛ پاسخ payload با قاعده؛ رد پنج مسیر با قاعده و بی‌ساختن رکورد، و نگه‌داشتن یک رکورد معرفی سالم.
+
+### اجراهای CI
+
+- `42fb14b` (job `156693820827`، run `50777086449`) **success** (1m 51s): Stage A هر چهار مجموعه با exit code ۰، `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۹۶، `browser-test` ۴۰۷، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact ۲۶ فایل 3,458,643 بایت (ID `17427431946`، SHA256 `f36cbe1ecdc0e746740db7722a164ea87f6134baf7e1c8424a84cea3c9de8aa5`).
+
+### جدول ۳۲۱
+
+**۲۳۹ کامل (۷۴٫۵٪)، ۶۷ جزئی (۲۰٫۹٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰. ردیف‌های تغییرکرده: **۲، ۳ و ۴** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۷۹ ردیف** (۵۴+۱۰+۶+۹). ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
