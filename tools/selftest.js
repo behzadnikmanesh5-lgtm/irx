@@ -8957,7 +8957,7 @@ ok("the audit trail can be read, and only read",
     brokerRules.contract().limits &&
     brokerRules.contract().limits.maxDepth === 8 &&
     brokerRules.contract().limits.maxNodes === 12000 &&
-    String(brokerRules.contract().walk).indexOf("every object and array") > 0 &&
+    String(brokerRules.contract().walk).indexOf("every object and array") >= 0 &&
     brokerRules.contract().fields.length === brokerRules.FIELDS.length &&
     brokerRules.contract().fields.every(function (one) {
       return Boolean(one.name) && Boolean(one.accepts) && Boolean(one.refused) &&
