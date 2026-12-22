@@ -2143,3 +2143,37 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۸۹ کامل (۹۰٫۰٪)، ۱۷ جزئی (۵٫۳٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. ردیف‌های تغییرکرده: **۸۳، ۹۱، ۹۵، ۹۶، ۹۷، ۱۱۰ و ۱۱۱** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۲۸ ردیف** (۵+۸+۶+۹)؛ S5 از ۲ به ۱ ردیف و S6 از ۱۰ به ۴ ردیف رسید. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
+
+
+
+## ۷۳. دور ۸۲ — کمپین و هزینهٔ بازاریابی نماینده، دعوت بازار محلی و نمایش عمومی فقط با نام مستعار (ردیف‌های ۱۴۴، ۲۴۲ و ۲۴۳)
+
+### انتخاب مجموعه و دلیل آن
+
+سه ردیف: ردیف ۱۴۴ (بازاریابی نماینده با هزینهٔ خود) — کمپین بازاریابی هر نماینده، هزینهٔ آن به‌عنوان هزینهٔ خود نماینده (نه هزینهٔ IRX)، جمع هر ارز به‌تنهایی و Audit وجود نداشت؛ ردیف ۲۴۲ (کمپین بازاریابی نماینده با نام مستعار) — معرفی و دعوت بازار محلی که نماینده فقط برای کشور خود می‌فرستد وجود نداشت؛ ردیف ۲۴۳ (بازاریابی نماینده با حفظ هویت) — نمایش عمومی دعوت باید فقط نام مستعار، کشور، حوزه، کالا، وضعیت و روز را نشان دهد و نام شرکت/تماس/ایمیل/تلفن/نماینده/عنوان کمپین را افشا نکند.
+
+### پیاده‌سازی (Code)
+
+- `server/repmarketing.js` (جدید، ۶۲۳ سطر): `PREFIX = "irx:repcampaign:"`، `INVITE_PREFIX = "irx:repinvite:"`، `KEEP_COSTS = 100`، `KEEP = 200`، `CHANNELS = event, referral, print, social, other`؛ `create` (عنوان ≥۳ حرف، کانال از پنج، کشور دو حرفی پیش از بریدن، `repId` از Scope، `status:"active"`، `borneBy:"representative"`، `costs:[]`؛ Audit `marketing.create` با `recordTable:"rep_campaigns"` و `source:"marketing"`)؛ `cost` (مبلغ صحیح مثبت در کمینهٔ یکا، ارز سه حرفی، روز واقعی `YYYY-MM-DD`، مرجع/یادداشت، تکراری ۴۰۹ `duplicate`، کمپین نمایندهٔ دیگر ۴۰۳ `records:own`، `totals` هر ارز جدا و دو ارز هرگز جمع نمی‌شوند، هیچ پرداخت/انتقالی انجام نمی‌شود؛ Audit `marketing.cost`)؛ `invite` (فقط کشور خود نماینده — بازاری دیگر ۴۰۳، مالک ۴۰۰؛ کمپین اختیاری همان نماینده ۴۰۳/۴۰۰ و موجود ۴۰۴؛ نام شرکت الزامی ≥۲؛ ایمیل معتبر؛ نام مستعار فقط نام کامل شرکت را برمی‌دارد، تماس مستقیم را با `showcase.redact` پاک می‌کند و بی‌محتوا به «Local company (<CC>)» می‌رسد؛ `status:"invited"`؛ `messageFor` متن دعوت بی‌تماس؛ Audit `marketing.invite` با `recordTable:"rep_invites"`)؛ `publicView` allow-list دقیقاً `{id, alias, country, region, product, status, at}` (بی company/contact/email/phone/repId/عنوان کمپین/یادداشت)؛ `publicRead` بی‌نشست با صافی کشور (دو حرفی وگرنه ۴۰۰) و کالا و فقط `invited`؛ `list` با Scope (`rep:read`؛ حساب نماینده فقط خودش، `repId` دیگری ۴۰۳ `records:own`، بی‌`repId` ۴۰۳؛ `records:all` نام `repId` می‌خواهد ۴۰۰ و ناشناس ۴۰۴؛ تعلیق/پایان `withheld` و فهرست خالی) و صافی کشور/کانال؛ رکورد و خط Audit در یک تراکنش (`db.writeMetaAudited`) و `load()` هر دو پیشوند را روی PostgreSQL از `meta` می‌خواند (`attach(pool)`/`forget()`).
+- `server/store.js`: `repmarketing.attach(pool)` در `init` و `attach(null)` در حالت بی‌پایگاه داده؛ `repMarketingList`/`repMarketingCreate`/`repMarketingCost`/`repMarketingInvite` (با `guarded`) و `repMarketingPublic`؛ `marketingDone` خط Audit را در حالت حافظه در صف Audit همین فرایند می‌نویسد.
+- `server/index.js`: مسیر `GET/POST /api/rep-marketing` — GET با `reads` و `rep:read`، POST با `records:write` برای `create`/`cost`/`invite` (کنش دیگر ۴۰۰، تکراری ۴۰۹، خطای ۵۰۰)؛ مسیر عمومی `GET /api/public/rep-invites` بی‌نشست (۴۰۵/۴۰۰/۵۰۰).
+- `server/rbac.js`: `["GET", "/api/rep-marketing", "rep:read"]` و `["POST", "/api/rep-marketing", "records:write"]` (هیچ حق تازه‌ای به جدول نیامد).
+- `irx-reps.html`: بخش «بازاریابی نماینده» (`#marketingBox`، `#myMarketing`) با سه فرم (`#createCampaign`، `#addCost`، `#createInvite`، `#mkRepId` برای مالک)؛ `renderMarketing()` (کمپین‌ها با هزینه‌ها، جمع هر ارز و «paid by the representative»، دعوت‌ها با نام مستعار/شرکت/تماس/کمپین و پیوند `/api/public/rep-invites`، حالت‌های خالی و withheld و خطا)؛ `load()` فهرست بازاریابی را فقط برای حساب دارای `repId` یا `records:all` می‌خواند؛ `renderDash` کشور دعوت را از کشور نماینده پیش‌پر می‌کند؛ برچسب‌ها دوزبانه.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` **۱۱۰۱** (چهار بررسی همگام: کانال‌ها، allow-list `publicView`، متن `messageFor`، مسیرها و رشته‌های ایستا؛ و بلوک ناهمگام قواعد: Scope، هزینهٔ تکراری و جمع ارزها، دعوت بازار محلی و نام مستعار، فهرست خود/دیگر/تعلیق، فهرست عمومی و صافی‌ها).
+- `tools/http-test.js` **۱۰۲۵** (۸ بررسی تازه): کمپین مالک برای نمایندهٔ فعال و نماینده برای خود؛ حساب بی‌پیوند ۴۰۳ «not linked»؛ هزینه‌ها (اعشار/ارز/روز ۴۰۰، ارز خارجی ۴۰۳، تکرار ۴۰۹ `duplicate`، جمع‌های EUR ۳۰۰۰ و USD ۱۲۵۰۰ جدا)؛ دعوت‌ها (بی‌شرکت/ایمیل بد/کشور `UAE`/کشور دیگر ۴۰۳/مالک با کشور دیگر ۴۰۰/کمپین دیگر ۴۰۳/ناشناس ۴۰۴؛ دعوت معتبر ۲۰۰ با نام مستعار «HTTP Local Partner»؛ نام مستعار با تماس مستقیم → «Local company (AE)»)؛ فهرست‌ها (نماینده ۲/۲، دیگری ۴۰۳، غیرفعال خالی با `withheld`، مالک ۳ با صافی‌ها، عمومی بی‌نشست با allow-list)؛ Audit `marketing.create`/`marketing.cost`/`marketing.invite` در `/api/audit`.
+- `tools/stage-b-pg-flow-test.js` **۱۲۷** (۲ بررسی پیش از Restart و ۲ بررسی در بلوک ۱۲f پس از Restart واقعی): خواندن همان کمپین/هزینه/دعوت از `meta`، کمپین و هزینهٔ ۱۲۰۰ یورو و دعوت «PG Gulf Local Partner» برای نمایندهٔ TR، Scope هر کدام (۴۰۳ دیگری، `all` مالک با `repId`)، فهرست عمومی هر دو کشور فقط با نام مستعار و allow-list، ردیف‌های `irx:repcampaign:%`/`irx:repinvite:%` در `meta` و ردیف‌های `marketing.create`/`marketing.cost`/`marketing.invite` در `audit_event`.
+- `tools/browser-test.js` **۵۹۶** (۶ بررسی تازه در هر اندازه — `repsScenario` تلفن ۴۳۰×۹۳۲ و دسکتاپ 1280×800): بخش بازاریابی باز با «no campaign yet»؛ ساخت کمپین از فرم؛ ثبت هزینه و نمایش «12500 USD» و مرجع؛ ثبت دعوت و نمایش نام مستعار و شرکت؛ فهرست عمومی `?country=<CC>` فقط نام مستعار و بی‌شرکت/ایمیل/تلفن/repId/عنوان؛ `GET /api/rep-marketing?repId=<دیگری>` ۴۰۳ `records:own`؛ بی‌خطایی کنسول جز ۴۰۰ و ۴۰۳ عمدی.
+- `tools/firefox-test.js` ۹۲ (بی‌تغییر)، `tools/outbox-test.js` ۱۵ و `tools/offline-test.js` ۱۴.
+
+### CI
+
+- اجرای اول `bbcd321` (job `158096785593`، run `51187222340`) **failure** (2m 38s): `http-test` — نام مستعار «HTTP Local Partner» با برداشتن نام بی‌پسوند شرکت («HTTP Local») به «Partner» کوتاه می‌شد و «PG Local Partner»/«PG Gulf Local Partner» نیز؛ `stage-b-pg-flow` سه بررسی همان کوتاه‌شدن نام مستعار؛ `browser-test` سبز.
+- `26f7813` (job `158100725927`، run `51188367978`) **failure** (2m 28s): نام مستعار فقط با نام کامل شرکت بریده می‌شود و `http-test` و مرورگر سبز شدند؛ `stage-b-pg-flow` یک بررسی: هزینهٔ ۱۲۰۰ یورویی مالک روی کمپین نماینده بی‌نام‌بردن `repId` ۴۰۰ گرفت و جمع یورو خالی ماند.
+- `83b2f06` (job `158104831321`، run `51189564395`) **success** (2m 31s): Stage A — `selftest` ۱۱۰۱، `store-test` سبز، `http-test` ۱۰۲۵، `stage-a-gap` ۱۵؛ `outbox-test` ۱۵؛ `offline-test` ۱۴؛ `stage-b-pg` ۱۷۲؛ `backup-pg` ۱۵؛ `stage-b-pg-flow` ۱۲۷؛ `browser-test` ۵۹۶ (Chrome 159)؛ `firefox-test` ۹۲؛ artifact `browser-shots` ۳۴ فایل 5,435,698 بایت (ID `17603272424`، SHA256 `50d58f9e1821d09f8be9f877a982f844eb719eae02e772edb4c3a2c8e670633e`).
+
+### جدول ۳۲۱
+
+**۲۹۲ کامل (۹۱٫۰٪)، ۱۴ جزئی (۴٫۴٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۱۰۰٫۰. ردیف‌های تغییرکرده: **۱۴۴، ۲۴۲ و ۲۴۳** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۲۵ ردیف** (۵+۵+۶+۹)؛ دستهٔ ۲ از ۸ به ۵ ردیف رسید. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
