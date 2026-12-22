@@ -1057,7 +1057,7 @@ async function main() {
       pgR77Party.status === 200 && pgR77PartyId.indexOf("BUY-") === 0 &&
       pgR77Rfq.status === 200 && pgR77RfqId.indexOf("RFQ-") === 0 &&
       pgR77Link.status === 200 && pgR77Link.body.answer.catalogRef === pgR77PartyId &&
-      pgR77Link.body.answer.catalogStatus === "linked" &&
+      pgR77Link.body.answer.status === "linked" &&
       pgR77Link.body.answer.catalogType === "party" &&
       pgR77Meta.rows.length === 1 &&
       String(pgR77Meta.rows[0].value).indexOf(pgR77PartyId) >= 0 &&
@@ -1066,8 +1066,23 @@ async function main() {
       JSON.stringify([pgR77Party.status, pgR77Rfq.status, pgR77Link.status,
         pgR77Meta.rows.length]).slice(0, 240));
 
-    const pgDesk = await inviteAndSignIn(port1, owner.cookie, "PG Flow Deal Desk",
-      "pgflow.desk@irx.test", "sales");
+    /* The account accepts its invitation from its own address: the public form's
+       allowance of one address per hour is already used by the earlier steps. */
+    const pgDeskHead = { "content-type": "application/json", "x-irx-csrf": "1",
+      "x-forwarded-for": "198.51.100.77" };
+    const pgDeskInvited = await ask(port1, "/api/accounts", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "invite", name: "PG Flow Deal Desk",
+        email: "pgflow.desk@irx.test", role: "sales" }) });
+    const pgDeskToken = String((pgDeskInvited.body && pgDeskInvited.body.token) || "");
+    const pgDeskAccepted = await ask(port1, "/api/accounts/accept", { method: "POST",
+      headers: pgDeskHead,
+      body: JSON.stringify({ token: pgDeskToken, password: PASS }) });
+    const pgDeskSigned = await ask(port1, "/api/auth/login", { method: "POST",
+      headers: pgDeskHead,
+      body: JSON.stringify({ email: "pgflow.desk@irx.test", password: PASS }) });
+    const pgDeskCookie = String(pgDeskSigned.headers.get("set-cookie") || "").split(";")[0];
+    const pgDesk = { cookie: pgDeskCookie };
     const pgDeskCase = await ask(port1, "/api/requests", { method: "POST",
       headers: headers(pgDesk.cookie),
       body: JSON.stringify({ product: "Pistachio kernels", qty: 3, unit: "t",
@@ -1107,7 +1122,8 @@ async function main() {
       String(pgDeskSvcMeta.rows[0].value).indexOf(pgDeskDealId) >= 0 &&
       pgDeskSvcAudit.rows.some(function (one) { return one.action === "service.create"; }),
       JSON.stringify([pgDeskCase.status, pgDeskOffer.status, pgDeskDeal.status,
-        pgDeskSvc.status, pgDeskSvcId,
+        pgDeskSvc.status, pgDeskSvcId, pgDeskInvited.status, pgDeskAccepted.status,
+        pgDeskSigned.status,
         pgDeskSvc.body && pgDeskSvc.body.error]).slice(0, 240));
 
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
