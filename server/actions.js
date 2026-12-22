@@ -205,13 +205,21 @@ function applyAction(doc, action) {
     const fa = cleanText(action && action.fa, 200);
     const en = cleanText(action && action.en, 200);
     if (fa.length < 2 && en.length < 2) return fail("an alert needs its text");
+    /* A notification names one of the allowed channels; any other is refused
+       before the alert is written, and an alert that names none stays for the
+       internal channel. */
+    const rawChannel = cleanText(action && action.channel, 20).toLowerCase();
+    if (rawChannel && outbox.CHANNELS.indexOf(rawChannel) === -1) {
+      return fail("the channel is one of: " + outbox.CHANNELS.join(", "));
+    }
+    const channel = rawChannel || "internal";
     const row = { id: nextId(doc, "alert", "AL"),
       level: cleanText(action && action.level, 20) || "info", fa: fa, en: en,
-      ref: cleanText(action && action.ref, 80), age: 0, done: false };
+      ref: cleanText(action && action.ref, 80), channel: channel, age: 0, done: false };
     doc.alerts = Array.isArray(doc.alerts) ? doc.alerts : [];
     doc.alerts.unshift(row);
     logBoth(doc, "هشدار تازه ثبت شد", "Alert added");
-    return { ok: true, id: row.id };
+    return { ok: true, id: row.id, channel: channel };
   }
 
   /* A message of the command center: the message, the outbox row it needs to be
@@ -231,6 +239,14 @@ function applyAction(doc, action) {
       return fail("suspicious request: weapons or other dangerous goods are never " +
         "sent in wartime; the manager decides");
     }
+    /* A message is sent on one of the allowed channels; a channel outside the
+       list is refused before the message or its outbox row is written, and a
+       message that names none stays on the internal channel. */
+    const rawChannel = cleanText(body.channel, 20).toLowerCase();
+    if (rawChannel && outbox.CHANNELS.indexOf(rawChannel) === -1) {
+      return fail("the channel is one of: " + outbox.CHANNELS.join(", "));
+    }
+    const channel = rawChannel || "internal";
     const person = body.person;
     const at = Date.now();
     const message = {
@@ -240,6 +256,7 @@ function applyAction(doc, action) {
       fa: fa,
       en: en,
       buyer: cleanText(body.buyer, 160),
+      channel: channel,
       read: true
     };
     /* The message is stamped with the account that wrote it, so it is theirs to
@@ -264,7 +281,7 @@ function applyAction(doc, action) {
       message.flags = flags;
       message.sources = scan.sources;
       message.to = to;
-      message.channel = cleanText(body.channel, 20) || "internal";
+      message.channel = channel;
       logBoth(doc, "پیام دارای راه تماس برای بررسی مالک کنار گذاشته شد",
         "A message with a way to reach someone was held for the owner");
     }
@@ -272,7 +289,7 @@ function applyAction(doc, action) {
       ? outbox.queue(doc, {
         /* A command names its channel; when it names none the row is kept for
            the internal channel, never handed to a channel outside the company. */
-        channel: cleanText(body.channel, 20) || "internal",
+        channel: channel,
         to: to,
         body: message.en || message.fa,
         messageId: message.id,
@@ -293,7 +310,7 @@ function applyAction(doc, action) {
         actor: cleanText(person && person.id, 80) || "owner",
         role: cleanText(person && person.role, 40) || "owner",
         source: "action",
-        after: { buyer: message.buyer,
+        after: { buyer: message.buyer, channel: channel,
           outbox: queued && queued.entry ? queued.entry.id : "" },
         note: queued ? "a message and its outbox row were recorded together"
           : "a message was recorded with no recipient to deliver it to"
@@ -1936,6 +1953,7 @@ function createRFQ(doc, payload, origin) {
     fa: "درخواست خرید جدید از " + from.fa + ": " + product,
     en: "New RFQ from " + from.en + ": " + product,
     ref: id,
+    channel: "internal",
     age: 0,
     done: false
   });
@@ -2014,6 +2032,7 @@ function linkRfqCatalog(doc, payload) {
     en: en,
     ref: row.id,
     catalogRef: ref,
+    channel: "internal",
     age: 0,
     done: false
   };

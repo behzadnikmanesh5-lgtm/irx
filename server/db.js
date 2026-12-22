@@ -103,6 +103,12 @@ const MESSAGE_REVIEW_PREFIX = "irx:msgreview:";
    a restart. */
 const RFQ_CATALOG_PREFIX = "irx:rfqcatalog:";
 
+/* The channel an alert (a notification) names is kept in `meta` under
+   `irx:alertmeta:<id>` in the same transaction as the row: the alerts table
+   has no channel column and a notification must read back on its channel after
+   a restart. */
+const ALERT_META_PREFIX = "irx:alertmeta:";
+
 let contactEmailReady = false;
 
 /* Migration 001 predates several fields on the current case model. Keep the full
@@ -873,6 +879,7 @@ async function write(client, doc, full, audit) {
     await writeOwner(client, "tasks", task);
   }
 
+  const heldAlertMeta = [];
   for (const alert of doc.alerts || []) {
     await client.query(
       "insert into alerts (id, level, fa, en, ref, age_minutes, done) values ($1,$2,$3,$4,$5,$6,$7)" +
@@ -882,6 +889,24 @@ async function write(client, doc, full, audit) {
       [alert.id, alert.level, alert.fa, alert.en, alert.ref, alert.age || 0, Boolean(alert.done)]
     );
     await writeOwner(client, "alerts", alert);
+    const channel = String(alert.channel || "").slice(0, 20);
+    if (channel) {
+      heldAlertMeta.push(ALERT_META_PREFIX + String(alert.id));
+      await client.query(
+        "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+        [ALERT_META_PREFIX + String(alert.id), JSON.stringify({ channel: channel })]
+      );
+    }
+  }
+  /* A channel whose alert is no longer in the document goes with it, so no
+     stale channel is left in `meta` after the row is pruned. */
+  const staleAlertMeta = await client.query(
+    "select key, value from meta where key like $1", [ALERT_META_PREFIX + "%"]);
+  for (const row of (staleAlertMeta.rows || [])) {
+    const key = String(row.key || "");
+    if (key && heldAlertMeta.indexOf(key) === -1) {
+      await client.query("delete from meta where key = $1", [key]);
+    }
   }
 
   const heldReviews = [];
@@ -1286,6 +1311,9 @@ async function read(pool) {
   /* The catalogue link of every out-of-catalogue request, read with the same
      document, so the link reads back after a restart. */
   const rfqCatalogs = await readRfqCatalogs(pool);
+  /* The channel of every notification, read with the same document, so the
+     alert keeps the channel it was sent on after a restart. */
+  const alertChannels = await readAlertMeta(pool);
   const units = mapped.units;
   const buyers = mapped.buyers;
   const suppliers = mapped.suppliers;
@@ -1460,12 +1488,16 @@ async function read(pool) {
       });
     }),
     alerts: alerts.rows.map(function (row) {
+      const extra = alertChannels[String(row.id)] || {};
       return sampleOf("alerts", {
         id: row.id,
         level: row.level,
         fa: row.fa || "",
         en: row.en || "",
         ref: row.ref || "",
+        /* The channel the notification named: a row made before the channel
+           existed reads it empty, never a guessed one. */
+        channel: extra.channel || "",
         age: row.age_minutes,
         done: row.done,
         ownerId: owners["alerts:" + String(row.id)] || ""
@@ -1717,6 +1749,24 @@ async function readRfqCatalogs(pool) {
       } catch (err) { /* a value this file did not write is left alone */ }
     });
   } catch (err) { /* no meta table yet: a request keeps its own columns */ }
+  return out;
+}
+
+/* P1 — the channel of a notification: kept in `meta` under
+   `irx:alertmeta:<id>`, in the same transaction as the alert. A value this
+   file did not write is ignored. */
+async function readAlertMeta(pool) {
+  const out = {};
+  try {
+    const rows = await readMeta(pool, ALERT_META_PREFIX);
+    rows.forEach(function (row) {
+      try {
+        const id = String(row.key || "").slice(ALERT_META_PREFIX.length);
+        const one = JSON.parse(row.value);
+        if (id && one && typeof one === "object" && !Array.isArray(one)) out[id] = one;
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+  } catch (err) { /* no meta table yet: an alert keeps its own columns */ }
   return out;
 }
 

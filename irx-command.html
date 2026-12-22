@@ -1447,6 +1447,14 @@
     pathSecEmpty: "هنوز پرونده‌ای در این مسیر تجاری نیست.",
     pathSecNoMatch: "هیچ پرونده‌ای با این صافی جور نیست.", pathSecRef: "پرونده"
   });
+  Object.assign(MORE.en, {
+    /* The one inbox: the account's tickets, messages and negotiation threads
+       in one list, by channel and status, and the one allowed channel list. */
+    inbox: "Inbox", inboxLoad: "Read the inbox"
+  });
+  Object.assign(MORE.fa, {
+    inbox: "صندوق ورودی", inboxLoad: "خواندن صندوق"
+  });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
   });
@@ -2030,7 +2038,7 @@
     ["gLogistics", [["logistics", 0], ["services", 0], ["risk", 0]]],
     ["gContracts", [["contracts", 0], ["negotiations", 0], ["disclosure", 0],
       ["documents", 0]]],
-    ["gComms", [["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 0],
+    ["gComms", [["inbox", 0], ["messaging", 0], ["contacts", 0], ["tickets", 0], ["emailMgmt", 0],
       ["notifications", 0]]],
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["listings", 0], ["paths", 0], ["market", 0], ["globalResearch", 4],
@@ -2058,6 +2066,7 @@
     pricing: "<path d='M12 3v18'/><path d='M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3'/>",
     reports: "<path d='M4 20V10M10 20V4M16 20v-7M22 20V7'/>",
     settings: "<circle cx='12' cy='12' r='3'/><path d='M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'/>",
+    inbox: "<path d='M3 13l3-8h12l3 8v6H3z'/><path d='M3 13h5l1 3h6l1-3h5'/>",
     more: "<circle cx='12' cy='12' r='7'/><path d='M12 8v8M8 12h8'/>"
   };
 
@@ -5023,6 +5032,83 @@
       });
   }
 
+  /* The one inbox: the account's tickets, messages and negotiation threads in
+     one list, on the channel each one moved on and with its own status. The
+     server joins the three families with their own Scope and applies the
+     channel and status filter; the page shows what it was given and drops no
+     row itself. */
+  VIEWS.inbox = function () {
+    var d = ROOM.data.inbox;
+    var channels = ["email", "telegram", "instagram", "whatsapp", "internal"];
+    var statuses = ["open", "answered", "closed", "unread", "read", "held"];
+    var channelNow = d && d.filters ? String(d.filters.channel || "") : "";
+    var statusNow = d && d.filters ? String(d.filters.status || "") : "";
+    var channelOptions = "<option value=''>" +
+      esc(pick({ fa: "همهٔ کانال‌ها", en: "All channels" })) + "</option>" +
+      channels.map(function (one) {
+        return "<option value='" + one + "'" + (channelNow === one ? " selected" : "") +
+          ">" + esc(one) + "</option>";
+      }).join("");
+    var statusOptions = "<option value=''>" +
+      esc(pick({ fa: "همهٔ وضعیت‌ها", en: "All statuses" })) + "</option>" +
+      statuses.map(function (one) {
+        return "<option value='" + one + "'" + (statusNow === one ? " selected" : "") +
+          ">" + esc(one) + "</option>";
+      }).join("");
+    var counts = "";
+    var rows = "";
+    if (d && d.ok) {
+      var c = d.counts || {};
+      counts = "<p class='mut'>" + esc(pick({ fa: "جمع", en: "Total" })) + ": <b>" +
+        num(c.total) + "</b> · " + esc(pick({ fa: "تیکت", en: "Tickets" })) + ": <b>" +
+        num(c.tickets) + "</b> · " + esc(pick({ fa: "پیام", en: "Messages" })) + ": <b>" +
+        num(c.messages) + "</b> · " +
+        esc(pick({ fa: "مذاکره", en: "Negotiations" })) + ": <b>" +
+        num(c.negotiations) + "</b></p>";
+      rows = (d.items || []).map(function (one) {
+        var kindKey = one.kind === "ticket"
+          ? { fa: "تیکت", en: "Ticket" }
+          : (one.kind === "negotiation"
+            ? { fa: "مذاکره", en: "Negotiation" }
+            : { fa: "پیام", en: "Message" });
+        var at = Number(one.at) || Date.now();
+        return "<tr><td><span class='tag blue'>" + esc(pick(kindKey)) + "</span></td><td><b>" +
+          esc(one.title || "—") + "</b><br><small>" + esc(one.id) +
+          (one.preview ? " · " + esc(one.preview) : "") + "</small></td><td>" +
+          esc(one.channel) + "</td><td><span class='tag'>" + esc(one.status) +
+          "</span></td><td>" + ageText(Math.round((Date.now() - at) / 60000)) +
+          "</td></tr>";
+      }).join("") || "<tr><td colspan='5'><div class='empty'>" +
+        esc(pick({ fa: "هیچ ردیفی با این صافی جور نیست.", en: "No line matches the filter." })) +
+        "</div></td></tr>";
+    }
+    return pageHead("inbox") +
+      "<p class='mut'>" + esc(pick({
+        fa: "یک صندوق برای تیکت‌ها، پیام‌ها و مذاکره‌های همین حساب، به تفکیک کانال و وضعیت. هر خانواده پیش از پیوستن با قاعدهٔ Scope خودش خوانده می‌شود و فیلتر را سرور می‌زند؛ صفحه هیچ ردیفی را خودش نمی‌بَرد.",
+        en: "One inbox for this account's tickets, messages and negotiations, by channel and status. Each family is read with its own Scope rule before they are joined and the server applies the filter; the page drops no row itself."
+      })) + roomNote("inbox") +
+      "<section class='panel'><div class='head'><h2>" +
+      esc(pick({ fa: "صندوق ورودی", en: "Inbox" })) + "</h2>" +
+      roomLoadButton("inbox-load", "inboxLoad") + "</div>" +
+      "<form id='inboxFilterForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(pick({ fa: "کانال", en: "Channel" })) + "</span>" +
+      "<select id='inboxChannelIn'>" + channelOptions + "</select></label>" +
+      "<label class='field'><span>" + esc(pick({ fa: "وضعیت", en: "Status" })) + "</span>" +
+      "<select id='inboxStatusIn'>" + statusOptions + "</select></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(pick({ fa: "خواندن صندوق", en: "Read the inbox" })) + "</button></div></form>" +
+      counts +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(pick({ fa: "نوع", en: "Kind" })) + "</th><th>" +
+      esc(pick({ fa: "موضوع یا متن", en: "Subject or text" })) + "</th><th>" +
+      esc(pick({ fa: "کانال", en: "Channel" })) + "</th><th>" +
+      esc(pick({ fa: "وضعیت", en: "Status" })) + "</th><th>" +
+      esc(pick({ fa: "زمان", en: "Time" })) + "</th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='5'><div class='empty'>" +
+        esc(pick({ fa: "هنوز صندوق خوانده نشده.", en: "The inbox has not been read yet." })) +
+        "</div></td></tr>") + "</tbody></table></div></section>";
+  };
+
   VIEWS.messaging = function () {
     if (!MSG.loaded && !MSG.loading) loadMessages();
     var all = (MSG.list.length ? MSG.list : (state.data.messages || []));
@@ -5072,6 +5158,12 @@
       "<label class='field' style='margin-top:10px'><span>" +
       esc(pick({ fa: "متن انگلیسی", en: "English text" })) + "</span>" +
       "<textarea id='msgEn' rows='3' dir='ltr' autocomplete='off'></textarea></label>" +
+      "<label class='field' style='margin-top:10px'><span>" + esc(t("channel")) +
+      "</span><select id='msgChannel'>" +
+      ["email", "telegram", "instagram", "whatsapp", "internal"].map(function (one) {
+        return "<option value='" + one + "'" + (one === "telegram" ? " selected" : "") +
+          ">" + one + "</option>";
+      }).join("") + "</select></label>" +
       "<p class='mut'>" + esc(pick({
         fa: "پیام تازه فقط وقتی می‌رسد که سرور در حال اجرا و تلگرام وصل باشد؛ بدون پایگاه داده هیچ پیامی ساخته نمی‌شود.",
         en: "A message arrives only while the server runs and Telegram is connected; without a database none is invented."
@@ -7207,6 +7299,7 @@
       return;
     }
     if (act === "doc-load") { roomLoad("documents", "/api/documents"); return; }
+    if (act === "inbox-load") { roomLoad("inbox", inboxUrl()); return; }
     if (act === "mail-load") { roomLoad("mailInbox", "/api/messages"); return; }
     if (act === "mail-queue") { roomLoad("mailQueue", "/api/outbox"); return; }
     if (act === "mail-test") {
@@ -7375,7 +7468,7 @@
       "<option value='buyer'>buyer</option><option value='supplier'>supplier</option>" +
       "</select></label>" + roomField("negAccount", "negAccount") +
       "<label class='field'><span>" + esc(t("negChannel")) + "</span><select id='negChannel'>" +
-      ["telegram", "whatsapp", "instagram", "email", "internal"].map(function (one) {
+      ["email", "telegram", "instagram", "whatsapp", "internal"].map(function (one) {
         return "<option value='" + one + "'>" + one + "</option>";
       }).join("") + "</select></label>" + roomField("negText", "negText") +
       "<div class='actions'><button class='btn gold' type='submit'>" +
@@ -7809,6 +7902,16 @@
     return "/api/pnl" + (query ? "?" + query.replace(/&$/, "") : "");
   }
 
+  /* The one inbox, filtered by the channel and the status the server names. */
+  function inboxUrl() {
+    var query = "";
+    var channel = ledgerValue("inboxChannelIn");
+    var status = ledgerValue("inboxStatusIn");
+    if (channel) query += "channel=" + encodeURIComponent(channel) + "&";
+    if (status) query += "status=" + encodeURIComponent(status) + "&";
+    return "/api/inbox" + (query ? "?" + query.replace(/&$/, "") : "");
+  }
+
   function wireRooms(view) {
     if (!ROOM.clicked) {
       ROOM.clicked = true;
@@ -7818,6 +7921,11 @@
         if (box) roomClick(String(box.getAttribute("data-room-act") || ""));
       });
     }
+    var inboxForm = document.getElementById("inboxFilterForm");
+    if (inboxForm) inboxForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("inbox", inboxUrl());
+    });
     var polForm = document.getElementById("polForm");
     if (polForm) polForm.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -8259,7 +8367,7 @@
         view === "tickets" || view === "logistics" || view === "readiness" ||
         view === "users" || view === "services" || view === "security" ||
         view === "emailMgmt" || view === "opportunities" ||
-        view === "listings") wireRooms(view);
+        view === "inbox" || view === "listings") wireRooms(view);
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {
@@ -8750,7 +8858,8 @@
         if (!persian) return;
         fetch("/api/message", { method: "POST",
           headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-          body: JSON.stringify({ fa: persian, en: english, buyer: "" }) })
+          body: JSON.stringify({ fa: persian, en: english, buyer: "",
+            channel: ledgerValue("msgChannel") || "telegram" }) })
           .then(function (res) { return res.json(); })
           .then(function (data) {
             if (!data || !data.ok) { toast(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable"))); return; }

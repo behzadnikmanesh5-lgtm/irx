@@ -26,7 +26,10 @@ const MAX_TRIES = 5;
 /* Ten seconds, then two minutes, ten, an hour, six: a channel that is down is not
    hammered, and the last wait is the last attempt. */
 const BACKOFF = [10 * 1000, 2 * 60 * 1000, 10 * 60 * 1000, 60 * 60 * 1000, 6 * 60 * 60 * 1000];
-const CHANNELS = ["telegram", "email", "whatsapp", "instagram", "internal"];
+/* The one allowed list of channels: a message and a notification name one of
+   these five, and any other channel is refused with 400. Server/negotiations
+   and the inbox read the same list, so no two places can disagree. */
+const CHANNELS = ["email", "telegram", "instagram", "whatsapp", "internal"];
 /* The document carries the newest of the queue; the table keeps what it wrote.
    A row older than this was delivered or is dead, and the owner's page shows the
    newest, so nothing is dropped that could still be sent. */

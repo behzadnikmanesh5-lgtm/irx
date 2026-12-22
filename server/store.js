@@ -24,6 +24,7 @@ const matching = require("./matching.js");
 const acquisition = require("./acquisition.js");
 const logistics = require("./logistics.js");
 const tickets = require("./tickets.js");
+const inbox = require("./inbox.js");
 const invoices = require("./invoices.js");
 const policy = require("./policy.js");
 const payments = require("./payments.js");
@@ -902,6 +903,8 @@ async function incoming(payload) {
       fa: text,
       en: en,
       buyer: String(body.name || "").slice(0, 160),
+      /* A message from the bot's webhook arrived on Telegram. */
+      channel: "telegram",
       read: false
     };
 
@@ -1934,6 +1937,37 @@ async function ticketReply(input) {
 async function ticketClose(input) {
   const body = input && typeof input === "object" ? input : {};
   return tickets.close(body, body.who || {});
+}
+
+/* ---- the one inbox: the tickets, messages and negotiation threads of this
+   account in one list. Each family is read by its own rule first — the ticket
+   owner, the messages' scope and the threads the account sees — and the already
+   scoped rows are joined by server/inbox.js, so the inbox can never show a row
+   its own module would refuse. The channel and status filters are the server's:
+   a value outside the allowed lists is refused, never silently ignored. ---- */
+async function inboxRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const listed = await tickets.list({ who: who });
+  if (!listed.ok) return listed;
+  const snap = doc || {};
+  const messages = scope.visible(who, "messages",
+    Array.isArray(snap.messages) ? snap.messages : []);
+  if (!messages.ok) {
+    return { ok: false, status: 403, permission: messages.permission,
+      error: messages.error };
+  }
+  const threads = await negotiations.read({ who: who });
+  if (!threads.ok) return threads;
+  return inbox.read({
+    tickets: listed.tickets || [],
+    messages: messages.rows || [],
+    negotiations: threads.negotiations || [],
+    outbox: Array.isArray(snap.outbox) ? snap.outbox : [],
+    channel: body.channel,
+    status: body.status,
+    storage: mode
+  });
 }
 
 /* ---- the invoice register: the commission IRX invoices for a deal, its payments
@@ -3112,6 +3146,7 @@ module.exports = {
   ticketCreate: guarded(ticketCreate),
   ticketReply: guarded(stageGate("ticket", "reply", ticketReply)),
   ticketClose: guarded(stageGate("ticket", "close", ticketClose)),
+  inboxRead: inboxRead,
   commissionTruth: commissionTruth,
   invoiceList: invoiceList,
   invoiceCreate: guarded(invoiceCreate),

@@ -24,10 +24,13 @@ const db = require("./db.js");
 const rbac = require("./rbac.js");
 const bypass = require("./bypass.js");
 const sanctions = require("./sanctions.js");
+/* The one allowed list of channels is the outbox's own: a negotiation message
+   names one of the five, and no second list is kept beside it. */
+const outbox = require("./outbox.js");
 
 const PREFIX = "irx:neg:";
 const SIDES = ["buyer", "supplier"];
-const CHANNELS = ["telegram", "whatsapp", "instagram", "email", "internal"];
+const CHANNELS = outbox.CHANNELS;
 const CLOSERS = ["owner", "manager"];
 const KEEP = 300;
 const MAX_EVENTS = 500;

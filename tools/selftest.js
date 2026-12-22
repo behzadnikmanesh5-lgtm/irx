@@ -9820,6 +9820,149 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the one inbox and the allowed channel list: email, telegram, instagram,
+   whatsapp and internal (rows 168 and 169) ---- */
+(async function () {
+  let where = "channels";
+  try {
+    const outbox = require("../server/outbox.js");
+    const actions = require("../server/actions.js");
+    const inbox = require("../server/inbox.js");
+    const negotiations = require("../server/negotiations.js");
+    ok("the allowed channels are one list — email, telegram, instagram, whatsapp, internal — in the outbox, the negotiation room and the inbox",
+      outbox.CHANNELS.join(",") === "email,telegram,instagram,whatsapp,internal" &&
+      negotiations.CHANNELS.join(",") === outbox.CHANNELS.join(",") &&
+      inbox.CHANNELS.join(",") === outbox.CHANNELS.join(","));
+
+    where = "message channel";
+    const doc = {
+      seq: {}, buyers: [], suppliers: [], rfqs: [], requests: [], offers: [], auctions: [],
+      bids: [], participants: [], tasks: [], alerts: [], deals: [], messages: [],
+      outbox: [], contacts: [], trash: [], log: []
+    };
+    const boss = { role: "owner", id: "USR-OWNER", accountName: "owner" };
+    const beforeMsg = JSON.stringify(doc);
+    const badMsg = actions.applyAction(doc, { type: "message-create", fa: "پیام",
+      en: "hello", to: "ops", channel: "fax", person: boss });
+    ok("a message on a channel outside the allowed list is refused and writes nothing",
+      badMsg.ok === false && String(badMsg.error).indexOf("email, telegram, instagram") >= 0 &&
+      JSON.stringify(doc) === beforeMsg, JSON.stringify(badMsg));
+    const emailMsg = actions.applyAction(doc, { type: "message-create", fa: "ایمیل",
+      en: "by email", to: "ops", channel: "Email", requestId: "r78-email", person: boss });
+    ok("a message on an allowed channel keeps the channel on its message and its outbox row",
+      emailMsg.ok === true && doc.messages.length === 1 &&
+      doc.messages[0].channel === "email" && doc.outbox.length === 1 &&
+      doc.outbox[0].channel === "email" &&
+      emailMsg.audit[0].after.channel === "email",
+      JSON.stringify([emailMsg, doc.messages[0], doc.outbox[0]]).slice(0, 240));
+    const autoMsg = actions.applyAction(doc, { type: "message-create", fa: "درون",
+      en: "internal note", to: "desk", person: boss });
+    ok("a message that names no channel keeps the internal one",
+      autoMsg.ok === true && doc.messages[0].channel === "internal" &&
+      doc.outbox[0].channel === "internal");
+
+    where = "alert channel";
+    const beforeAlert = doc.alerts.length;
+    const badAlert = actions.applyAction(doc, { type: "alert-create", fa: "هشدار",
+      en: "Alert", channel: "pigeon", person: boss });
+    ok("a notification on a channel outside the allowed list is refused and writes nothing",
+      badAlert.ok === false && doc.alerts.length === beforeAlert &&
+      String(badAlert.error).indexOf("email, telegram, instagram") >= 0);
+    const goodAlert = actions.applyAction(doc, { type: "alert-create", fa: "هشدار",
+      en: "Alert", channel: "Instagram", person: boss });
+    ok("a notification on an allowed channel keeps the channel on its row",
+      goodAlert.ok === true && goodAlert.channel === "instagram" &&
+      doc.alerts.length === beforeAlert + 1 && doc.alerts[0].channel === "instagram");
+    const noteAlert = actions.applyAction(doc, { type: "alert-create", fa: "هشدار",
+      en: "Plain alert", person: boss });
+    ok("a notification that names no channel keeps the internal one",
+      noteAlert.ok === true && noteAlert.channel === "internal" &&
+      doc.alerts[0].channel === "internal");
+
+    where = "inbox join";
+    const rows = {
+      tickets: [
+        { id: "TCK-1", subject: "Open ticket", status: "open", opened: 3000, updated: 3100,
+          by: "user" },
+        { id: "TCK-2", subject: "Closed ticket", status: "closed", opened: 900,
+          updated: 1000 }
+      ],
+      messages: [
+        { id: "MSG-1", dir: "in", at: 2500, fa: "پیام تازه", read: false, channel: "telegram" },
+        { id: "MSG-2", dir: "out", at: 1500, fa: "پیام ایمیل", read: true },
+        { id: "MSG-3", dir: "out", at: 1200, fa: "در انتظار بررسی", read: true, held: true,
+          channel: "telegram" }
+      ],
+      negotiations: [
+        { id: "NEG-1", requestId: "REQ-1", supplierId: "SUP-1", status: "open",
+          updated: 2000, events: [{ channel: "whatsapp", text: "آخرین پیام مذاکره" }] },
+        { id: "NEG-2", requestId: "REQ-2", supplierId: "SUP-2", status: "closed",
+          updated: 800, events: [] }
+      ],
+      outbox: [{ id: "OUT-1", channel: "email", messageId: "MSG-2" }],
+      storage: "memory"
+    };
+    const all = inbox.read(rows);
+    ok("the inbox joins the tickets, messages and negotiation threads in one list, newest first, with their channel and status",
+      all.ok === true && all.counts.total === 7 &&
+      all.counts.tickets === 2 && all.counts.messages === 3 &&
+      all.counts.negotiations === 2 &&
+      all.statuses.join(",") === "open,answered,closed,unread,read,held" &&
+      all.items.map(function (one) { return one.kind + ":" + one.id; }).join(",") ===
+        "ticket:TCK-1,message:MSG-1,negotiation:NEG-1,message:MSG-2,message:MSG-3,ticket:TCK-2,negotiation:NEG-2" &&
+      all.items.filter(function (one) { return one.id === "MSG-1"; })[0].status === "unread" &&
+      all.items.filter(function (one) { return one.id === "MSG-1"; })[0].channel === "telegram" &&
+      all.items.filter(function (one) { return one.id === "MSG-2"; })[0].channel === "email" &&
+      all.items.filter(function (one) { return one.id === "MSG-3"; })[0].status === "held" &&
+      all.items.filter(function (one) { return one.id === "NEG-1"; })[0].channel === "whatsapp" &&
+      all.items.filter(function (one) { return one.id === "NEG-1"; })[0].title === "آخرین پیام مذاکره" &&
+      all.items.filter(function (one) { return one.id === "TCK-1"; })[0].channel === "internal" &&
+      all.items.filter(function (one) { return one.id === "NEG-2"; })[0].channel === "internal",
+      JSON.stringify(all.items.map(function (one) {
+        return one.kind + ":" + one.id + ":" + one.channel + ":" + one.status;
+      })).slice(0, 300));
+
+    where = "inbox filters";
+    const ask = function (extra) { return inbox.read(Object.assign({}, rows, extra || {})); };
+    const byTelegram = ask({ channel: "telegram" });
+    const byEmail = ask({ channel: "email" });
+    const byInternal = ask({ channel: "internal" });
+    const byOpen = ask({ status: "open" });
+    const byClosed = ask({ status: "closed" });
+    const byHeld = ask({ status: "held" });
+    const byUnread = ask({ status: "unread" });
+    const byBoth = ask({ channel: "whatsapp", status: "open" });
+    ok("the inbox filters by channel and by status, and the two together, on the server",
+      byTelegram.ok === true && byTelegram.counts.total === 2 &&
+      byTelegram.items.map(function (one) { return one.id; }).join(",") === "MSG-1,MSG-3" &&
+      byEmail.ok === true && byEmail.counts.total === 1 &&
+      byEmail.items[0].id === "MSG-2" &&
+      byInternal.ok === true && byInternal.counts.total === 3 &&
+      byInternal.counts.tickets === 2 && byInternal.counts.negotiations === 1 &&
+      byOpen.ok === true && byOpen.items.map(function (one) { return one.id; }).join(",") ===
+        "TCK-1,NEG-1" &&
+      byClosed.ok === true && byClosed.items.map(function (one) { return one.id; }).join(",") ===
+        "TCK-2,NEG-2" &&
+      byHeld.ok === true && byHeld.counts.total === 1 && byHeld.items[0].id === "MSG-3" &&
+      byUnread.ok === true && byUnread.counts.total === 1 && byUnread.items[0].id === "MSG-1" &&
+      byBoth.ok === true && byBoth.counts.total === 1 && byBoth.items[0].id === "NEG-1" &&
+      byTelegram.filters.channel === "telegram" && byTelegram.filters.status === "",
+      JSON.stringify([byTelegram.counts, byInternal.counts, byOpen.counts]).slice(0, 240));
+
+    where = "inbox refusals";
+    const badChannel = ask({ channel: "fax" });
+    const badStatus = ask({ status: "sleeping" });
+    ok("an inbox channel or status outside the allowed lists is refused with 400",
+      badChannel.ok === false && badChannel.status === 400 &&
+      String(badChannel.error).indexOf("email, telegram, instagram") > 0 &&
+      badStatus.ok === false && badStatus.status === 400 &&
+      String(badStatus.error).indexOf("open, answered, closed") > 0,
+      JSON.stringify([badChannel, badStatus]).slice(0, 240));
+  } catch (err) {
+    ok("the inbox and channel rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

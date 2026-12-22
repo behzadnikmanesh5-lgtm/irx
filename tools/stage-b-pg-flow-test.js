@@ -1126,6 +1126,75 @@ async function main() {
         pgDeskSigned.status,
         pgDeskSvc.body && pgDeskSvc.body.error]).slice(0, 240));
 
+    /* ---- 10k. The one inbox and the allowed channels in this database: the
+       ticket, the message on email and the notification on instagram are
+       written with their channel before the restart ---- */
+    const pgR78BadMsg = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "message-create", fa: "کانال نامعتبر",
+        en: "bad channel", to: "pgflow-desk", channel: "fax",
+        requestId: "pgflow-r78-badmsg" }) });
+    const pgR78BadAlert = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "alert-create", fa: "کانال نامعتبر",
+        en: "bad channel", channel: "pigeon", requestId: "pgflow-r78-badalert" }) });
+    const pgR78BadSend = await ask(port1, "/api/message", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ fa: "کانال نامعتبر", en: "bad channel", chat: "pgflow-78",
+        channel: "fax", requestId: "pgflow-r78-badsend" }) });
+    ok("pg-flow: a message or a notification on a channel outside the allowed list is refused with 400",
+      pgR78BadMsg.status === 400 && pgR78BadAlert.status === 400 &&
+      pgR78BadSend.status === 400,
+      JSON.stringify([pgR78BadMsg.status, pgR78BadAlert.status,
+        pgR78BadSend.status]).slice(0, 200));
+    const pgR78Msg = await ask(port1, "/api/message", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ fa: "پیام صندوق پایگاه", en: "PG Flow inbox message",
+        buyer: "PG Flow", chat: "pgflow-inbox", channel: "email",
+        requestId: "pgflow-r78-msg" }) });
+    const pgR78MsgId = String((pgR78Msg.body && pgR78Msg.body.id) || "");
+    const pgR78Alert = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "alert-create", fa: "اعلان صندوق پایگاه",
+        en: "PG Flow inbox notification", channel: "instagram",
+        requestId: "pgflow-r78-alert" }) });
+    const pgR78AlertId = String((pgR78Alert.body && pgR78Alert.body.id) || "");
+    const pgR78Ticket = await ask(port1, "/api/tickets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", subject: "PG Flow inbox ticket",
+        message: "The inbox reads this ticket after the restart" }) });
+    const pgR78TicketId = String((pgR78Ticket.body && pgR78Ticket.body.ticket &&
+      pgR78Ticket.body.ticket.id) || "");
+    const pgR78TicketMeta = await pool.query("select value from meta where key = $1",
+      ["irx:ticket:" + pgR78TicketId]);
+    const pgR78AlertMeta = await pool.query("select value from meta where key = $1",
+      ["irx:alertmeta:" + pgR78AlertId]);
+    const pgR78MsgMeta = await pool.query("select value from meta where key = $1",
+      ["irx:msgreview:" + pgR78MsgId]);
+    ok("pg-flow: the ticket, the message on email and the notification on instagram are written to the database with their channels",
+      pgR78Msg.status === 200 && pgR78MsgId.indexOf("MSG-") === 0 &&
+      pgR78Alert.status === 200 && pgR78AlertId.indexOf("AL-") === 0 &&
+      pgR78Ticket.status === 200 && pgR78TicketId.indexOf("TCK-") === 0 &&
+      pgR78TicketMeta.rows.length === 1 &&
+      pgR78AlertMeta.rows.length === 1 &&
+      String(pgR78AlertMeta.rows[0].value).indexOf("instagram") >= 0 &&
+      pgR78MsgMeta.rows.length === 1 &&
+      String(pgR78MsgMeta.rows[0].value).indexOf("email") >= 0,
+      JSON.stringify([pgR78Msg.status, pgR78Alert.status, pgR78Ticket.status,
+        pgR78AlertMeta.rows.length, pgR78MsgMeta.rows.length]).slice(0, 240));
+    const pgR78InboxBefore = await ask(port1, "/api/inbox",
+      { headers: { cookie: owner.cookie } });
+    ok("pg-flow: the inbox joins the owner's ticket, message and negotiation thread on their channels before the restart",
+      pgR78InboxBefore.status === 200 && pgR78InboxBefore.body.ok === true &&
+      pgR78InboxBefore.body.channels.join(",") === "email,telegram,instagram,whatsapp,internal" &&
+      (pgR78InboxBefore.body.items || []).some(function (one) {
+        return one.kind === "ticket" && one.id === pgR78TicketId &&
+          one.channel === "internal" && one.status === "open";
+      }) &&
+      (pgR78InboxBefore.body.items || []).some(function (one) {
+        return one.kind === "message" && one.id === pgR78MsgId &&
+          one.channel === "email" && one.status === "read";
+      }) &&
+      (pgR78InboxBefore.body.items || []).some(function (one) {
+        return one.kind === "negotiation" && one.id === negId &&
+          one.channel === "telegram" && one.status === "open";
+      }),
+      pgR78InboxBefore.text.slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -1308,6 +1377,48 @@ async function main() {
       }),
       JSON.stringify([pgDesk2.status, pgDeskSvcAfter.status,
         (pgDeskSvcAfter.body && pgDeskSvcAfter.body.requests || []).length]).slice(0, 240));
+
+    /* The one inbox and the notification channel read back from the database
+       after the restart: the ticket, the message on email and the negotiation
+       thread stay on their channels, the filter is the server's, and the
+       notification keeps the channel it was sent on. */
+    const pgR78InboxAfter = await ask(port2, "/api/inbox",
+      { headers: { cookie: owner2.cookie } });
+    const pgR78InboxEmail = await ask(port2, "/api/inbox?channel=email",
+      { headers: { cookie: owner2.cookie } });
+    const pgR78InboxBad = await ask(port2, "/api/inbox?channel=fax",
+      { headers: { cookie: owner2.cookie } });
+    const pgR78StateAfter = await ask(port2, "/api/state",
+      { headers: { cookie: owner2.cookie } });
+    const pgR78AlertAfter = ((pgR78StateAfter.body && pgR78StateAfter.body.data &&
+      pgR78StateAfter.body.data.alerts) || []).filter(function (one) {
+      return one.id === pgR78AlertId;
+    })[0] || {};
+    ok("pg-flow: the inbox joins the ticket, message and negotiation thread after the restart on their channels, and the notification keeps its channel",
+      pgR78InboxAfter.status === 200 && pgR78InboxAfter.body.ok === true &&
+      (pgR78InboxAfter.body.items || []).some(function (one) {
+        return one.kind === "ticket" && one.id === pgR78TicketId &&
+          one.channel === "internal" && one.status === "open";
+      }) &&
+      (pgR78InboxAfter.body.items || []).some(function (one) {
+        return one.kind === "message" && one.id === pgR78MsgId &&
+          one.channel === "email" && one.status === "read";
+      }) &&
+      (pgR78InboxAfter.body.items || []).some(function (one) {
+        return one.kind === "negotiation" && one.id === negId &&
+          one.channel === "telegram" && one.status === "open";
+      }) &&
+      pgR78InboxEmail.status === 200 &&
+      (pgR78InboxEmail.body.items || []).every(function (one) {
+        return one.channel === "email";
+      }) &&
+      (pgR78InboxEmail.body.items || []).some(function (one) {
+        return one.id === pgR78MsgId;
+      }) &&
+      pgR78InboxBad.status === 400 &&
+      pgR78StateAfter.status === 200 && pgR78AlertAfter.channel === "instagram",
+      JSON.stringify([pgR78InboxAfter.status, pgR78InboxEmail.status,
+        pgR78InboxBad.status, pgR78AlertAfter.channel]).slice(0, 240));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

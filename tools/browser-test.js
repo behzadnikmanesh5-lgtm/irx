@@ -1510,6 +1510,7 @@ async function roomsScenario(page, viewport) {
     ["disclosure", "#dscMarkForm", "disclosure"],
     ["documents", "#docUploadForm", "documents"],
     ["tickets", "#ticketCreateForm", "tickets"],
+    ["inbox", "#inboxFilterForm", "inbox"],
     ["logistics", "#shipCreateForm", "logistics"],
     ["users", "#usrInviteForm", "users"],
     ["services", "#svcCreateForm", "services"],
@@ -1782,6 +1783,58 @@ async function roomsScenario(page, viewport) {
   await page.click("[data-room-act='mail-test']");
   const queued = await page.waitFor("document.getElementById('view').textContent.indexOf('internal') >= 0", 8000);
   ok(label + ": the internal test row is queued and the queue reads it back", queued);
+  /* the one inbox: the owner's released message is shown from the server on
+     its channel, the channel filter is the server's, and the view follows the
+     one allowed channel list */
+  await page.ev("location.hash = '#/inbox'");
+  const inboxReady = await page.waitFor("document.getElementById('inboxFilterForm') !== null && " +
+    "document.querySelector(\"[data-room-act='inbox-load']\") !== null", 8000);
+  const inboxPick = await page.ev("(function(){var c=document.getElementById('inboxChannelIn');" +
+    "var s=document.getElementById('inboxStatusIn');" +
+    "var cv=c?Array.prototype.map.call(c.options,function(o){return String(o.value);}).join(','):'';" +
+    "var sv=s?Array.prototype.map.call(s.options,function(o){return String(o.value);}).join(','):'';" +
+    "return {channels:cv,statuses:sv,width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the inbox view carries the one allowed channel list and its status filter",
+    inboxReady && inboxPick &&
+    inboxPick.channels === ",email,telegram,instagram,whatsapp,internal" &&
+    inboxPick.statuses === ",open,answered,closed,unread,read,held" &&
+    inboxPick.width <= inboxPick.inner + 1, JSON.stringify(inboxPick));
+  await page.click("[data-room-act='inbox-load']");
+  const inboxShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" + JSON.stringify(heldId) +
+    ")>=0 && t.indexOf('telegram')>=0 && t.indexOf('No line matches the filter.')<0;})()", 8000);
+  const inboxShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "sel:Boolean(document.getElementById('inboxChannelIn'))," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the inbox reads the account's rows from the server on their channel with no error",
+    inboxShown && inboxShape && inboxShape.rows >= 1 && inboxShape.err === "" &&
+    inboxShape.sel && inboxShape.width <= inboxShape.inner + 1, JSON.stringify(inboxShape));
+  await page.fillAndSubmit("#inboxFilterForm", { inboxChannelIn: "telegram", inboxStatusIn: "" });
+  const inboxTelegram = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" + JSON.stringify(heldId) +
+    ")>=0 && t.indexOf('telegram')>=0;})()", 8000);
+  await page.fillAndSubmit("#inboxFilterForm", { inboxChannelIn: "email", inboxStatusIn: "" });
+  const inboxEmail = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" + JSON.stringify(heldId) +
+    ") === -1 && (t.indexOf('No line matches the filter.')>=0 || t.indexOf('هیچ ردیفی')>=0);})()", 8000);
+  ok(label + ": the inbox channel filter is the server's — telegram keeps the message and email drops it",
+    inboxTelegram && inboxEmail, JSON.stringify([inboxTelegram, inboxEmail]));
+  await page.fillAndSubmit("#inboxFilterForm", { inboxChannelIn: "", inboxStatusIn: "" });
+  await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "return v && (v.textContent||'').indexOf(" + JSON.stringify(heldId) + ")>=0;})()", 8000);
+  await page.click("#lang [data-lang='fa']");
+  const inboxFa = await page.waitFor("document.documentElement.lang === 'fa' && " +
+    "(document.getElementById('view').textContent || '').indexOf('صندوق ورودی') >= 0", 8000);
+  const inboxFaShape = await page.ev("(function(){return {width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth,bodyW:document.body.scrollWidth};})()");
+  ok(label + ": the inbox view is Persian and RTL with no horizontal overflow",
+    inboxFa && inboxFaShape && inboxFaShape.width <= inboxFaShape.inner + 1 &&
+    inboxFaShape.bodyW <= inboxFaShape.inner + 1, JSON.stringify(inboxFaShape));
+  await page.click("#lang [data-lang='en']");
+  await page.waitFor("document.documentElement.lang === 'en'", 5000);
   /* ---- round 75: the four trade paths, each a view of its own in the command
      page, with its own filter and its own bilingual label. ---- */
   await page.ev("location.hash = '#/paths'");

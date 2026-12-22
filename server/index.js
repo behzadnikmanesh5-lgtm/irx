@@ -3661,6 +3661,32 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the one inbox: the account's tickets, messages and negotiation threads
+     in one list, filtered by channel and status. Each family is read with its
+     own rule and its own Scope in server/store.js; a channel or a status
+     outside the allowed lists is refused with 400. ---- */
+  if (pathname === "/api/inbox") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "message:read")) return;
+    try {
+      const listed = await store.inboxRead({ who: personOf(req),
+        channel: String(url.searchParams.get("channel") || "").trim(),
+        status: String(url.searchParams.get("status") || "").trim() });
+      sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+    } catch (err) {
+      console.error("[irx] the inbox could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the inbox could not be read" });
+    }
+    return;
+  }
+
   if (pathname === "/api/message") {
     if (req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });

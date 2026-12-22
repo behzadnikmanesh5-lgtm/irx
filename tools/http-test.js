@@ -8415,6 +8415,150 @@ async function stageBTest() {
       JSON.stringify([r77SvcListB.status, r77SvcListC.status,
         (r77SvcListC.body.requests || []).length]).slice(0, 160));
 
+    /* ---- round 78: the one inbox and the allowed channels ---- */
+    const r78NoSession = await askB("/api/inbox");
+    ok("round 78: the inbox needs a session", r78NoSession.status === 401,
+      "status " + r78NoSession.status);
+    const r78BadSend = await askB("/api/message", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ fa: "کانال نامعتبر", en: "bad channel", chat: "stage-b-78",
+        channel: "fax", requestId: "stage-b-78-badmsg" }) });
+    const r78BadActionMsg = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "message-create", fa: "کانال نامعتبر",
+        en: "bad channel", to: "desk", channel: "fax",
+        requestId: "stage-b-78-bad-action-msg" }) });
+    const r78BadAlert = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "alert-create", fa: "کانال نامعتبر",
+        en: "bad channel", channel: "pigeon", requestId: "stage-b-78-bad-alert" }) });
+    ok("round 78: a message or a notification on a channel outside the allowed list is refused with 400",
+      r78BadSend.status === 400 && r78BadActionMsg.status === 400 &&
+      r78BadAlert.status === 400 &&
+      String(r78BadSend.body.error).indexOf("email, telegram, instagram") > 0 &&
+      String(r78BadActionMsg.body.error).indexOf("email, telegram, instagram") > 0 &&
+      String(r78BadAlert.body.error).indexOf("email, telegram, instagram") > 0,
+      JSON.stringify([r78BadSend.status, r78BadActionMsg.status,
+        r78BadAlert.status]).slice(0, 200));
+    const r78Msg = await askB("/api/message", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ fa: "پیام صندوق", en: "Inbox message on whatsapp",
+        buyer: "Stage B", chat: "stage-b-inbox", channel: "whatsapp",
+        requestId: "stage-b-78-msg" }) });
+    const r78MsgId = String((r78Msg.body && r78Msg.body.id) || "");
+    const r78Alert = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "alert-create", fa: "اعلان صندوق",
+        en: "Inbox notification on instagram", channel: "instagram",
+        requestId: "stage-b-78-alert" }) });
+    const r78AlertId = String((r78Alert.body && r78Alert.body.id) || "");
+    const r78Ticket = await askB("/api/tickets", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "create", subject: "Stage B inbox ticket",
+        message: "The inbox should carry this ticket" }) });
+    const r78TicketId = String((r78Ticket.body && r78Ticket.body.ticket &&
+      r78Ticket.body.ticket.id) || "");
+    const r78Sup = await askB("/api/requests", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "supplier-add", id: caseBId,
+        supplierId: "SUP-000001" }) });
+    const r78Neg = await askB("/api/negotiations", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "open", requestId: caseBId,
+        supplierId: "SUP-000001" }) });
+    const r78NegId = String((r78Neg.body && r78Neg.body.negotiation &&
+      r78Neg.body.negotiation.id) || "");
+    const r78NegPost = await askB("/api/negotiations", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "post", id: r78NegId, side: "buyer",
+        account: "@stageb_b", channel: "email", text: "Inbox negotiation message",
+        requestId: "stage-b-78-neg" }) });
+    ok("round 78: a message, a notification, a ticket and a negotiation are made on the allowed channels",
+      r78Msg.status === 200 && r78MsgId.indexOf("MSG-") === 0 &&
+      r78Alert.status === 200 && r78AlertId.indexOf("AL-") === 0 &&
+      r78Alert.body.answer && r78Alert.body.answer.channel === "instagram" &&
+      r78Ticket.status === 200 && r78TicketId.indexOf("TCK-") === 0 &&
+      r78Sup.status === 200 && r78Neg.status === 200 &&
+      r78NegId.indexOf("NEG-") === 0 && r78NegPost.status === 200,
+      JSON.stringify([r78Msg.status, r78Alert.status, r78Ticket.status,
+        r78Sup.status, r78Neg.status, r78NegPost.status]).slice(0, 240));
+    const r78OwnerState = await askB("/api/state", { headers: { cookie: owner.cookie } });
+    const r78OwnerData = (r78OwnerState.body && r78OwnerState.body.data) || {};
+    const r78MsgRow = (r78OwnerData.messages || []).filter(function (one) {
+      return one.id === r78MsgId;
+    })[0] || {};
+    const r78AlertRow = (r78OwnerData.alerts || []).filter(function (one) {
+      return one.id === r78AlertId;
+    })[0] || {};
+    const r78OutRow = (r78OwnerData.outbox || []).filter(function (one) {
+      return one.messageId === r78MsgId;
+    })[0] || {};
+    ok("round 78: the message, its outbox row and the notification keep the allowed channel they were sent on",
+      r78OwnerState.status === 200 && r78MsgRow.channel === "whatsapp" &&
+      r78OutRow.channel === "whatsapp" && r78AlertRow.channel === "instagram",
+      JSON.stringify([r78MsgRow.channel, r78OutRow.channel, r78AlertRow.channel]));
+    const r78InboxB = await askB("/api/inbox", { headers: { cookie: b.cookie } });
+    const r78InboxC = await askB("/api/inbox", { headers: { cookie: c.cookie } });
+    const r78InboxOwner = await askB("/api/inbox", { headers: { cookie: owner.cookie } });
+    const r78InboxItems = (r78InboxB.body && r78InboxB.body.items) || [];
+    const r78Found = function (list, kind, id) {
+      return list.filter(function (one) { return one.kind === kind && one.id === id; })[0] || {};
+    };
+    ok("round 78: the inbox joins the account's ticket, message and negotiation thread with their channel and status",
+      r78InboxB.status === 200 && r78InboxB.body.ok === true &&
+      r78InboxB.body.channels.join(",") === "email,telegram,instagram,whatsapp,internal" &&
+      r78InboxB.body.statuses.join(",") === "open,answered,closed,unread,read,held" &&
+      r78Found(r78InboxItems, "ticket", r78TicketId).channel === "internal" &&
+      r78Found(r78InboxItems, "ticket", r78TicketId).status === "open" &&
+      r78Found(r78InboxItems, "message", r78MsgId).channel === "whatsapp" &&
+      r78Found(r78InboxItems, "message", r78MsgId).status === "read" &&
+      r78Found(r78InboxItems, "negotiation", r78NegId).channel === "email" &&
+      r78Found(r78InboxItems, "negotiation", r78NegId).status === "open" &&
+      r78InboxB.body.counts.tickets >= 1 &&
+      r78InboxB.body.counts.messages >= 1 &&
+      r78InboxB.body.counts.negotiations >= 1,
+      r78InboxB.text.slice(0, 240));
+    ok("round 78: another account's inbox holds none of those rows, and the owner reads them by records:all",
+      r78InboxC.status === 200 && r78InboxC.body.ok === true &&
+      (r78InboxC.body.items || []).every(function (one) {
+        return one.id !== r78TicketId && one.id !== r78MsgId && one.id !== r78NegId;
+      }) &&
+      r78InboxOwner.status === 200 &&
+      r78Found(r78InboxOwner.body.items || [], "ticket", r78TicketId).id === r78TicketId &&
+      r78Found(r78InboxOwner.body.items || [], "message", r78MsgId).id === r78MsgId &&
+      r78Found(r78InboxOwner.body.items || [], "negotiation", r78NegId).id === r78NegId,
+      r78InboxC.text.slice(0, 200));
+    const r78InboxWhats = await askB("/api/inbox?channel=whatsapp", { headers: { cookie: b.cookie } });
+    const r78InboxEmail = await askB("/api/inbox?channel=email", { headers: { cookie: b.cookie } });
+    const r78InboxInternal = await askB("/api/inbox?channel=internal", { headers: { cookie: b.cookie } });
+    const r78InboxOpen = await askB("/api/inbox?status=open", { headers: { cookie: b.cookie } });
+    const r78InboxBad = await askB("/api/inbox?channel=fax", { headers: { cookie: b.cookie } });
+    const r78InboxBadStatus = await askB("/api/inbox?status=sleeping", { headers: { cookie: b.cookie } });
+    ok("round 78: the inbox filters by channel and status and refuses a channel or status outside the lists",
+      r78InboxWhats.status === 200 && r78InboxWhats.body.ok === true &&
+      r78InboxWhats.body.items.length >= 1 &&
+      r78InboxWhats.body.items.every(function (one) { return one.channel === "whatsapp"; }) &&
+      r78InboxWhats.body.filters.channel === "whatsapp" &&
+      r78InboxWhats.body.items.some(function (one) { return one.id === r78MsgId; }) &&
+      r78InboxEmail.status === 200 && r78InboxEmail.body.items.length >= 1 &&
+      r78InboxEmail.body.items.every(function (one) { return one.channel === "email"; }) &&
+      r78InboxEmail.body.items.some(function (one) { return one.id === r78NegId; }) &&
+      r78InboxInternal.status === 200 &&
+      r78InboxInternal.body.items.some(function (one) { return one.id === r78TicketId; }) &&
+      r78InboxInternal.body.items.every(function (one) { return one.channel === "internal"; }) &&
+      r78InboxOpen.status === 200 &&
+      r78InboxOpen.body.items.every(function (one) { return one.status === "open"; }) &&
+      r78InboxOpen.body.items.some(function (one) { return one.id === r78TicketId; }) &&
+      r78InboxBad.status === 400 && r78InboxBadStatus.status === 400 &&
+      String(r78InboxBad.body.error).indexOf("email, telegram, instagram") > 0 &&
+      String(r78InboxBadStatus.body.error).indexOf("open, answered, closed") > 0,
+      JSON.stringify([r78InboxWhats.status, r78InboxEmail.status,
+        r78InboxInternal.status, r78InboxOpen.status, r78InboxBad.status,
+        r78InboxBadStatus.status]).slice(0, 240));
+    const r78Close = await askB("/api/tickets", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "close", id: r78TicketId,
+        reason: "checked in the inbox" }) });
+    const r78InboxClosed = await askB("/api/inbox?status=closed", { headers: { cookie: b.cookie } });
+    ok("round 78: a closed ticket moves from the open filter to the closed one and keeps its channel",
+      r78Close.status === 200 && r78InboxClosed.status === 200 &&
+      r78InboxClosed.body.items.some(function (one) {
+        return one.kind === "ticket" && one.id === r78TicketId &&
+          one.status === "closed" && one.channel === "internal";
+      }) &&
+      r78InboxClosed.body.items.every(function (one) { return one.status === "closed"; }),
+      r78InboxClosed.text.slice(0, 200));
+
     /* ---- B8: the duplicate check across the entities ---- */
     const partyD = await askB("/api/parties", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", kind: "buyer", company: "Stage B Dedupe Co",
