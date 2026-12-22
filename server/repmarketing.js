@@ -442,11 +442,21 @@ async function invite(input, who) {
   const product = showcase.redact(text(body.product, 120));
   const note = text(body.note, 300);
   /* The alias is the only name the public sees: a way to reach anybody inside
-     it is taken out and the company's own name is stripped from it. An alias
-     that is empty, or was only the company's name, becomes a neutral local
-     word, so the public view never says more than the representative chose. */
-  let alias = showcase.redact(showcase.stripBrand(text(body.alias, 80), company));
-  if (alias.length < 2) alias = "Local company (" + country + ")";
+     it is taken out, and the company's own name is stripped from it. Only the
+     whole name of the company is cut out — the same name without its legal
+     tail is not cut from the middle of a longer alias ("HTTP Local Partner"
+     is not the company "HTTP Local Co"). An alias that is empty, or was only
+     the company's name, becomes a neutral local word, so the public view
+     never says more than the representative chose. */
+  let alias = text(body.alias, 80);
+  if (company.length >= 3) {
+    const escaped = company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    alias = alias.replace(new RegExp(escaped, "gi"), " ");
+  }
+  alias = showcase.redact(alias).replace(/\s{2,}/g, " ").trim();
+  if (alias.replace(/[^A-Za-z0-9\u0600-\u06FF]/g, "").length < 2) {
+    alias = "Local company (" + country + ")";
+  }
   const at = nowMs();
   const by = text(actor.id, 80) || text(body.by, 80) || "owner";
   const record = {
