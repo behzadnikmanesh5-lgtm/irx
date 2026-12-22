@@ -1308,6 +1308,35 @@ async function repList(input) {
   return repDone(await reps.list(input));
 }
 
+/* Every visible representative with no page cut: the counting views of the
+   network (its management report and its status view) read this one, so a page
+   of the list never shrinks a number. */
+async function repAll(input) {
+  return repDone(await reps.all(input));
+}
+
+/* The dashboard of one representative: its own record, its customers and
+   missions, the cases of its own customers and the introductions approved for
+   it. The records (the buyers of the document and the approvals of the
+   collection ledgers) are handed in here; the Scope and the ownership are the
+   rules of server/reps.js, and nothing is changed or paid here. */
+async function repDashboardRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  await reps.load();
+  const snap = snapshot();
+  const data = (snap && snap.data) || {};
+  const approvals = await collections.allApprovals();
+  const out = reps.dashboard({
+    who: body.who || {},
+    repId: body.repId,
+    buyers: Array.isArray(data.buyers) ? data.buyers : [],
+    requests: Array.isArray(data.requests) ? data.requests : [],
+    approvals: approvals
+  });
+  if (!out || out.ok !== true) return out;
+  return Object.assign({ storage: (snap && snap.storage) || mode }, out);
+}
+
 async function repCreate(input) {
   const body = input && typeof input === "object" ? input : {};
   return repDone(await reps.create(body, body.by));
@@ -1346,7 +1375,7 @@ async function repPerformance(input) {
 async function repStatusRead(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
-  const network = await reps.list(who);
+  const network = await reps.all(who);
   if (!network.ok) return network;
   const full = rbac.allows(who.role, "records:all");
   const withheld = Array.isArray(network.withheld) ? network.withheld : [];
@@ -2274,7 +2303,16 @@ async function collectionApprove(input) {
         error: "a representative that is " + found.status + " earns no reward" };
     }
   }
-  return collections.approveReward(body);
+  const made = await collections.approveReward(body);
+  /* A refused introduction (a duplicate or an ownership conflict) is written in
+     the Audit trail with the deal it was claimed on and the rule's own words;
+     the approval it claims to be was not written. */
+  if (made && made.ok !== true && made.duplicate === true) {
+    await recordEvent({ action: "reward.conflict", recordTable: "rewards",
+      recordId: String((body && body.dealId) || "").trim(), source: "collection",
+      result: "conflict", note: String(made.error || "").slice(0, 300) });
+  }
+  return made;
 }
 
 /* ---- the representative's commission payment: what is owed and the real deposit
@@ -3141,6 +3179,8 @@ module.exports = {
   rateAdd: guarded(rateAdd),
   rateExpire: guarded(rateExpire),
   repList: repList,
+  repAll: repAll,
+  repDashboardRead: repDashboardRead,
   repCreate: guarded(repCreate),
   repMove: guarded(repMove),
   repAssign: guarded(repAssign),

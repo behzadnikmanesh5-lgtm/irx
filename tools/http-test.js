@@ -10031,6 +10031,304 @@ async function repsTest() {
     ok("the owner reads the whole network",
       (await askR("/api/reps", { headers: { cookie: ownerHeaders.cookie } }))
         .body.representatives.length === 2);
+
+    /* ---- the list by country, region and status, and its search ---- */
+    const byCountry = await askR("/api/reps?country=TR",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the list narrows by the country of the representative",
+      byCountry.status === 200 && byCountry.body.ok === true &&
+      byCountry.body.representatives.length === 1 &&
+      byCountry.body.representatives[0].id === secondId &&
+      byCountry.body.total === 1 && byCountry.body.filters.country === "TR",
+      JSON.stringify([byCountry.status, byCountry.body && byCountry.body.total]).slice(0, 120));
+    const byRegion = await askR("/api/reps?region=Gulf",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the list narrows by the region of the representative",
+      byRegion.status === 200 && byRegion.body.representatives.length === 1 &&
+      byRegion.body.representatives[0].id === firstId &&
+      byRegion.body.filters.region === "Gulf");
+    const byStatus = await askR("/api/reps?status=inactive",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the list narrows by the status of the representative",
+      byStatus.status === 200 && byStatus.body.representatives.length === 1 &&
+      byStatus.body.representatives[0].id === firstId);
+    const bySearch = await askR("/api/reps?q=laila",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the search finds the representative by the name and the email",
+      bySearch.status === 200 && bySearch.body.representatives.length === 1 &&
+      bySearch.body.representatives[0].id === secondId);
+    const badCountry = await askR("/api/reps?country=UAE",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const badStatus = await askR("/api/reps?status=sleeping",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("a country that is not two letters and a status outside the road are refused (400)",
+      badCountry.status === 400 && badStatus.status === 400 &&
+      badCountry.body.ok === false && badStatus.body.ok === false);
+
+    /* ---- the dashboard of one representative: its own record, its customers,
+       its missions, the cases of its own customers and the introductions
+       approved for it; another repId is 403 ---- */
+    const dashRep = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", name: "Dash Rep One",
+        email: "dash.rep.one@example.com", country: "AE", region: "Gulf",
+        products: "Pistachios" }) });
+    const dashRepId = String((dashRep.body && dashRep.body.representative &&
+      dashRep.body.representative.id) || "");
+    const otherRep = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", name: "Dash Rep Two",
+        email: "dash.rep.two@example.com", country: "TR", region: "Anatolia" }) });
+    const otherRepId = String((otherRep.body && otherRep.body.representative &&
+      otherRep.body.representative.id) || "");
+    for (const step of ["under_review", "approved", "active"]) {
+      await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "status", id: dashRepId, status: step }) });
+      await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "status", id: otherRepId, status: step }) });
+    }
+    const dashAssigned = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "assign", id: dashRepId, kind: "customer",
+        recordId: "BUY-000001", title: "Nordhandel" }) });
+    const dashMission = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "assign", id: dashRepId, kind: "mission",
+        recordId: "MS-000001", title: "Visit Hamburg" }) });
+    const dashCase = await askR("/api/action", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ type: "request-create", buyerId: "BUY-000001",
+        product: "Pistachios", qty: 10, incoterm: "CIF", destCountry: "DE",
+        path: "export", requestId: "rep-dash-case" }) });
+    const dashCaseId = String((dashCase.body && dashCase.body.id) || "");
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "due", dealId: "DEAL-REP-DASH", currency: "USD",
+        due: 2500 }) });
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-REP-DASH", id: "RD-1",
+        amount: 2500, ref: "R-RD" }) });
+    const dashApproval = await askR("/api/collections", { method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH",
+        eventId: "RD-1", attributions: [{ repId: dashRepId, side: "buyer",
+          approvedAt: Date.now() - 9000, evidenced: true }] }) });
+    ok("a representative with exported reps is created active and its introduction is approved",
+      dashRep.status === 200 && dashRepId.indexOf("REP-") === 0 &&
+      otherRep.status === 200 && otherRepId.indexOf("REP-") === 0 &&
+      dashAssigned.status === 200 && dashMission.status === 200 &&
+      dashCase.status === 200 && dashCaseId.indexOf("REQ-") === 0 &&
+      dashApproval.status === 200 && dashApproval.body.ok === true,
+      JSON.stringify([dashRep.status, dashAssigned.status, dashCase.status,
+        dashApproval.status, dashApproval.body && dashApproval.body.error]).slice(0, 200));
+    const dashInvited = await askR("/api/accounts", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "invite", name: "Dash Rep Account",
+        email: "dash.rep.acct@example.com", role: "sales", repId: dashRepId }) });
+    await askR("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: dashInvited.body.token, password: "dash-rep-pass-9" }) });
+    const dashLogin = await askR("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "dash.rep.acct@example.com",
+        password: "dash-rep-pass-9" }) });
+    const dashCookie = String(dashLogin.headers.get("set-cookie") || "").split(";")[0];
+    const dashHeaders = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: dashCookie };
+    ok("the account of the representative signs in", dashLogin.status === 200 &&
+      dashCookie.length > 0);
+    const ownDash = await askR("/api/rep-dashboard", { headers: { cookie: dashCookie } });
+    ok("the representative reads its own dashboard: its record, its customer, its mission, its customer's case and its introduction",
+      ownDash.status === 200 && ownDash.body.ok === true &&
+      ownDash.body.scope === "own" && ownDash.body.repId === dashRepId &&
+      ownDash.body.record && ownDash.body.record.id === dashRepId &&
+      ownDash.body.record.country === "AE" && ownDash.body.record.region === "Gulf" &&
+      ownDash.body.customers.length === 1 && ownDash.body.customers[0].id === "BUY-000001" &&
+      ownDash.body.customers[0].stage === "negotiation" &&
+      ownDash.body.customers[0].verified === true &&
+      ownDash.body.missions.length === 1 && ownDash.body.missions[0].id === "MS-000001" &&
+      ownDash.body.opportunities.some(function (one) { return one.id === dashCaseId; }) &&
+      ownDash.body.introductions.length === 1 &&
+      ownDash.body.introductions[0].dealId === "DEAL-REP-DASH" &&
+      ownDash.body.introductions[0].side === "buyer" &&
+      ownDash.body.introductions[0].minor === 375 &&
+      ownDash.body.introductions[0].currency === "USD" &&
+      ownDash.body.counts.customers === 1 && ownDash.body.counts.introductions === 1,
+      JSON.stringify([ownDash.status, ownDash.body && ownDash.body.counts,
+        ownDash.body && ownDash.body.error]).slice(0, 220));
+    ok("another representative is nowhere in the dashboard of the caller",
+      ownDash.text.indexOf(otherRepId) === -1 && ownDash.text.indexOf("Dash Rep Two") === -1);
+    const dashOther = await askR("/api/rep-dashboard?repId=" + encodeURIComponent(otherRepId),
+      { headers: { cookie: dashCookie } });
+    ok("a representative asking for the dashboard of another repId is refused with 403",
+      dashOther.status === 403 && dashOther.body.ok === false &&
+      dashOther.body.permission === "records:own");
+    const ownerDash = await askR("/api/rep-dashboard?repId=" + encodeURIComponent(dashRepId),
+      { headers: { cookie: ownerHeaders.cookie } });
+    const ownerNoRep = await askR("/api/rep-dashboard",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const ownerUnknown = await askR("/api/rep-dashboard?repId=REP-NOPE",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the owner reads the dashboard it names, refuses an empty repId (400) and an unknown one (404)",
+      ownerDash.status === 200 && ownerDash.body.ok === true &&
+      ownerDash.body.scope === "all" && ownerDash.body.repId === dashRepId &&
+      ownerDash.body.record.id === dashRepId &&
+      ownerNoRep.status === 400 && ownerUnknown.status === 404);
+
+    /* ---- a representative introduces and follows up: it changes no deal ---- */
+    const repDealTry = await askR("/api/action", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ type: "deal-create", caseId: dashCaseId,
+        requestId: "rep-dash-deal-try" }) });
+    const repAdvanceTry = await askR("/api/action", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ type: "deal-advance", id: "DEAL-REP-DASH",
+        stage: "negotiation", requestId: "rep-dash-advance-try" }) });
+    ok("a representative does not change a deal: create and advance are refused with 403",
+      repDealTry.status === 403 && repDealTry.body.ok === false &&
+      repDealTry.body.permission === "records:own" &&
+      String(repDealTry.body.error).indexOf("representative") >= 0 &&
+      repAdvanceTry.status === 403 && repAdvanceTry.body.permission === "records:own",
+      JSON.stringify([repDealTry.status, repAdvanceTry.status,
+        repDealTry.body && repDealTry.body.error]).slice(0, 200));
+
+    /* ---- one introduction is approved once, and belongs to one representative ---- */
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-REP-DASH", id: "RD-2",
+        amount: 500, ref: "R-RD2" }) });
+    const dashSameDeal = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH",
+        eventId: "RD-2", attributions: [{ repId: dashRepId, side: "buyer",
+          approvedAt: Date.now() - 9000, evidenced: true }] }) });
+    ok("the same representative's introduction on the same deal and side twice is a conflict (409)",
+      dashSameDeal.status === 409 && dashSameDeal.body.ok === false &&
+      dashSameDeal.body.duplicate === true &&
+      String(dashSameDeal.body.error).indexOf("already approved") >= 0,
+      dashSameDeal.text.slice(0, 160));
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "due", dealId: "DEAL-REP-DASH-2", currency: "USD",
+        due: 1000 }) });
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-REP-DASH-2", id: "RD-3",
+        amount: 1000, ref: "R-RD3" }) });
+    const dashOtherDeal = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-2",
+        eventId: "RD-3", attributions: [{ repId: dashRepId, side: "buyer",
+          approvedAt: Date.now() - 9000, evidenced: true }] }) });
+    ok("the same representative on another deal is its own introduction",
+      dashOtherDeal.status === 200 && dashOtherDeal.body.ok === true);
+    const introParty = await askR("/api/parties", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Rep Intro Supply Co", country: "AE" }) });
+    const introPartyId = String((introParty.body && introParty.body.party &&
+      introParty.body.party.id) || "");
+    for (const [dealName, eventName] of [["DEAL-REP-DASH-3", "RD-4"],
+      ["DEAL-REP-DASH-4", "RD-5"], ["DEAL-REP-DASH-5", "RD-6"]]) {
+      await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "due", dealId: dealName, currency: "USD",
+          due: 800 }) });
+      await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "collect", dealId: dealName, id: eventName,
+          amount: 800, ref: "R-" + eventName }) });
+    }
+    const dashOwned = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-3",
+        eventId: "RD-4", attributions: [{ repId: dashRepId, side: "supplier",
+          approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
+    const stolen = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-4",
+        eventId: "RD-5", attributions: [{ repId: otherRepId, side: "supplier",
+          approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
+    const ownedAgain = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-5",
+        eventId: "RD-6", attributions: [{ repId: dashRepId, side: "supplier",
+          approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
+    ok("a company on one side belongs to one representative: another claiming it is a conflict (409)",
+      introParty.status === 200 && introPartyId.indexOf("SUP-") === 0 &&
+      dashOwned.status === 200 && dashOwned.body.ok === true &&
+      stolen.status === 409 && stolen.body.duplicate === true &&
+      stolen.body.ownership === true &&
+      String(stolen.body.error).indexOf("another representative") >= 0 &&
+      ownedAgain.status === 409 && ownedAgain.body.duplicate === true &&
+      String(ownedAgain.body.error).indexOf("already introduced") >= 0,
+      JSON.stringify([dashOwned.status, stolen.status, stolen.body && stolen.body.error])
+        .slice(0, 220));
+    const conflictTrail = await askR("/api/audit?limit=120",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("a refused introduction is written in the Audit trail with its deal",
+      conflictTrail.status === 200 &&
+      ((conflictTrail.body && conflictTrail.body.trail) || []).some(function (one) {
+        return one && one.action === "reward.conflict" &&
+          one.recordId === "DEAL-REP-DASH-4" && one.source === "collection";
+      }));
+
+    /* ---- two approvals of one income at the same moment: one wins ---- */
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "due", dealId: "DEAL-REP-DASH-6", currency: "USD",
+        due: 1200 }) });
+    await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-REP-DASH-6", id: "RD-7",
+        amount: 1200, ref: "R-RD7" }) });
+    const racing = await Promise.all([
+      askR("/api/collections", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-6",
+          eventId: "RD-7", attributions: [{ repId: otherRepId, side: "buyer",
+            approvedAt: Date.now() - 9000, evidenced: true }] }) }),
+      askR("/api/collections", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-6",
+          eventId: "RD-7", attributions: [{ repId: otherRepId, side: "buyer",
+            approvedAt: Date.now() - 9000, evidenced: true }] }) })]);
+    const raceStatuses = racing.map(function (one) { return one.status; }).sort();
+    ok("two approvals of the same income at the same moment: one 200 and one 409",
+      raceStatuses[0] === 200 && raceStatuses[1] === 409 &&
+      racing.some(function (one) { return one.body && one.body.duplicate === true; }),
+      JSON.stringify(raceStatuses));
+    const raceLedger = await askR("/api/collections?deal=DEAL-REP-DASH-6",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("after the pair one approval of the income is kept",
+      raceLedger.status === 200 && Array.isArray(raceLedger.body.approvals) &&
+      raceLedger.body.approvals.length === 1);
+
+    /* ---- many representatives: the pages, the ceiling and the search ---- */
+    for (let i = 1; i <= 10; i += 1) {
+      await askR("/api/reps", { method: "POST", headers: ownerHeaders,
+        body: JSON.stringify({ action: "create", name: "HTTP Bulk " + i,
+          email: "http.bulk." + i + "@example.com", country: "IN", region: "Punjab" }) });
+    }
+    const pageOne = await askR("/api/reps?limit=5&page=1",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const pageTwo = await askR("/api/reps?limit=5&page=2",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const pageThree = await askR("/api/reps?limit=5&page=3",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the network is read page by page: five rows a page, its total and its page count",
+      pageOne.status === 200 && pageOne.body.representatives.length === 5 &&
+      pageOne.body.total === 14 && pageOne.body.pages === 3 &&
+      pageTwo.body.representatives.length === 5 && pageTwo.body.page === 2 &&
+      pageThree.body.representatives.length === 4 && pageThree.body.page === 3,
+      JSON.stringify([pageOne.status, pageOne.body && pageOne.body.total,
+        pageOne.body && pageOne.body.pages, pageTwo.body && pageTwo.body.page,
+        pageThree.body && pageThree.body.representatives &&
+          pageThree.body.representatives.length]).slice(0, 200));
+    const pageBulk = await askR("/api/reps?q=http%20bulk&page=1",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const pageBulkTwo = await askR("/api/reps?q=http%20bulk&limit=5&page=2",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the search narrows the pages to the matching representatives",
+      pageBulk.status === 200 && pageBulk.body.total === 10 &&
+      pageBulk.body.representatives.length === 10 &&
+      pageBulkTwo.status === 200 && pageBulkTwo.body.total === 10 &&
+      pageBulkTwo.body.representatives.length === 5 &&
+      pageBulkTwo.body.pages === 2);
+    const pageCeiling = await askR("/api/reps?limit=1000",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const pagePast = await askR("/api/reps?page=9&limit=5",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the page ceiling is held and a page past the end is empty with its total",
+      pageCeiling.status === 200 && pageCeiling.body.limit === 100 &&
+      pageCeiling.body.representatives.length === 14 &&
+      pagePast.status === 200 && pagePast.body.representatives.length === 0 &&
+      pagePast.body.total === 14);
+    const filterBulk = await askR("/api/reps?country=in&region=punjab&status=registered",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("the country, the region and the status narrow together, with the country in upper case",
+      filterBulk.status === 200 && filterBulk.body.total === 10 &&
+      filterBulk.body.filters.country === "IN" &&
+      filterBulk.body.representatives.every(function (one) {
+        return one.country === "IN" && one.region === "Punjab" &&
+          one.status === "registered";
+      }));
   } catch (err) {
     ok("the representative HTTP test completes", false, err.message);
   } finally {

@@ -2514,6 +2514,156 @@ async function main() {
     ok("pg-flow: the company, the meeting and the shipment are meta rows of this database after the second restart",
       pgMeta.rows.length === 3, pgMeta.rows.length + " of 3");
 
+    /* ---- 12e. The registry of the representatives and their dashboard, the
+       ownership of an introduction and its pages on PostgreSQL after the
+       restart: a record with country, region and status, a filtered and paged
+       list, the dashboard of one repId and the 403 of another, a
+       representative's deal change refused (403), and one introduction
+       approved once while two approvals claim it at the same moment ---- */
+    const pgR80Rep = await ask(port2, "/api/reps", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "create", name: "PG Flow Rep Eighty",
+        email: "pgflow.rep80@irx.test", country: "TR", region: "Anatolia" }) });
+    const pgR80RepId = String((pgR80Rep.body && pgR80Rep.body.representative &&
+      pgR80Rep.body.representative.id) || "");
+    for (const pgR80Step of ["under_review", "approved", "active"]) {
+      await ask(port2, "/api/reps", { method: "POST", headers: headers(owner2.cookie),
+        body: JSON.stringify({ action: "status", id: pgR80RepId, status: pgR80Step }) });
+    }
+    const pgR80Filter = await ask(port2, "/api/reps?country=TR&region=Anatolia&status=active" +
+      "&q=" + encodeURIComponent("Rep Eighty"), { headers: { cookie: owner2.cookie } });
+    const pgR80Page = await ask(port2, "/api/reps?limit=1&page=2",
+      { headers: { cookie: owner2.cookie } });
+    const pgR80BadStatus = await ask(port2, "/api/reps?status=sleeping",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the representative is a record with its country, region and status in this database, and the list narrows and pages",
+      pgR80Rep.status === 200 && pgR80RepId.indexOf("REP-") === 0 &&
+      pgR80Rep.body.representative.country === "TR" &&
+      pgR80Rep.body.representative.region === "Anatolia" &&
+      pgR80Filter.status === 200 && pgR80Filter.body.total === 1 &&
+      pgR80Filter.body.representatives.length === 1 &&
+      pgR80Filter.body.representatives[0].id === pgR80RepId &&
+      pgR80Filter.body.representatives[0].active === true &&
+      pgR80Page.status === 200 && pgR80Page.body.page === 2 &&
+      pgR80Page.body.total >= 2 && pgR80Page.body.pages >= 2 &&
+      pgR80Page.body.limit === 1 && pgR80Page.body.representatives.length === 1 &&
+      pgR80BadStatus.status === 400,
+      JSON.stringify([pgR80Rep.status, pgR80Filter.status,
+        pgR80Filter.body && pgR80Filter.body.total,
+        pgR80Page.body && pgR80Page.body.total,
+        pgR80BadStatus.status]).slice(0, 220));
+    const pgR80Dash = await ask(port2, "/api/rep-dashboard",
+      { headers: { cookie: pgR79RepLogin.cookie } });
+    const pgR80DashOther = await ask(port2, "/api/rep-dashboard?repId=" +
+      encodeURIComponent(pgR80RepId), { headers: { cookie: pgR79RepLogin.cookie } });
+    const pgR80DashOwner = await ask(port2, "/api/rep-dashboard?repId=" +
+      encodeURIComponent(pgR79RepId), { headers: { cookie: owner2.cookie } });
+    const pgR80DashNone = await ask(port2, "/api/rep-dashboard",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the dashboard of a representative reads its own record and its own introductions, and another repId is 403",
+      pgR80Dash.status === 200 && pgR80Dash.body.ok === true &&
+      pgR80Dash.body.scope === "own" && pgR80Dash.body.repId === pgR79RepId &&
+      pgR80Dash.body.record && pgR80Dash.body.record.id === pgR79RepId &&
+      pgR80Dash.body.record.country === "AE" &&
+      pgR80Dash.body.introductions.some(function (one) {
+        return one.dealId === dealId && one.side === "buyer" &&
+          one.state === "payable" && one.minor === 3900;
+      }) &&
+      pgR80Dash.text.indexOf(pgR80RepId) === -1 &&
+      pgR80DashOther.status === 403 && pgR80DashOther.body.permission === "records:own" &&
+      pgR80DashOwner.status === 200 && pgR80DashOwner.body.scope === "all" &&
+      pgR80DashOwner.body.repId === pgR79RepId &&
+      pgR80DashNone.status === 400,
+      JSON.stringify([pgR80Dash.status, pgR80DashOther.status,
+        pgR80DashOwner.status, pgR80DashNone.status,
+        pgR80Dash.body && pgR80Dash.body.counts]).slice(0, 240));
+    const pgR80DealTry = await ask(port2, "/api/action", { method: "POST",
+      headers: headers(pgR79RepLogin.cookie),
+      body: JSON.stringify({ type: "deal-create", caseId: reqId, offerId: offerId,
+        requestId: "pgflow-rep80-deal" }) });
+    const pgR80DealRows = await pool.query(
+      "select count(*)::int as n from deals where request_id = $1", [reqId]);
+    ok("pg-flow: a representative changes no deal, and no deal row is written by its refused change",
+      pgR80DealTry.status === 403 && pgR80DealTry.body.permission === "records:own" &&
+      String(pgR80DealTry.body.error).indexOf("representative") >= 0 &&
+      pgR80DealRows.rows[0].n === 1,
+      JSON.stringify([pgR80DealTry.status, pgR80DealTry.body && pgR80DealTry.body.error,
+        pgR80DealRows.rows[0] && pgR80DealRows.rows[0].n]).slice(0, 200));
+    await ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "due", dealId: "DEAL-PG-R80-1", currency: "USD",
+        due: 2000 }) });
+    await ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-PG-R80-1", id: "PG80-1",
+        amount: 2000, ref: "R-PG80-1" }) });
+    const pgR80Attribution = { repId: pgR80RepId, side: "buyer",
+      approvedAt: Date.now() - 9000, evidenced: true };
+    const pgR80Race = await Promise.all([
+      ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-1",
+          eventId: "PG80-1", attributions: [pgR80Attribution] }) }),
+      ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-1",
+          eventId: "PG80-1", attributions: [pgR80Attribution] }) })]);
+    const pgR80RaceStatus = pgR80Race.map(function (one) { return one.status; }).sort();
+    const pgR80Approvals = await pool.query(
+      "select key from meta where key like $1", ["irx:reward-ok:DEAL-PG-R80-1:%"]);
+    const pgR80Holds = await pool.query(
+      "select key from meta where key like $1", ["irx:rewardhold:%"]);
+    ok("pg-flow: two approvals of one income at the same moment: one is kept in the database and the other is 409",
+      pgR80RaceStatus[0] === 200 && pgR80RaceStatus[1] === 409 &&
+      pgR80Approvals.rows.length === 1 && pgR80Holds.rows.length === 0,
+      JSON.stringify([pgR80RaceStatus, pgR80Approvals.rows.length,
+        pgR80Holds.rows.length]).slice(0, 160));
+    await ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-PG-R80-1", id: "PG80-2",
+        amount: 400, ref: "R-PG80-2" }) });
+    const pgR80Twin = await ask(port2, "/api/collections", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-1",
+        eventId: "PG80-2", attributions: [pgR80Attribution] }) });
+    ok("pg-flow: the same introduction on the same deal and side twice is a duplicate (409)",
+      pgR80Twin.status === 409 && pgR80Twin.body.duplicate === true &&
+      String(pgR80Twin.body.error).indexOf("already approved") >= 0,
+      pgR80Twin.text.slice(0, 160));
+    const pgR80Party = await ask(port2, "/api/parties", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "PG Flow Reward Supply Co", country: "IR" }) });
+    const pgR80PartyId = String((pgR80Party.body && pgR80Party.body.party &&
+      pgR80Party.body.party.id) || "");
+    for (const pgR80Deal of [["DEAL-PG-R80-2", "PG80-3"], ["DEAL-PG-R80-3", "PG80-4"]]) {
+      await ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+        body: JSON.stringify({ action: "due", dealId: pgR80Deal[0], currency: "USD",
+          due: 900 }) });
+      await ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
+        body: JSON.stringify({ action: "collect", dealId: pgR80Deal[0], id: pgR80Deal[1],
+          amount: 900, ref: "R-" + pgR80Deal[1] }) });
+    }
+    const pgR80Owned = await ask(port2, "/api/collections", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-2",
+        eventId: "PG80-3", attributions: [{ repId: pgR80RepId, side: "supplier",
+          approvedAt: Date.now() - 9000, evidenced: true, partyId: pgR80PartyId }] }) });
+    const pgR80Stolen = await ask(port2, "/api/collections", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-3",
+        eventId: "PG80-4", attributions: [{ repId: pgR79RepId, side: "supplier",
+          approvedAt: Date.now() - 9000, evidenced: true, partyId: pgR80PartyId }] }) });
+    const pgR80Conflict = await pool.query(
+      "select count(*)::int as n from audit_event where action = $1 and record_id = $2",
+      ["reward.conflict", "DEAL-PG-R80-3"]);
+    const pgR80Meta = await pool.query(
+      "select key from meta where key like $1", ["irx:reward-ok:DEAL-PG-R80-%"]);
+    ok("pg-flow: a company on one side belongs to one representative, the conflict is 409 and its line is in the audit table",
+      pgR80Party.status === 200 && pgR80PartyId.indexOf("SUP-") === 0 &&
+      pgR80Owned.status === 200 && pgR80Owned.body.ok === true &&
+      pgR80Stolen.status === 409 && pgR80Stolen.body.ownership === true &&
+      String(pgR80Stolen.body.error).indexOf("another representative") >= 0 &&
+      pgR80Conflict.rows[0].n >= 1 && pgR80Meta.rows.length === 2,
+      JSON.stringify([pgR80Party.status, pgR80Owned.status, pgR80Stolen.status,
+        pgR80Conflict.rows[0] && pgR80Conflict.rows[0].n,
+        pgR80Meta.rows.length]).slice(0, 220));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

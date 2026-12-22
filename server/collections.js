@@ -29,6 +29,11 @@ const PREFIX = "irx:collect:";
    ledger and from the reward computation: one record per income, written by the
    owner and by nobody else, never overwritten. */
 const APPROVAL = "irx:reward-ok:";
+/* One claim on one approval and on one introduction while it is written, in
+   the same `meta` table: two approvals arriving at the same moment cannot both
+   take the same introduction. The claim is released when the record is written,
+   and the approval itself is then the one record. */
+const HOLD = "irx:rewardhold:";
 const KINDS = ["collection", "refund", "chargeback"];
 const STATUSES = ["uncollected", "partial", "settled"];
 const KEEP = 400;
@@ -36,6 +41,9 @@ const KEEP = 400;
 let pool = null;
 const ledgers = new Map();
 const approvals = new Map();
+/* The claims of this process when there is no database (the database's own
+   `meta` table holds them when there is one). */
+const holds = new Set();
 
 function mode() {
   return pool ? "postgres" : "memory";
@@ -63,6 +71,7 @@ async function attach(connection) {
   pool = connection || null;
   ledgers.clear();
   approvals.clear();
+  holds.clear();
 }
 
 /* With a database the ledger is read on every call, not kept as the one copy in
@@ -292,6 +301,45 @@ function approvalId(dealId, eventId) {
   return text(dealId, 80) + ":" + text(eventId, 80);
 }
 
+/* The key of one introduction: a company on one side belongs to the one
+   representative that introduced it, and an introduction that names no company
+   is one representative's introduction on one deal and one side. */
+function introKey(dealId, one) {
+  const side = text(one && one.side, 20);
+  const partyId = text(one && one.partyId, 80);
+  if (partyId) return "party:" + side + ":" + partyId;
+  return "deal:" + text(dealId, 80) + ":" + side + ":" + text(one && one.repId, 80);
+}
+
+/* One claim on one key while the approval is written: a row of the `meta`
+   table when there is a database (the primary key is the lock two processes
+   share), and this process's own set otherwise. */
+async function takeHold(key) {
+  const name = HOLD + key;
+  if (pool) {
+    try {
+      return await db.claimMeta(pool, name, mode());
+    } catch (err) {
+      console.error("[irx] the reward hold could not be taken:", err.message);
+      return false;
+    }
+  }
+  if (holds.has(name)) return false;
+  holds.add(name);
+  return true;
+}
+
+async function dropHold(key) {
+  const name = HOLD + key;
+  if (pool) {
+    try { await db.deleteMeta(pool, name); } catch (err) {
+      console.error("[irx] the reward hold could not be released:", err.message);
+    }
+    return;
+  }
+  holds.delete(name);
+}
+
 async function loadApproval(dealId, eventId) {
   const key = approvalId(dealId, eventId);
   if (!pool) return approvals.get(key) || null;
@@ -393,45 +441,122 @@ async function approveReward(input) {
     serviceRateBp: body.serviceRateBp, agreedMinor: body.agreedMinor,
     ownerApproved: true, seen: [], registry: registryList });
   if (!computed.ok) return { ok: false, error: computed.why || "the reward could not be computed" };
-  const at = nowMs();
-  const approval = { dealId: dealId, eventId: income.income.id, currency: record.currency,
-    state: "payable", net: computed.net, total: computed.total,
-    capped: Boolean(computed.capped),
-    rewards: computed.rewards.map(function (one) {
-      return { repId: one.repId, side: one.side, bp: one.bp, minor: one.minor,
-        capped: Boolean(one.capped), partyId: one.partyId || "" };
-    }),
-    attributions: list.map(function (one) {
-      /* Who registered the record: kept with the approval so the refusal of a
-         commission for an AI or manager record stays with the record itself. */
-      return { repId: text(one && one.repId, 80), side: text(one && one.side, 20),
-        approvedAt: Number(one && one.approvedAt) || 0,
-        evidenced: Boolean(one && one.evidenced === true),
-        registeredBy: text(one && one.registeredBy, 40),
-        partyId: text(one && one.partyId, 80) };
-    }),
-    serviceRateBp: Number(body.serviceRateBp) || 0,
-    approvedBy: text(who.id, 80) || "owner", approvedAt: at,
-    note: text(body.note, 200) };
-  const audit = [{ action: "reward.approved", recordTable: "rewards", recordId: dealId,
-    source: "collection", after: { eventId: approval.eventId, total: approval.total,
-      currency: approval.currency, rewards: approval.rewards }, note: approval.note }];
-  approvals.set(approvalId(dealId, income.income.id), approval);
-  if (pool) {
-    await db.writeMetaAudited(pool, APPROVAL + approvalId(dealId, income.income.id),
-      JSON.stringify(approval), audit);
+
+  /* The introduction is one, and it belongs to one representative:
+     - the same representative's introduction on one deal and one side is
+       approved once (a second approval on the same deal is a duplicate, 409);
+     - a company on one side is introduced by one representative, and another
+       representative claiming it is an ownership conflict (409); the same
+       representative claiming it again is a duplicate (409), whatever deal it
+       names.
+     A refused introduction writes nothing; the refusal names the introduction. */
+  const prior = await every();
+  const seenParty = {};
+  for (const one of list) {
+    const repId = text(one && one.repId, 80);
+    const partyId = text(one && one.partyId, 80);
+    const side = text(one && one.side, 20);
+    const key = introKey(dealId, one);
+    if (partyId) {
+      const inList = side + "|" + partyId;
+      if (seenParty[inList] && seenParty[inList] !== repId) {
+        return { ok: false, duplicate: true, ownership: true, status: 409,
+          introduction: key,
+          error: "this company (" + partyId + ") cannot be introduced on the " + side +
+            " side by two representatives" };
+      }
+      seenParty[inList] = repId;
+    }
+    for (const old of prior) {
+      const atts = Array.isArray(old && old.attributions) ? old.attributions : [];
+      for (const att of atts) {
+        if (!att || typeof att !== "object") continue;
+        const oldRep = text(att.repId, 80);
+        const oldSide = text(att.side, 20);
+        const oldParty = text(att.partyId, 80);
+        if (partyId && oldParty === partyId && oldSide === side) {
+          if (oldRep !== repId) {
+            return { ok: false, duplicate: true, ownership: true, status: 409,
+              introduction: key,
+              error: "this company (" + partyId + ") was already introduced by another " +
+                "representative (" + oldRep + ")" };
+          }
+          return { ok: false, duplicate: true, status: 409, introduction: key,
+            error: "this company (" + partyId + ") is already introduced by this " +
+              "representative (" + text(old.dealId, 80) + " " +
+              text(old.eventId, 80) + ")" };
+        }
+        if (text(old.dealId, 80) === dealId && oldRep === repId && oldSide === side) {
+          return { ok: false, duplicate: true, status: 409, introduction: key,
+            error: "this introduction is already approved (" + text(old.dealId, 80) + " " +
+              text(old.eventId, 80) + ")" };
+        }
+      }
+    }
   }
-  return { ok: true, approval: approval, storage: mode(), audit: audit };
+
+  /* One claim on the approval and on each introduction while it is written:
+     two approvals arriving at the same moment cannot both pass the checks
+     above. A claim that is already taken is a conflict (409), and the claims
+     this call took are released when the record is written or refused. */
+  const holdKeys = ["approval:" + approvalId(dealId, income.income.id)]
+    .concat(list.map(function (one) { return "intro:" + introKey(dealId, one); }));
+  const held = [];
+  for (const key of holdKeys) {
+    if (held.indexOf(key) !== -1) continue;
+    const got = await takeHold(key);
+    if (!got) {
+      for (const done of held) await dropHold(done);
+      return { ok: false, duplicate: true, busy: true, status: 409,
+        error: "this income or its introduction is being approved at the same moment; read again" };
+    }
+    held.push(key);
+  }
+  try {
+    const at = nowMs();
+    const approval = { dealId: dealId, eventId: income.income.id, currency: record.currency,
+      state: "payable", net: computed.net, total: computed.total,
+      capped: Boolean(computed.capped),
+      rewards: computed.rewards.map(function (one) {
+        return { repId: one.repId, side: one.side, bp: one.bp, minor: one.minor,
+          capped: Boolean(one.capped), partyId: one.partyId || "" };
+      }),
+      attributions: list.map(function (one) {
+        /* Who registered the record: kept with the approval so the refusal of a
+           commission for an AI or manager record stays with the record itself. */
+        return { repId: text(one && one.repId, 80), side: text(one && one.side, 20),
+          approvedAt: Number(one && one.approvedAt) || 0,
+          evidenced: Boolean(one && one.evidenced === true),
+          registeredBy: text(one && one.registeredBy, 40),
+          partyId: text(one && one.partyId, 80) };
+      }),
+      serviceRateBp: Number(body.serviceRateBp) || 0,
+      approvedBy: text(who.id, 80) || "owner", approvedAt: at,
+      note: text(body.note, 200) };
+    const audit = [{ action: "reward.approved", recordTable: "rewards", recordId: dealId,
+      source: "collection", after: { eventId: approval.eventId, total: approval.total,
+        currency: approval.currency, rewards: approval.rewards }, note: approval.note }];
+    approvals.set(approvalId(dealId, income.income.id), approval);
+    if (pool) {
+      await db.writeMetaAudited(pool, APPROVAL + approvalId(dealId, income.income.id),
+        JSON.stringify(approval), audit);
+    }
+    return { ok: true, approval: approval, storage: mode(), audit: audit };
+  } finally {
+    for (const key of held) await dropHold(key);
+  }
 }
 
 function forget() {
   ledgers.clear();
   approvals.clear();
+  holds.clear();
 }
 
 module.exports = {
   PREFIX: PREFIX,
   APPROVAL: APPROVAL,
+  HOLD: HOLD,
   KINDS: KINDS,
   STATUSES: STATUSES,
   mode: mode,
@@ -443,6 +568,7 @@ module.exports = {
   due: due,
   event: event,
   incomeOf: incomeOf,
+  introKey: introKey,
   approveReward: approveReward,
   loadApproval: loadApproval,
   approvalsOf: approvalsOf,

@@ -10396,6 +10396,312 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the representatives' registry, their dashboard, the ownership of an
+   introduction and the list of many representatives: the record with its
+   country, region and status; the dashboard that shows only the repId of the
+   caller; the 403 of changing a deal by a representative; one introduction
+   approved once and belonging to one representative; and the page and search
+   over many representatives (rows 83, 91, 95, 96, 97, 110 and 111) ---- */
+(async function () {
+  let where = "list";
+  try {
+    const reps = require("../server/reps.js");
+    const collections = require("../server/collections.js");
+    const parties = require("../server/parties.js");
+    reps.forget(); collections.forget(); parties.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const T0 = 1767225600000;
+    const DAY = 24 * 60 * 60 * 1000;
+
+    const r1 = await reps.create({ role: "owner", name: "Karim Haddad",
+      email: "karim.reg@example.com", country: "AE", region: "Gulf",
+      products: "Pistachios" }, "owner");
+    const r2 = await reps.create({ role: "owner", name: "Laila Nasser",
+      email: "laila.reg@example.com", country: "TR", region: "Anatolia" }, "owner");
+    const r3 = await reps.create({ role: "owner", name: "Omid Rahimi",
+      email: "omid.reg@example.com", country: "IR", region: "South Asia" }, "owner");
+    const r1id = r1.representative.id;
+    const r2id = r2.representative.id;
+    const r3id = r3.representative.id;
+    ok("a representative carries its country, region and status",
+      r1.ok === true && r1.representative.country === "AE" &&
+      r1.representative.region === "Gulf" && r1.representative.status === "registered");
+    for (const step of ["under_review", "approved", "active"]) {
+      await reps.move({ role: "owner", id: r1id, status: step }, "owner");
+    }
+
+    const byCountry = await reps.list(Object.assign({}, owner, { country: "TR" }));
+    ok("the list narrows by country",
+      byCountry.ok === true && byCountry.representatives.length === 1 &&
+      byCountry.representatives[0].id === r2id && byCountry.total === 1 &&
+      byCountry.filters.country === "TR", JSON.stringify(byCountry.filters));
+    const byRegion = await reps.list(Object.assign({}, owner, { region: "gulf" }));
+    ok("the list narrows by region",
+      byRegion.ok === true && byRegion.representatives.length === 1 &&
+      byRegion.representatives[0].id === r1id);
+    const byStatus = await reps.list(Object.assign({}, owner, { status: "active" }));
+    ok("the list narrows by status",
+      byStatus.ok === true && byStatus.representatives.length === 1 &&
+      byStatus.representatives[0].id === r1id && byStatus.representatives[0].active === true);
+    const bySearch = await reps.list(Object.assign({}, owner, { q: "laila" }));
+    ok("the list searches the name, the email and the region",
+      bySearch.ok === true && bySearch.representatives.length === 1 &&
+      bySearch.representatives[0].id === r2id);
+    const bySearchRegion = await reps.list(Object.assign({}, owner, { q: "anatolia" }));
+    ok("the search reads the region as well",
+      bySearchRegion.ok === true && bySearchRegion.representatives.some(function (one) {
+        return one.id === r2id;
+      }));
+    ok("a country that is not two letters is refused",
+      (await reps.list(Object.assign({}, owner, { country: "UAE" }))).status === 400 &&
+      (await reps.list(Object.assign({}, owner, { country: "UAE" }))).ok === false);
+    ok("a status outside the road is refused",
+      (await reps.list(Object.assign({}, owner, { status: "sleeping" }))).status === 400);
+
+    where = "paging";
+    for (let i = 1; i <= 25; i += 1) {
+      await reps.create({ role: "owner", name: "Bulk Rep " + i,
+        email: "bulk.reg." + i + "@example.com", country: "IR", region: "Bulk " + i }, "owner");
+    }
+    const firstPage = await reps.list(owner);
+    ok("the list is one page with its own size, its total and its page count",
+      firstPage.ok === true && firstPage.representatives.length === reps.PAGE_SIZE &&
+      firstPage.total === 28 && firstPage.page === 1 && firstPage.pages === 2 &&
+      firstPage.limit === reps.PAGE_SIZE &&
+      firstPage.representatives.length === 20,
+      JSON.stringify([firstPage.representatives.length, firstPage.total,
+        firstPage.page, firstPage.pages]).slice(0, 160));
+    const secondPage = await reps.list(Object.assign({}, owner, { page: "2" }));
+    ok("the second page holds the rest and nothing is counted twice",
+      secondPage.ok === true && secondPage.representatives.length === 8 &&
+      secondPage.page === 2 && secondPage.total === 28 &&
+      secondPage.representatives.every(function (one) {
+        return firstPage.representatives.every(function (two) { return two.id !== one.id; });
+      }));
+    const past = await reps.list(Object.assign({}, owner, { page: "9" }));
+    ok("a page past the end is empty and the total still says 28",
+      past.ok === true && past.representatives.length === 0 && past.total === 28 &&
+      past.page === 9 && past.pages === 2);
+    const big = await reps.list(Object.assign({}, owner, { limit: "1000" }));
+    ok("a page carries at most the ceiling, and the search narrows the pages",
+      big.ok === true && big.limit === reps.PAGE_MAX && big.representatives.length === 28 &&
+      (await reps.list(Object.assign({}, owner, { q: "bulk rep" }))).total === 25 &&
+      (await reps.list(Object.assign({}, owner, { country: "IR", q: "bulk rep", page: "2" })))
+        .representatives.length === 5);
+    const ownList = await reps.list({ role: "sales", id: "USR-R1", repId: r1id, country: "TR" });
+    ok("a filter of a representative never widens its own record to another one",
+      ownList.ok === true && ownList.representatives.length === 0 && ownList.total === 0);
+    const ownList2 = await reps.list({ role: "sales", id: "USR-R1", repId: r1id, country: "AE" });
+    ok("its own record answers its own filter",
+      ownList2.ok === true && ownList2.representatives.length === 1 &&
+      ownList2.representatives[0].id === r1id);
+
+    where = "dashboard";
+    ok("a supplier is not given the dashboard",
+      (await reps.dashboard({ who: { role: "supplier", id: "USR-SUP" } })).permission === "rep:read");
+    ok("an account not linked to a representative has no dashboard",
+      (await reps.dashboard({ who: { role: "sales", id: "USR-NONE" } })).permission === "records:own");
+    ok("the owner names the representative of the dashboard",
+      (await reps.dashboard({ who: owner })).status === 400 &&
+      (await reps.dashboard({ who: owner, repId: "REP-NOPE" })).status === 404);
+
+    const givenCustomer = await reps.assign({ role: "owner", id: r1id, kind: "customer",
+      recordId: "BUY-000001", title: "Nordhandel" }, "owner");
+    const givenMission = await reps.assign({ role: "owner", id: r1id, kind: "mission",
+      recordId: "MS-000001", title: "Visit Hamburg" }, "owner");
+    const buyerRows = [
+      { id: "BUY-000001", company: "Nordhandel GmbH", stage: "negotiation",
+        verified: true, value: 148000 },
+      { id: "BUY-000002", company: "Gulf Foods", stage: "quoted", verified: true, value: 56000 }];
+    const requestRows = [
+      { id: "REQ-A", code: "IRX-REQ-A", product: "Pistachios", qty: 20, unit: "t",
+        status: "received", path: "export", destCountry: "DE", buyerId: "BUY-000001" },
+      { id: "REQ-B", code: "IRX-REQ-B", product: "Saffron", qty: 5, unit: "kg",
+        status: "received", path: "export", destCountry: "AE", buyerId: "BUY-000002" }];
+    const approvalRows = [
+      { dealId: "DEAL-D1", eventId: "COL-D1", currency: "USD", state: "payable",
+        rewards: [{ repId: r1id, side: "buyer", minor: 3900 }],
+        attributions: [{ repId: r1id, side: "buyer", approvedAt: T0, partyId: "BUY-P1" }] },
+      { dealId: "DEAL-D2", eventId: "COL-D2", currency: "USD", state: "payable",
+        rewards: [{ repId: r2id, side: "buyer", minor: 700 }],
+        attributions: [{ repId: r2id, side: "buyer", approvedAt: T0 + DAY, partyId: "BUY-P2" }] }];
+    const ownDash = await reps.dashboard({ who: { role: "sales", id: "USR-R1", repId: r1id },
+      buyers: buyerRows, requests: requestRows, approvals: approvalRows });
+    ok("the dashboard of a representative carries its record, customers, missions, opportunities and introductions",
+      givenCustomer.ok === true && givenMission.ok === true && ownDash.ok === true &&
+      ownDash.scope === "own" && ownDash.repId === r1id &&
+      ownDash.record && ownDash.record.id === r1id &&
+      ownDash.customers.length === 1 && ownDash.customers[0].id === "BUY-000001" &&
+      ownDash.customers[0].stage === "negotiation" && ownDash.customers[0].verified === true &&
+      ownDash.missions.length === 1 && ownDash.missions[0].id === "MS-000001" &&
+      ownDash.opportunities.length === 1 && ownDash.opportunities[0].id === "REQ-A" &&
+      ownDash.introductions.length === 1 && ownDash.introductions[0].dealId === "DEAL-D1" &&
+      ownDash.introductions[0].minor === 3900 && ownDash.introductions[0].partyId === "BUY-P1" &&
+      ownDash.counts.customers === 1 && ownDash.counts.introductions === 1,
+      JSON.stringify([ownDash.counts, ownDash.opportunities && ownDash.opportunities.length]).slice(0, 200));
+    ok("another representative is nowhere in its dashboard",
+      JSON.stringify(ownDash).indexOf(r2id) === -1 &&
+      JSON.stringify(ownDash).indexOf("BUY-000002") === -1 &&
+      JSON.stringify(ownDash).indexOf("DEAL-D2") === -1);
+    const otherDash = await reps.dashboard({ who: { role: "sales", id: "USR-R1", repId: r1id },
+      repId: r2id, buyers: buyerRows, requests: requestRows, approvals: approvalRows });
+    ok("a representative asking for another repId is refused with 403 and the own scope right",
+      otherDash.ok === false && otherDash.status === 403 &&
+      otherDash.permission === "records:own");
+    const ownerDash = await reps.dashboard({ who: owner, repId: r2id, buyers: buyerRows,
+      requests: requestRows, approvals: approvalRows });
+    ok("a role that reads every row reads the dashboard of the representative it names",
+      ownerDash.ok === true && ownerDash.scope === "all" && ownerDash.repId === r2id &&
+      ownerDash.record.id === r2id && ownerDash.introductions.length === 1 &&
+      ownerDash.introductions[0].dealId === "DEAL-D2");
+    const missingOwn = await reps.dashboard({ who: { role: "sales", id: "USR-X",
+      repId: "REP-NOPE" } });
+    ok("an account whose representative is not in the network reads an empty dashboard",
+      missingOwn.ok === true && missingOwn.record === null && missingOwn.customers.length === 0);
+
+    where = "deal boundary";
+    const scope = require("../server/scope.js");
+    const repAccount = { role: "sales", id: "USR-R1", repId: r1id };
+    const dealDoc = { requests: [{ id: "REQ-A", ownerId: "USR-R1" }],
+      deals: [{ id: "DEAL-D1", ownerId: "USR-R1" }] };
+    ok("a representative changes no deal: create, advance, lost, delete and back are refused with 403",
+      ["deal-create", "deal-advance", "deal-lost", "deal-delete", "deal-back"].every(function (type) {
+        const checked = scope.checkChange(repAccount, { type: type, caseId: "REQ-A",
+          id: "DEAL-D1" }, dealDoc);
+        return checked.ok === false && checked.permission === "records:own" &&
+          String(checked.error).indexOf("representative") >= 0;
+      }));
+    ok("the owner and the manager still change the deal",
+      scope.checkChange(owner, { type: "deal-advance", id: "DEAL-D1" }, dealDoc).ok === true &&
+      scope.checkChange({ role: "manager", id: "USR-M" }, { type: "deal-advance",
+        id: "DEAL-D1" }, dealDoc).ok === true);
+    ok("a sales account that is no representative keeps its own case's deal",
+      scope.checkChange({ role: "sales", id: "USR-R1" }, { type: "deal-create",
+        caseId: "REQ-A" }, dealDoc).ok === true);
+
+    where = "suspended";
+    await reps.move({ role: "owner", id: r1id, status: "suspended",
+      reason: "the agreement is paused" }, "owner");
+    const heldDash = await reps.dashboard({ who: repAccount, buyers: buyerRows,
+      requests: requestRows, approvals: approvalRows });
+    ok("a suspended representative reads nothing of the network: its dashboard is withheld",
+      heldDash.ok === true && (heldDash.withheld || []).length === 1 &&
+      heldDash.record === null && heldDash.customers.length === 0 &&
+      heldDash.introductions.length === 0 &&
+      String(heldDash.withheld[0].why).indexOf("suspended") >= 0);
+    const ownerStill = await reps.dashboard({ who: owner, repId: r1id });
+    ok("the owner still reads the record of a suspended representative",
+      ownerStill.ok === true && ownerStill.record && ownerStill.record.id === r1id &&
+      ownerStill.record.status === "suspended");
+
+    where = "introduction";
+    const finance = { role: "finance", id: "USR-FIN" };
+    const makeIncome = async function (dealId, eventId, amount) {
+      await collections.due({ dealId: dealId, currency: "USD", due: amount, who: finance });
+      await collections.event({ dealId: dealId, id: eventId, amount: amount, ref: "R-" + eventId,
+        who: finance, at: T0 + 2 * DAY });
+    };
+    const attribution = { repId: r2id, side: "buyer", approvedAt: T0, evidenced: true };
+    await makeIncome("DEAL-U1", "U1", 2500);
+    const introOk = await collections.approveReward({ dealId: "DEAL-U1", eventId: "U1",
+      attributions: [attribution], who: owner });
+    ok("the first introduction of a representative on one deal is approved once",
+      introOk.ok === true && introOk.approval.rewards[0].minor === 375);
+    await makeIncome("DEAL-U1", "U2", 1000);
+    const introTwin = await collections.approveReward({ dealId: "DEAL-U1", eventId: "U2",
+      attributions: [attribution], who: owner });
+    ok("the same representative's introduction on the same deal and side twice is a duplicate (409)",
+      introTwin.ok === false && introTwin.duplicate === true && introTwin.status === 409 &&
+      String(introTwin.error).indexOf("already approved") >= 0, introTwin.error);
+    const sameIncome = await collections.approveReward({ dealId: "DEAL-U1", eventId: "U1",
+      attributions: [attribution], who: owner });
+    ok("the same collected income is approved once",
+      sameIncome.ok === false && sameIncome.duplicate === true && sameIncome.status === 409);
+    await makeIncome("DEAL-U2", "U3", 2000);
+    const introOtherDeal = await collections.approveReward({ dealId: "DEAL-U2", eventId: "U3",
+      attributions: [attribution], who: owner });
+    ok("the same representative on another deal is its own introduction",
+      introOtherDeal.ok === true && introOtherDeal.approval.dealId === "DEAL-U2");
+    await makeIncome("DEAL-U3", "U4", 2000);
+    const introOtherRep = await collections.approveReward({ dealId: "DEAL-U3", eventId: "U4",
+      attributions: [{ repId: r3id, side: "buyer", approvedAt: T0, evidenced: true }],
+      who: owner });
+    ok("another representative's buyer introduction on another deal is its own",
+      introOtherRep.ok === true);
+
+    const company = await parties.create({ role: "owner", kind: "supplier",
+      company: "Gulf Introductions Co", country: "AE" }, "owner");
+    const companyId = company.party.id;
+    await makeIncome("DEAL-U4", "U5", 1500);
+    const ownedIntro = await collections.approveReward({ dealId: "DEAL-U4", eventId: "U5",
+      attributions: [{ repId: r2id, side: "supplier", approvedAt: T0, evidenced: true,
+        partyId: companyId }], who: owner });
+    ok("a company on one side is introduced by one representative",
+      ownedIntro.ok === true && ownedIntro.approval.attributions[0].partyId === companyId);
+    await makeIncome("DEAL-U5", "U6", 1500);
+    const stolenIntro = await collections.approveReward({ dealId: "DEAL-U5", eventId: "U6",
+      attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true,
+        partyId: companyId }], who: owner });
+    ok("another representative claiming the same company on the same side is an ownership conflict (409)",
+      stolenIntro.ok === false && stolenIntro.duplicate === true &&
+      stolenIntro.ownership === true && stolenIntro.status === 409 &&
+      String(stolenIntro.error).indexOf("another representative") >= 0);
+    const sameIntroAgain = await collections.approveReward({ dealId: "DEAL-U6", eventId: "U7",
+      attributions: [{ repId: r2id, side: "supplier", approvedAt: T0, evidenced: true,
+        partyId: companyId }], who: owner });
+    ok("the same representative claiming the same company again is a duplicate (409)",
+      sameIntroAgain.ok === false && sameIntroAgain.duplicate === true &&
+      sameIntroAgain.status === 409 && String(sameIntroAgain.error).indexOf("already introduced") >= 0);
+
+    where = "concurrency";
+    await makeIncome("DEAL-U7", "U8", 3000);
+    const pair = await Promise.all([
+      collections.approveReward({ dealId: "DEAL-U7", eventId: "U8",
+        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true }],
+        who: owner }),
+      collections.approveReward({ dealId: "DEAL-U7", eventId: "U8",
+        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true }],
+        who: owner })]);
+    const won = pair.filter(function (one) { return one.ok === true; });
+    const lost = pair.filter(function (one) { return one.ok !== true; });
+    ok("two approvals of the same income at the same moment: one wins and the other is a conflict",
+      won.length === 1 && lost.length === 1 && lost[0].duplicate === true &&
+      lost[0].status === 409, JSON.stringify(pair.map(function (one) {
+        return [one.ok, one.duplicate, one.error && String(one.error).slice(0, 60)];
+      })).slice(0, 200));
+    ok("after the pair one approval is kept, and the claims are released",
+      (await collections.approvalsOf("DEAL-U7")).length === 1 &&
+      (await collections.approveReward({ dealId: "DEAL-U7", eventId: "U8",
+        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true }],
+        who: owner })).duplicate === true);
+
+    where = "routes";
+    const rbacRules = require("../server/rbac.js");
+    const indexText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "index.js"), "utf8");
+    const storeText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "store.js"), "utf8");
+    const scopeText = fs.readFileSync(nodePath.join(__dirname, "..", "server", "scope.js"), "utf8");
+    const repsPage = fs.readFileSync(nodePath.join(__dirname, "..", "irx-reps.html"), "utf8");
+    ok("the dashboard of a representative is a route with its right, and its page reads it",
+      rbacRules.permissionFor("GET", "/api/rep-dashboard") === "rep:read" &&
+      indexText.indexOf('pathname === "/api/rep-dashboard"') > 0 &&
+      storeText.indexOf("repDashboardRead: repDashboardRead") > 0 &&
+      storeText.indexOf("repAll: repAll") > 0 &&
+      scopeText.indexOf("it does not change the deal") > 0 &&
+      repsPage.indexOf('"/api/rep-dashboard"') > 0 &&
+      repsPage.indexOf('id="myDash"') > 0 &&
+      repsPage.indexOf("renderDash") > 0 &&
+      repsPage.indexOf('id="repFilterCountry"') > 0 &&
+      repsPage.indexOf('id="repFilterRegion"') > 0 &&
+      repsPage.indexOf('id="repFilterStatus"') > 0 &&
+      repsPage.indexOf('id="repFilterQ"') > 0 &&
+      repsPage.indexOf("repPagePrev") > 0 && repsPage.indexOf("repPageNext") > 0);
+
+    reps.forget(); collections.forget(); parties.forget();
+  } catch (err) {
+    ok("the representative registry rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

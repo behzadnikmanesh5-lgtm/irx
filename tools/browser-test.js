@@ -59,11 +59,11 @@ function headers(cookie) {
   return { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
 }
 
-async function inviteAccount(ownerCookie, name, email, role, intakeId) {
+async function inviteAccount(ownerCookie, name, email, role, intakeId, extra) {
   const invited = await ask("/api/accounts", { method: "POST",
     headers: headers(ownerCookie),
-    body: JSON.stringify({ action: "invite", name: name, email: email, role: role,
-      intakeId: intakeId || "" }) });
+    body: JSON.stringify(Object.assign({ action: "invite", name: name, email: email,
+      role: role, intakeId: intakeId || "" }, extra || {})) });
   if (invited.status !== 200 || !invited.body || !invited.body.token) {
     return { invited: invited, signed: null };
   }
@@ -2381,6 +2381,376 @@ async function layoutScenario(page, viewport) {
     stray.length === 0, stray.join(" | ").slice(0, 320));
 }
 
+/* The representatives' registry and the dashboard of one representative, in
+   the real browser: the owner creates representatives in the form, walks one
+   along its road, gives it a buyer, narrows the network by country, region,
+   status and words, and pages through many rows; then the account invited for
+   that representative signs in, shows its own dashboard only, and a search or
+   a dashboard asked for another representative never widens it. */
+async function repsScenario(page, viewport, ownerCookie) {
+  const label = "reps/" + viewport.name;
+  const suffix = viewport.name;
+  const first = { name: "Browser Rep One " + suffix,
+    email: "browser.rep1." + suffix + "@example.com",
+    country: suffix === "phone" ? "AE" : "TR",
+    region: suffix === "phone" ? "Gulf" : "Anatolia" };
+  const second = { name: "Browser Rep Two " + suffix,
+    email: "browser.rep2." + suffix + "@example.com",
+    country: suffix === "phone" ? "TR" : "AE",
+    region: suffix === "phone" ? "Anatolia" : "Gulf" };
+  const listState = function () {
+    return page.ev("(function(){var cards=document.querySelectorAll('#reps .card');" +
+      "var names=[];for(var i=0;i<cards.length;i++){var n=cards[i].querySelector('.name');" +
+      "names.push(n?String(n.textContent||'').trim():'');}" +
+      "var info=document.getElementById('repPageInfo');" +
+      "var prev=document.getElementById('repPagePrev');var next=document.getElementById('repPageNext');" +
+      "return {count:cards.length,names:names,info:String((info&&info.textContent)||'')," +
+      "note:String((document.getElementById('note')||{}).textContent||'')," +
+      "prev:prev?Boolean(prev.disabled):null,next:next?Boolean(next.disabled):null," +
+      "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+      "inner:window.innerWidth};})()");
+  };
+  const waitList = async function (test, timeout) {
+    const until = Date.now() + (timeout || 10000);
+    let last = null;
+    while (Date.now() < until) {
+      try {
+        last = await listState();
+        if (test(last)) return last;
+      } catch (err) { /* the page is still rendering */ }
+      await wait(120);
+    }
+    return last;
+  };
+  const cardText = function (name) {
+    return page.ev("(function(){var cards=document.querySelectorAll('#reps .card');" +
+      "for(var i=0;i<cards.length;i++){if(String(cards[i].textContent||'').indexOf(" +
+      JSON.stringify(name) + ")>=0)return String(cards[i].textContent||'');}return '';})()");
+  };
+  const findRep = async function (name) {
+    const out = await ask("/api/reps?q=" + encodeURIComponent(name),
+      { headers: { cookie: ownerCookie } });
+    return ((out.body && out.body.representatives) || []).filter(function (one) {
+      return one && one.name === name;
+    })[0] || null;
+  };
+  const applyFilters = async function (values, test) {
+    await page.setValue("#repFilterCountry", values.country || "");
+    await page.setValue("#repFilterRegion", values.region || "");
+    await page.setValue("#repFilterStatus", values.status || "");
+    await page.setValue("#repFilterQ", values.q || "");
+    await page.click("#repFilterGo");
+    return test ? waitList(test) : null;
+  };
+  const shape = async function (tag) {
+    const out = await page.ev("(function(){return {inner:window.innerWidth," +
+      "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+      "lang:document.documentElement.lang,dir:document.documentElement.dir," +
+      "viewport:Boolean(document.querySelector('meta[name=viewport]'))," +
+      "title:document.title};})()");
+    ok(label + ": the representatives page " + tag + " fits the screen with its viewport and title",
+      out && out.viewport === true && Boolean(out.title) &&
+      out.width <= out.inner + 1 && out.bodyW <= out.inner + 1, JSON.stringify(out));
+    return out;
+  };
+
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-command.html");
+  ok(label + ": the command page loads so the owner can sign in for the representatives",
+    opened && await page.waitFor("document.getElementById('p') !== null", 8000));
+  await wait(150);
+  page.errors.length = 0;
+  await page.setValue("#p", OWNER_PASS);
+  await page.submit("#f");
+  const signed = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
+  ok(label + ": the owner signs in before the representatives checks", signed);
+  if (!signed) return;
+  const went = await page.goto("/irx-reps.html");
+  const central = await page.waitFor("!document.getElementById('central').classList.contains('hidden') && " +
+    "document.getElementById('repFilterCountry') !== null && " +
+    "document.getElementById('repFilterRegion') !== null && " +
+    "document.getElementById('repFilterStatus') !== null && " +
+    "document.getElementById('repFilterQ') !== null && " +
+    "document.getElementById('repPageInfo') !== null && " +
+    "document.getElementById('repPagePrev') !== null && " +
+    "document.getElementById('repPageNext') !== null", 10000);
+  ok(label + ": the owner's central management shows the list with its filters and pages",
+    went && central);
+  if (!central) return;
+  const shapeFa = await shape("in Persian");
+  ok(label + ": the representatives page opens in Persian, right to left",
+    shapeFa && shapeFa.lang === "fa" && shapeFa.dir === "rtl", JSON.stringify(shapeFa));
+  await page.click("[data-irx-lang='en']");
+  const english = await page.waitFor("document.documentElement.lang === 'en' && " +
+    "document.documentElement.dir === 'ltr'", 4000);
+  ok(label + ": the language switch turns the representatives page to English, left to right",
+    english === true);
+  await shape("in English");
+
+  /* The two representatives of this viewport, created through the page's own
+     form: each keeps its own country, region and email. */
+  const createRep = async function (one) {
+    await page.setValue("#repName", one.name);
+    await page.setValue("#repEmail", one.email);
+    await page.setValue("#repCountry", one.country);
+    await page.setValue("#repRegion", one.region);
+    await page.click("#createRep");
+    const state = await waitList(function (list) {
+      return list.names.indexOf(one.name) !== -1;
+    });
+    return state && state.names.indexOf(one.name) !== -1 ? state : null;
+  };
+  const madeOne = await createRep(first);
+  ok(label + ": the owner creates the first representative in the page form",
+    madeOne !== null, madeOne ? "" : await page.ev("document.getElementById('note').textContent"));
+  const madeTwo = await createRep(second);
+  ok(label + ": the owner creates the second representative in the page form",
+    madeTwo !== null, madeTwo ? "" : await page.ev("document.getElementById('note').textContent"));
+  const repOne = await findRep(first.name);
+  const repTwo = await findRep(second.name);
+  const repOneId = String((repOne && repOne.id) || "");
+  const repTwoId = String((repTwo && repTwo.id) || "");
+  ok(label + ": both representatives are registered with their own country and region",
+    repOne && repTwo && repOneId.indexOf("REP-") === 0 && repTwoId.indexOf("REP-") === 0 &&
+    repOne.status === "registered" && repTwo.status === "registered" &&
+    repOne.country === first.country && repOne.region === first.region &&
+    repTwo.country === second.country && repTwo.region === second.region,
+    JSON.stringify([repOne && repOne.status, repTwo && repTwo.status,
+      repOne && repOne.country, repTwo && repTwo.country]).slice(0, 200));
+  if (!madeOne || !madeTwo || !repOneId || !repTwoId) return;
+
+  /* The one road from registered to active, walked by the page's own buttons:
+     each step is sent, the list reloads, and the card shows the new status. */
+  const cardHas = function (name, status) {
+    return "(function(){var cards=document.querySelectorAll('#reps .card');" +
+      "for(var i=0;i<cards.length;i++){var c=cards[i];" +
+      "if(String(c.textContent||'').indexOf(" + JSON.stringify(name) + ")>=0){" +
+      "var p=c.querySelector('.pill');return Boolean(p)&&String(p.textContent||'').trim()===" +
+      JSON.stringify(status) + ";}}return false;})()";
+  };
+  for (const step of ["under_review", "approved", "active"]) {
+    const clicked = await page.click("[data-status='" + repOneId + "|" + step + "']");
+    const moved = clicked && await page.waitFor(cardHas(first.name, step), 10000);
+    ok(label + ": the owner walks the representative along the road to " + step, moved);
+  }
+  const walked = await findRep(first.name);
+  ok(label + ": the first representative is active after the three steps, the second still registered",
+    walked && walked.status === "active" && repTwo && repTwo.status === "registered",
+    JSON.stringify([walked && walked.status]).slice(0, 120));
+
+  /* The customer the owner gives to the active representative from the page:
+     the second is not active yet and is given nothing. */
+  const buyerMade = await ask("/api/action", { method: "POST", headers: headers(ownerCookie),
+    body: JSON.stringify({ type: "buyer-create", company: "Browser Rep Customer " + suffix,
+      country: "Germany", requestId: "browser-rep-customer-" + suffix }) });
+  const buyerId = String((buyerMade.body && buyerMade.body.id) || "");
+  ok(label + ": the buyer the representative will follow is created",
+    buyerMade.status === 200 && buyerId.indexOf("BUY-") === 0, buyerMade.text.slice(0, 120));
+  await page.setValue("#repCustomer", buyerId);
+  await page.click("[data-assign='" + repOneId + "']");
+  const assignUntil = Date.now() + 10000;
+  let assignedCard = "";
+  while (Date.now() < assignUntil) {
+    assignedCard = await cardText(first.name);
+    if (assignedCard.indexOf("1 customer") >= 0) break;
+    await wait(120);
+  }
+  ok(label + ": the owner gives the buyer to the representative from the page, and its card counts one customer",
+    assignedCard.indexOf("1 customer") >= 0, assignedCard.slice(0, 200));
+
+  /* The filters, each one narrowing the network to the one representative it
+     names: country, region, status, and the words of a search. Every check
+     asks for the other representative from the one showing before it, so a
+     stale list can never satisfy the next check. */
+  const byCountry = await applyFilters({ country: second.country, q: suffix }, function (one) {
+    return one.count === 1 && one.names[0] === second.name && one.info.indexOf("total 1") >= 0;
+  });
+  ok(label + ": the country and the search narrow the network to the one representative in that country",
+    byCountry && byCountry.count === 1 && byCountry.names[0] === second.name &&
+    byCountry.info.indexOf("total 1") >= 0, JSON.stringify(byCountry && {
+      count: byCountry.count, names: byCountry.names, info: byCountry.info }).slice(0, 240));
+  const byRegion = await applyFilters({ region: first.region, q: suffix }, function (one) {
+    return one.count === 1 && one.names[0] === first.name && one.info.indexOf("total 1") >= 0;
+  });
+  ok(label + ": the region and the search narrow the network to the one representative in that region",
+    byRegion && byRegion.count === 1 && byRegion.names[0] === first.name &&
+    byRegion.info.indexOf("total 1") >= 0, JSON.stringify(byRegion && {
+      count: byRegion.count, names: byRegion.names, info: byRegion.info }).slice(0, 240));
+  const byStatus = await applyFilters({ status: "registered", q: suffix }, function (one) {
+    return one.count === 1 && one.names[0] === second.name && one.info.indexOf("total 1") >= 0;
+  });
+  ok(label + ": the status and the search narrow the network to the registered representative",
+    byStatus && byStatus.count === 1 && byStatus.names[0] === second.name &&
+    byStatus.info.indexOf("total 1") >= 0, JSON.stringify(byStatus && {
+      count: byStatus.count, names: byStatus.names, info: byStatus.info }).slice(0, 240));
+  const byEmail = await applyFilters({ q: first.email }, function (one) {
+    return one.count === 1 && one.names[0] === first.name && one.info.indexOf("total 1") >= 0;
+  });
+  ok(label + ": a search by the address finds that one representative alone",
+    byEmail && byEmail.count === 1 && byEmail.names[0] === first.name &&
+    byEmail.info.indexOf("total 1") >= 0, JSON.stringify(byEmail && {
+      count: byEmail.count, names: byEmail.names, info: byEmail.info }).slice(0, 240));
+  const byName = await applyFilters({ q: second.name }, function (one) {
+    return one.count === 1 && one.names[0] === second.name && one.info.indexOf("total 1") >= 0;
+  });
+  ok(label + ": a search by name finds the second representative alone",
+    byName && byName.count === 1 && byName.names[0] === second.name &&
+    byName.info.indexOf("total 1") >= 0, JSON.stringify(byName && {
+      count: byName.count, names: byName.names, info: byName.info }).slice(0, 240));
+  const badCountry = await applyFilters({ country: "UAE", q: suffix }, function (one) {
+    return one.note.indexOf("two letters") >= 0 && one.count === 0;
+  });
+  ok(label + ": a country that is not two letters is refused and named in the page's note",
+    badCountry && badCountry.note.indexOf("two letters") >= 0 && badCountry.count === 0,
+    JSON.stringify(badCountry && { note: badCountry.note }).slice(0, 200));
+  const resetList = await applyFilters({ q: suffix }, function (one) {
+    return one.note === "" && one.count === 2 && one.info.indexOf("total 2") >= 0;
+  });
+  ok(label + ": clearing the refused country brings back both representatives",
+    resetList && resetList.count === 2 && resetList.note === "" &&
+    resetList.info.indexOf("total 2") >= 0, JSON.stringify(resetList && {
+      count: resetList.count, info: resetList.info, note: resetList.note }).slice(0, 240));
+
+  /* Twenty-two more representatives, so the network of this viewport fills
+     more than one page: the page's Prev and Next move between twenty rows
+     and the four that remain, and the page never overflows with them. */
+  const bulk = [];
+  let bulkOk = 0;
+  for (let i = 1; i <= 22; i += 1) {
+    const one = { name: "Bulk Rep " + suffix + " " + i,
+      email: "browser.bulk." + suffix + "." + i + "@example.com", country: "IN", region: "Punjab" };
+    bulk.push(one);
+    const made = await ask("/api/reps", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", name: one.name, email: one.email,
+        country: one.country, region: one.region }) });
+    if (made.status === 200) bulkOk += 1;
+  }
+  const bulkFirst = await findRep(bulk[0].name);
+  const bulkLast = await findRep(bulk[21].name);
+  ok(label + ": twenty-two more representatives fill the network beyond one page",
+    bulkOk === 22 && bulkFirst && bulkLast &&
+    bulkFirst.status === "registered" && bulkLast.status === "registered",
+    JSON.stringify([bulkOk, bulkFirst && bulkFirst.id, bulkLast && bulkLast.id]).slice(0, 200));
+  const firstPage = await applyFilters({ q: suffix }, function (one) {
+    return one.count === 20 && one.info.indexOf("page 1 of 2") >= 0;
+  });
+  ok(label + ": the first page shows twenty of the twenty-four representatives, Prev disabled and Next enabled",
+    firstPage && firstPage.count === 20 && firstPage.info.indexOf("page 1 of 2") >= 0 &&
+    firstPage.info.indexOf("total 24") >= 0 && firstPage.prev === true &&
+    firstPage.next === false && firstPage.names[0] === first.name &&
+    firstPage.names[1] === second.name && firstPage.names[19] === bulk[17].name &&
+    firstPage.width <= firstPage.inner + 1 && firstPage.bodyW <= firstPage.inner + 1,
+    JSON.stringify(firstPage && { count: firstPage.count, info: firstPage.info,
+      first: firstPage.names[0], last: firstPage.names[19] }).slice(0, 240));
+  await page.click("#repPageNext");
+  const secondPage = await waitList(function (one) {
+    return one.count === 4 && one.info.indexOf("page 2 of 2") >= 0;
+  });
+  ok(label + ": Next shows the second page of four rows, Prev enabled and Next disabled",
+    secondPage && secondPage.count === 4 && secondPage.info.indexOf("page 2 of 2") >= 0 &&
+    secondPage.info.indexOf("total 24") >= 0 && secondPage.prev === false &&
+    secondPage.next === true && secondPage.names[0] === bulk[18].name &&
+    secondPage.names[3] === bulk[21].name && secondPage.names.indexOf(first.name) === -1,
+    JSON.stringify(secondPage && { count: secondPage.count, info: secondPage.info,
+      names: secondPage.names }).slice(0, 240));
+  await page.click("#repPagePrev");
+  const pageBack = await waitList(function (one) {
+    return one.count === 20 && one.info.indexOf("page 1 of 2") >= 0;
+  });
+  ok(label + ": Prev returns to the first page of twenty rows",
+    pageBack && pageBack.count === 20 && pageBack.prev === true && pageBack.next === false,
+    JSON.stringify(pageBack && { count: pageBack.count, info: pageBack.info }).slice(0, 200));
+  await page.shot("reps-" + viewport.name);
+
+  /* The account invited for this representative's repId: it signs in on the
+     page, opens its own dashboard, and never sees the second representative,
+     though a search names it and another dashboard is asked for. */
+  const repEmail = "browser.rep.acct." + suffix + "@example.com";
+  const repAccount = await inviteAccount(ownerCookie, "Browser Rep Account " + suffix,
+    repEmail, "sales", "", { repId: repOneId });
+  ok(label + ": an account is invited for the representative's own repId",
+    repAccount && repAccount.invited && repAccount.invited.status === 200 &&
+    repAccount.signed && repAccount.signed.status === 200,
+    JSON.stringify(repAccount && repAccount.invited && repAccount.invited.body || {}).slice(0, 200));
+  if (!repAccount || !repAccount.cookie) return;
+  const repLogin = await page.ev("(function(){return fetch('/api/auth/login',{method:'POST'," +
+    "headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({email:" + JSON.stringify(repEmail) + ",password:" + JSON.stringify(PASS) + "})" +
+    "}).then(function(r){return r.text().then(function(t){var b=null;try{b=JSON.parse(t);}catch(e){}" +
+    "return {status:r.status,ok:Boolean(b&&b.ok===true)};});});})()");
+  ok(label + ": the representative's account signs in in the browser",
+    repLogin && repLogin.status === 200 && repLogin.ok === true, JSON.stringify(repLogin));
+  const again = await page.goto("/irx-reps.html");
+  const mineShown = await page.waitFor("document.getElementById('mine') !== null && " +
+    "!document.getElementById('mine').classList.contains('hidden') && " +
+    "document.getElementById('myDash') !== null && " +
+    "document.getElementById('myDash').textContent.indexOf(" + JSON.stringify(first.name) + ") >= 0",
+    10000);
+  ok(label + ": the representative's account opens its own dashboard, not the central management",
+    again && mineShown);
+  if (!mineShown) return;
+  const dashView = await page.ev("(function(){var mine=document.getElementById('mine');" +
+    "var dash=document.getElementById('myDash');var myRep=document.getElementById('myRep');" +
+    "var where=document.getElementById('where');var central=document.getElementById('central');" +
+    "return {shown:mine?!mine.classList.contains('hidden'):false," +
+    "centralHidden:central?central.classList.contains('hidden'):false," +
+    "dash:dash?String(dash.textContent||''):'',rep:myRep?String(myRep.textContent||''):''," +
+    "where:where?String(where.textContent||''):''," +
+    "body:String(document.body.textContent||'')," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+    "inner:window.innerWidth,dir:document.documentElement.dir};})()");
+  ok(label + ": the dashboard shows this representative's own record, its buyer customer and its counts",
+    dashView && dashView.shown === true && dashView.centralHidden === true &&
+    dashView.dash.indexOf(first.name) >= 0 && dashView.dash.indexOf(repOneId) >= 0 &&
+    dashView.dash.indexOf(first.country) >= 0 && dashView.dash.indexOf(first.region) >= 0 &&
+    dashView.dash.indexOf(buyerId) >= 0 && dashView.dash.indexOf("lead") >= 0 &&
+    dashView.dash.indexOf("customers 1") >= 0 && dashView.dash.indexOf("missions 0") >= 0 &&
+    dashView.dash.indexOf("introductions 0") >= 0 && dashView.rep.indexOf(first.name) >= 0 &&
+    dashView.rep.indexOf(first.email) >= 0 && dashView.rep.indexOf("active") >= 0 &&
+    dashView.where.indexOf(repOneId) >= 0,
+    JSON.stringify(dashView && { dash: dashView.dash.slice(0, 220),
+      rep: dashView.rep.slice(0, 140) }).slice(0, 340));
+  ok(label + ": the second representative is nowhere on the representative's own page",
+    dashView && dashView.body.indexOf(second.name) === -1 &&
+    dashView.body.indexOf(repTwoId) === -1 && dashView.body.indexOf(second.email) === -1,
+    JSON.stringify(dashView && { second: second.name, two: repTwoId }).slice(0, 200));
+  ok(label + ": the representative's dashboard fits the screen without horizontal overflow",
+    dashView && dashView.dir === "ltr" && dashView.width <= dashView.inner + 1 &&
+    dashView.bodyW <= dashView.inner + 1,
+    JSON.stringify(dashView && { width: dashView.width, bodyW: dashView.bodyW,
+      inner: dashView.inner }).slice(0, 200));
+
+  /* What the signed-in representative's own session reads: its dashboard
+     alone, a search for the second never widens it, and another dashboard
+     named by repId is refused with 403 records:own. */
+  const repApi = await page.ev("(function(){var own=null;var other=null;" +
+    "return fetch('/api/rep-dashboard').then(function(r){return r.json().then(function(b){" +
+    "own={status:r.status,ok:Boolean(b&&b.ok===true),scope:b&&b.scope,repId:b&&b.repId};" +
+    "return fetch('/api/rep-dashboard?repId='+encodeURIComponent(" + JSON.stringify(repTwoId) + "));" +
+    "});}).then(function(r){return r.json().then(function(b){" +
+    "other={status:r.status,ok:Boolean(b&&b.ok===true),permission:b&&b.permission};" +
+    "return {own:own,other:other};});});})()");
+  ok(label + ": the representative reads its own dashboard, and another dashboard is refused with 403 records:own",
+    repApi && repApi.own && repApi.own.status === 200 && repApi.own.ok === true &&
+    repApi.own.scope === "own" && repApi.own.repId === repOneId &&
+    repApi.other && repApi.other.status === 403 && repApi.other.ok === false &&
+    repApi.other.permission === "records:own", JSON.stringify(repApi).slice(0, 240));
+  const repList = await page.ev("(function(){return fetch('/api/reps?q='+" +
+    "encodeURIComponent(" + JSON.stringify(second.name) + "))" +
+    ".then(function(r){return r.json().then(function(b){return {status:r.status,ok:Boolean(b&&b.ok===true)," +
+    "total:b&&b.total,names:(b&&b.representatives||[]).map(function(x){return x&&x.name;})};});});})()");
+  ok(label + ": a search by another representative's name never widens the representative's own list",
+    repList && repList.status === 200 && repList.ok === true && repList.total === 0 &&
+    repList.names.length === 0, JSON.stringify(repList).slice(0, 200));
+  await page.shot("reps-dashboard-" + viewport.name);
+  const stray = page.errors.filter(function (one) {
+    return one.indexOf("migration-status") === -1;
+  });
+  ok(label + ": no console error and no uncaught exception on the representatives pages",
+    stray.length === 0, stray.join(" | ").slice(0, 320));
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -2606,6 +2976,10 @@ async function main() {
       try {
         await layoutScenario(pageTen, viewport);
       } finally { await pageTen.dispose(); }
+      const pageEleven = await openPage(cdp, viewport);
+      try {
+        await repsScenario(pageEleven, viewport, ownerCookie);
+      } finally { await pageEleven.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();

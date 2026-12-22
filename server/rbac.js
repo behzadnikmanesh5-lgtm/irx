@@ -277,6 +277,7 @@ const ROUTES = [
   ["GET", "/api/rates", "rate:read"],
   ["POST", "/api/rates", "rate:write"],
   ["GET", "/api/reps", "rep:read"],
+  ["GET", "/api/rep-dashboard", "rep:read"],
   ["POST", "/api/reps", "rep:write"],
   ["GET", "/api/services", "service:read"],
   ["POST", "/api/services", "service:write"],

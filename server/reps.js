@@ -34,6 +34,12 @@ const MOVES = {
 };
 const COUNTRIES = /^[A-Z]{2}$/;
 const KINDS = ["customer", "mission"];
+/* One page of the network, and the ceiling of what a single page carries: a
+   long registry is read page by page and never all at once in one answer. */
+const PAGE_SIZE = 20;
+const PAGE_MAX = 100;
+/* The most rows the dashboard of one representative carries per list. */
+const DASH_KEEP = 50;
 
 let pool = null;
 const reps = new Map();
@@ -123,33 +129,201 @@ function find(id) {
   return reps.get(String(id || "")) || null;
 }
 
-/* A representative reads its own record and no other: an owner (or a role that
-   reads every row) reads all, and a caller who is a representative is given its own
-   whatever id it asked for — there is no parameter that widens it. */
-async function list(who) {
+/* The records this caller may read: every one for a role that reads every row,
+   and for a representative its own record only — a repId it asks for never
+   widens it. A representative whose agreement is suspended or ended reads
+   nothing of the network at once: its own account reads no record of it, and
+   the owner still reads it. */
+async function visible(who) {
   await load();
   if (!who || !rbac.allows(who.role, "rep:read")) {
     return { ok: false, status: 403, permission: "rep:read",
       error: "this role may not read the representatives" };
   }
   const all = Array.from(reps.values());
-  if (rbac.allows(who.role, "records:all")) {
-    return { ok: true, storage: mode(), representatives: all.map(view) };
-  }
+  if (rbac.allows(who.role, "records:all")) return { ok: true, rows: all };
   if (!who.repId) {
     return { ok: false, status: 403, permission: "records:own",
       error: "this account is not linked to a representative, so it has no record here" };
   }
   const own = find(who.repId);
-  if (!own) return { ok: true, storage: mode(), representatives: [] };
-  /* A representative that is suspended or ended has no access to the network at
-     once: its own account reads no record of it, and the owner still reads it. */
+  if (!own) return { ok: true, rows: [] };
   if (["suspended", "inactive"].indexOf(own.status) !== -1) {
-    return { ok: true, storage: mode(), representatives: [],
+    return { ok: true, rows: [],
       withheld: [{ why: "this representative is " + own.status +
         ": its access to the network is ended" }] };
   }
-  return { ok: true, storage: mode(), representatives: [view(own)] };
+  return { ok: true, rows: [own] };
+}
+
+/* Every visible record, with no page cut: the counting views of the network
+   use this one, so a page never shrinks a number. */
+async function all(who) {
+  const seen = await visible(who);
+  if (!seen.ok) return seen;
+  const out = { ok: true, storage: mode(), representatives: seen.rows.map(view) };
+  if (seen.withheld) out.withheld = seen.withheld;
+  return out;
+}
+
+/* The network by country, region and status, with a search over name, email,
+   region and products, and one page of the answer:
+   - a country that is not two letters and a status outside the road are
+     refused with 400, never ignored;
+   - the filters narrow only what the caller may already read (a filter never
+     widens a representative's own record to another one);
+   - one page carries at most PAGE_MAX rows, and an answer names its total,
+     its page and how many pages there are. */
+async function list(who) {
+  const seen = await visible(who);
+  if (!seen.ok) return seen;
+  const country = text(who && who.country, 2).toUpperCase();
+  if (country && !COUNTRIES.test(country)) {
+    return { ok: false, status: 400, error: "the country is two letters: AE, TR…" };
+  }
+  const status = text(who && who.status, 20);
+  if (status && STATUSES.indexOf(status) === -1) {
+    return { ok: false, status: 400, error: "the status is one of: " + STATUSES.join(", ") };
+  }
+  const region = text(who && who.region, 80);
+  const q = text(who && who.q, 120);
+  const wantedRegion = region.toLowerCase();
+  const wantedText = q.toLowerCase();
+  const rows = seen.rows.filter(function (one) {
+    if (country && String(one.country || "").toUpperCase() !== country) return false;
+    if (status && one.status !== status) return false;
+    if (wantedRegion && String(one.region || "").toLowerCase() !== wantedRegion) return false;
+    if (wantedText) {
+      const hay = [one.name, one.email, one.country, one.region, one.products || ""]
+        .join(" ").toLowerCase();
+      if (hay.indexOf(wantedText) === -1) return false;
+    }
+    return true;
+  });
+  const askedLimit = Number(who && who.limit);
+  const limit = isFinite(askedLimit) && askedLimit >= 1
+    ? Math.min(Math.floor(askedLimit), PAGE_MAX) : PAGE_SIZE;
+  const askedPage = Number(who && who.page);
+  const page = isFinite(askedPage) && askedPage >= 1 ? Math.floor(askedPage) : 1;
+  const total = rows.length;
+  const pages = total ? Math.ceil(total / limit) : 0;
+  const start = (page - 1) * limit;
+  const out = { ok: true, storage: mode(), representatives: rows.slice(start, start + limit).map(view),
+    total: total, page: page, pages: pages, limit: limit,
+    filters: { country: country, region: region, status: status, q: q } };
+  if (seen.withheld) out.withheld = seen.withheld;
+  return out;
+}
+
+/* The dashboard of one representative: its own record, the customers and the
+   missions the owner gave it, the opportunities of its customers (the cases
+   opened for them) and the introductions approved for it. Everything here is a
+   reading of the records handed in: nothing is changed, nothing is estimated.
+   - a representative reads its own dashboard only: another repId it names is
+     refused with 403, and an account not linked to a representative has none;
+   - a role that reads every row names the representative it reads, and a
+     missing repId is refused with 400 and an unknown one with 404;
+   - a representative whose agreement is suspended or ended reads nothing of
+     the network: its dashboard is withheld and every list is empty. */
+function dashboard(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "rep:read")) {
+    return { ok: false, status: 403, permission: "rep:read",
+      error: "this role may not read a representative's dashboard" };
+  }
+  const broad = rbac.allows(who.role, "records:all");
+  const asked = text(body.repId, 80);
+  if (!broad) {
+    if (!who.repId) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this account is not linked to a representative, so it has no dashboard" };
+    }
+    if (asked && asked !== String(who.repId)) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "another representative's dashboard is not yours to read" };
+    }
+  } else if (!asked) {
+    return { ok: false, status: 400, error: "the dashboard names its representative: repId" };
+  }
+  const id = broad ? asked : String(who.repId);
+  const record = find(id);
+  const empty = { repId: id, record: null, customers: [], missions: [],
+    opportunities: [], introductions: [],
+    counts: { customers: 0, missions: 0, opportunities: 0, introductions: 0 } };
+  if (!record) {
+    if (!broad) return Object.assign({ ok: true, storage: mode() }, empty);
+    return { ok: false, status: 404, error: "unknown representative: " + id };
+  }
+  if (!broad && ["suspended", "inactive"].indexOf(record.status) !== -1) {
+    return Object.assign({ ok: true, storage: mode(), scope: "own" }, empty, {
+      withheld: [{ why: "this representative is " + record.status +
+        ": its access to the network is ended" }] });
+  }
+  const buyers = Array.isArray(body.buyers) ? body.buyers : [];
+  const requests = Array.isArray(body.requests) ? body.requests : [];
+  const approvals = Array.isArray(body.approvals) ? body.approvals : [];
+  const live = function (list) {
+    return list.filter(function (one) { return one && !one.removed; });
+  };
+  /* A customer is the buyer record the owner gave this representative: its own
+     title and the buyer's follow-up state in the records, read as they are. */
+  const customerIds = {};
+  const customers = live(record.customers).map(function (one) {
+    const recordId = text(one.recordId, 80);
+    customerIds[recordId] = true;
+    const row = buyers.filter(function (buy) { return buy && buy.id === recordId; })[0] || null;
+    return { id: recordId, title: text(one.title, 160), at: Number(one.at) || 0,
+      company: row ? text(row.company, 160) : "",
+      stage: row ? text(row.stage, 40) : "",
+      verified: row ? Boolean(row.verified) : false,
+      value: row ? (Number(row.value) || 0) : 0 };
+  });
+  const missions = live(record.missions).map(function (one) {
+    return { id: text(one.recordId, 80), title: text(one.title, 160), at: Number(one.at) || 0 };
+  });
+  /* The opportunities of the representative: the cases opened for its own
+     customers. The fields are the buyer's own reading of the case — never the
+     supplier's numbers or another account's names. */
+  const opportunities = requests.filter(function (one) {
+    return one && customerIds[String(one.buyerId || "")];
+  }).map(function (one) {
+    return { id: text(one.id, 80), code: text(one.code, 60), product: text(one.product, 160),
+      qty: one.qty === undefined ? "" : one.qty, unit: text(one.unit, 20),
+      status: text(one.status, 40), path: text(one.path, 20),
+      destCountry: text(one.destCountry, 2).toUpperCase() };
+  }).slice(0, DASH_KEEP);
+  /* The introductions approved for this representative only: one reward of one
+     approval, with its side, its share and the day it was approved. */
+  const introductions = [];
+  approvals.forEach(function (approval) {
+    if (!approval || typeof approval !== "object") return;
+    const rewards = Array.isArray(approval.rewards) ? approval.rewards : [];
+    const named = (Array.isArray(approval.attributions) ? approval.attributions : [])
+      .filter(function (one) { return one && text(one.repId, 80) === id; })[0] || null;
+    rewards.forEach(function (reward) {
+      if (!reward || text(reward.repId, 80) !== id) return;
+      introductions.push({ dealId: text(approval.dealId, 80),
+        eventId: text(approval.eventId, 80), side: text(reward.side, 20),
+        minor: Number(reward.minor) || 0, currency: text(approval.currency, 3).toUpperCase(),
+        state: text(approval.state, 20) || "payable",
+        approvedAt: named ? Number(named.approvedAt) || 0 : 0,
+        partyId: named ? text(named.partyId, 80) : "" });
+    });
+  });
+  introductions.sort(function (left, right) {
+    if (right.approvedAt !== left.approvedAt) return right.approvedAt - left.approvedAt;
+    if (left.dealId !== right.dealId) return left.dealId < right.dealId ? -1 : 1;
+    return left.side < right.side ? -1 : (left.side > right.side ? 1 : 0);
+  });
+  return { ok: true, storage: mode(), scope: broad ? "all" : "own", repId: id,
+    record: view(record), customers: customers, missions: missions,
+    opportunities: opportunities, introductions: introductions.slice(0, DASH_KEEP),
+    counts: { customers: customers.length, missions: missions.length,
+      opportunities: opportunities.length, introductions: introductions.length },
+    note: "the dashboard of one representative: its own record, the customers and " +
+      "missions the owner gave it, the cases of its own customers and the " +
+      "introductions approved for it; nothing is changed here" };
 }
 
 async function create(input, by) {
@@ -404,12 +578,17 @@ module.exports = {
   STATUSES: STATUSES,
   MOVES: MOVES,
   KINDS: KINDS,
+  PAGE_SIZE: PAGE_SIZE,
+  PAGE_MAX: PAGE_MAX,
+  DASH_KEEP: DASH_KEEP,
   mode: mode,
   attach: attach,
   load: load,
   view: view,
   find: find,
+  all: all,
   list: list,
+  dashboard: dashboard,
   create: create,
   move: move,
   assign: assign,

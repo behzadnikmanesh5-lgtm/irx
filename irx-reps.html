@@ -103,11 +103,38 @@
       </div>
       <small>برای تعلیق، واگذاری مشتری یا تعیین کمیسیون، فیلد مربوط را پر کنید و دکمهٔ همان نماینده را بزنید.</small>
     </div>
+    <div class="card" style="margin-top:10px" id="repFilterBox">
+      <div class="name" style="margin-bottom:8px">فیلتر و جست‌وجو / Filter and search</div>
+      <div class="grid3">
+        <input id="repFilterCountry" placeholder="کد کشور / country (AE)" maxlength="2" />
+        <input id="repFilterRegion" placeholder="حوزه / region" />
+        <select id="repFilterStatus">
+          <option value="">همهٔ وضعیت‌ها / all statuses</option>
+          <option value="registered">registered</option>
+          <option value="under_review">under_review</option>
+          <option value="approved">approved</option>
+          <option value="active">active</option>
+          <option value="suspended">suspended</option>
+          <option value="inactive">inactive</option>
+        </select>
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <input id="repFilterQ" placeholder="جست‌وجو در نام، ایمیل، حوزه / search" />
+        <div class="row">
+          <button id="repFilterGo" type="button">اعمال / Apply</button>
+          <button id="repPagePrev" type="button" class="ghost">قبلی / Prev</button>
+          <button id="repPageNext" type="button" class="ghost">بعدی / Next</button>
+          <small id="repPageInfo">…</small>
+        </div>
+      </div>
+    </div>
     <div id="reps" style="margin-top:10px"></div>
   </section>
 
   <section id="mine" class="hidden">
-    <h2>پروندهٔ من / My record</h2>
+    <h2>داشبورد من / My dashboard</h2>
+    <div id="myDash"></div>
+    <h2 style="margin-top:16px">پروندهٔ من / My record</h2>
     <div id="myRep"></div>
     <h2 style="margin-top:16px">کمیسیون و پرداخت من / My commission &amp; payments</h2>
     <div id="myPay"></div>
@@ -186,7 +213,7 @@
 
 <script>
 var state = { me: null, reps: [], services: [], pay: null, status: null,
-  storage: "", rights: [] };
+  dash: null, repsMeta: null, storage: "", rights: [] };
 
 function el(id) { return document.getElementById(id); }
 function say(text) { el("note").textContent = text || ""; }
@@ -217,6 +244,17 @@ function renderReps() {
   el("central").classList.toggle("hidden", !central);
   el("mine").classList.toggle("hidden", central);
   if (central) {
+    var meta = state.repsMeta;
+    var info = el("repPageInfo");
+    if (info) {
+      info.textContent = meta
+        ? "صفحه " + meta.page + " از " + (meta.pages || 0) + " · مجموع " + meta.total +
+          " نماینده / page " + meta.page + " of " + (meta.pages || 0) +
+          " · total " + meta.total
+        : "…";
+    }
+    if (el("repPagePrev")) el("repPagePrev").disabled = !meta || meta.page <= 1;
+    if (el("repPageNext")) el("repPageNext").disabled = !meta || meta.page >= (meta.pages || 0);
     el("reps").innerHTML = state.reps.length ? state.reps.map(function (one) {
       return '<div class="card"><div class="row"><span class="name">' + esc(one.name) +
         "</span>" + pill(one.status, one.status === "active" ? "run" :
@@ -394,6 +432,79 @@ function renderStatus() {
       : "<small>هنوز معرفی‌ای تأیید نشده است. / No introduction is approved yet.</small>");
 }
 
+/* The dashboard of one representative: only its own record, its customers and
+   missions, the cases of its own customers and the introductions approved for
+   it, as the server gave them (server/reps.js). The page prints what it read
+   and decides nothing here; another representative is nowhere in this list. */
+function renderDash() {
+  var box = el("myDash");
+  if (!box) return;
+  var d = state.dash;
+  if (!d) { box.innerHTML = "<small>…</small>"; return; }
+  if (d.ok !== true) {
+    box.innerHTML = '<small>' + esc(window.IRX_ERROR
+      ? IRX_ERROR.text(d, "داشبورد خوانده نشد / the dashboard could not be read")
+      : (d.error || d.permission || "داشبورد خوانده نشد / the dashboard could not be read")) +
+      "</small>";
+    return;
+  }
+  if ((d.withheld || []).length) {
+    box.innerHTML = '<div class="row"><span class="pill bad">' +
+      esc(String((d.withheld[0] && d.withheld[0].why) || "")) + "</span></div>";
+    return;
+  }
+  var rep = d.record || {};
+  var counts = d.counts || {};
+  var html = '<div class="card"><div class="row"><span class="name">' + esc(String(rep.name || "")) +
+    "</span>" + pill(String(rep.status || ""), rep.status === "active" ? "run" : "") +
+    "<small style=\"margin-inline-start:auto\">" + esc(String(rep.country || "") + " · " +
+      String(rep.region || "")) + "</small></div>" +
+    '<div class="row" style="margin-top:6px">' +
+    pill("شناسه / repId " + String(d.repId || ""), "gold") +
+    pill(String(rep.email || "")) + "</div></div>";
+  html += '<div class="card"><div class="name" style="margin-bottom:6px">' +
+    "مشتریان من / My customers</div>" +
+    ((d.customers || []).length ? d.customers.map(function (one) {
+      return '<div class="row"><b>' + esc(String(one.title || one.id || "")) + "</b>" +
+        pill(String(one.id || "")) +
+        (one.stage ? pill(String(one.stage)) : "") +
+        (one.verified ? pill("تأییدشده / verified", "run") : "") + "</div>";
+    }).join("") : "<small>هنوز مشتری‌ای واگذار نشده است. / no customer assigned yet.</small>") +
+    "</div>";
+  html += '<div class="card"><div class="name" style="margin-bottom:6px">' +
+    "مأموریت‌های من / My missions</div>" +
+    ((d.missions || []).length ? d.missions.map(function (one) {
+      return '<div class="row"><b>' + esc(String(one.title || one.id || "")) + "</b>" +
+        pill(String(one.id || "")) + "</div>";
+    }).join("") : "<small>هنوز مأموریتی واگذار نشده است. / no mission assigned yet.</small>") +
+    "</div>";
+  html += '<div class="card"><div class="name" style="margin-bottom:6px">' +
+    "فرصت‌های من / My opportunities</div>" +
+    ((d.opportunities || []).length ? d.opportunities.map(function (one) {
+      return '<div class="row"><b>' + esc(String(one.code || one.id || "")) + "</b>" +
+        pill(String(one.status || "")) +
+        "<small>" + esc(String(one.product || "")) + " · " + esc(String(one.path || "")) +
+        " · " + esc(String(one.destCountry || "")) + "</small></div>";
+    }).join("") : "<small>هنوز پرونده‌ای برای مشتریان شما نیست. / no case for your customers yet.</small>") +
+    "</div>";
+  html += '<div class="card"><div class="name" style="margin-bottom:6px">' +
+    "معرفی‌های من / My introductions</div>" +
+    ((d.introductions || []).length ? d.introductions.map(function (one) {
+      return '<div class="row"><b>' + esc(String(one.dealId || "")) + "</b>" +
+        pill(String(one.side || "")) + pill(String(one.state || ""), "gold") +
+        "<small style=\"margin-inline-start:auto\">" + esc(String(one.minor) + " " +
+          String(one.currency || "")) + "</small></div>" +
+        '<small>' + esc(String(one.eventId || "")) +
+        (one.partyId ? " · " + esc(String(one.partyId)) : "") + "</small>";
+    }).join("") : "<small>هنوز معرفی‌ای تأیید نشده است. / no introduction approved yet.</small>") +
+    "</div>";
+  html += '<div class="row">' + pill("مشتریان / customers " + (counts.customers || 0)) +
+    pill("مأموریت‌ها / missions " + (counts.missions || 0)) +
+    pill("فرصت‌ها / opportunities " + (counts.opportunities || 0)) +
+    pill("معرفی‌ها / introductions " + (counts.introductions || 0), "gold") + "</div>";
+  box.innerHTML = html;
+}
+
 function render() {
   el("where").innerHTML = pill("storage: " + (state.storage || "—"),
     state.storage === "postgres" ? "run" : "") + pill("role: " + (state.me.role || "")) +
@@ -402,6 +513,7 @@ function render() {
   renderServices();
   renderPay();
   renderStatus();
+  renderDash();
 }
 
 /* The numbers are counted by the server from the records of this caller: no number
@@ -450,9 +562,52 @@ function renderSummary() {
   });
 }
 
+/* One page of the network with the filters the owner named: the server narrows
+   only what this account may read, and a filter never widens a representative's
+   own record to another one. */
+function repsUrl(page) {
+  var query = "page=" + encodeURIComponent(String(page || 1));
+  var country = el("repFilterCountry") ? el("repFilterCountry").value.trim() : "";
+  var region = el("repFilterRegion") ? el("repFilterRegion").value.trim() : "";
+  var status = el("repFilterStatus") ? el("repFilterStatus").value : "";
+  var q = el("repFilterQ") ? el("repFilterQ").value.trim() : "";
+  if (country) query += "&country=" + encodeURIComponent(country);
+  if (region) query += "&region=" + encodeURIComponent(region);
+  if (status) query += "&status=" + encodeURIComponent(status);
+  if (q) query += "&q=" + encodeURIComponent(q);
+  return "/api/reps?" + query;
+}
+
+function takeRepsPage(out) {
+  var reps_ = out.body || {};
+  if (!reps_.ok) {
+    state.reps = [];
+    state.repsMeta = null;
+    say(window.IRX_ERROR
+      ? IRX_ERROR.text(reps_, "فهرست خوانده نشد / the list could not be read")
+      : (reps_.error || reps_.permission || "فهرست خوانده نشد / the list could not be read"));
+    render();
+    return;
+  }
+  say("");
+  state.reps = reps_.representatives || [];
+  state.repsMeta = { total: Number(reps_.total) || 0, page: Number(reps_.page) || 1,
+    pages: Number(reps_.pages) || 0, limit: Number(reps_.limit) || 0 };
+  if (reps_.storage) state.storage = reps_.storage;
+  render();
+}
+
+function loadReps(page) {
+  return ask(repsUrl(page)).then(function (out) {
+    takeRepsPage(out);
+    return null;
+  }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
+}
+
 function load() {
-  return Promise.all([ask("/api/auth/me"), ask("/api/reps"), ask("/api/services"),
-    ask("/api/rep-payments"), renderSummary(), ask("/api/rep-status")])
+  return Promise.all([ask("/api/auth/me"), ask(repsUrl(1)), ask("/api/services"),
+    ask("/api/rep-payments"), renderSummary(), ask("/api/rep-status"),
+    ask("/api/rep-dashboard")])
     .then(function (out) {
       if (out[0].status === 401) { say("برای این صفحه وارد شوید / sign in first"); return; }
       state.me = out[0].body || {};
@@ -462,20 +617,33 @@ function load() {
       state.storage = reps_.storage || svc.storage || "";
       if (!reps_.ok) {
         state.reps = [];
-        if (reps_.error) say(reps_.error);
+        state.repsMeta = null;
+        if (reps_.error || reps_.permission) say(reps_.error || reps_.permission);
       } else {
         state.reps = reps_.representatives || [];
+        state.repsMeta = { total: Number(reps_.total) || 0, page: Number(reps_.page) || 1,
+          pages: Number(reps_.pages) || 0, limit: Number(reps_.limit) || 0 };
       }
       state.services = svc.ok ? (svc.requests || []) : [];
       var pay = out[3].body || {};
       state.pay = pay.ok && Array.isArray(pay.shares) ? pay.shares : null;
       state.status = out[5].body || {};
+      state.dash = out[6].body || null;
       render();
       return null;
     }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
 }
 
 el("statusLoad").addEventListener("click", function () { load(); });
+if (el("repFilterGo")) el("repFilterGo").addEventListener("click", function () { loadReps(1); });
+if (el("repPagePrev")) el("repPagePrev").addEventListener("click", function () {
+  var meta = state.repsMeta;
+  if (meta && meta.page > 1) loadReps(meta.page - 1);
+});
+if (el("repPageNext")) el("repPageNext").addEventListener("click", function () {
+  var meta = state.repsMeta;
+  if (meta && meta.page < (meta.pages || 0)) loadReps(meta.page + 1);
+});
 
 function act(payload, path) {
   return ask(path || "/api/reps", { method: "POST", body: JSON.stringify(payload) })

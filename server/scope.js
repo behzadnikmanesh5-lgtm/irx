@@ -308,6 +308,15 @@ function checkChange(who, action, doc) {
   if (!who || !who.id) {
     return denied("a role without records:all needs a signed-in account for this change", String(body.list || ""));
   }
+  /* A representative introduces, and follows up the customers and the
+     introductions the owner gave it: it does not carry out the deal. Any
+     change of a deal by an account linked to a representative is refused with
+     403, whatever the deal's own owner is; the owner and the manager are
+     unchanged. */
+  if (who.repId && ["deal-create", "deal-advance", "deal-lost", "deal-delete",
+      "deal-back"].indexOf(type) !== -1) {
+    return denied("a representative introduces and follows up; it does not change the deal", "deals");
+  }
   if (body.ownerId && String(body.ownerId) !== String(who.id)) {
     return denied("a scoped account cannot give its change to another owner", CHANGES[type] || "");
   }

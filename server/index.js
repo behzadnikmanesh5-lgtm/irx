@@ -897,6 +897,9 @@ async function handler(req, res) {
       /* The supplier file this session is linked to and answers: read from the
          session record, so a page never carries it in the cookie. */
       intakeId: who ? String(who.intakeId || "") : "",
+      /* The representative this session belongs to: read from the session
+         record, so the page names the repId its account was invited for. */
+      repId: who ? String(who.repId || "") : "",
       mfa: auth.mfa(),
       csrf: who && who.sid ? auth.csrfToken(who.sid) : "",
       sessionHours: auth.hours(),
@@ -3218,8 +3221,21 @@ async function handler(req, res) {
         return;
       }
       if (refuses(req, res, "rep:read")) return;
+      /* The filters of the list (country, region, status and the search words)
+         narrow only what this caller may already read; a filter never widens a
+         representative's own record to another one. One page of the network
+         comes back with its total, its page and its page count. */
+      const listed = Object.assign({}, actor, {
+        country: String(url.searchParams.get("country") || "").trim(),
+        region: String(url.searchParams.get("region") || "").trim(),
+        status: String(url.searchParams.get("status") || "").trim(),
+        q: String(url.searchParams.get("q") || "").trim(),
+        page: String(url.searchParams.get("page") || "").trim(),
+        limit: String(url.searchParams.get("limit") || "").trim()
+      });
       try {
-        sendJSON(res, 200, await store.repList(actor));
+        const page = await store.repList(listed);
+        sendJSON(res, page.ok ? 200 : (page.status || 400), page);
       } catch (err) {
         console.error("[irx] the representatives could not be read:", err.message);
         sendJSON(res, 500, { ok: false, error: "the representatives could not be read" });
@@ -3274,6 +3290,33 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the representative could not be changed:", err.message);
       sendJSON(res, 500, { ok: false, error: "the representative could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the dashboard of one representative: its own record, its customers
+     and missions, the cases of its own customers and the introductions
+     approved for it. A representative reads its own only: another repId it
+     names is refused with 403, and an account not linked to a representative
+     has no dashboard. Nothing is changed here; every rule of the Scope and the
+     ownership is server/reps.js. ---- */
+  if (pathname === "/api/rep-dashboard") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "rep:read")) return;
+    try {
+      const dash = await store.repDashboardRead({ who: personOf(req),
+        repId: String(url.searchParams.get("repId") || "").trim() });
+      sendJSON(res, dash.ok ? 200 : (dash.status || 400), dash);
+    } catch (err) {
+      console.error("[irx] the representative dashboard could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the representative dashboard could not be read" });
     }
     return;
   }
@@ -3429,7 +3472,7 @@ async function handler(req, res) {
     if (refuses(req, res, "rep:read")) return;
     try {
       const actor = personOf(req);
-      const network = await store.repList(actor);
+      const network = await store.repAll(actor);
       const requests = await store.serviceList(actor);
       const out = require("./opsreport.js").summary({
         representatives: network.representatives || [],
