@@ -46,6 +46,7 @@ const casetools = require("./casetools.js");
 const catalogue = require("./catalogue.js");
 const analytics = require("./analytics.js");
 const repstatus = require("./repstatus.js");
+const repmarketing = require("./repmarketing.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -211,6 +212,9 @@ async function init() {
       /* The representatives are read on demand from the same database too: the
          registry of people a restart must not forget. */
       await reps.attach(pool);
+      /* Their marketing (campaigns, their own costs and the local market
+         invitations) lives in the same database, under its own prefixes. */
+      await repmarketing.attach(pool);
 
       /* The service requests are read on demand as well: a request whose message
          was approved is still there after a restart. */
@@ -309,6 +313,7 @@ async function init() {
   if (!pool) await mfa.attach(null);
   if (!pool) await costs.attach(null);
   if (!pool) await reps.attach(null);
+  if (!pool) await repmarketing.attach(null);
   if (!pool) await services.attach(null);
   if (!pool) await collections.attach(null);
   if (!pool) await parties.attach(null);
@@ -1400,6 +1405,44 @@ async function repStatusRead(input) {
   });
   return Object.assign({ storage: network.storage || mode }, out,
     withheld.length ? { withheld: withheld } : {});
+}
+
+/* ---- the marketing of a representative: its campaigns at its own cost and
+   the local market invitations, and the public alias-only list of those
+   invitations (server/repmarketing.js). The audit lines go into this process's
+   trail when there is no database, and into `audit_event` when there is. ---- */
+function marketingDone(made) {
+  if (made && Array.isArray(made.audit) && !pool) {
+    remember_audit(made.audit.map(function (line) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, line);
+    }));
+  }
+  return made;
+}
+
+async function repMarketingList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketingDone(await repmarketing.list(body, body.who || body));
+}
+
+async function repMarketingCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketingDone(await repmarketing.create(body, body.who || body));
+}
+
+async function repMarketingCost(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketingDone(await repmarketing.cost(body, body.who || body));
+}
+
+async function repMarketingInvite(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return marketingDone(await repmarketing.invite(body, body.who || body));
+}
+
+async function repMarketingPublic(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return repmarketing.publicRead(body);
 }
 
 /* ---- the service requests: a quote asked of a provider, approved by a person,
@@ -3202,6 +3245,11 @@ module.exports = {
   repCommission: guarded(repCommission),
   repPerformance: repPerformance,
   repStatusRead: repStatusRead,
+  repMarketingList: repMarketingList,
+  repMarketingCreate: guarded(repMarketingCreate),
+  repMarketingCost: guarded(repMarketingCost),
+  repMarketingInvite: guarded(repMarketingInvite),
+  repMarketingPublic: repMarketingPublic,
   serviceList: serviceList,
   serviceCreate: guarded(serviceCreate),
   serviceStep: guarded(serviceStep),

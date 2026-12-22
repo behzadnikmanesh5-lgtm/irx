@@ -140,6 +140,73 @@
     <div id="myPay"></div>
   </section>
 
+  <section id="marketingBox" class="hidden">
+    <h2>بازاریابی نماینده / Representative marketing</h2>
+    <div id="myMarketing"></div>
+    <div class="card" id="mkCampaignBox">
+      <div class="name" style="margin-bottom:8px">کمپین تازه / A new campaign</div>
+      <div class="grid">
+        <input id="mkTitle" placeholder="عنوان کمپین / campaign title" />
+        <select id="mkChannel">
+          <option value="event">event — رویداد محلی</option>
+          <option value="referral">referral — معرفی</option>
+          <option value="print">print — چاپی</option>
+          <option value="social">social — شبکه‌های اجتماعی</option>
+          <option value="other">other — سایر</option>
+        </select>
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="mkCountry" placeholder="کشور بازار / market country (TR)" maxlength="2" />
+        <input id="mkRegion" placeholder="حوزه / region" />
+        <input id="mkProduct" placeholder="کالا / product" />
+      </div>
+      <div class="grid" style="margin-top:8px">
+        <input id="mkRepId" placeholder="repId (فقط مالک) / repId (owner only)" />
+        <input id="mkNote" placeholder="یادداشت / note" />
+      </div>
+      <div class="row" style="margin-top:9px">
+        <button id="createCampaign" type="button">ثبت کمپین / Create campaign</button>
+        <small>هزینهٔ کمپین با خود نماینده است؛ اینجا هیچ پرداختی جابه‌جا نمی‌شود.</small>
+      </div>
+    </div>
+    <div class="card" id="mkCostBox">
+      <div class="name" style="margin-bottom:8px">هزینهٔ کمپین / Campaign cost (own cost)</div>
+      <div class="grid3">
+        <input id="mkCostCampaign" placeholder="شناسهٔ کمپین / CMP-…" />
+        <input id="mkCostAmount" inputmode="numeric" placeholder="مبلغ (واحد خرد) / amount (minor unit)" />
+        <input id="mkCostCurrency" value="USD" placeholder="currency" maxlength="3" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="mkCostDay" placeholder="2026-12-23" />
+        <input id="mkCostRef" placeholder="مرجع / reference" />
+        <button id="addCost" type="button">ثبت هزینه / Record cost</button>
+      </div>
+    </div>
+    <div class="card" id="mkInviteBox">
+      <div class="name" style="margin-bottom:8px">معرفی و دعوت بازار محلی / Introduce &amp; invite a local market</div>
+      <div class="grid3">
+        <input id="mkInvCampaign" placeholder="کمپین (اختیاری) / CMP-…" />
+        <input id="mkInvCountry" placeholder="کشور بازار محلی / local market (TR)" maxlength="2" />
+        <input id="mkInvProduct" placeholder="کالا / product" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="mkInvCompany" placeholder="نام شرکت (خصوصی) / company (private)" />
+        <input id="mkInvContact" placeholder="تماس (خصوصی) / contact (private)" />
+        <input id="mkInvEmail" placeholder="ایمیل (خصوصی) / email (private)" />
+      </div>
+      <div class="grid3" style="margin-top:8px">
+        <input id="mkInvPhone" placeholder="تلفن (خصوصی) / phone (private)" />
+        <input id="mkInvRegion" placeholder="حوزه / region" />
+        <input id="mkInvAlias" placeholder="نام مستعار عمومی / public alias" />
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input id="mkInvNote" placeholder="یادداشت / note" />
+        <button id="createInvite" type="button">دعوت بازار محلی / Invite the local market</button>
+      </div>
+      <small>نمایش عمومی فقط نام مستعار، کشور، حوزه، کالا و وضعیت را نشان می‌دهد؛ نام شرکت، تماس، ایمیل و تلفن جایی عمومی نمی‌آید.</small>
+    </div>
+  </section>
+
   <section id="serviceBox" class="hidden">
     <h2>استعلام خدمات / Service requests</h2>
     <div id="services"></div>
@@ -213,7 +280,7 @@
 
 <script>
 var state = { me: null, reps: [], services: [], pay: null, status: null,
-  dash: null, repsMeta: null, storage: "", rights: [] };
+  dash: null, marketing: null, repsMeta: null, storage: "", rights: [] };
 
 function el(id) { return document.getElementById(id); }
 function say(text) { el("note").textContent = text || ""; }
@@ -454,6 +521,9 @@ function renderDash() {
     return;
   }
   var rep = d.record || {};
+  if (rep.country && el("mkInvCountry") && !el("mkInvCountry").value) {
+    el("mkInvCountry").value = String(rep.country);
+  }
   var counts = d.counts || {};
   var html = '<div class="card"><div class="row"><span class="name">' + esc(String(rep.name || "")) +
     "</span>" + pill(String(rep.status || ""), rep.status === "active" ? "run" : "") +
@@ -505,6 +575,73 @@ function renderDash() {
   box.innerHTML = html;
 }
 
+/* The marketing of this representative: its campaigns with their own costs and
+   their totals by currency, and the local market invitations it introduced.
+   The server decides who reads what; the page prints what it read, and the
+   public list is a separate route that shows the alias only. */
+function renderMarketing() {
+  var box = el("marketingBox");
+  if (!box) return;
+  var allowed = Boolean(state.me) &&
+    (Boolean(state.me.repId) || state.rights.indexOf("records:all") !== -1);
+  box.classList.toggle("hidden", !allowed);
+  var mine = el("myMarketing");
+  if (!mine) return;
+  if (!allowed) { mine.innerHTML = ""; return; }
+  var d = state.marketing;
+  if (!d) { mine.innerHTML = "<small>…</small>"; return; }
+  if (d.ok !== true) {
+    mine.innerHTML = "<small>" + esc(window.IRX_ERROR
+      ? IRX_ERROR.text(d, "بازاریابی خوانده نشد / the marketing could not be read")
+      : (d.error || d.permission || "بازاریابی خوانده نشد / the marketing could not be read")) +
+      "</small>";
+    return;
+  }
+  if ((d.withheld || []).length) {
+    mine.innerHTML = '<div class="row"><span class="pill gold">' +
+      esc(String((d.withheld[0] && d.withheld[0].why) || "")) + "</span></div>";
+    return;
+  }
+  var campaigns = d.campaigns || [];
+  var invites = d.invites || [];
+  var html = "";
+  if (!campaigns.length) {
+    html += "<small>هنوز کمپینی نیست. / no campaign yet.</small>";
+  }
+  campaigns.forEach(function (one) {
+    html += '<div class="card" data-campaign="' + esc(one.id) + '">' +
+      '<div class="row"><span class="name">' + esc(one.title) + "</span>" +
+      pill(one.channel) + pill(one.country + (one.region ? " · " + one.region : "")) +
+      '<small style="margin-inline-start:auto">' + esc(one.repId) + "</small></div>" +
+      "<small>" + esc(one.id) + " · " + esc(String(one.costCount)) + " cost · " +
+      esc(one.totals.length ? one.totals.map(function (total) {
+        return String(total.amount) + " " + String(total.currency);
+      }).join(" · ") : "0") + " · paid by the representative</small>" +
+      (one.costs.length ? '<div class="scroll"><table style="margin-top:7px">' +
+        "<thead><tr><th>cost</th><th>amount</th><th>day</th><th>reference</th></tr></thead><tbody>" +
+        one.costs.map(function (cost) {
+          return "<tr><td>" + esc(cost.id) + '</td><td class="money">' +
+            esc(String(cost.amount) + " " + String(cost.currency)) + "</td><td>" +
+            esc(String(cost.day)) + "</td><td>" + esc(String(cost.reference || "")) +
+            "</td></tr>";
+        }).join("") + "</tbody></table></div>" : "") + "</div>";
+  });
+  html += '<div class="card"><div class="name" style="margin-bottom:6px">' +
+    "معرفی و دعوت بازار محلی / Local market invitations</div>" +
+    (invites.length ? invites.map(function (one) {
+      return '<div class="row"><b>' + esc(one.alias) + "</b>" + pill(one.country) +
+        pill(one.status, "gold") +
+        '<small style="margin-inline-start:auto">' + esc(one.email || "") + "</small></div>" +
+        "<small>" + esc(one.company) + (one.contact ? " · " + esc(one.contact) : "") +
+        (one.phone ? " · " + esc(one.phone) : "") +
+        (one.campaignId ? " · " + esc(one.campaignId) : "") + "</small>";
+    }).join("") : "<small>هنوز دعوتی ثبت نشده است. / no invitation yet.</small>") +
+    '<div class="row" style="margin-top:7px"><small>نمایش عمومی فقط با نام مستعار است: ' +
+    '<a class="pill" target="_blank" rel="noopener" href="/api/public/rep-invites">' +
+    "‎/api/public/rep-invites</a></small></div></div>";
+  mine.innerHTML = html;
+}
+
 function render() {
   el("where").innerHTML = pill("storage: " + (state.storage || "—"),
     state.storage === "postgres" ? "run" : "") + pill("role: " + (state.me.role || "")) +
@@ -514,6 +651,7 @@ function render() {
   renderPay();
   renderStatus();
   renderDash();
+  renderMarketing();
 }
 
 /* The numbers are counted by the server from the records of this caller: no number
@@ -628,20 +766,34 @@ function load() {
       state.pay = pay.ok && Array.isArray(pay.shares) ? pay.shares : null;
       state.status = out[5].body || {};
       state.dash = null;
+      state.marketing = null;
       render();
+      /* The marketing list: the owner reads the whole network and a
+         representative reads its own. An account linked to neither asks for
+         none, so the page never calls a route that would refuse it. */
+      var wantsMarketing = Boolean(state.me.repId) ||
+        state.rights.indexOf("records:all") !== -1;
+      var marketingAsk = wantsMarketing
+        ? ask("/api/rep-marketing").then(function (listOut) {
+          state.marketing = listOut.body || null;
+          renderMarketing();
+          return null;
+        }).catch(function () { return null; })
+        : Promise.resolve(null);
       /* The dashboard belongs to the account invited for a representative: an
          account with no repId asks for none, so the page never calls the route
          that would refuse it. A role that reads every row names its repId. */
-      if (!state.me.repId) return null;
+      if (!state.me.repId) return marketingAsk;
       var dashUrl = "/api/rep-dashboard";
       if (state.rights.indexOf("records:all") !== -1) {
         dashUrl += "?repId=" + encodeURIComponent(state.me.repId);
       }
-      return ask(dashUrl).then(function (dash) {
+      var dashAsk = ask(dashUrl).then(function (dash) {
         state.dash = dash.body || null;
         renderDash();
         return null;
       }).catch(function () { return null; });
+      return Promise.all([marketingAsk, dashAsk]).then(function () { return null; });
     }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
 }
 
@@ -712,6 +864,32 @@ el("saveAnswer").addEventListener("click", function () {
 el("createRep").addEventListener("click", function () {
   act({ action: "create", name: el("repName").value, email: el("repEmail").value,
     country: el("repCountry").value, region: el("repRegion").value });
+});
+el("createCampaign").addEventListener("click", function () {
+  var payload = { action: "create", title: el("mkTitle").value,
+    channel: el("mkChannel").value, country: el("mkCountry").value,
+    region: el("mkRegion").value, product: el("mkProduct").value,
+    note: el("mkNote").value };
+  var ownerRep = el("mkRepId") ? el("mkRepId").value.trim() : "";
+  if (ownerRep) payload.repId = ownerRep;
+  act(payload, "/api/rep-marketing");
+});
+el("addCost").addEventListener("click", function () {
+  act({ action: "cost", campaignId: el("mkCostCampaign").value.trim(),
+    amount: el("mkCostAmount").value.trim(), currency: el("mkCostCurrency").value.trim(),
+    day: el("mkCostDay").value.trim(), reference: el("mkCostRef").value.trim() },
+  "/api/rep-marketing");
+});
+el("createInvite").addEventListener("click", function () {
+  var payload = { action: "invite", campaignId: el("mkInvCampaign").value.trim(),
+    country: el("mkInvCountry").value.trim(), region: el("mkInvRegion").value.trim(),
+    product: el("mkInvProduct").value.trim(), company: el("mkInvCompany").value,
+    contact: el("mkInvContact").value, email: el("mkInvEmail").value.trim(),
+    phone: el("mkInvPhone").value.trim(), alias: el("mkInvAlias").value,
+    note: el("mkInvNote").value };
+  var ownerRep = el("mkRepId") ? el("mkRepId").value.trim() : "";
+  if (ownerRep) payload.repId = ownerRep;
+  act(payload, "/api/rep-marketing");
 });
 el("createSvc").addEventListener("click", function () {
   act({ action: "create", kind: el("svcKind").value, title: el("svcTitle").value,

@@ -10329,6 +10329,285 @@ async function repsTest() {
         return one.country === "IN" && one.region === "Punjab" &&
           one.status === "registered";
       }));
+
+    /* ---- the marketing of a representative: its campaign at its own cost,
+       the local market invitation under an alias only, and the public list of
+       the invitations with no direct contact (rows 144, 242 and 243) ---- */
+    const dashAccountId = String((dashInvited.body && dashInvited.body.account &&
+      dashInvited.body.account.id) || "");
+    const mktPlainInvite = await askR("/api/accounts", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "invite", name: "HTTP Plain Sales",
+        email: "http.plain.sales@example.com", role: "sales" }) });
+    await askR("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: mktPlainInvite.body.token, password: "plain-sales-pass-9" }) });
+    const mktPlainLogin = await askR("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "http.plain.sales@example.com",
+        password: "plain-sales-pass-9" }) });
+    const mktPlainCookie = String(mktPlainLogin.headers.get("set-cookie") || "").split(";")[0];
+    const mktPlain = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: mktPlainCookie };
+    const mktNoRep = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Owner no rep", channel: "referral",
+        country: "AE" }) });
+    const mktUnknown = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Owner unknown", channel: "referral",
+        country: "AE", repId: "REP-NOPE" }) });
+    const mktNotActive = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Owner not active", channel: "referral",
+        country: "TR", repId: secondId }) });
+    const mktBadChannel = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Owner bad channel", channel: "teleport",
+        country: "AE", repId: dashRepId }) });
+    const mktBadCountry = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", title: "Owner bad country", channel: "referral",
+        country: "UAE", repId: dashRepId }) });
+    const mktOtherCampaign = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", repId: otherRepId, title: "HTTP other rep campaign",
+        channel: "event", country: "TR", region: "Anatolia" }) });
+    const mktOwnerCampaign = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "create", repId: dashRepId, title: "HTTP local campaign",
+        channel: "referral", country: "AE", region: "Gulf", product: "Pistachios" }) });
+    const mktCampaignId = String((mktOwnerCampaign.body && mktOwnerCampaign.body.campaign &&
+      mktOwnerCampaign.body.campaign.id) || "");
+    const mktOtherCampaignId = String((mktOtherCampaign.body && mktOtherCampaign.body.campaign &&
+      mktOtherCampaign.body.campaign.id) || "");
+    const mktForeign = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "create", title: "Rep names another", channel: "referral",
+        country: "AE", repId: otherRepId }) });
+    const mktOwnCampaign = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "create", title: "HTTP rep own campaign",
+        channel: "social", country: "AE", region: "Gulf", product: "Pistachios" }) });
+    const mktOwnCampaignId = String((mktOwnCampaign.body && mktOwnCampaign.body.campaign &&
+      mktOwnCampaign.body.campaign.id) || "");
+    ok("a campaign is recorded by the owner for a named active representative and by the representative for itself only",
+      mktNoRep.status === 400 && mktUnknown.status === 404 && mktNotActive.status === 400 &&
+      mktBadChannel.status === 400 && mktBadCountry.status === 400 &&
+      mktOwnerCampaign.status === 200 && mktCampaignId.indexOf("CMP-") === 0 &&
+      mktOwnerCampaign.body.campaign.repId === dashRepId &&
+      mktOwnerCampaign.body.campaign.borneBy === "representative" &&
+      mktOwnerCampaign.body.campaign.status === "active" &&
+      mktOwnerCampaign.body.audit[0].action === "marketing.create" &&
+      mktOtherCampaign.status === 200 && mktOtherCampaignId.indexOf("CMP-") === 0 &&
+      mktForeign.status === 403 && mktForeign.body.permission === "records:own" &&
+      mktOwnCampaign.status === 200 && mktOwnCampaignId.indexOf("CMP-") === 0 &&
+      mktOwnCampaign.body.campaign.repId === dashRepId &&
+      mktOwnCampaign.body.audit[0].actor === dashAccountId &&
+      mktOwnCampaign.body.audit[0].role === "sales",
+      JSON.stringify([mktNoRep.status, mktUnknown.status, mktNotActive.status,
+        mktOwnerCampaign.status, mktForeign.status, mktOwnCampaign.status,
+        mktOwnCampaign.body && mktOwnCampaign.body.error]).slice(0, 240));
+    const mktPlainList = await askR("/api/rep-marketing", { headers: { cookie: mktPlainCookie } });
+    const mktPlainCreate = await askR("/api/rep-marketing", { method: "POST", headers: mktPlain,
+      body: JSON.stringify({ action: "create", title: "Plain sales campaign", channel: "referral",
+        country: "AE", repId: dashRepId }) });
+    ok("an account not linked to a representative has no marketing, even with a repId in the body",
+      mktPlainList.status === 403 && mktPlainList.body.permission === "records:own" &&
+      mktPlainCreate.status === 403 && mktPlainCreate.body.permission === "records:own" &&
+      String(mktPlainCreate.body.error).indexOf("not linked") >= 0,
+      JSON.stringify([mktPlainList.status, mktPlainCreate.status,
+        mktPlainCreate.body && mktPlainCreate.body.error]).slice(0, 200));
+
+    const mktBadAmount = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktCampaignId, amount: "12.5",
+        currency: "USD", day: "2026-12-23" }) });
+    const mktBadMoney = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktCampaignId, amount: 100,
+        currency: "US", day: "2026-12-23" }) });
+    const mktBadDay = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktCampaignId, amount: 100,
+        currency: "USD", day: "2026-02-30" }) });
+    const mktForeignCost = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktOtherCampaignId, amount: 100,
+        currency: "USD", day: "2026-12-23" }) });
+    const mktUsdCost = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktCampaignId, amount: 12500,
+        currency: "USD", day: "2026-12-23", reference: "Local booth" }) });
+    const mktTwinCost = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktCampaignId, amount: 12500,
+        currency: "USD", day: "2026-12-23", reference: "local booth" }) });
+    const mktEurCost = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "cost", campaignId: mktCampaignId, amount: 3000,
+        currency: "EUR", day: "2026-12-24", reference: "Print run" }) });
+    const mktTotals = (mktEurCost.body && mktEurCost.body.campaign &&
+      mktEurCost.body.campaign.totals) || [];
+    ok("a marketing cost is whole minor units in its own currency and day, twice is one cost, and two currencies are never added together",
+      mktBadAmount.status === 400 && mktBadMoney.status === 400 &&
+      mktBadDay.status === 400 && mktForeignCost.status === 403 &&
+      mktUsdCost.status === 200 && mktUsdCost.body.campaign.costCount === 1 &&
+      mktTwinCost.status === 409 && mktTwinCost.body.duplicate === true &&
+      mktEurCost.status === 200 && mktEurCost.body.campaign.costCount === 2 &&
+      mktTotals.length === 2 && mktTotals[0].currency === "EUR" &&
+      mktTotals[0].amount === 3000 && mktTotals[1].currency === "USD" &&
+      mktTotals[1].amount === 12500 &&
+      mktUsdCost.body.audit[0].action === "marketing.cost" &&
+      mktUsdCost.body.audit[0].recordId === mktCampaignId &&
+      mktUsdCost.body.audit[0].actor === dashAccountId,
+      JSON.stringify([mktBadAmount.status, mktForeignCost.status, mktUsdCost.status,
+        mktTwinCost.status, mktTotals]).slice(0, 240));
+
+    const mktNoCompany = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "AE", email: "x@y.example" }) });
+    const mktBadEmail = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "AE", company: "HTTP Local Co",
+        email: "not-an-email" }) });
+    const mktBadMarket = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "UAE", company: "HTTP Local Co" }) });
+    const mktFarMarket = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "TR", company: "HTTP Local Co" }) });
+    const mktOwnerFar = await askR("/api/rep-marketing", { method: "POST", headers: ownerHeaders,
+      body: JSON.stringify({ action: "invite", repId: dashRepId, country: "TR",
+        company: "HTTP Local Co" }) });
+    const mktForeignCampaign = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "AE", company: "HTTP Local Co",
+        campaignId: mktOtherCampaignId }) });
+    const mktUnknownCampaign = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "AE", company: "HTTP Local Co",
+        campaignId: "CMP-NOPE" }) });
+    const mktInvite = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", campaignId: mktCampaignId, country: "AE",
+        region: "Gulf", product: "Pistachios", company: "HTTP Local Co",
+        contact: "HTTP Local Buyer", email: "http.local.buyer@example.com",
+        phone: "+971 50 000 1234", alias: "HTTP Local Partner",
+        note: "invited by the representative" }) });
+    const mktInviteId = String((mktInvite.body && mktInvite.body.invitation &&
+      mktInvite.body.invitation.id) || "");
+    const mktPrivateText = JSON.stringify(mktInvite.body && mktInvite.body.invitation || {});
+    const mktPublicText = JSON.stringify(mktInvite.body && mktInvite.body.public || {});
+    const mktWords = String((mktInvite.body && mktInvite.body.text) || "");
+    ok("a representative invites its own local market only, with the company private and the alias public",
+      mktNoCompany.status === 400 && mktBadEmail.status === 400 &&
+      mktBadMarket.status === 400 && mktFarMarket.status === 403 &&
+      mktFarMarket.body.permission === "records:own" && mktOwnerFar.status === 400 &&
+      mktForeignCampaign.status === 403 && mktUnknownCampaign.status === 404 &&
+      mktInvite.status === 200 && mktInviteId.indexOf("RMI-") === 0 &&
+      mktInvite.body.invitation.repId === dashRepId &&
+      mktInvite.body.invitation.campaignId === mktCampaignId &&
+      mktInvite.body.invitation.alias === "HTTP Local Partner" &&
+      mktPrivateText.indexOf("HTTP Local Co") >= 0 &&
+      mktPrivateText.indexOf("http.local.buyer@example.com") >= 0 &&
+      mktPublicText.indexOf("HTTP Local Partner") >= 0 &&
+      mktPublicText.indexOf("HTTP Local Co") === -1 &&
+      mktPublicText.indexOf("HTTP Local Buyer") === -1 &&
+      mktPublicText.indexOf("http.local.buyer@example.com") === -1 &&
+      mktPublicText.indexOf("+971 50 000 1234") === -1 &&
+      mktPublicText.indexOf(dashRepId) === -1 &&
+      mktPublicText.indexOf("HTTP local campaign") === -1 &&
+      mktWords.indexOf("HTTP Local Partner") >= 0 &&
+      mktWords.indexOf("http.local.buyer@example.com") === -1 &&
+      mktInvite.body.audit[0].action === "marketing.invite" &&
+      mktInvite.body.audit[0].recordId === mktInviteId &&
+      mktInvite.body.audit[0].actor === dashAccountId,
+      JSON.stringify([mktNoCompany.status, mktFarMarket.status, mktOwnerFar.status,
+        mktForeignCampaign.status, mktInvite.status, mktPublicText,
+        mktInvite.body && mktInvite.body.error]).slice(0, 280));
+    const mktNamedAlias = await askR("/api/rep-marketing", { method: "POST", headers: dashHeaders,
+      body: JSON.stringify({ action: "invite", country: "AE", company: "HTTP Local Co",
+        contact: "HTTP Local Buyer", email: "http.local.buyer@example.com",
+        phone: "+971 50 000 1234",
+        alias: "HTTP Local Co http.local.buyer@example.com +971 50 000 1234" }) });
+    const mktNamedText = JSON.stringify((mktNamedAlias.body && mktNamedAlias.body.public) || {});
+    ok("an alias that carries a way to reach the company or its own name becomes a neutral local word",
+      mktNamedAlias.status === 200 &&
+      mktNamedAlias.body.invitation.alias === "Local company (AE)" &&
+      mktNamedText.indexOf("http.local.buyer@example.com") === -1 &&
+      mktNamedText.indexOf("HTTP Local Co") === -1 &&
+      mktNamedText.indexOf("+971 50 000 1234") === -1,
+      JSON.stringify(mktNamedAlias.body && mktNamedAlias.body.invitation &&
+        mktNamedAlias.body.invitation.alias));
+
+    const mktOwnList = await askR("/api/rep-marketing", { headers: { cookie: dashCookie } });
+    const mktOwnOther = await askR("/api/rep-marketing?repId=" + encodeURIComponent(otherRepId),
+      { headers: { cookie: dashCookie } });
+    const mktInactiveList = await askR("/api/rep-marketing", { headers: { cookie: repCookie } });
+    const mktInactiveCreate = await askR("/api/rep-marketing", { method: "POST",
+      headers: repHeaders,
+      body: JSON.stringify({ action: "create", title: "Inactive rep campaign",
+        channel: "referral", country: "AE" }) });
+    const mktOwnerList = await askR("/api/rep-marketing", { headers: { cookie: ownerHeaders.cookie } });
+    const mktOwnerOnly = await askR("/api/rep-marketing?repId=" + encodeURIComponent(dashRepId),
+      { headers: { cookie: ownerHeaders.cookie } });
+    const mktOwnerCountry = await askR("/api/rep-marketing?country=TR",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const mktOwnerBadChannel = await askR("/api/rep-marketing?channel=teleport",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const mktOwnerBadCountry = await askR("/api/rep-marketing?country=UAE",
+      { headers: { cookie: ownerHeaders.cookie } });
+    ok("a representative reads its own marketing only, the owner reads all with its filters, and an inactive representative reads nothing",
+      mktOwnList.status === 200 && mktOwnList.body.ok === true &&
+      mktOwnList.body.scope === "own" && mktOwnList.body.repId === dashRepId &&
+      mktOwnList.body.campaigns.length === 2 &&
+      mktOwnList.body.invites.length === 2 &&
+      mktOwnList.text.indexOf("HTTP other rep campaign") === -1 &&
+      mktOwnList.text.indexOf(otherRepId) === -1 &&
+      mktOwnOther.status === 403 && mktOwnOther.body.permission === "records:own" &&
+      mktInactiveList.status === 200 && mktInactiveList.body.ok === true &&
+      mktInactiveList.body.campaigns.length === 0 &&
+      mktInactiveList.body.invites.length === 0 &&
+      (mktInactiveList.body.withheld || []).length === 1 &&
+      String(mktInactiveList.body.withheld[0].why).indexOf("inactive") >= 0 &&
+      mktInactiveCreate.status === 403 && mktInactiveCreate.body.permission === "records:own" &&
+      mktOwnerList.status === 200 && mktOwnerList.body.scope === "all" &&
+      mktOwnerList.body.campaigns.length === 3 &&
+      mktOwnerOnly.status === 200 && mktOwnerOnly.body.campaigns.length === 2 &&
+      mktOwnerOnly.body.campaigns.every(function (one) { return one.repId === dashRepId; }) &&
+      mktOwnerCountry.status === 200 && mktOwnerCountry.body.campaigns.length === 1 &&
+      mktOwnerCountry.body.campaigns[0].repId === otherRepId &&
+      mktOwnerBadChannel.status === 400 && mktOwnerBadCountry.status === 400,
+      JSON.stringify([mktOwnList.status, mktOwnList.body && mktOwnList.body.campaigns &&
+        mktOwnList.body.campaigns.length, mktOwnOther.status, mktInactiveList.status,
+        mktOwnerList.body && mktOwnerList.body.campaigns &&
+        mktOwnerList.body.campaigns.length, mktOwnerOnly.status]).slice(0, 240));
+
+    const mktPublic = await askR("/api/public/rep-invites");
+    const mktPublicAE = await askR("/api/public/rep-invites?country=AE");
+    const mktPublicTR = await askR("/api/public/rep-invites?country=TR");
+    const mktPublicBad = await askR("/api/public/rep-invites?country=UAE");
+    ok("the public list of the local market invitations shows the alias and the market only, with no direct contact",
+      mktPublic.status === 200 && mktPublic.body.ok === true &&
+      mktPublic.body.count >= 2 && mktPublic.body.items.length >= 2 &&
+      mktPublic.text.indexOf("HTTP Local Partner") >= 0 &&
+      mktPublic.text.indexOf("Local company (AE)") >= 0 &&
+      mktPublic.text.indexOf("http.local.buyer@example.com") === -1 &&
+      mktPublic.text.indexOf("+971 50 000 1234") === -1 &&
+      mktPublic.text.indexOf("HTTP Local Co") === -1 &&
+      mktPublic.text.indexOf("HTTP Local Buyer") === -1 &&
+      mktPublic.text.indexOf(dashRepId) === -1 &&
+      mktPublic.text.indexOf("Dash Rep Account") === -1 &&
+      mktPublic.text.indexOf("HTTP local campaign") === -1 &&
+      mktPublic.body.items.every(function (one) {
+        return Object.keys(one).sort().join(",") === "alias,at,country,id,product,region,status";
+      }) &&
+      mktPublicAE.status === 200 && mktPublicAE.body.count === 2 &&
+      mktPublicTR.status === 200 && mktPublicTR.body.count === 0 &&
+      mktPublicBad.status === 400,
+      JSON.stringify([mktPublic.status, mktPublic.body && mktPublic.body.count,
+        mktPublicAE.body && mktPublicAE.body.count, mktPublicTR.body && mktPublicTR.body.count,
+        mktPublicBad.status]).slice(0, 200));
+
+    const mktAudit = await askR("/api/audit?limit=120",
+      { headers: { cookie: ownerHeaders.cookie } });
+    const mktTrail = (mktAudit.body && mktAudit.body.trail) || [];
+    ok("every campaign, cost and invitation is written in the Audit trail with the account that recorded it",
+      mktAudit.status === 200 &&
+      mktTrail.some(function (one) {
+        return one && one.action === "marketing.create" && one.recordId === mktOwnCampaignId &&
+          one.table === "rep_campaigns" && one.source === "marketing" &&
+          one.actor === dashAccountId && one.role === "sales";
+      }) &&
+      mktTrail.some(function (one) {
+        return one && one.action === "marketing.cost" && one.recordId === mktCampaignId &&
+          one.table === "rep_campaigns" && one.actor === dashAccountId;
+      }) &&
+      mktTrail.some(function (one) {
+        return one && one.action === "marketing.invite" && one.recordId === mktInviteId &&
+          one.table === "rep_invites" && one.source === "marketing" &&
+          one.actor === dashAccountId && one.role === "sales";
+      }),
+      JSON.stringify(mktTrail.filter(function (one) {
+        return one && String(one.action || "").indexOf("marketing.") === 0;
+      }).slice(0, 4)).slice(0, 240));
   } catch (err) {
     ok("the representative HTTP test completes", false, err.message);
   } finally {

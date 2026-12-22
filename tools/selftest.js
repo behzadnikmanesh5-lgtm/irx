@@ -10705,6 +10705,285 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the marketing of a representative: the campaign at its own cost, the
+   local market invitation and the public alias-only view (rows 144, 242, 243) ---- */
+(function () {
+  try {
+    const readFs = require("fs");
+    const nodePath = require("path");
+    const marketing = require("../server/repmarketing.js");
+    ok("the marketing channels are one list of five, and the alias is the only public name",
+      marketing.CHANNELS.join(",") === "event,referral,print,social,other");
+    const sample = { id: "RMI-1", repId: "REP-1", campaignId: "CMP-1",
+      alias: "Local Partner A", country: "TR", region: "Anatolia", product: "Pistachios",
+      company: "Anadolu Local Co", contact: "Local Buyer", email: "local.buyer@example.com",
+      phone: "+90 555 000 1234", note: "private note", status: "invited", at: 1000 };
+    const shown = marketing.publicView(sample);
+    const shownText = JSON.stringify(shown);
+    ok("the public view of an invitation names the alias and the market only: no company, contact, email, phone, repId or campaign",
+      shown.alias === "Local Partner A" && shown.country === "TR" &&
+      shown.region === "Anatolia" && shown.product === "Pistachios" &&
+      shown.status === "invited" && shown.at === 1000 &&
+      shownText.indexOf("Anadolu Local Co") === -1 &&
+      shownText.indexOf("Local Buyer") === -1 &&
+      shownText.indexOf("local.buyer@example.com") === -1 &&
+      shownText.indexOf("+90 555 000 1234") === -1 &&
+      shownText.indexOf("REP-1") === -1 && shownText.indexOf("CMP-1") === -1 &&
+      shownText.indexOf("private note") === -1 &&
+      Object.keys(shown).sort().join(",") === "alias,at,country,id,product,region,status");
+    const words = marketing.messageFor(sample);
+    ok("the invitation words carry the alias and the market, never the private contact",
+      words.indexOf("Local Partner A") >= 0 && words.indexOf("TR") >= 0 &&
+      words.indexOf("Pistachios") >= 0 &&
+      words.indexOf("local.buyer@example.com") === -1 &&
+      words.indexOf("+90 555 000 1234") === -1 &&
+      words.indexOf("Anadolu Local Co") === -1);
+    const indexText = readFs.readFileSync(nodePath.join(__dirname, "..", "server", "index.js"), "utf8");
+    const storeText = readFs.readFileSync(nodePath.join(__dirname, "..", "server", "store.js"), "utf8");
+    const repsPage = readFs.readFileSync(nodePath.join(__dirname, "..", "irx-reps.html"), "utf8");
+    const rules = require("../server/rbac.js");
+    ok("the marketing of a representative is a route with its right, a public alias-only route, and its page",
+      rules.permissionFor("GET", "/api/rep-marketing") === "rep:read" &&
+      rules.permissionFor("POST", "/api/rep-marketing") === "records:write" &&
+      rules.permissionFor("GET", "/api/public/rep-invites") === "" &&
+      indexText.indexOf('pathname === "/api/rep-marketing"') > 0 &&
+      indexText.indexOf('pathname === "/api/public/rep-invites"') > 0 &&
+      storeText.indexOf("repMarketingList: repMarketingList") > 0 &&
+      storeText.indexOf("repMarketingCreate: guarded(repMarketingCreate)") > 0 &&
+      storeText.indexOf("repMarketingPublic: repMarketingPublic") > 0 &&
+      repsPage.indexOf('"/api/rep-marketing"') > 0 &&
+      repsPage.indexOf('id="marketingBox"') > 0 &&
+      repsPage.indexOf("renderMarketing") > 0 &&
+      repsPage.indexOf('id="mkTitle"') > 0 && repsPage.indexOf('id="addCost"') > 0 &&
+      repsPage.indexOf('id="createInvite"') > 0 &&
+      repsPage.indexOf('id="mkInvAlias"') > 0);
+  } catch (err) {
+    ok("the representative marketing rules failed (" + err.message + ")", false);
+  }
+})();
+
+(async function () {
+  let where = "marketing create";
+  try {
+    const reps = require("../server/reps.js");
+    const marketing = require("../server/repmarketing.js");
+    reps.forget(); marketing.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const mkRep = async function (name, email, country, region) {
+      const one = await reps.create({ role: "owner", name: name, email: email,
+        country: country, region: region }, "owner");
+      for (const step of ["under_review", "approved", "active"]) {
+        await reps.move({ role: "owner", id: one.representative.id, status: step }, "owner");
+      }
+      return one.representative.id;
+    };
+    const repA = await mkRep("Marketing Rep A", "mkt.a@example.com", "TR", "Anatolia");
+    const repB = await mkRep("Marketing Rep B", "mkt.b@example.com", "AE", "Gulf");
+    const repS = await mkRep("Marketing Rep S", "mkt.s@example.com", "DE", "Europe");
+    await reps.move({ role: "owner", id: repS, status: "suspended",
+      reason: "paused" }, "owner");
+    const salesA = { role: "sales", id: "USR-MA", repId: repA };
+    const salesB = { role: "sales", id: "USR-MB", repId: repB };
+    const salesS = { role: "sales", id: "USR-MS", repId: repS };
+    const salesPlain = { role: "sales", id: "USR-MP" };
+    const supplierWho = { role: "supplier", id: "USR-MSUP" };
+
+    const noRep = await marketing.create({ role: "owner", title: "Owner no rep",
+      channel: "referral", country: "TR" }, owner);
+    const unknownRep = await marketing.create({ role: "owner", title: "Owner no rep",
+      channel: "referral", country: "TR", repId: "REP-NOPE" }, owner);
+    const pausedRep = await marketing.create({ role: "owner", title: "Owner paused rep",
+      channel: "referral", country: "DE", repId: repS }, owner);
+    const plainCreate = await marketing.create({ title: "Plain sales",
+      channel: "referral", country: "TR", repId: repA }, salesPlain);
+    const otherCreate = await marketing.create({ title: "Other rep",
+      channel: "referral", country: "AE", repId: repB }, salesA);
+    const supplierCreate = await marketing.create({ title: "Supplier",
+      channel: "referral", country: "TR" }, supplierWho);
+    const badChannel = await marketing.create({ title: "Bad channel",
+      channel: "teleport", country: "TR" }, salesA);
+    const badCountry = await marketing.create({ title: "Bad country",
+      channel: "referral", country: "TUR" }, salesA);
+    const created = await marketing.create({ title: "Anatolia local campaign",
+      channel: "referral", country: "TR", region: "Anatolia", product: "Pistachios",
+      note: "the representative's own campaign" }, salesA);
+    const campaignId = String((created.campaign && created.campaign.id) || "");
+    ok("a campaign of a representative is recorded for an active one only and by the right of the marketing",
+      noRep.status === 400 && unknownRep.status === 404 && pausedRep.ok === false &&
+      plainCreate.status === 403 && plainCreate.permission === "records:own" &&
+      otherCreate.status === 403 && otherCreate.permission === "records:own" &&
+      supplierCreate.status === 403 && supplierCreate.permission === "rep:read" &&
+      badChannel.ok === false && badCountry.ok === false &&
+      created.ok === true && campaignId.indexOf("CMP-") === 0 &&
+      created.campaign.repId === repA && created.campaign.status === "active" &&
+      created.campaign.borneBy === "representative" &&
+      created.audit && created.audit[0].action === "marketing.create" &&
+      created.audit[0].actor === "USR-MA" && created.audit[0].role === "sales",
+      JSON.stringify([noRep.status, unknownRep.status, plainCreate.status,
+        otherCreate.status, created.ok, created.error]).slice(0, 220));
+
+    where = "marketing cost";
+    const badAmount = await marketing.cost({ campaignId: campaignId, amount: "12.5",
+      currency: "USD", day: "2026-12-23" }, salesA);
+    const zeroAmount = await marketing.cost({ campaignId: campaignId, amount: 0,
+      currency: "USD", day: "2026-12-23" }, salesA);
+    const badMoney = await marketing.cost({ campaignId: campaignId, amount: 100,
+      currency: "US", day: "2026-12-23" }, salesA);
+    const badDay = await marketing.cost({ campaignId: campaignId, amount: 100,
+      currency: "USD", day: "2026-02-30" }, salesA);
+    const noCampaign = await marketing.cost({ amount: 100, currency: "USD",
+      day: "2026-12-23" }, salesA);
+    const foreignCost = await marketing.cost({ campaignId: campaignId, amount: 100,
+      currency: "USD", day: "2026-12-23" }, salesB);
+    const usdCost = await marketing.cost({ campaignId: campaignId, amount: 12500,
+      currency: "USD", day: "2026-12-23", reference: "Local booth" }, salesA);
+    const twinCost = await marketing.cost({ campaignId: campaignId, amount: 12500,
+      currency: "USD", day: "2026-12-23", reference: "local booth" }, salesA);
+    const eurCost = await marketing.cost({ campaignId: campaignId, amount: 3000,
+      currency: "EUR", day: "2026-12-24", reference: "Print run" }, salesA);
+    const totals = (eurCost.campaign && eurCost.campaign.totals) || [];
+    ok("a cost is whole minor units in its own currency and day, twice is one cost, and two currencies are never added together",
+      badAmount.ok === false && zeroAmount.ok === false && badMoney.ok === false &&
+      badDay.ok === false && noCampaign.ok === false &&
+      foreignCost.status === 403 && usdCost.ok === true &&
+      usdCost.campaign.costCount === 1 &&
+      twinCost.ok === false && twinCost.duplicate === true &&
+      eurCost.ok === true && eurCost.campaign.costCount === 2 &&
+      totals.length === 2 && totals[0].currency === "EUR" && totals[0].amount === 3000 &&
+      totals[1].currency === "USD" && totals[1].amount === 12500 &&
+      usdCost.audit && usdCost.audit[0].action === "marketing.cost" &&
+      usdCost.audit[0].recordId === campaignId && usdCost.audit[0].actor === "USR-MA",
+      JSON.stringify([badAmount.ok, foreignCost.status, usdCost.ok, twinCost.duplicate,
+        totals]).slice(0, 240));
+
+    where = "marketing invite";
+    const noCompany = await marketing.invite({ country: "TR", email: "x@y.example" }, salesA);
+    const badEmail = await marketing.invite({ country: "TR", company: "Anadolu Local Co",
+      email: "not-an-email" }, salesA);
+    const badMarket = await marketing.invite({ country: "TUR", company: "Anadolu Local Co" }, salesA);
+    const otherMarket = await marketing.invite({ country: "AE", company: "Anadolu Local Co" }, salesA);
+    const ownerOtherMarket = await marketing.invite({ repId: repA, country: "AE",
+      company: "Anadolu Local Co" }, owner);
+    const otherCampaign = await marketing.invite({ country: "AE", company: "Anadolu Local Co",
+      campaignId: campaignId }, salesB);
+    const noCampaignRow = await marketing.invite({ country: "TR", company: "Anadolu Local Co",
+      campaignId: "CMP-NOPE" }, salesA);
+    const invited = await marketing.invite({ campaignId: campaignId, country: "TR",
+      region: "Anatolia", product: "Pistachios", company: "Anadolu Local Co",
+      contact: "Local Buyer", email: "local.buyer@example.com", phone: "+90 555 000 1234",
+      alias: "Local Pistachio Partner", note: "private note" }, salesA);
+    const inviteId = String((invited.invitation && invited.invitation.id) || "");
+    const privateText = JSON.stringify(invited.invitation || {});
+    const publicText = JSON.stringify(invited.public || {});
+    const inviteWords = String(invited.text || "");
+    ok("a representative invites its own local market only, with the company private and the alias public",
+      noCompany.ok === false && badEmail.ok === false && badMarket.ok === false &&
+      otherMarket.status === 403 && otherMarket.permission === "records:own" &&
+      ownerOtherMarket.ok === false &&
+      otherCampaign.status === 403 && noCampaignRow.status === 404 &&
+      invited.ok === true && inviteId.indexOf("RMI-") === 0 &&
+      invited.invitation.repId === repA && invited.invitation.campaignId === campaignId &&
+      invited.invitation.country === "TR" && invited.invitation.alias === "Local Pistachio Partner" &&
+      privateText.indexOf("Anadolu Local Co") >= 0 &&
+      privateText.indexOf("local.buyer@example.com") >= 0 &&
+      publicText.indexOf("Local Pistachio Partner") >= 0 &&
+      publicText.indexOf("Anadolu Local Co") === -1 &&
+      publicText.indexOf("Local Buyer") === -1 &&
+      publicText.indexOf("local.buyer@example.com") === -1 &&
+      publicText.indexOf("+90 555 000 1234") === -1 &&
+      publicText.indexOf(repA) === -1 && publicText.indexOf("Anatolia local campaign") === -1 &&
+      inviteWords.indexOf("Local Pistachio Partner") >= 0 &&
+      inviteWords.indexOf("local.buyer@example.com") === -1 &&
+      invited.audit && invited.audit[0].action === "marketing.invite" &&
+      invited.audit[0].actor === "USR-MA" && invited.audit[0].recordId === inviteId,
+      JSON.stringify([invited.ok, invited.error, publicText]).slice(0, 260));
+    const namedCompany = await marketing.invite({ country: "TR",
+      company: "Anadolu Local Co", contact: "Local Buyer",
+      email: "local.buyer@example.com", phone: "+90 555 000 1234",
+      alias: "Anadolu Local Co local.buyer@example.com +90 555 000 1234" }, salesA);
+    ok("an alias that carries a way to reach the company or its own name becomes a neutral local word",
+      namedCompany.ok === true && namedCompany.invitation.alias === "Local company (TR)" &&
+      JSON.stringify(namedCompany.public).indexOf("local.buyer@example.com") === -1 &&
+      JSON.stringify(namedCompany.public).indexOf("Anadolu Local Co") === -1,
+      JSON.stringify(namedCompany.invitation && namedCompany.invitation.alias));
+
+    where = "marketing list";
+    const ownerB = await marketing.create({ repId: repB, title: "Gulf local campaign",
+      channel: "event", country: "AE", region: "Gulf", product: "Dates" }, owner);
+    const gulfInvite = await marketing.invite({ country: "AE", company: "Gulf Local Co",
+      contact: "Gulf Buyer", email: "gulf.local@example.com", phone: "+971 50 000 5678",
+      alias: "Gulf Local Partner", product: "Dates" }, salesB);
+    const ownList = await marketing.list({}, salesA);
+    const ownOther = await marketing.list({ repId: repB }, salesA);
+    const plainList = await marketing.list({}, salesPlain);
+    const ownerList = await marketing.list({}, owner);
+    const ownerA = await marketing.list({ repId: repA }, owner);
+    const ownerAE = await marketing.list({ country: "AE" }, owner);
+    const ownerBadChannel = await marketing.list({ channel: "teleport" }, owner);
+    const ownerBadCountry = await marketing.list({ country: "UAE" }, owner);
+    const pausedList = await marketing.list({}, salesS);
+    const pausedCreate = await marketing.create({ title: "Paused rep campaign",
+      channel: "referral", country: "DE" }, salesS);
+    ok("each representative reads its own marketing only, the owner reads all with its filters, and a suspended one reads nothing",
+      ownerB.ok === true && gulfInvite.ok === true &&
+      ownList.ok === true && ownList.scope === "own" &&
+      ownList.repId === repA && ownList.campaigns.length === 1 &&
+      ownList.campaigns[0].id === campaignId &&
+      ownList.invites.length === 2 &&
+      JSON.stringify(ownList).indexOf("Gulf local campaign") === -1 &&
+      JSON.stringify(ownList).indexOf(repB) === -1 &&
+      ownOther.status === 403 && ownOther.permission === "records:own" &&
+      plainList.status === 403 && plainList.permission === "records:own" &&
+      ownerList.ok === true && ownerList.scope === "all" &&
+      ownerList.campaigns.length === 2 && ownerList.invites.length === 3 &&
+      ownerA.ok === true && ownerA.campaigns.length === 1 &&
+      ownerA.campaigns[0].repId === repA &&
+      ownerAE.ok === true && ownerAE.campaigns.length === 1 &&
+      ownerAE.campaigns[0].repId === repB && ownerAE.invites.length === 1 &&
+      ownerBadChannel.status === 400 && ownerBadCountry.status === 400 &&
+      pausedList.ok === true && pausedList.campaigns.length === 0 &&
+      (pausedList.withheld || []).length === 1 &&
+      String(pausedList.withheld[0].why).indexOf("suspended") >= 0 &&
+      pausedCreate.status === 403 && pausedCreate.permission === "records:own",
+      JSON.stringify([ownList.ok, ownList.campaigns && ownList.campaigns.length,
+        ownOther.status, ownerList.campaigns && ownerList.campaigns.length,
+        pausedList.ok, pausedCreate.status]).slice(0, 240));
+
+    where = "marketing public";
+    const publicAll = await marketing.publicRead({});
+    const publicListText = JSON.stringify(publicAll);
+    const publicAE = await marketing.publicRead({ country: "ae" });
+    const publicBad = await marketing.publicRead({ country: "UAE" });
+    const publicProduct = await marketing.publicRead({ product: "pistachios" });
+    ok("the public list of the local market invitations shows the alias and the market only, never a direct contact",
+      publicAll.ok === true && publicAll.count === 3 && publicAll.items.length === 3 &&
+      publicListText.indexOf("Local Pistachio Partner") >= 0 &&
+      publicListText.indexOf("Gulf Local Partner") >= 0 &&
+      publicListText.indexOf("local.buyer@example.com") === -1 &&
+      publicListText.indexOf("+90 555 000 1234") === -1 &&
+      publicListText.indexOf("gulf.local@example.com") === -1 &&
+      publicListText.indexOf("+971 50 000 5678") === -1 &&
+      publicListText.indexOf("Anadolu Local Co") === -1 &&
+      publicListText.indexOf("Local Buyer") === -1 &&
+      publicListText.indexOf(repA) === -1 && publicListText.indexOf(repB) === -1 &&
+      publicListText.indexOf("Anatolia local campaign") === -1 &&
+      publicAll.items.every(function (one) {
+        return Object.keys(one).sort().join(",") === "alias,at,country,id,product,region,status";
+      }) &&
+      publicAE.ok === true && publicAE.count === 1 &&
+      publicAE.items[0].alias === "Gulf Local Partner" && publicAE.items[0].country === "AE" &&
+      publicBad.status === 400 &&
+      publicProduct.ok === true && publicProduct.count === 1 &&
+      JSON.stringify(publicProduct).indexOf("Local Pistachio Partner") >= 0,
+      JSON.stringify([publicAll.ok, publicAll.count, publicAE.count, publicBad.status,
+        publicProduct.count]).slice(0, 200));
+
+    reps.forget(); marketing.forget();
+  } catch (err) {
+    ok("the representative marketing failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

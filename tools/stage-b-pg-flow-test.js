@@ -1348,6 +1348,41 @@ async function main() {
         pgR79StatusBefore.status, pgR79AnaBefore.status,
         pgR79AnaBefore.body && pgR79AnaBefore.body.total]).slice(0, 260));
 
+    /* The marketing of the representative is written before the restart: the
+       campaign at its own cost and the local market invitation under an alias
+       only, and they are read back after the restart. */
+    const pgR79Campaign = await ask(port1, "/api/rep-marketing", { method: "POST",
+      headers: headers(pgR79RepAccount.cookie),
+      body: JSON.stringify({ action: "create", title: "PG flow local campaign",
+        channel: "referral", country: "AE", region: "Gulf", product: "Pistachios" }) });
+    const pgR79CampaignId = String((pgR79Campaign.body && pgR79Campaign.body.campaign &&
+      pgR79Campaign.body.campaign.id) || "");
+    const pgR79Cost = await ask(port1, "/api/rep-marketing", { method: "POST",
+      headers: headers(pgR79RepAccount.cookie),
+      body: JSON.stringify({ action: "cost", campaignId: pgR79CampaignId, amount: 2500,
+        currency: "USD", day: "2026-12-23", reference: "PG flow booth" }) });
+    const pgR79Invite = await ask(port1, "/api/rep-marketing", { method: "POST",
+      headers: headers(pgR79RepAccount.cookie),
+      body: JSON.stringify({ action: "invite", campaignId: pgR79CampaignId, country: "AE",
+        region: "Gulf", product: "Pistachios", company: "PG Local Company",
+        contact: "PG Local Buyer", email: "pg.local.buyer@irx.test",
+        phone: "+971 50 000 1234", alias: "PG Local Partner",
+        note: "the local market of the representative" }) });
+    const pgR79InviteId = String((pgR79Invite.body && pgR79Invite.body.invitation &&
+      pgR79Invite.body.invitation.id) || "");
+    ok("pg-flow: the representative's campaign, its cost and the local market invitation under an alias are recorded before the restart",
+      pgR79Campaign.status === 200 && pgR79CampaignId.indexOf("CMP-") === 0 &&
+      pgR79Campaign.body.campaign.repId === pgR79RepId &&
+      pgR79Campaign.body.campaign.borneBy === "representative" &&
+      pgR79Cost.status === 200 && pgR79Cost.body.campaign.costCount === 1 &&
+      pgR79Invite.status === 200 && pgR79InviteId.indexOf("RMI-") === 0 &&
+      pgR79Invite.body.public.alias === "PG Local Partner" &&
+      JSON.stringify(pgR79Invite.body.public).indexOf("PG Local Company") === -1 &&
+      JSON.stringify(pgR79Invite.body.public).indexOf("pg.local.buyer@irx.test") === -1,
+      JSON.stringify([pgR79Campaign.status, pgR79Cost.status, pgR79Invite.status,
+        pgR79Campaign.body && pgR79Campaign.body.error,
+        pgR79Invite.body && pgR79Invite.body.error]).slice(0, 200));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -2663,6 +2698,139 @@ async function main() {
       JSON.stringify([pgR80Party.status, pgR80Owned.status, pgR80Stolen.status,
         pgR80Conflict.rows[0] && pgR80Conflict.rows[0].n,
         pgR80Meta.rows.length]).slice(0, 220));
+
+    /* ---- 12f. The marketing of a representative after the restart: the
+       campaign and its cost written before the restart are read back from the
+       database, a second representative's campaign and invitation are added
+       for its own local market, the aliases are listed publicly with no direct
+       contact, and the Scope keeps each representative to its own. ---- */
+    const pgR80Campaign = await ask(port2, "/api/rep-marketing", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "create", repId: pgR80RepId,
+        title: "PG flow Gulf campaign", channel: "event", country: "TR",
+        region: "Anatolia", product: "Pistachios" }) });
+    const pgR80CampaignId = String((pgR80Campaign.body && pgR80Campaign.body.campaign &&
+      pgR80Campaign.body.campaign.id) || "");
+    const pgR80Cost = await ask(port2, "/api/rep-marketing", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "cost", campaignId: pgR80CampaignId, amount: 1200,
+        currency: "EUR", day: "2026-12-24", reference: "PG flow print" }) });
+    const pgR80Invite = await ask(port2, "/api/rep-marketing", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "invite", repId: pgR80RepId, campaignId: pgR80CampaignId,
+        country: "TR", region: "Anatolia", product: "Pistachios",
+        company: "PG Gulf Local Co", contact: "PG Gulf Buyer",
+        email: "pg.gulf.buyer@irx.test", phone: "+90 555 000 1234",
+        alias: "PG Gulf Local Partner", note: "the local market after the restart" }) });
+    const pgR80InviteId = String((pgR80Invite.body && pgR80Invite.body.invitation &&
+      pgR80Invite.body.invitation.id) || "");
+    const pgR80Foreign = await ask(port2, "/api/rep-marketing", { method: "POST",
+      headers: headers(pgR79RepLogin.cookie),
+      body: JSON.stringify({ action: "create", title: "PG rep names another",
+        channel: "referral", country: "AE", repId: pgR80RepId }) });
+    const pgR80OwnCampaign = await ask(port2, "/api/rep-marketing", { method: "POST",
+      headers: headers(pgR79RepLogin.cookie),
+      body: JSON.stringify({ action: "create", title: "PG rep own campaign",
+        channel: "social", country: "AE", region: "Gulf", product: "Pistachios" }) });
+    const pgR80OwnCampaignId = String((pgR80OwnCampaign.body && pgR80OwnCampaign.body.campaign &&
+      pgR80OwnCampaign.body.campaign.id) || "");
+    const pgR80OwnList = await ask(port2, "/api/rep-marketing",
+      { headers: { cookie: pgR79RepLogin.cookie } });
+    const pgR80OwnOther = await ask(port2, "/api/rep-marketing?repId=" +
+      encodeURIComponent(pgR80RepId), { headers: { cookie: pgR79RepLogin.cookie } });
+    const pgR80OwnerList = await ask(port2, "/api/rep-marketing?repId=" +
+      encodeURIComponent(pgR79RepId), { headers: { cookie: owner2.cookie } });
+    const pgR80OwnerGulf = await ask(port2, "/api/rep-marketing?repId=" +
+      encodeURIComponent(pgR80RepId), { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the marketing before the restart reads back from the database after it, and each representative records its own only",
+      pgR80Campaign.status === 200 && pgR80CampaignId.indexOf("CMP-") === 0 &&
+      pgR80Cost.status === 200 && pgR80Cost.body.campaign.costCount === 1 &&
+      pgR80Invite.status === 200 && pgR80InviteId.indexOf("RMI-") === 0 &&
+      pgR80Foreign.status === 403 && pgR80Foreign.body.permission === "records:own" &&
+      pgR80OwnCampaign.status === 200 && pgR80OwnCampaignId.indexOf("CMP-") === 0 &&
+      pgR80OwnList.status === 200 && pgR80OwnList.body.ok === true &&
+      pgR80OwnList.body.scope === "own" && pgR80OwnList.body.repId === pgR79RepId &&
+      pgR80OwnList.body.campaigns.length === 2 &&
+      pgR80OwnList.body.campaigns.some(function (one) {
+        return one.id === pgR79CampaignId && one.totals.length === 1 &&
+          one.totals[0].currency === "USD" && one.totals[0].amount === 2500;
+      }) &&
+      pgR80OwnList.body.invites.some(function (one) {
+        return one.id === pgR79InviteId && one.alias === "PG Local Partner";
+      }) &&
+      pgR80OwnList.text.indexOf(pgR80CampaignId) === -1 &&
+      pgR80OwnList.text.indexOf("PG flow Gulf campaign") === -1 &&
+      pgR80OwnList.text.indexOf(pgR80RepId) === -1 &&
+      pgR80OwnOther.status === 403 && pgR80OwnOther.body.permission === "records:own" &&
+      pgR80OwnerList.status === 200 && pgR80OwnerList.body.scope === "all" &&
+      pgR80OwnerList.body.repId === pgR79RepId &&
+      pgR80OwnerList.body.campaigns.length === 2 &&
+      pgR80OwnerGulf.status === 200 && pgR80OwnerGulf.body.campaigns.length === 1 &&
+      pgR80OwnerGulf.body.campaigns[0].id === pgR80CampaignId &&
+      pgR80OwnerGulf.body.campaigns[0].totals.length === 1 &&
+      pgR80OwnerGulf.body.campaigns[0].totals[0].currency === "EUR" &&
+      pgR80OwnerGulf.body.campaigns[0].totals[0].amount === 1200 &&
+      pgR80OwnerGulf.body.invites.length === 1 &&
+      pgR80OwnerGulf.body.invites[0].id === pgR80InviteId,
+      JSON.stringify([pgR80Campaign.status, pgR80OwnCampaign.status,
+        pgR80OwnList.status, pgR80OwnList.body && pgR80OwnList.body.campaigns &&
+        pgR80OwnList.body.campaigns.length, pgR80OwnOther.status,
+        pgR80OwnerGulf.status, pgR80OwnerGulf.body && pgR80OwnerGulf.body.campaigns &&
+        pgR80OwnerGulf.body.campaigns.length,
+        pgR80OwnCampaign.body && pgR80OwnCampaign.body.error]).slice(0, 280));
+    const pgR80PublicTR = await ask(port2, "/api/public/rep-invites?country=TR");
+    const pgR80PublicAE = await ask(port2, "/api/public/rep-invites?country=AE");
+    ok("pg-flow: the public list after the restart shows the alias only, with no company, contact, email, phone, repId or campaign",
+      pgR80PublicTR.status === 200 && pgR80PublicTR.body.count === 1 &&
+      pgR80PublicTR.text.indexOf("PG Gulf Local Partner") >= 0 &&
+      pgR80PublicTR.text.indexOf("PG Gulf Local Co") === -1 &&
+      pgR80PublicTR.text.indexOf("PG Gulf Buyer") === -1 &&
+      pgR80PublicTR.text.indexOf("pg.gulf.buyer@irx.test") === -1 &&
+      pgR80PublicTR.text.indexOf("+90 555 000 1234") === -1 &&
+      pgR80PublicTR.text.indexOf(pgR80RepId) === -1 &&
+      pgR80PublicTR.text.indexOf("PG flow Gulf campaign") === -1 &&
+      pgR80PublicAE.status === 200 && pgR80PublicAE.body.count === 1 &&
+      pgR80PublicAE.text.indexOf("PG Local Partner") >= 0 &&
+      pgR80PublicAE.text.indexOf("PG Local Company") === -1 &&
+      pgR80PublicAE.text.indexOf("PG Local Buyer") === -1 &&
+      pgR80PublicAE.text.indexOf("pg.local.buyer@irx.test") === -1 &&
+      pgR80PublicAE.text.indexOf("+971 50 000 1234") === -1 &&
+      pgR80PublicAE.text.indexOf(pgR79RepId) === -1 &&
+      pgR80PublicAE.text.indexOf("PG flow local campaign") === -1 &&
+      pgR80PublicTR.body.items.every(function (one) {
+        return Object.keys(one).sort().join(",") === "alias,at,country,id,product,region,status";
+      }),
+      JSON.stringify([pgR80PublicTR.status, pgR80PublicTR.body && pgR80PublicTR.body.count,
+        pgR80PublicAE.status, pgR80PublicAE.body && pgR80PublicAE.body.count,
+        pgR80PublicTR.text.slice(0, 120)]).slice(0, 240));
+    const pgR80Rows = await pool.query(
+      "select key from meta where key like $1 or key like $2",
+      ["irx:repcampaign:%", "irx:repinvite:%"]);
+    const pgR80AuditRows = await pool.query(
+      "select action, record_table, actor, role, source, record_id from audit_event" +
+        " where action like $1", ["marketing.%"]);
+    ok("pg-flow: the campaigns, their costs and the invitations are meta rows and every one has its audit row in the database",
+      pgR80Rows.rows.length >= 4 &&
+      pgR80Rows.rows.some(function (row) { return row.key === "irx:repcampaign:" + pgR79CampaignId; }) &&
+      pgR80Rows.rows.some(function (row) { return row.key === "irx:repinvite:" + pgR79InviteId; }) &&
+      pgR80Rows.rows.some(function (row) { return row.key === "irx:repcampaign:" + pgR80CampaignId; }) &&
+      pgR80Rows.rows.some(function (row) { return row.key === "irx:repinvite:" + pgR80InviteId; }) &&
+      pgR80AuditRows.rows.some(function (one) {
+        return one.action === "marketing.create" && one.record_table === "rep_campaigns" &&
+          one.record_id === pgR79CampaignId && one.source === "marketing" &&
+          one.role === "sales";
+      }) &&
+      pgR80AuditRows.rows.some(function (one) {
+        return one.action === "marketing.cost" && one.record_table === "rep_campaigns" &&
+          one.record_id === pgR79CampaignId && one.source === "marketing";
+      }) &&
+      pgR80AuditRows.rows.some(function (one) {
+        return one.action === "marketing.invite" && one.record_table === "rep_invites" &&
+          one.record_id === pgR79InviteId && one.source === "marketing" &&
+          one.role === "sales";
+      }),
+      JSON.stringify([pgR80Rows.rows.length, pgR80AuditRows.rows.length,
+        pgR80AuditRows.rows.slice(0, 3)]).slice(0, 240));
 
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(

@@ -279,6 +279,11 @@ const ROUTES = [
   ["GET", "/api/reps", "rep:read"],
   ["GET", "/api/rep-dashboard", "rep:read"],
   ["POST", "/api/reps", "rep:write"],
+  /* The marketing of a representative: a representative reads its own and the
+     owner reads all with `rep:read`; a campaign, a cost and an invitation are
+     recorded with the change right, and the module keeps the Scope itself. */
+  ["GET", "/api/rep-marketing", "rep:read"],
+  ["POST", "/api/rep-marketing", "records:write"],
   ["GET", "/api/services", "service:read"],
   ["POST", "/api/services", "service:write"],
   /* A listing and a saved list reach the supplier account through records:own

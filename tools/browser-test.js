@@ -2760,13 +2760,88 @@ async function repsScenario(page, viewport, ownerCookie) {
   ok(label + ": a search by another representative's name never widens the representative's own list",
     repList && repList.status === 200 && repList.ok === true && repList.total === 0 &&
     repList.names.length === 0, JSON.stringify(repList).slice(0, 200));
+
+  /* The marketing of the representative in the page: a campaign at its own
+     cost, a cost on it and a local market invitation under an alias; the
+     public list shows the alias only and no direct contact. */
+  const marketingShown = await page.waitFor("document.getElementById('marketingBox') !== null && " +
+    "!document.getElementById('marketingBox').classList.contains('hidden') && " +
+    "document.getElementById('myMarketing') !== null && " +
+    "document.getElementById('myMarketing').textContent.indexOf('no campaign yet') >= 0", 10000);
+  ok(label + ": the representative's marketing section is open with no campaign yet", marketingShown);
+  const campaignTitle = "Browser Local Campaign " + suffix;
+  await page.setValue("#mkTitle", campaignTitle);
+  await page.setValue("#mkChannel", "referral");
+  await page.setValue("#mkCountry", first.country);
+  await page.setValue("#mkRegion", first.region);
+  await page.setValue("#mkProduct", "Pistachios");
+  await page.setValue("#mkNote", "the representative's own campaign");
+  await page.click("#createCampaign");
+  const campaignMade = await page.waitFor("(function(){var m=document.getElementById('myMarketing');" +
+    "if(!m)return false;var c=m.querySelector('[data-campaign]');" +
+    "return Boolean(c)&&String(c.textContent||'').indexOf(" + JSON.stringify(campaignTitle) + ")>=0;})()", 10000);
+  ok(label + ": the representative records its own campaign in the page", campaignMade);
+  const campaignId = await page.ev("(function(){var c=document.querySelector('#myMarketing [data-campaign]');" +
+    "return c?String(c.getAttribute('data-campaign')||''):'';})()");
+  await page.setValue("#mkCostCampaign", campaignId);
+  await page.setValue("#mkCostAmount", "12500");
+  await page.setValue("#mkCostCurrency", "USD");
+  await page.setValue("#mkCostDay", "2026-12-23");
+  await page.setValue("#mkCostRef", "Browser local booth");
+  await page.click("#addCost");
+  const costMade = await page.waitFor("(function(){var m=document.getElementById('myMarketing');" +
+    "if(!m)return false;var t=String(m.textContent||'');" +
+    "return t.indexOf('12500 USD')>=0&&t.indexOf('Browser local booth')>=0;})()", 10000);
+  ok(label + ": the representative records the campaign's own cost and its total in the page",
+    campaignId.indexOf("CMP-") === 0 && costMade);
+  const localEmail = "local.buyer." + suffix + "@example.com";
+  const localCompany = "Browser Local Company " + suffix;
+  const localAlias = "Browser Local Partner " + suffix;
+  await page.setValue("#mkInvCampaign", campaignId);
+  await page.setValue("#mkInvCountry", first.country);
+  await page.setValue("#mkInvRegion", first.region);
+  await page.setValue("#mkInvProduct", "Pistachios");
+  await page.setValue("#mkInvCompany", localCompany);
+  await page.setValue("#mkInvContact", "Browser Local Buyer");
+  await page.setValue("#mkInvEmail", localEmail);
+  await page.setValue("#mkInvPhone", "+90 555 000 4321");
+  await page.setValue("#mkInvAlias", localAlias);
+  await page.setValue("#mkInvNote", "invited for the local market");
+  await page.click("#createInvite");
+  const inviteShown = await page.waitFor("(function(){var m=document.getElementById('myMarketing');" +
+    "if(!m)return false;var t=String(m.textContent||'');" +
+    "return t.indexOf(" + JSON.stringify(localAlias) + ")>=0&&" +
+    "t.indexOf(" + JSON.stringify(localCompany) + ")>=0;})()", 10000);
+  ok(label + ": the representative introduces and invites its local market in the page", inviteShown);
+  const publicList = await page.ev("(function(){return fetch('/api/public/rep-invites?country='+" +
+    "encodeURIComponent(" + JSON.stringify(first.country) + "))" +
+    ".then(function(r){return r.text().then(function(t){return {status:r.status,text:t};});});})()");
+  ok(label + ": the public list shows the local market invitation under the alias only, with no direct contact",
+    publicList && publicList.status === 200 &&
+    publicList.text.indexOf(localAlias) >= 0 &&
+    publicList.text.indexOf(localCompany) === -1 &&
+    publicList.text.indexOf(localEmail) === -1 &&
+    publicList.text.indexOf("+90 555 000 4321") === -1 &&
+    publicList.text.indexOf(repOneId) === -1 &&
+    publicList.text.indexOf(campaignTitle) === -1,
+    JSON.stringify(publicList && { status: publicList.status,
+      text: publicList.text.slice(0, 200) }).slice(0, 280));
+  const otherMarketing = await page.ev("(function(){return fetch('/api/rep-marketing?repId='+" +
+    "encodeURIComponent(" + JSON.stringify(repTwoId) + "))" +
+    ".then(function(r){return r.json().then(function(b){return {status:r.status,permission:b&&b.permission};});});})()");
+  ok(label + ": another representative's marketing is refused to the representative with 403 records:own",
+    otherMarketing && otherMarketing.status === 403 &&
+    otherMarketing.permission === "records:own", JSON.stringify(otherMarketing).slice(0, 160));
+  await page.shot("reps-marketing-" + viewport.name);
   await page.shot("reps-dashboard-" + viewport.name);
   /* Three refusals are asked for on purpose: the country that is not two
-     letters (400) and the dashboard of another representative (403) are logged
-     by the browser as failed loads; every other error is a fault. */
+     letters (400), the dashboard of another representative (403) and the
+     marketing of another representative (403) are logged by the browser as
+     failed loads; every other error is a fault. */
   const stray = page.errors.filter(function (one) {
     return one.indexOf("migration-status") === -1 && one.indexOf("country=UAE") === -1 &&
-      one.indexOf("/api/rep-dashboard?repId=") === -1;
+      one.indexOf("/api/rep-dashboard?repId=") === -1 &&
+      one.indexOf("/api/rep-marketing?repId=") === -1;
   });
   ok(label + ": no console error and no uncaught exception on the representatives pages",
     stray.length === 0, stray.join(" | ").slice(0, 320));

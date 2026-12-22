@@ -3321,6 +3321,73 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the marketing of a representative: its campaigns at its own cost, the
+     costs of a campaign, and the local market invitations under an alias only
+     (server/repmarketing.js). A representative records its own only; the owner
+     names the representative it records for; the public reads the invitations
+     under the alias alone, with no direct contact. Nothing is paid here. ---- */
+  if (pathname === "/api/rep-marketing") {
+    const actor = personOf(req);
+    if (req.method === "GET") {
+      if (!reads(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in first" });
+        return;
+      }
+      if (refuses(req, res, "rep:read")) return;
+      try {
+        const listed = { who: actor,
+          repId: String(url.searchParams.get("repId") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          channel: String(url.searchParams.get("channel") || "").trim() };
+        const listedOut = await store.repMarketingList(listed);
+        sendJSON(res, listedOut.ok ? 200 : (listedOut.status || 400), listedOut);
+      } catch (err) {
+        console.error("[irx] the representative marketing could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the representative marketing could not be read" });
+      }
+      return;
+    }
+    if (req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    let body = null;
+    try {
+      const raw = await readBody(req);
+      body = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const action = String((body && body.action) || "");
+    const shared = Object.assign({}, body, { who: actor });
+    try {
+      let made = null;
+      if (action === "create") {
+        if (refuses(req, res, "records:write")) return;
+        made = await store.repMarketingCreate(shared);
+      } else if (action === "cost") {
+        if (refuses(req, res, "records:write")) return;
+        made = await store.repMarketingCost(shared);
+      } else if (action === "invite") {
+        if (refuses(req, res, "records:write")) return;
+        made = await store.repMarketingInvite(shared);
+      } else {
+        sendJSON(res, 400, { ok: false, error: "action must be create, cost or invite" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
+    } catch (err) {
+      console.error("[irx] the representative marketing could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the representative marketing could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the service requests: a quote asked of a provider, approved by a person
      before anything is sent, and queued through the one outbox. A representative
      reads its own requests; the owner reads them all and approves them. ---- */
@@ -4116,6 +4183,28 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the provider profile could not be read:", err.message);
       sendJSON(res, 500, { ok: false, error: "the provider profile could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the public list of the representatives' local market invitations: an
+     allow-list read without a session — the alias, the country, the region, the
+     product, the status and the day of each, and never the company, its
+     contact, an e-mail, a phone, the representative or the campaign title. ---- */
+  if (pathname === "/api/public/rep-invites") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    try {
+      const found = await store.repMarketingPublic({
+        country: String(url.searchParams.get("country") || "").trim(),
+        product: String(url.searchParams.get("product") || "").trim()
+      });
+      sendJSON(res, found.ok ? 200 : (found.status || 400), found);
+    } catch (err) {
+      console.error("[irx] the local market invitations could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the local market invitations could not be read" });
     }
     return;
   }
