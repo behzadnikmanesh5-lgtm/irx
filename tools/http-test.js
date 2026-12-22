@@ -2464,7 +2464,7 @@ async function ownerListsTest() {
        shipments, the meetings, the duplicate check and the invoices — read and
        changed by the account that owns the row only. Two accounts with the same
        display name are two people: the stable account id is the key. ---- */
-    const sameOne = await account("lists.same.one@example.com", "Same Name Sales", "REP-SAME-ONE");
+    const sameOne = await account("lists.same.one@example.com", "Same Name Sales");
     const sameTwo = await account("lists.same.two@example.com", "Same Name Sales");
     ok("two accounts with the same display name sign in with their own ids",
       Boolean(sameOne.cookie) && Boolean(sameTwo.cookie) && Boolean(sameOne.id) &&
@@ -10087,12 +10087,12 @@ async function repsTest() {
     }
     const dashAssigned = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
       body: JSON.stringify({ action: "assign", id: dashRepId, kind: "customer",
-        recordId: "BUY-000001", title: "Nordhandel" }) });
+        recordId: "BUY-000002", title: "Gulf Foods" }) });
     const dashMission = await askR("/api/reps", { method: "POST", headers: ownerHeaders,
       body: JSON.stringify({ action: "assign", id: dashRepId, kind: "mission",
         recordId: "MS-000001", title: "Visit Hamburg" }) });
     const dashCase = await askR("/api/action", { method: "POST", headers: ownerHeaders,
-      body: JSON.stringify({ type: "request-create", buyerId: "BUY-000001",
+      body: JSON.stringify({ type: "request-create", buyerId: "BUY-000002",
         product: "Pistachios", qty: 10, incoterm: "CIF", destCountry: "DE",
         path: "export", requestId: "rep-dash-case" }) });
     const dashCaseId = String((dashCase.body && dashCase.body.id) || "");
@@ -10136,8 +10136,8 @@ async function repsTest() {
       ownDash.body.scope === "own" && ownDash.body.repId === dashRepId &&
       ownDash.body.record && ownDash.body.record.id === dashRepId &&
       ownDash.body.record.country === "AE" && ownDash.body.record.region === "Gulf" &&
-      ownDash.body.customers.length === 1 && ownDash.body.customers[0].id === "BUY-000001" &&
-      ownDash.body.customers[0].stage === "negotiation" &&
+      ownDash.body.customers.length === 1 && ownDash.body.customers[0].id === "BUY-000002" &&
+      ownDash.body.customers[0].stage === "quoted" &&
       ownDash.body.customers[0].verified === true &&
       ownDash.body.missions.length === 1 && ownDash.body.missions[0].id === "MS-000001" &&
       ownDash.body.opportunities.some(function (one) { return one.id === dashCaseId; }) &&

@@ -59,7 +59,7 @@ function headers(cookie) {
   return { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
 }
 
-async function inviteAccount(ownerCookie, name, email, role, intakeId, extra) {
+async function inviteAccount(ownerCookie, name, email, role, intakeId, extra, forward) {
   const invited = await ask("/api/accounts", { method: "POST",
     headers: headers(ownerCookie),
     body: JSON.stringify(Object.assign({ action: "invite", name: name, email: email,
@@ -68,7 +68,8 @@ async function inviteAccount(ownerCookie, name, email, role, intakeId, extra) {
     return { invited: invited, signed: null };
   }
   await ask("/api/accounts/accept", { method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: Object.assign({ "content-type": "application/json" },
+      forward ? { "x-forwarded-for": forward } : {}),
     body: JSON.stringify({ token: invited.body.token, password: PASS }) });
   const signed = await login(email, PASS);
   return { invited: invited, signed: signed, cookie: signed.cookie };
@@ -2676,14 +2677,19 @@ async function repsScenario(page, viewport, ownerCookie) {
 
   /* The account invited for this representative's repId: it signs in on the
      page, opens its own dashboard, and never sees the second representative,
-     though a search names it and another dashboard is asked for. */
+     though a search names it and another dashboard is asked for. The accept
+     shares the hourly allowance of the public forms, so this scenario asks
+     from its own forwarded address, as the other forms keep theirs. */
   const repEmail = "browser.rep.acct." + suffix + "@example.com";
   const repAccount = await inviteAccount(ownerCookie, "Browser Rep Account " + suffix,
-    repEmail, "sales", "", { repId: repOneId });
+    repEmail, "sales", "", { repId: repOneId }, "203.0.113.81");
   ok(label + ": an account is invited for the representative's own repId",
     repAccount && repAccount.invited && repAccount.invited.status === 200 &&
     repAccount.signed && repAccount.signed.status === 200,
-    JSON.stringify(repAccount && repAccount.invited && repAccount.invited.body || {}).slice(0, 200));
+    JSON.stringify({ invited: repAccount && repAccount.invited && repAccount.invited.status,
+      signed: repAccount && repAccount.signed && repAccount.signed.status,
+      error: (repAccount && repAccount.signed && repAccount.signed.body &&
+        repAccount.signed.body.error) || "" }).slice(0, 200));
   if (!repAccount || !repAccount.cookie) return;
   const repLogin = await page.ev("(function(){return fetch('/api/auth/login',{method:'POST'," +
     "headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
