@@ -2713,7 +2713,8 @@ async function main() {
       pgR80Campaign.body.campaign.id) || "");
     const pgR80Cost = await ask(port2, "/api/rep-marketing", { method: "POST",
       headers: headers(owner2.cookie),
-      body: JSON.stringify({ action: "cost", campaignId: pgR80CampaignId, amount: 1200,
+      body: JSON.stringify({ action: "cost", repId: pgR80RepId,
+        campaignId: pgR80CampaignId, amount: 1200,
         currency: "EUR", day: "2026-12-24", reference: "PG flow print" }) });
     const pgR80Invite = await ask(port2, "/api/rep-marketing", { method: "POST",
       headers: headers(owner2.cookie),
