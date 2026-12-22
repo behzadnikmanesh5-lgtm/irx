@@ -22,6 +22,9 @@
   .row+.row{margin-top:8px}
   .card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:9px;
     background:rgba(255,255,255,.02)}
+  html,body{overflow-x:hidden;max-width:100%}
+  .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  th,td{overflow-wrap:anywhere}
   .name{font-weight:600}
   small{color:var(--muted);font-size:.74rem}
   .pill{font-size:.66rem;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
@@ -284,8 +287,8 @@ function renderServices() {
       "<small>" + esc(one.requestId || "—") + " · " + esc(one.quantity + " " + one.unit) +
       " · " + esc(one.currency) + " · " + esc(one.channel) +
       (one.approvedBy ? " · approved by " + esc(one.approvedBy) : "") + "</small>" +
-      (answers ? "<table style=\"margin-top:7px\"><thead><tr><th>provider</th><th>price</th>" +
-        "<th>days</th><th></th></tr></thead><tbody>" + answers + "</tbody></table>" : "") +
+      (answers ? "<div class='scroll'><table style=\"margin-top:7px\"><thead><tr><th>provider</th><th>price</th>" +
+        "<th>days</th><th></th></tr></thead><tbody>" + answers + "</tbody></table></div>" : "") +
       '<div class="row" style="margin-top:7px">' + actions + "</div>" +
       (one.awarded ? "<small>برنده / awarded: " + esc(one.awarded.provider) + " — " +
         esc(one.awarded.reason) + "</small>" : "") + "</div>";

@@ -28,6 +28,8 @@
   .row+.row{margin-top:8px}
   .card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:9px;background:rgba(255,255,255,.02)}
   .card:last-child{margin-bottom:0}
+  html,body{overflow-x:hidden;max-width:100%}
+  .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .name{font-weight:600}
   small{color:var(--muted);font-size:.74rem}
   .pill{font-size:.66rem;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
@@ -44,7 +46,7 @@
   .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
   @media (max-width:520px){.grid,.grid3{grid-template-columns:1fr}}
   table{width:100%;border-collapse:collapse;font-size:.8rem}
-  th,td{text-align:start;padding:6px 4px;border-bottom:1px solid var(--line)}
+  th,td{text-align:start;padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
   th{color:var(--muted);font-weight:500;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
   #note{font-size:.78rem;color:var(--red);min-height:18px}
   #ok{font-size:.78rem;color:var(--green);min-height:18px}
@@ -342,7 +344,7 @@
       el("offers").innerHTML = "<small>هنوز پیشنهادی ثبت نشده / no offer yet</small>";
       return;
     }
-    el("offers").innerHTML = "<table><thead><tr><th>offer</th><th>supplier</th><th>price</th>" +
+    el("offers").innerHTML = "<div class='scroll'><table><thead><tr><th>offer</th><th>supplier</th><th>price</th>" +
       "<th>v</th><th>status</th><th></th></tr></thead><tbody>" + list.map(function (one) {
         return "<tr><td>" + one.no + "</td><td>" + supplierName(one.supplierId) + "</td>" +
           '<td class="money">' + money(one.price, one.currency) + "</td><td>" + one.version + "</td>" +
@@ -350,7 +352,7 @@
           '<td><button class="ghost" data-revise="' + one.id + '">بازنگری</button> ' +
           (one.status === "withdrawn" ? "" :
             '<button class="ghost" data-withdraw="' + one.id + '">پس گرفتن</button>') + "</td></tr>";
-      }).join("") + "</tbody></table>";
+      }).join("") + "</tbody></table></div>";
   }
 
   /* The deal a case already has: one per case, named after the case it was made
@@ -391,7 +393,7 @@
       return;
     }
     el("compare").innerHTML = head +
-      "<table><thead><tr><th>#</th><th>supplier</th><th>total</th><th>why</th>" +
+      "<div class='scroll'><table><thead><tr><th>#</th><th>supplier</th><th>total</th><th>why</th>" +
       "<th></th></tr></thead><tbody>" + list.map(function (one) {
         var offer = offerById(one.id) || {};
         var who = esc(supplierName(offer.supplierId || one.supplierId));
@@ -411,7 +413,7 @@
           "</td><td>" +
           '<button class="ghost" data-deal="' + esc(one.id) + '">معامله / deal</button>' +
           "</td></tr>";
-      }).join("") + "</tbody></table>";
+      }).join("") + "</tbody></table></div>";
   }
 
   /* The road a deal walks, the step it stands on, and the one it may move to:
@@ -524,8 +526,8 @@
         (auction.status === "running" ? "بسته می‌شود: " + when(auction.closesAt) : "") + "</small></div>" +
         "<small>" + (auction.qty || "") + " " + (auction.unit || "") + " · " + auction.currency +
         " · " + bids.length + " bid(s) · " + accepted.length + " supplier(s) ready</small>" +
-        (peopleRows ? "<table style=\"margin-top:8px\"><thead><tr><th>supplier</th><th>rules</th>" +
-          "<th></th></tr></thead><tbody>" + peopleRows + "</tbody></table>" : "") +
+        (peopleRows ? "<div class='scroll'><table style=\"margin-top:8px\"><thead><tr><th>supplier</th><th>rules</th>" +
+          "<th></th></tr></thead><tbody>" + peopleRows + "</tbody></table></div>" : "") +
         '<div class="row" style="margin-top:7px">' +
         (spare.length ? '<select data-invitee="' + auction.id + '">' + inviteOptions + "</select>" +
           '<button class="ghost" data-invite="' + auction.id + '">دعوت / Invite</button>' : "") +
@@ -534,8 +536,8 @@
         (auction.status === "running"
           ? '<button class="ghost" data-close="' + auction.id + '">بستن دور / Close</button>' : "") +
         "</div>" +
-        (bidRows ? "<table style=\"margin-top:8px\"><thead><tr><th>supplier</th><th>پیشنهاد</th>" +
-          "<th>v</th><th>status</th><th></th></tr></thead><tbody>" + bidRows + "</tbody></table>" : "") +
+        (bidRows ? "<div class='scroll'><table style=\"margin-top:8px\"><thead><tr><th>supplier</th><th>پیشنهاد</th>" +
+          "<th>v</th><th>status</th><th></th></tr></thead><tbody>" + bidRows + "</tbody></table></div>" : "") +
         bidForm +
         (auction.chosenBidId ? '<div class="row" style="margin-top:7px">' +
           chip("برنده: " + supplierName(bidSupplier(auction.chosenBidId)), "done") +
@@ -554,13 +556,13 @@
       el("audit").innerHTML = "<small>هنوز رویدادی نیست / no audit entry yet</small>";
       return;
     }
-    el("audit").innerHTML = "<table><thead><tr><th>when</th><th>action</th><th>record</th><th>note</th></tr></thead><tbody>" +
+    el("audit").innerHTML = "<div class='scroll'><table><thead><tr><th>when</th><th>action</th><th>record</th><th>note</th></tr></thead><tbody>" +
       rows.slice(0, 25).map(function (one) {
         return "<tr><td><small>" + (one.at ? String(one.at).slice(0, 19).replace("T", " ") : "") + "</small></td>" +
           "<td><small>" + (one.action || "") + "</small></td>" +
           "<td><small>" + (one.table || "") + (one.recordId ? " · " + one.recordId : "") + "</small></td>" +
           "<td><small>" + (one.note || "") + "</small></td></tr>";
-      }).join("") + "</tbody></table>";
+      }).join("") + "</tbody></table></div>";
   }
 
   /* The case of the request that is open: where it stands on the seventeen steps,
@@ -612,8 +614,8 @@
         " (" + esc(road.next) + ")</small></div>" : "") +
       "<div><small>" + num(road.tasks ? road.tasks.open : 0) + " پیگیری باز / open follow-up(s)</small></div></div>" +
       "<div class='card'><div class='name' style='margin-bottom:6px'>پیگیری‌ها / Follow-ups</div>" +
-      (rows ? "<table><thead><tr><th>خط / line</th><th>سررسید / due</th><th>وضعیت / state</th>" +
-        "<th></th></tr></thead><tbody>" + rows + "</tbody></table>"
+      (rows ? "<div class='scroll'><table><thead><tr><th>خط / line</th><th>سررسید / due</th><th>وضعیت / state</th>" +
+        "<th></th></tr></thead><tbody>" + rows + "</tbody></table></div>"
         : "<small>پیگیری بازی نیست / no follow-up yet</small>") + "</div>";
   }
 

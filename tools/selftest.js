@@ -10289,6 +10289,112 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the mobile-first layout, the collapsible navigation, the one dashboard
+   and the unified management tools: the pages, the dictionary in both
+   languages and the one table the hub reads (rows 209, 218, 219, 225, 226) ---- */
+(function () {
+  let where = "pages";
+  try {
+    const root = nodePath.join(__dirname, "..");
+    const read = function (name) { return fs.readFileSync(nodePath.join(root, name), "utf8"); };
+    const command = read("irx-command.html");
+    const stub = read("irx.html");
+    const board = read("irx-board.html");
+
+    where = "one dashboard";
+    ok("the old board and the old page are redirect stubs to the one command centre",
+      stub.indexOf("url=irx-command.html") > 0 && stub.indexOf('href="irx-command.html"') > 0 &&
+      board.indexOf("url=irx-command.html") > 0 && board.indexOf('href="irx-command.html"') > 0 &&
+      board.length > 120);
+    const roots = fs.readdirSync(root).filter(function (name) {
+      return /\.html$/i.test(name) && name !== "irx-board.html" && name !== "irx.html";
+    });
+    const linkedOld = roots.filter(function (name) {
+      const text = read(name);
+      return text.indexOf("irx-board.html") >= 0 ||
+        /(?:href|src)\s*=\s*["'][^"']*irx\.html["']/.test(text);
+    });
+    ok("no page links to the two retired dashboards", linkedOld.length === 0, linkedOld.join(", "));
+    ok("the command page holds the one dashboard and the management tools hub",
+      command.indexOf("VIEWS.dashboard = function ()") > 0 &&
+      command.indexOf("VIEWS.mngTools = function ()") > 0);
+
+    where = "two main panels";
+    ok("the dashboard marks its two main panels",
+      (command.match(/panel dash-main/g) || []).length === 2);
+    ok("the phone arrangement hides the wide dashboard panels on any screen",
+      command.indexOf('html[data-device="mobile"] .dash-wide') > 0 &&
+      command.indexOf('html[data-device="mobile"] .dash-charts') > 0 &&
+      command.indexOf('html[data-device="mobile"] .dash-comm') > 0 &&
+      command.indexOf('html[data-device="mobile"] .dash-strip') > 0);
+
+    where = "navigation";
+    ok("the navigation sections open and close with their own state",
+      command.indexOf("function closedGroup(key)") > 0 &&
+      command.indexOf("function isPhoneLayout()") > 0 &&
+      command.indexOf("aria-expanded=") > 0 &&
+      command.indexOf("open[key] = closedGroup(key);") > 0);
+    ok("the drawer closes on the page a link opens",
+      command.indexOf('document.body.classList.remove("nav-open");') > 0 &&
+      command.indexOf('window.addEventListener("hashchange", function () {') > 0);
+    ok("the management tools sit in one group of the navigation",
+      command.indexOf('["gManagement", [["mngTools", 0]]]') > 0 &&
+      command.indexOf('group[0] !== "gManagement"') > 0);
+
+    where = "dictionary";
+    const start = command.indexOf("  var T = {");
+    const end = command.indexOf("  function t(key) {", start);
+    const dict = vm.runInNewContext(command.slice(start, end) + "\n;({ en: T.en, fa: T.fa });", {});
+    const used = {};
+    const pattern = /\bt\("([A-Za-z0-9_]+)"\)/g;
+    let found = pattern.exec(command);
+    while (found) { used[found[1]] = true; found = pattern.exec(command); }
+    const navStart = command.indexOf("  var NAV = [");
+    const navEnd = command.indexOf("  var ICON = {", navStart);
+    const nav = vm.runInNewContext(command.slice(navStart, navEnd) + "\n;NAV;", {});
+    const dynamic = {};
+    (nav || []).forEach(function (group) {
+      dynamic[group[0]] = true;
+      group[1].forEach(function (item) { dynamic[item[0]] = true; });
+    });
+    const wanted = Object.keys(used).concat(Object.keys(dynamic)).filter(function (key, at, all) {
+      return all.indexOf(key) === at;
+    });
+    const missingEn = wanted.filter(function (key) {
+      return typeof dict.en[key] !== "string" || !dict.en[key].trim();
+    });
+    ok("every word the page asks for is in the English dictionary", missingEn.length === 0,
+      missingEn.slice(0, 30).join(", "));
+    const missingFa = wanted.filter(function (key) {
+      return typeof dict.fa[key] !== "string" || !dict.fa[key].trim();
+    });
+    ok("every word the page asks for is in the Persian dictionary", missingFa.length === 0,
+      missingFa.slice(0, 30).join(", "));
+    const onlyEn = Object.keys(dict.en).filter(function (key) {
+      return typeof dict.fa[key] !== "string" || !dict.fa[key].trim();
+    });
+    const onlyFa = Object.keys(dict.fa).filter(function (key) {
+      return typeof dict.en[key] !== "string" || !dict.en[key].trim();
+    });
+    ok("both dictionaries carry the same words", onlyEn.length === 0 && onlyFa.length === 0,
+      "en only: " + onlyEn.slice(0, 20).join(", ") + " | fa only: " + onlyFa.slice(0, 20).join(", "));
+
+    where = "the other owner screens";
+    ["irx-trade.html", "irx-cost.html", "irx-reps.html"].forEach(function (name) {
+      const text = read(name);
+      ok(name + " wraps its tables in a scroll box", text.indexOf("class='scroll'") > 0 &&
+        text.indexOf(".scroll{overflow-x:auto") > 0);
+    });
+    ["irx-trade.html", "irx-cost.html", "irx-reps.html", "irx-accounts.html",
+      "irx-db.html"].forEach(function (name) {
+      const text = read(name);
+      ok(name + " keeps its page inside the screen", text.indexOf("overflow-x:hidden") > 0);
+    });
+  } catch (err) {
+    ok("the layout rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

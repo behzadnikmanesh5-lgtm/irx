@@ -2103,6 +2103,277 @@ async function roomsScenario(page, viewport) {
   await cleanErrors(page, label);
 }
 
+/* Every view of the command centre, by its own key: the layout sweep opens
+   each of them in both languages and both sizes and measures the page. */
+const COMMAND_VIEWS = ["mngTools", "dashboard", "today", "map", "aiStatus", "deals",
+  "buyers", "parties", "suppliers", "sanctions", "rfqs", "matching", "tools",
+  "logistics", "services", "risk", "contracts", "negotiations", "disclosure",
+  "documents", "inbox", "messaging", "contacts", "tickets", "emailMgmt",
+  "notifications", "tasks", "notes", "followup", "products", "listings", "paths",
+  "market", "globalResearch", "opportunities", "competitors", "priceIntel",
+  "tradeData", "users", "finance", "collections", "exportCost", "reports",
+  "analytics", "repStatus", "audit", "ai", "discovery", "aiFinder", "growthEngine",
+  "aiResearch", "aiAutomation", "knowledge", "settings", "integrations",
+  "readiness", "database", "security", "aiSettings", "trash", "logs"];
+
+/* One pass over every command view in the language on screen: each view
+   renders with its own label and none of them is wider than the screen. */
+async function sweepCommandViews(page, label, tag) {
+  const rows = await page.ev("(async function(){var views=" + JSON.stringify(COMMAND_VIEWS) + ";" +
+    "function wait(ms){return new Promise(function(r){setTimeout(r,ms);});}" +
+    "var out=[];for(var i=0;i<views.length;i++){" +
+    "location.hash='#/'+views[i];await wait(50);" +
+    "var v=document.getElementById('view');var h=v?v.querySelector('.title h1'):null;" +
+    "out.push({view:views[i],len:v?String(v.textContent||'').trim().length:0," +
+    "head:h?String(h.textContent||'').trim():''," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+    "inner:window.innerWidth});}" +
+    "location.hash='#/';await wait(80);return out;})()");
+  const list = Array.isArray(rows) ? rows : [];
+  const bad = list.filter(function (one) {
+    return one.len < 2 || one.width > one.inner + 1 || one.bodyW > one.inner + 1;
+  });
+  ok(label + ": every command view " + tag + " renders with no horizontal overflow",
+    list.length === COMMAND_VIEWS.length && bad.length === 0,
+    JSON.stringify(bad).slice(0, 420));
+  const raw = list.filter(function (one) {
+    return !one.head || one.head === one.view;
+  });
+  ok(label + ": every command view " + tag + " shows its own label, never the raw key",
+    list.length === COMMAND_VIEWS.length && raw.length === 0,
+    JSON.stringify(raw.map(function (one) { return one.view + "=" + one.head; })).slice(0, 320));
+  return list;
+}
+
+/* The mobile-first layout, the collapsible navigation and the unified
+   management tools, measured in the real browser: one dashboard of two main
+   panels, the drawer's sections closed until opened, the appearance switch
+   (Auto, Phone, Laptop) leaving the page with no overflow, every important
+   screen in both sizes and both languages, and the forms that still work
+   after the language and appearance switches. */
+async function layoutScenario(page, viewport) {
+  const label = "layout/" + viewport.name;
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-command.html");
+  ok(label + ": the command page loads for the layout checks", opened &&
+    await page.waitFor("document.getElementById('p') !== null", 8000));
+  await wait(150);
+  page.errors.length = 0;
+  await page.setValue("#p", OWNER_PASS);
+  await page.submit("#f");
+  const ready = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
+  ok(label + ": the owner signs in before the layout checks", ready);
+  if (!ready) return;
+  const shape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "function shown(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+    "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+    "var panels=Array.prototype.filter.call(v.querySelectorAll('.panel'),shown);" +
+    "var main=Array.prototype.filter.call(v.querySelectorAll('.dash-main'),shown);" +
+    "var first=main[0]?Math.round(main[0].getBoundingClientRect().top):-1;" +
+    "var second=main[1]?Math.round(main[1].getBoundingClientRect().top):-1;" +
+    "var k=document.querySelector('#view .kpis');" +
+    "var cols=k?String(getComputedStyle(k).gridTemplateColumns||'').split(' ').filter(Boolean).length:0;" +
+    "var wide=Array.prototype.filter.call(v.querySelectorAll('.dash-wide,.dash-charts,.dash-comm,.dash-strip'),shown).length;" +
+    "return {panels:panels.length,main:main.length,first:first,second:second,wide:wide," +
+    "kpiCols:cols,width:document.documentElement.scrollWidth,inner:window.innerWidth," +
+    "bodyW:document.body.scrollWidth,device:document.documentElement.getAttribute('data-device')};})()");
+  ok(label + ": the dashboard is one dashboard of two main panels",
+    shape && shape.main === 2 && shape.first >= 0 && shape.second > shape.first &&
+    shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1, JSON.stringify(shape));
+  if (viewport.name === "phone") {
+    ok(label + ": the phone dashboard shows only its two main panels, stacked, with two cards per row",
+      shape && shape.panels === 2 && shape.wide === 0 && shape.kpiCols <= 2 &&
+      shape.device === "mobile", JSON.stringify(shape));
+  } else {
+    ok(label + ": the desk dashboard shows the wide arrangement beside the two main panels",
+      shape && shape.panels >= 6 && shape.wide >= 4 && shape.kpiCols === 5 &&
+      shape.device === "laptop", JSON.stringify(shape));
+  }
+  /* The navigation: sections that open and close with their own state; the
+     phone drawer starts with its sections closed except the page it stands
+     in, the desk rail with every section open. */
+  const navShape = await page.ev("(function(){var nav=document.getElementById('nav');" +
+    "function groups(){return document.querySelectorAll('#nav [data-group]');}" +
+    "function links(){return document.querySelectorAll('#nav .link').length;}" +
+    "var all=groups();var closed=0;for(var i=0;i<all.length;i++){if(all[i].getAttribute('aria-expanded')==='false')closed+=1;}" +
+    "var before=links();var first=all[0];var after1=null;var aria1=null;var after2=null;" +
+    "if(first){first.click();after1=links();aria1=document.querySelector('#nav [data-group]').getAttribute('aria-expanded');" +
+    "document.querySelector('#nav [data-group]').click();after2=links();}" +
+    "return {groups:all.length,closed:closed,links:before,after1:after1,after2:after2,aria1:aria1};})()");
+  ok(label + ": the navigation sections open and close with their own state",
+    navShape && navShape.groups >= 15 && navShape.after1 !== navShape.links &&
+    navShape.aria1 === (viewport.name === "phone" ? "true" : "false") &&
+    navShape.after2 === navShape.links, JSON.stringify(navShape));
+  if (viewport.name === "phone") {
+    ok(label + ": the phone drawer starts with its sections closed except the page it stands in",
+      navShape && navShape.closed >= 10 && navShape.links <= 6, JSON.stringify(navShape));
+  } else {
+    ok(label + ": the desk rail starts with every section open",
+      navShape && navShape.closed === 0 && navShape.links >= 40, JSON.stringify(navShape));
+  }
+  /* The appearance switch: choosing the phone arrangement on a wide screen
+     gives the two-panel dashboard, choosing the laptop one on a phone keeps
+     the page inside the screen, and Auto returns each to its own. */
+  if (viewport.name === "phone") {
+    await page.click("[data-device-set='laptop']");
+    const laptop = await page.waitFor("document.documentElement.getAttribute('data-device') === 'laptop'", 4000);
+    const lapShape = await page.ev("(function(){return {width:document.documentElement.scrollWidth," +
+      "bodyW:document.body.scrollWidth,inner:window.innerWidth," +
+      "device:document.documentElement.getAttribute('data-device')};})()");
+    ok(label + ": the laptop appearance on a phone keeps the page without overflow",
+      laptop && lapShape && lapShape.device === "laptop" &&
+      lapShape.width <= lapShape.inner + 1 && lapShape.bodyW <= lapShape.inner + 1,
+      JSON.stringify(lapShape));
+    await page.click("[data-device-set='auto']");
+    const autoBack = await page.waitFor("document.documentElement.getAttribute('data-device') === 'mobile'", 4000);
+    ok(label + ": the automatic appearance returns the phone to its own arrangement", autoBack === true);
+  } else {
+    await page.click("[data-device-set='mobile']");
+    const mobileOn = await page.waitFor("document.documentElement.getAttribute('data-device') === 'mobile'", 4000);
+    const mobShape = await page.ev("(function(){var v=document.getElementById('view');" +
+      "function shown(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+      "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+      "return {panels:Array.prototype.filter.call(v.querySelectorAll('.panel'),shown).length," +
+      "main:Array.prototype.filter.call(v.querySelectorAll('.dash-main'),shown).length," +
+      "device:document.documentElement.getAttribute('data-device')," +
+      "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
+    ok(label + ": the phone appearance on a wide screen gives the two-panel dashboard without overflow",
+      mobileOn && mobShape && mobShape.device === "mobile" && mobShape.panels === 2 &&
+      mobShape.main === 2 && mobShape.width <= mobShape.inner + 1 &&
+      mobShape.bodyW <= mobShape.inner + 1, JSON.stringify(mobShape));
+    await page.click("[data-device-set='auto']");
+    const autoBack = await page.waitFor("document.documentElement.getAttribute('data-device') === 'laptop'", 4000);
+    ok(label + ": the automatic appearance returns the desk to its own arrangement", autoBack === true);
+  }
+  /* The hub of the management tools: every section and every screen in one
+     place, read from the same table, in both languages. */
+  await page.ev("location.hash = '#/mngTools'");
+  const hubEn = await page.waitFor("document.getElementById('view').textContent.indexOf('Management tools') >= 0", 6000);
+  const hubShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {panels:v.querySelectorAll('.panel').length,links:v.querySelectorAll('a.btn').length," +
+    "desks:v.querySelectorAll(\"a.btn[href^='/irx-\']\").length," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the management tools hub lists every section and the owner's desks with no overflow",
+    hubEn && hubShape && hubShape.panels >= 15 && hubShape.links >= 60 &&
+    hubShape.desks === 5 && hubShape.width <= hubShape.inner + 1 &&
+    hubShape.bodyW <= hubShape.inner + 1, JSON.stringify(hubShape));
+  /* The English sweep: every command view opens with its label and fits. */
+  await sweepCommandViews(page, label, "in English");
+  /* The form that adds a buyer opens on the page, in English: its title and
+     its fields carry their names and the open sheet fits the screen. */
+  await page.ev("location.hash = '#/buyers'");
+  await page.waitFor("document.querySelector(\"#view [data-add='buyer']\") !== null", 6000);
+  await page.click("#view [data-add='buyer']");
+  const sheetEn = await page.waitFor("document.getElementById('modal').classList.contains('open') && " +
+    "document.querySelector('#sheet h3') !== null && " +
+    "document.querySelectorAll('#sheet .field input').length >= 4", 5000);
+  const sheetShape = await page.ev("(function(){var s=document.getElementById('sheet');" +
+    "var title=s.querySelector('h3');var labels=s.querySelectorAll('.field span');" +
+    "var named=true;for(var i=0;i<labels.length;i++){if(!String(labels[i].textContent||'').trim())named=false;}" +
+    "return {title:title?String(title.textContent||'').trim():'',fields:labels.length,named:named," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the add-buyer sheet opens in English with its title and named fields",
+    sheetEn && sheetShape && sheetShape.title === "Add Buyer" && sheetShape.fields >= 4 &&
+    sheetShape.named === true && sheetShape.width <= sheetShape.inner + 1 &&
+    sheetShape.bodyW <= sheetShape.inner + 1, JSON.stringify(sheetShape));
+  await page.click("#sheet [data-close]");
+  await page.waitFor("!document.getElementById('modal').classList.contains('open')", 4000);
+  /* The Persian switch: the dashboard stays RTL with no overflow, the drawer
+     and the pages keep their own words, and the hub and the add-buyer sheet
+     open in Persian. */
+  if (viewport.name === "phone") await page.click("#burger");
+  await page.click("#lang [data-lang='fa']");
+  const fa = await page.waitFor("document.documentElement.lang === 'fa'", 5000);
+  if (viewport.name === "phone") await page.click("#veil");
+  await wait(150);
+  const faShape = await page.ev("(function(){return {inner:window.innerWidth," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+    "dir:document.documentElement.dir,lang:document.documentElement.lang};})()");
+  ok(label + ": the Persian switch makes the command page RTL without overflow",
+    fa && faShape && faShape.dir === "rtl" && faShape.lang === "fa" &&
+    faShape.width <= faShape.inner + 1 && faShape.bodyW <= faShape.inner + 1,
+    JSON.stringify(faShape));
+  await page.ev("location.hash = '#/mngTools'");
+  const hubFa = await page.waitFor("document.getElementById('view').textContent.indexOf('ابزارهای مدیریتی') >= 0", 6000);
+  const hubFaShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {panels:v.querySelectorAll('.panel').length,links:v.querySelectorAll('a.btn').length," +
+    "desks:v.querySelectorAll(\"a.btn[href^='/irx-\']\").length," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the management tools hub is in Persian and lists every section with no overflow",
+    hubFa && hubFaShape && hubFaShape.panels >= 15 && hubFaShape.links >= 60 &&
+    hubFaShape.desks === 5 && hubFaShape.width <= hubFaShape.inner + 1 &&
+    hubFaShape.bodyW <= hubFaShape.inner + 1, JSON.stringify(hubFaShape));
+  await sweepCommandViews(page, label, "in Persian");
+  /* The same form in Persian after the language switch: it still opens with
+     its Persian title and named fields, and the page never scrolls sideways. */
+  await page.ev("location.hash = '#/buyers'");
+  await page.waitFor("document.querySelector(\"#view [data-add='buyer']\") !== null", 6000);
+  await page.click("#view [data-add='buyer']");
+  const sheetFa = await page.waitFor("document.getElementById('modal').classList.contains('open') && " +
+    "document.querySelector('#sheet h3') !== null && " +
+    "document.querySelectorAll('#sheet .field input').length >= 4", 5000);
+  const sheetFaShape = await page.ev("(function(){var s=document.getElementById('sheet');" +
+    "var title=s.querySelector('h3');var labels=s.querySelectorAll('.field span');" +
+    "var named=true;for(var i=0;i<labels.length;i++){if(!String(labels[i].textContent||'').trim())named=false;}" +
+    "return {title:title?String(title.textContent||'').trim():'',fields:labels.length,named:named," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the add-buyer sheet opens in Persian after the language switch, with named fields and no overflow",
+    sheetFa && sheetFaShape && sheetFaShape.title === "افزودن خریدار" &&
+    sheetFaShape.fields >= 4 && sheetFaShape.named === true &&
+    sheetFaShape.width <= sheetFaShape.inner + 1 &&
+    sheetFaShape.bodyW <= sheetFaShape.inner + 1, JSON.stringify(sheetFaShape));
+  await page.click("#sheet [data-close]");
+  await page.waitFor("!document.getElementById('modal').classList.contains('open')", 4000);
+  /* The appearance switch in Persian: the phone arrangement on a desk and the
+     laptop one on a phone still fit, and the two main panels stay in place. */
+  if (viewport.name === "desktop") {
+    await page.ev("location.hash = '#/'");
+    await page.waitFor("document.querySelectorAll('#view .kpis .kpi').length >= 5", 6000);
+    await page.click("[data-device-set='mobile']");
+    await page.waitFor("document.documentElement.getAttribute('data-device') === 'mobile'", 4000);
+    const faMob = await page.ev("(function(){var v=document.getElementById('view');" +
+      "function shown(el){var r=el.getBoundingClientRect();var s=getComputedStyle(el);" +
+      "return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none';}" +
+      "return {panels:Array.prototype.filter.call(v.querySelectorAll('.panel'),shown).length," +
+      "main:Array.prototype.filter.call(v.querySelectorAll('.dash-main'),shown).length," +
+      "dir:document.documentElement.dir,width:document.documentElement.scrollWidth," +
+      "bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
+    ok(label + ": the Persian phone appearance on a desk keeps its two panels, RTL and no overflow",
+      faMob && faMob.dir === "rtl" && faMob.panels === 2 && faMob.main === 2 &&
+      faMob.width <= faMob.inner + 1 && faMob.bodyW <= faMob.inner + 1, JSON.stringify(faMob));
+    await page.click("[data-device-set='auto']");
+    await page.waitFor("document.documentElement.getAttribute('data-device') === 'laptop'", 4000);
+  }
+  await page.shot("layout-fa-" + viewport.name);
+  /* Back to English for the other pages: the choice follows the owner. */
+  if (viewport.name === "phone") await page.click("#burger");
+  await page.click("#lang [data-lang='en']");
+  await page.waitFor("document.documentElement.lang === 'en'", 5000);
+  if (viewport.name === "phone") await page.click("#veil");
+  await wait(120);
+  /* The other important screens: each opens with the signed-in owner, keeps
+     inside the screen in both sizes, and declares its viewport and title. */
+  const ownerScreens = [["/irx-trade.html", "trade core"], ["/irx-cost.html", "cost and price"],
+    ["/irx-reps.html", "representatives"], ["/irx-accounts.html", "accounts"],
+    ["/irx-db.html", "database"]];
+  for (const screen of ownerScreens) {
+    const went = await page.goto(screen[0]);
+    await wait(400);
+    const pageShape = await page.ev("(function(){return {inner:window.innerWidth," +
+      "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+      "viewport:Boolean(document.querySelector('meta[name=viewport]'))," +
+      "title:document.title,text:document.body?String(document.body.textContent||'').trim().length:0," +
+      "main:document.querySelectorAll('main').length};})()");
+    ok(label + ": the " + screen[1] + " page opens with its content, its viewport and no horizontal overflow",
+      went && pageShape && pageShape.main >= 1 && pageShape.text > 40 &&
+      pageShape.viewport === true && Boolean(pageShape.title) &&
+      pageShape.width <= pageShape.inner + 1 && pageShape.bodyW <= pageShape.inner + 1,
+      JSON.stringify(pageShape).slice(0, 300));
+  }
+  await cleanErrors(page, label);
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -2324,6 +2595,10 @@ async function main() {
       try {
         await contractDealScenario(pageNine, viewport, cdp);
       } finally { await pageNine.dispose(); }
+      const pageTen = await openPage(cdp, viewport);
+      try {
+        await layoutScenario(pageTen, viewport);
+      } finally { await pageTen.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();

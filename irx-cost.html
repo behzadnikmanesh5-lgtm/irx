@@ -23,6 +23,8 @@
   .row+.row{margin-top:8px}
   .card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:9px;
     background:rgba(255,255,255,.02)}
+  html,body{overflow-x:hidden;max-width:100%}
+  .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .name{font-weight:600}
   small{color:var(--muted);font-size:.74rem}
   .pill{font-size:.66rem;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
@@ -38,7 +40,7 @@
   .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
   @media (max-width:520px){.grid,.grid3{grid-template-columns:1fr}}
   table{width:100%;border-collapse:collapse;font-size:.8rem}
-  th,td{text-align:start;padding:6px 4px;border-bottom:1px solid var(--line)}
+  th,td{text-align:start;padding:6px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
   th{color:var(--muted);font-weight:500;font-size:.7rem}
   #note{font-size:.78rem;color:var(--red);min-height:18px}
   .money{font-variant-numeric:tabular-nums}
@@ -214,14 +216,14 @@ function renderRates(list) {
       "a conversion in another currency cannot be made without one.</small>";
     return;
   }
-  el("rates").innerHTML = "<table><thead><tr><th>from → to</th><th>rate</th><th>kind</th>" +
+  el("rates").innerHTML = "<div class='scroll'><table><thead><tr><th>from → to</th><th>rate</th><th>kind</th>" +
     "<th>source</th><th>expires</th></tr></thead><tbody>" + list.map(function (one) {
       return "<tr><td>" + esc(one.from) + " → " + esc(one.to) + "</td>" +
         '<td class="money">' + esc(one.rate) + "</td><td>" + esc(one.kind) + "</td>" +
         "<td><small>" + esc(one.source || "") + "</small></td>" +
         "<td><small>" + (one.expires ? new Date(Number(one.expires)).toLocaleString() : "—") +
         "</small></td></tr>";
-    }).join("") + "</tbody></table>";
+    }).join("") + "</tbody></table></div>";
 }
 
 function renderFile() {
@@ -262,7 +264,7 @@ function renderFile() {
         '<span class="money">' + money(margin.margin.value, margin.currency) + "</span></div>"
       : '<div class="row"><small>' + esc(margin.why || "") + "</small></div>") : "");
 
-  el("lines").innerHTML = "<table><thead><tr><th>ردیف</th><th>دسته</th><th>مبلغ</th>" +
+  el("lines").innerHTML = "<div class='scroll'><table><thead><tr><th>ردیف</th><th>دسته</th><th>مبلغ</th>" +
     "<th>معادل</th><th>وضعیت</th><th></th></tr></thead><tbody>" +
     (file.lines || []).map(function (one) {
       var kind = one.status === "verified" ? "ok" : (one.status === "estimated" ? "" : "bad");
@@ -277,7 +279,7 @@ function renderFile() {
         "<td>" + (one.status === "verified" ? "" :
           '<button class="ghost" data-verify="' + esc(one.id) + '">تأیید / verify</button>') +
         "</td></tr>";
-    }).join("") + "</tbody></table>";
+    }).join("") + "</tbody></table></div>";
 }
 
 function loadFile() {

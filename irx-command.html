@@ -399,6 +399,13 @@
     box-shadow:0 0 70px rgba(0,0,0,.6); }
   html[data-device="mobile"] .veil { display:none; }
   html[data-device="mobile"] body.nav-open .veil { display:block; }
+  /* The phone arrangement is one dashboard of two main panels on any screen:
+     the strip, the globe, the charts and the channel table are for the wide
+     arrangement, and each of them still has its own view. */
+  html[data-device="mobile"] .dash-wide,
+  html[data-device="mobile"] .dash-charts,
+  html[data-device="mobile"] .dash-comm,
+  html[data-device="mobile"] .dash-strip { display:none; }
   html[data-device="mobile"] .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
   html[data-device="mobile"] .maprow { grid-template-columns:minmax(0,1fr); }
   html[data-device="mobile"] .row3 { grid-template-columns:minmax(0,1fr); }
@@ -1489,7 +1496,16 @@
     repStatusPayable: "Payable", repStatusRep: "Representative", repStatusSide: "Side",
     repStatusMinor: "Approved share", repStatusDeal: "Deal", repStatusApproved: "Approved",
     repStatusNone: "No introduction is approved yet.",
-    repStatusGaps: "Records that could not be placed"
+    repStatusGaps: "Records that could not be placed",
+    /* The management tools in one place: the hub view and the owner's desks. */
+    mngTools: "Management tools",
+    mngToolsHint: "Every management tool and screen in one place: each section of the navigation with its own pages, and the owner's own desks beside them. Nothing is decided here; every link opens the page that holds its rule.",
+    mngScreens: "The owner's own desks",
+    mngTrade: "Trade core: case, offers, deal",
+    mngCost: "Cost and price",
+    mngReps: "Representatives and service requests",
+    mngAccounts: "Accounts and access",
+    mngPortal: "Buyer portal"
   });
   Object.assign(MORE.fa, {
     inbox: "صندوق ورودی", inboxLoad: "خواندن صندوق",
@@ -1525,7 +1541,15 @@
     repStatusPayable: "قابل پرداخت", repStatusRep: "نماینده", repStatusSide: "طرف",
     repStatusMinor: "سهم تأییدشده", repStatusDeal: "معامله", repStatusApproved: "تأیید",
     repStatusNone: "هنوز معرفی‌ای تأیید نشده است.",
-    repStatusGaps: "رکوردهایی که جای‌گذاری نشدند"
+    repStatusGaps: "رکوردهایی که جای‌گذاری نشدند",
+    mngTools: "ابزارهای مدیریتی",
+    mngToolsHint: "همهٔ ابزارها و صفحه‌های مدیریتی در یک جا: هر بخش ناوبری با صفحه‌های خودش، و میزهای خود مالک در کنارشان. اینجا هیچ قاعده‌ای تعیین نمی‌شود؛ هر پیوند همان صفحه‌ای را باز می‌کند که قاعدهٔ خود را نگه می‌دارد.",
+    mngScreens: "میزهای خود مالک",
+    mngTrade: "هستهٔ تجاری: پرونده، پیشنهاد، معامله",
+    mngCost: "هزینه و قیمت",
+    mngReps: "نمایندگان و استعلام خدمات",
+    mngAccounts: "حساب‌ها و دسترسی",
+    mngPortal: "درگاه خریدار"
   });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
@@ -2099,9 +2123,12 @@
     return prefix + "-" + ("000000" + (max + 1)).slice(-6);
   }
 
-  /* ---- the fifteen sections of the command center, and the phase that
-     completes each page: 0 is of this release. No page is listed twice. ---- */
+  /* ---- the sections of the command center, and the phase that completes each
+     page: 0 is of this release. No page is listed twice. ---- */
   var NAV = [
+    /* One door to every management tool and screen: the hub view lists all of
+       them from this same table, grouped by their own section. */
+    ["gManagement", [["mngTools", 0]]],
     ["gCommand", [["dashboard", 0], ["today", 0], ["map", 0], ["aiStatus", 0]]],
     ["gDealPipeline", [["deals", 0]]],
     ["gBuyer", [["buyers", 0], ["parties", 0]]],
@@ -2142,17 +2169,44 @@
     repStatus: "<circle cx='9' cy='8' r='3'/><path d='M3 20c0-3 3-5 6-5s6 2 6 5'/><path d='M17 9l2 2 3-4'/>",
     tools: "<path d='M4 7h16v12H4z'/><path d='M9 7V5h6v2'/><path d='M4 12h16'/>",
     analytics: "<path d='M4 18l5-6 4 3 6-8'/><path d='M4 20h16'/>",
+    mngTools: "<rect x='3' y='3' width='7' height='7' rx='1.6'/><rect x='14' y='3' width='7' height='7' rx='1.6'/><rect x='3' y='14' width='7' height='7' rx='1.6'/><rect x='14' y='14' width='7' height='7' rx='1.6'/>",
     more: "<circle cx='12' cy='12' r='7'/><path d='M12 8v8M8 12h8'/>"
   };
 
   var open = {};
   var toastTimer = 0;
 
+  /* The section of the navigation a view belongs to: one table, so a page and
+     its section can never disagree. */
+  function groupOf(view) {
+    var found = "";
+    NAV.forEach(function (group) {
+      group[1].forEach(function (item) { if (item[0] === view) found = group[0]; });
+    });
+    return found;
+  }
+
+  /* The phone arrangement is the drawer: its sections start closed except the
+     one the page stands in, so the drawer opens as a short list of sections
+     and not as sixty links. A desk shows the sections open. A tap opens or
+     closes a section on either, and the choice is kept while the page is
+     open. */
+  function isPhoneLayout() {
+    return document.documentElement.getAttribute("data-device") === "mobile";
+  }
+
+  function closedGroup(key) {
+    if (open[key] !== undefined) return open[key] === false;
+    if (!isPhoneLayout()) return false;
+    return groupOf(state.view) !== key;
+  }
+
   function renderNav() {
     var html = "";
     NAV.forEach(function (group) {
-      var closed = open[group[0]] === false;
-      html += "<button class='grp" + (closed ? " closed" : "") + "' data-group='" + group[0] + "'>" +
+      var closed = closedGroup(group[0]);
+      html += "<button class='grp" + (closed ? " closed" : "") + "' type='button' data-group='" +
+        group[0] + "' aria-expanded='" + (closed ? "false" : "true") + "'>" +
         "<svg viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M6 9l6 6 6-6'/></svg>" +
         "<span>" + esc(t(group[0])) + "</span></button>";
       if (closed) return;
@@ -2187,7 +2241,7 @@
     nav.querySelectorAll("[data-group]").forEach(function (button) {
       button.addEventListener("click", function () {
         var key = button.getAttribute("data-group");
-        open[key] = open[key] === false;
+        open[key] = closedGroup(key);
         renderNav();
       });
     });
@@ -2204,10 +2258,7 @@
   function crumbs() { return document.getElementById("view"); }
 
   function sectionOf(key) {
-    var found = "";
-    NAV.forEach(function (group) {
-      group[1].forEach(function (item) { if (item[0] === key) found = group[0]; });
-    });
+    var found = groupOf(key);
     return found ? t(found) : "";
   }
 
@@ -2627,7 +2678,7 @@
       kpi("b5", I_CHECK, num(dealsOpen), t("kpiDeals")) +
       "</section>" +
       /* This is a door to the one Action Center, not a second copy of its work. */
-      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) +
+      "<section class='panel dash-main'><div class='head'><h2>" + icon(I_CHECK) +
       esc(pick({ fa: "منتظر اقدام شما", en: "Waiting on you" })) +
       " <span class='tag blue'>" + num(todoTotal) + "</span>" +
       "<a class='btn mini' href='#/today'>" + esc(pick({ fa: "باز کن", en: "Open" })) +
@@ -2641,7 +2692,7 @@
             en: "Nothing is waiting on you" })) + "</p>") + "</section>" +
       /* The four screens that carry the trade chain: one tap from here, so none of
          them has to be typed into the address bar. */
-      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) +
+      "<section class='panel dash-main'><div class='head'><h2>" + icon(I_CHECK) +
       esc(pick({ fa: "هستهٔ تجاری و شبکه", en: "Trade core and the network" })) +
       "</h2></div><div class='chips'>" +
       "<a class='btn' href='/irx-trade.html'>" +
@@ -2696,6 +2747,31 @@
       esc(pick({ fa: "کانال", en: "Channel" })) + "</th><th>" +
       esc(pick({ fa: "وضعیت", en: "Status" })) + "</th><th></th></tr></thead><tbody>" +
       commRows(true) + "</tbody></table></div></section>";
+  };
+
+  /* The management tools in one place: every section of the navigation and its
+     screens, read from the same table, and the owner's own desks beside them.
+     Nothing is decided here; every link opens the page that holds its rule. */
+  VIEWS.mngTools = function () {
+    var sections = NAV.filter(function (group) {
+      return group[0] !== "gManagement";
+    }).map(function (group) {
+      return "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) +
+        esc(t(group[0])) + " <span class='tag'>" + num(group[1].length) + "</span></h2></div>" +
+        "<div class='chips'>" + group[1].map(function (item) {
+          return "<a class='btn' href='#/" + item[0] + "'>" + esc(t(item[0])) + "</a>";
+        }).join("") + "</div></section>";
+    }).join("");
+    var desks = [["/irx-trade.html", "mngTrade"], ["/irx-cost.html", "mngCost"],
+      ["/irx-reps.html", "mngReps"], ["/irx-accounts.html", "mngAccounts"],
+      ["/irx-portal.html", "mngPortal"]].map(function (desk) {
+      return "<a class='btn' href='" + desk[0] + "'>" + esc(t(desk[1])) + "</a>";
+    }).join("");
+    return pageHead("mngTools") +
+      "<p class='mut'>" + esc(t("mngToolsHint")) + "</p>" +
+      "<section class='panel'><div class='head'><h2>" + icon(I_CHECK) +
+      esc(t("mngScreens")) + "</h2></div><div class='chips'>" + desks + "</div></section>" +
+      sections;
   };
 
   VIEWS.buyers = function () {
@@ -8654,8 +8730,8 @@
 
     document.getElementById("view").innerHTML = (VIEWS[view] || plannedView)(view);
     if (document.getElementById("dbNote")) serverNote(SERVER.error);
-    renderNav();
     applyDevice();
+    renderNav();
 
     if (view === "dashboard" || view === "map") startGlobe();
     else stopGlobe();
@@ -9462,7 +9538,12 @@
         at: new Date().toISOString() });
       state.errors = state.errors.slice(0, 20);
     });
-    window.addEventListener("hashchange", render);
+    /* A link tapped in the drawer opens its page and closes the drawer, so the
+       page it opened is the one the owner sees. */
+    window.addEventListener("hashchange", function () {
+      document.body.classList.remove("nav-open");
+      render();
+    });
     var gateForm = document.getElementById("gateForm");
     if (gateForm) gateForm.addEventListener("submit", function (event) {
       event.preventDefault();
