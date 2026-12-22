@@ -2077,3 +2077,32 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۷۸ کامل (۸۶٫۶٪)، ۲۸ جزئی (۸٫۷٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. ردیف‌های تغییرکرده: **۱۹۵، ۱۹۶، ۲۰۱ و ۲۰۴** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۴۰ ردیف** (۱۶+۹+۶+۹)؛ S5 از ۹ به ۶ ردیف و S6 از ۱۱ به ۱۰ ردیف رسید. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
+
+
+
+## ۷۱. دور ۸۰ — رابط موبایل‌اول، ناوبری یکپارچه و یک داشبورد (ردیف‌های ۲۰۹، ۲۱۸، ۲۱۹، ۲۲۵ و ۲۲۶)
+
+### انتخاب مجموعه و دلیل آن
+
+پنج ردیف: سه داشبورد هم‌زمان سرو می‌شد (`irx.js`، `irx-board.html` و `irx-command.html`) و `irx-board.html` صفحه‌ای ثابت و بی‌پاسخ بود؛ ناوبری در تلفن همهٔ بخش‌ها را باز داشت؛ صفحه‌های مهم مالک سرریز افقی‌شان در تلفن آزموده نشده بود؛ و تغییر زبان/ظاهر بر فرم‌ها و جریان‌های مهم آزمودگی بصری نداشت.
+
+### پیاده‌سازی (Code)
+
+- `irx-board.html`: صفحهٔ «تغییر مسیر» به `irx-command.html` (همانند `irx.html`؛ `meta refresh` و پیوند) و هیچ پیوندی به دو داشبورد بازنشسته در صفحه‌های ریشه نیست.
+- `irx-command.html`: گروه `gManagement` با نمای `mngTools` در آغاز `NAV`؛ `ICON.mngTools`؛ برچسب‌های دوزبانه در `MORE.en`/`MORE.fa` (`mngTools`، `mngToolsHint`، `mngScreens`، `mngTrade`، `mngCost`، `mngReps`، `mngAccounts`، `mngPortal`، `readiness`، `lstPathAll`، `ctrAccept`)؛ `VIEWS.mngTools` که همهٔ بخش‌ها را از همان `NAV` می‌خواند (`NAV.filter`، بی‌تکرار) و پنج میز مالک را در یک پنل می‌آورد؛ `VIEWS.dashboard` دو پنل اصلی را با کلاس `dash-main` نشان می‌کند؛ CSS `html[data-device="mobile"] .dash-wide/.dash-charts/.dash-comm/.dash-strip { display:none; }`؛ `.head { flex-wrap:wrap; }`؛ `groupOf`/`isPhoneLayout`/`closedGroup` در `renderNav` با `aria-expanded` روی دکمهٔ هر بخش، آغاز بستهٔ بخش‌ها در تلفن جز بخش صفحهٔ کنونی، و بسته‌شدن کشو با `hashchange`؛ جا‌به‌جایی `applyDevice()` پیش از `renderNav()` در `render()`.
+- `irx-trade.html`، `irx-cost.html`، `irx-reps.html`: `.scroll { overflow-x:auto; }` و پیچیدن جدول‌ها در آن؛ `html,body{overflow-x:hidden;max-width:100%}` و `overflow-wrap:anywhere` روی خانه‌های جدول. `irx-accounts.html` و `irx-db.html`: `html, body { overflow-x:hidden; max-width:100%; }` و `overflow-wrap:anywhere`.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` (نوزده بررسی تازه): تغییر مسیر دو داشبورد و بی‌پیوندی به آن‌ها در همهٔ صفحه‌های ریشه؛ هستی داشبورد و مرکز ابزارها؛ دو پنل اصلی `dash-main`؛ پنهان‌شدن نمای گسترده در `data-device="mobile"`؛ `closedGroup`/`isPhoneLayout`/`aria-expanded` و بسته‌شدن کشو با `hashchange`؛ گروه `gManagement`؛ خواندن فرهنگ هر دو زبان از صفحه و آزمون هر واژهٔ `t("…")` و هر صفحه/گروه `NAV` در هر دو فرهنگ و برابری دو واژه‌نامه؛ `.scroll` و `overflow-x:hidden` در پنج صفحهٔ مالک.
+- `tools/browser-test.js` **۵۱۰** (۴۷ بررسی تازه در `layoutScenario`، دو اندازه): ورود و یک داشبورد با دو پنل اصلی؛ نمای تلفن تنها دو پنل و نمای میز گسترده؛ بخش‌های بازشوی ناوبری با `aria-expanded` (آغاز بسته در تلفن، باز در میز)؛ کلید ظاهر خودکار/تلفن/لپ‌تاپ در هر دو اندازه و بازگشت خودکار؛ مرکز ابزارها پیش و پس از تغییر زبان؛ پیمایش هر ۶۱ نمای فرمان در هر دو زبان و هر دو اندازه (بی‌سرریز و با عنوان خود نه کلید خام)؛ دفترچهٔ افزودن خریدار در انگلیسی و فارسی با نام و میدان‌های نام‌دار؛ پنج صفحهٔ مهم مالک (`/irx-trade.html`، `/irx-cost.html`، `/irx-reps.html`، `/irx-accounts.html`، `/irx-db.html`) بی‌سرریز و با محتوا؛ و بی‌خطایی کنسول جز پاسخ ۵۰۳ مهاجرت در صفحهٔ پایگاه داده.
+- `tools/http-test.js` ۹۹۵ (بی‌تغییر)، `tools/firefox-test.js` ۹۲ (بی‌تغییر)، `tools/stage-b-pg-flow-test.js` ۱۱۷ (بی‌تغییر).
+
+### CI
+
+- اجرای اول `04f7f6b` (job `157898159055`، run `51130063122`) **failure** (2m 48s): `selftest` دو واژهٔ کم‌شده (`lstPathAll`، `ctrAccept`)؛ `browser-test`: سرریز نمای «پیام‌ها» در تلفن (`bodyW` ۴۳۷ در برابر ۴۳۰)، عنوان خام `readiness`، نبود `<main>` در `/irx-db.html` و پاسخ ۵۰۳ `migration-status`؛ `388b091` (`.head` با `flex-wrap:wrap`، `readiness`، سنجش `main,.card`، فیلتر خطای ۵۰۳، نام‌بردن واژه‌های کم‌شده) و `342a86e` (`lstPathAll`، `ctrAccept`) اصلاح کردند.
+- `342a86e` (job `157911470635`، run `51133879836`) **success** (2m 33s): `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۱۷، `browser-test` ۵۱۰، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` ۲۸ فایل 4,052,249 بایت (ID `17579550969`، SHA256 `b0521b9b2d95d6fefab2d832209a81deb577575e9072eb25c513031c4a595f7a`).
+
+### جدول ۳۲۱
+
+**۲۸۲ کامل (۸۷٫۹٪)، ۲۴ جزئی (۷٫۵٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۱۰۰٫۰. ردیف‌های تغییرکرده: **۲۰۹، ۲۱۸، ۲۱۹، ۲۲۵ و ۲۲۶** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۳۵ ردیف** (۱۲+۸+۶+۹)؛ S5 از ۶ به ۲ ردیف و دستهٔ ۲ از ۹ به ۸ ردیف رسید. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
