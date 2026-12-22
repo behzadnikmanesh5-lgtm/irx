@@ -1936,3 +1936,35 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۵۶ کامل (۷۹٫۸٪)، ۵۰ جزئی (۱۵٫۶٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰. ردیف‌های تغییرکرده: **۱۶، ۱۷، ۱۸ و ۱۹** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۶۲ ردیف** (۳۸+۹+۶+۹). ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
+
+
+
+## ۶۷. دور ۷۶ — حمل، دسته‌های ارائه‌دهنده و پروفایل عمومی (ردیف‌های ۵۳–۶۴، ۱۴۸ و ۱۵۰)
+
+### انتخاب مجموعه و دلیل آن
+
+چهارده ردیف **۵۳–۶۴، ۱۴۸ و ۱۵۰**: حالت‌های حمل درخواست خدمت (`mode`) و صافی حالت در ثبت محموله‌ها نبود؛ رجیستری ارائه‌دهنده فقط نوع‌های خدمت را داشت و دسته‌های خطوط، فورواردر، انبار، بندر، خدمات تخصصی و فیلدهای اختصاصی هر دسته را نمی‌شناخت؛ پروفایل عمومی ارائه‌دهنده‌ای با allow-list و بی‌تماس وجود نداشت.
+
+### پیاده‌سازی (Code)
+
+- `server/providers.js`: `MODES = ["road","sea","rail","air"]`؛ `CATEGORY_FIELDS` برای هشت دسته (`shipping_line` با `vessels`/`routes`/`ports`/`imo`؛ `forwarder` با `modes`/`routes`/`network`؛ `warehouse` با `city`/`capacity`/`palletCapacity`/`cold`/`hazmat`؛ `port` با `portCode`/`terminal`/`berths`/`storageArea`؛ `customs` با `offices`/`brokerageZones`؛ `inspection` با `standards`/`laboratories`/`scope`؛ `insurance` با `coverages`/`maxCover`/`currency`؛ `specialized` با `scope`/`equipment`) و `detailsOf` — فیلد هر دسته فقط از نوع‌های خود ارائه‌دهنده، مقدار زیر قاعده (حالت از چهار، کد UN/LOCODE، عدد مثبت، بولین، ارز سه‌حرفی، فهرست/متن)؛ فیلد یا مقدار نامعتبر ۴۰۰ پیش از ساخت رکورد؛ `view` با `details`؛ `publicView`/`publicRead` (allow-list: `id`, `name`, `country`, `kinds`, `rating`, `licence{validUntil,expired}`, `details`؛ بی `contact`، ایمیل، تلفن، شمارهٔ مجوز، `createdBy` و `history`)؛ `listProviders(who, input, allowed)` با صافی `kind`/`country`/`mode` (نوع یا حالت ناشناخته ۴۰۰).
+- `server/services.js`: `MODES = providers.MODES`؛ نوع‌های `shipping_line`/`forwarder`/`warehouse`/`port`/`specialized` در `KINDS` (و نگاشت `CATEGORY` برای هزینهٔ تأییدشده)؛ `mode` روی درخواست خدمت — از نوع بار (`freight_sea` → `sea`) یا خواستهٔ صریح، نامعتبر ۴۰۰؛ `view` و متن پیام با `mode`.
+- `server/logistics.js`: صافی `mode` در `list` (یکی از چهار، ناشناخته ۴۰۰) و پاسخ با `filters`.
+- `server/store.js`: `providerList` با صافی و `services.KINDS`، و `providerPublic` (بی‌نشست).
+- `server/index.js`: `GET /api/providers` با صافی `kind`/`country`/`mode`؛ `GET /api/public/provider` (فقط GET، بدون نشست، پاسخ ۴۰۰/۴۰۴ در جای خود).
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` (شش بررسی تازه): حالت‌های چهارگانهٔ درخواست خدمت و رد حالت نامعتبر، حالت‌های چهارگانهٔ محموله و صافی ثبت، پذیرش هشت دسته با فیلدهای خود، رد فیلد/مقدار بیرون قاعده بی‌ساخت رکورد، صافی رجیستری با kind/کشور/حالت و رد نامعتبر، پروفایل عمومی allow-list و صافی آن.
+- `tools/http-test.js` (پنج بررسی تازه): در Stage B — فیلدها و رد نامعتبر دسته‌ها، صافی رجیستری با kind/کشور/حالت، پروفایل عمومی بی‌تماس، حالت درخواست خدمت؛ در فهرست‌ها (`ownerListsTest`) — صافی `?mode=` در ثبت محموله‌ها و رد حالت نامعتبر.
+- `tools/stage-b-pg-flow-test.js` **۱۰۵** (دو بررسی تازه): ثبت دستهٔ `forwarder` با فیلدهایش در `meta` زیر `irx:provider:<id>` و صافی `kind`/`country`/`mode` پیش از Restart؛ بازخوانی دسته و پروفایل عمومی بی‌تماس پس از **Restart واقعی**.
+- `tools/browser-test.js` ۴۳۵ (بی‌تغییر).
+
+### CI
+
+- `d5601b5` (job `157558258249`) **failure**: متغیر محلی `mode` در `services.create` تابع `mode()` همان پرونده را سایه انداخته بود و هر ساخت درخواست خدمت «mode is not a function» می‌داد (`store-test`، `http-test`، `stage-b-pg`).
+- `ac8ae69`: آن را `travel` نامید؛ job `157563038417` (run `51033429885`) **success** (1m 59s): `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۰۵، `browser-test` ۴۳۵، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` ۲۶ فایل 3,457,858 بایت (ID `17536995473`، SHA256 `c4237c143fce5964162b997750d533c2df57d2989d388fdc5489ccc5e682440b`).
+
+### جدول ۳۲۱
+
+**۲۷۰ کامل (۸۴٫۱٪)، ۳۶ جزئی (۱۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱ و جمع دقیق ۱۰۰٫۰ (جمع یک‌رقمی گردشده ۹۹٫۹). ردیف‌های تغییرکرده: **۵۳–۶۴، ۱۴۸ و ۱۵۰** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۴۸ ردیف** (۲۴+۹+۶+۹)؛ S3 دو ردیف (۶۷ و ۱۵۲) ماند. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
