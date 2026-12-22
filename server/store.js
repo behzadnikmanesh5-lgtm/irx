@@ -631,7 +631,7 @@ async function recordEvent(entry) {
 
 async function act(action) {
   return serializeWrite(async function () {
-    const actor = action && action.person;
+    const actor = await repAware(action && action.person);
     if (actor) {
       const allowed = scope.checkChange(actor, action, doc);
       if (!allowed.ok) return allowed;
@@ -1302,6 +1302,19 @@ function repDone(made) {
     }));
   }
   return made;
+}
+
+/* The person as the registry knows it: an account linked to a representative
+   record (`rep: true`) is a representative; an account whose repId is not a
+   record in the registry is not one, and keeps the changes of a company
+   account. The act of a change asks this before the Scope checks it, so the
+   registry is the one that says who is a representative. */
+async function repAware(who) {
+  if (!who || typeof who !== "object") return who;
+  if (who.rep === true || who.rep === false) return who;
+  if (!who.repId) return who;
+  await reps.load();
+  return Object.assign({}, who, { rep: Boolean(reps.find(who.repId)) });
 }
 
 async function repList(input) {
@@ -3180,6 +3193,7 @@ module.exports = {
   rateExpire: guarded(rateExpire),
   repList: repList,
   repAll: repAll,
+  repAware: repAware,
   repDashboardRead: repDashboardRead,
   repCreate: guarded(repCreate),
   repMove: guarded(repMove),

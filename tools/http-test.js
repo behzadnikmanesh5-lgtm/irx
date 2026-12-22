@@ -2464,7 +2464,7 @@ async function ownerListsTest() {
        shipments, the meetings, the duplicate check and the invoices — read and
        changed by the account that owns the row only. Two accounts with the same
        display name are two people: the stable account id is the key. ---- */
-    const sameOne = await account("lists.same.one@example.com", "Same Name Sales");
+    const sameOne = await account("lists.same.one@example.com", "Same Name Sales", "REP-SAME-ONE");
     const sameTwo = await account("lists.same.two@example.com", "Same Name Sales");
     ok("two accounts with the same display name sign in with their own ids",
       Boolean(sameOne.cookie) && Boolean(sameTwo.cookie) && Boolean(sameOne.id) &&

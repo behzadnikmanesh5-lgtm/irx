@@ -10562,11 +10562,12 @@ ok("the audit trail can be read, and only read",
     where = "deal boundary";
     const scope = require("../server/scope.js");
     const repAccount = { role: "sales", id: "USR-R1", repId: r1id };
+    const knownRep = Object.assign({}, repAccount, { rep: true });
     const dealDoc = { requests: [{ id: "REQ-A", ownerId: "USR-R1" }],
       deals: [{ id: "DEAL-D1", ownerId: "USR-R1" }] };
     ok("a representative changes no deal: create, advance, lost, delete and back are refused with 403",
       ["deal-create", "deal-advance", "deal-lost", "deal-delete", "deal-back"].every(function (type) {
-        const checked = scope.checkChange(repAccount, { type: type, caseId: "REQ-A",
+        const checked = scope.checkChange(knownRep, { type: type, caseId: "REQ-A",
           id: "DEAL-D1" }, dealDoc);
         return checked.ok === false && checked.permission === "records:own" &&
           String(checked.error).indexOf("representative") >= 0;
@@ -10577,6 +10578,8 @@ ok("the audit trail can be read, and only read",
         id: "DEAL-D1" }, dealDoc).ok === true);
     ok("a sales account that is no representative keeps its own case's deal",
       scope.checkChange({ role: "sales", id: "USR-R1" }, { type: "deal-create",
+        caseId: "REQ-A" }, dealDoc).ok === true &&
+      scope.checkChange(Object.assign({}, repAccount, { rep: false }), { type: "deal-create",
         caseId: "REQ-A" }, dealDoc).ok === true);
 
     where = "suspended";

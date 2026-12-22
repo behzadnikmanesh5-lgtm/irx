@@ -4356,8 +4356,9 @@ async function handler(req, res) {
     /* A role without `records:all` may change only a record it owns, and only an
        action the scope table knows: a change to a list whose rows carry no owner is
        refused, not applied to somebody else's record. The person is passed with the
-       change, so the row it makes is stamped with them in one place. */
-    const actor = personOf(req);
+       change, so the row it makes is stamped with them in one place; the
+       representative registry says whether this account is a representative. */
+    const actor = await store.repAware(personOf(req));
     const snap = store.snapshot();
     const allowed = scope.checkChange(actor, body, (snap && snap.data) || {});
     if (!allowed.ok) {
