@@ -33,8 +33,8 @@
 - **Browser:** `browser-test` **۴۴۵** بررسی سبز در Chrome 159 (تلفن ۴۳۰×۹۳۲ و دسکتاپ 1280×800).
 - **Firefox:** `firefox-test` **۹۲** بررسی سبز (Firefox 162 headless).
 - **Outbox/Offline:** `outbox-test` ۱۵ و `offline-test` ۱۴ سبز.
-- **CI نهایی:** job `157688678929` (run `51070242832`) روی `58538d1` **success** (1m 57s)؛ artifact `browser-shots` ۲۶ فایل، 3,460,014 بایت، ID `17551639679`، SHA256 `fd201d1cbfcaa55457212c616b0809ba6321e3ad30dd28c135d446a3c1b19db3`.
-- **اجراهای سرخ و اصلاح:** در این دور اجرای سرخ نبود؛ نخستین اجرای دور سبز شد.
+- **CI کد:** job `157688678929` (run `51070242832`) روی `58538d1` **success** (1m 57s)؛ artifact `browser-shots` ۲۶ فایل، 3,460,014 بایت، ID `17551639679`، SHA256 `fd201d1cbfcaa55457212c616b0809ba6321e3ad30dd28c135d446a3c1b19db3`.
+- **اجراهای سرخ و اصلاح:** اجرای مستندات `f36b877` (job `157697293359`، run `51072752049`) در گام «Stage B browser suite» سرخ شد: «Chrome did not open its debugging port … Failed to connect to the bus: Could not parse server address» — اشکال راه‌اندازی Chrome در محیط runner، نه ادعای آزمون‌ها؛ همهٔ گام‌های پیش از آن (از جمله pg-flow **۱۱۳**) و گام Firefox (**۹۲**) سبز بودند. اجرای بعدی روی `fcca8e6` (job `157699071944`، run `51073272718`) **success** (2m 04s): `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۱۳، `browser-test` **۴۴۵**، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` ۲۶ فایل 3,460,667 بایت (ID `17552659108`، SHA256 `dcc6ae04b1730d816bea5abbee54203af7e654046719e4a6829a0ba309608a8c`).
 
 ## ۵. جدول ۳۲۱
 
