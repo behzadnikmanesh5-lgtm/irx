@@ -10082,6 +10082,26 @@ ok("the audit trail can be read, and only read",
       prepared.contract.title.indexOf("IRX-REQ-000001") > 0 &&
       prepared.contract.kind === "contract" &&
       prepared.audit[0].after.tool === "contract");
+    /* The offers of the real document are one list of their own, each naming
+       its case: the default amount is read from that list as well, and an
+       offer of another case or another supplier is never taken. */
+    const offerRows = [
+      { id: "OFF-1", requestId: "REQ-1", supplierId: "SUP-1", price: 42000,
+        currency: "USD", at: 1000 },
+      { id: "OFF-2", requestId: "REQ-1", supplierId: "SUP-1", price: 41000,
+        currency: "USD", at: 2000 },
+      { id: "OFF-3", requestId: "REQ-2", supplierId: "SUP-1", price: 900,
+        currency: "EUR", at: 3000 }
+    ];
+    const bareCase = [{ id: "REQ-1", code: "IRX-REQ-000001", product: "Pistachio kernels",
+      qty: "20 tons", unit: "t", destCountry: "DE", incoterm: "CIF",
+      currency: "USD", path: "export", status: "received", ownerId: "USR-S1",
+      suppliers: [{ id: "SUP-1", status: "invited" }] }];
+    const fromList = casetools.run({ caseId: "REQ-1", tool: "contract",
+      requests: bareCase, offers: offerRows }, seller);
+    ok("the contract tool reads the latest offer of the supplier on the case from the document's offers list",
+      fromList.ok === true && fromList.contract.supplierId === "SUP-1" &&
+      fromList.contract.amount === 41000 && fromList.contract.currency === "USD");
     const many = cases.concat([{ id: "REQ-3", code: "IRX-REQ-000003", product: "Dates",
       qty: 10, path: "export", status: "received", ownerId: "USR-S1",
       suppliers: [{ id: "SUP-1", status: "invited" }, { id: "SUP-2", status: "invited" }],

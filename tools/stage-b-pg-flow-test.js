@@ -103,7 +103,7 @@ function headers(cookie) {
    invitation's OWN token is accepted with a password, and the account signs in.
    The token is read from the answer and used at once and is never written down
    here, so a run cannot pass on a token that belongs to another invitation. */
-async function inviteAndSignIn(port, ownerCookie, name, email, role, extra) {
+async function inviteAndSignIn(port, ownerCookie, name, email, role, extra, address) {
   const invited = await ask(port, "/api/accounts", { method: "POST",
     headers: headers(ownerCookie),
     body: JSON.stringify(Object.assign({ action: "invite", name: name, email: email,
@@ -112,8 +112,12 @@ async function inviteAndSignIn(port, ownerCookie, name, email, role, extra) {
   if (invited.status !== 200 || !token) {
     return { invited: invited, token: token, accepted: null, signed: null, cookie: "" };
   }
+  /* The public form's allowance of one address per hour is already used by the
+     earlier steps: an account invited later accepts from its own address. */
+  const acceptHead = { "content-type": "application/json" };
+  if (address) acceptHead["x-forwarded-for"] = String(address);
   const accepted = await ask(port, "/api/accounts/accept", { method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: acceptHead,
     body: JSON.stringify({ token: token, password: PASS }) });
   const signed = await login(port, email, PASS);
   return { invited: invited, token: token, accepted: accepted, signed: signed,
@@ -1263,7 +1267,13 @@ async function main() {
       pgR79ContractMeta.rows.length === 1 && pgR79ToolAudit.rows[0].n >= 4,
       JSON.stringify([pgR79ToolsOpen.status, pgR79ToolsSup.status, pgR79Search.status,
         pgR79Match.status, pgR79Translate.status, pgR79Contract.status,
-        pgR79ContractId, pgR79ToolAudit.rows[0] && pgR79ToolAudit.rows[0].n]).slice(0, 260));
+        pgR79ContractId, pgR79ToolAudit.rows[0] && pgR79ToolAudit.rows[0].n,
+        pgR79ToolParty.status, pgR79Product.status, pgR79ToolsOpen.body &&
+        pgR79ToolsOpen.body.scope, pgR79Search.body && (pgR79Search.body.hits || []).length,
+        pgR79Match.body && (pgR79Match.body.candidates || []).length,
+        pgR79Contract.body && pgR79Contract.body.contract &&
+        pgR79Contract.body.contract.supplierId, pgR79Contract.body && pgR79Contract.body.contract &&
+        pgR79Contract.body.contract.amount, pgR79ContractMeta.rows.length]).slice(0, 300));
 
     const pgR79Rep = await ask(port1, "/api/reps", { method: "POST", headers: ownHead,
       body: JSON.stringify({ action: "create", name: "PG Flow Rep Web",
@@ -1276,7 +1286,7 @@ async function main() {
     }
     const pgR79RepAccount = await inviteAndSignIn(port1, owner.cookie,
       "PG Flow Rep Account", "pgflow.rep.web.acct@irx.test", "sales",
-      { repId: pgR79RepId });
+      { repId: pgR79RepId }, "198.51.100.78");
     const pgR79CollAt = Number((ledgerCollect.body && ledgerCollect.body.ledger &&
       ledgerCollect.body.ledger.events && ledgerCollect.body.ledger.events[0] &&
       ledgerCollect.body.ledger.events[0].at) || Date.now());
@@ -1287,7 +1297,8 @@ async function main() {
           evidenced: true, registeredBy: "discovery" }],
         note: "pg flow introduction" }) });
     const pgR79Buyer = await inviteAndSignIn(port1, owner.cookie,
-      "PG Flow Analytics Buyer", "pgflow.analytics@irx.test", "sales", {});
+      "PG Flow Analytics Buyer", "pgflow.analytics@irx.test", "sales", {},
+      "198.51.100.79");
     const pgR79BuyerCase = await ask(port1, "/api/requests", { method: "POST",
       headers: headers(pgR79Buyer.cookie),
       body: JSON.stringify({ product: "PG flow pistachio kernels", qty: 5, unit: "t",

@@ -1740,6 +1740,11 @@ async function caseToolRun(input) {
     ? snap.data.requests : [];
   const deals = snap && snap.data && Array.isArray(snap.data.deals)
     ? snap.data.deals : [];
+  /* The offers of the document: one row per offer, each naming its case and
+     its supplier, so the default amount of a draft contract is the latest
+     offer of that supplier on the case. */
+  const offers = snap && snap.data && Array.isArray(snap.data.offers)
+    ? snap.data.offers : [];
   const shared = { caseId: body.caseId, tool: tool, q: body.q || body.query,
     text: body.text, from: body.from, to: body.to, supplierId: body.supplierId,
     title: body.title, amount: body.amount, currency: body.currency,
@@ -1750,7 +1755,10 @@ async function caseToolRun(input) {
     shared.parties = (companies && companies.parties) || [];
     shared.catalogue = catalogue.list();
   }
-  if (tool === "contract") shared.deals = deals;
+  if (tool === "contract") {
+    shared.deals = deals;
+    shared.offers = offers;
+  }
   const out = casetools.run(shared, who);
   if (!out || out.ok !== true) return out;
   const lines = Array.isArray(out.audit) ? out.audit : [];

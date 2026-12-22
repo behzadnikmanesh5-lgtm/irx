@@ -265,10 +265,18 @@ function contract(input, who) {
         " suppliers: name the supplierId of the contract" };
     }
   }
-  const offers = (Array.isArray(record.offers) ? record.offers : []).filter(function (one) {
-    return one && one.supplierId === supplierId;
+  /* The offers of this supplier on this case: the document's own offers list
+     (one row per offer, each naming its case), or the offers an older record
+     carries beside it; the latest by its day gives the default amount. */
+  const listed = Array.isArray(body.offers) ? body.offers
+    : (Array.isArray(record.offers) ? record.offers : []);
+  const offers = listed.filter(function (one) {
+    if (!one || one.supplierId !== supplierId) return false;
+    return one.requestId === undefined ||
+      String(one.requestId || "") === String(record.id);
   }).sort(function (left, right) {
-    return (Number(right.at) || 0) - (Number(left.at) || 0);
+    return (Number(right.at || right.updatedAt) || 0) -
+      (Number(left.at || left.updatedAt) || 0);
   });
   const latest = body.amount === undefined && offers.length ? offers[0] : null;
   const amount = body.amount !== undefined ? body.amount : (latest ? latest.price : undefined);
