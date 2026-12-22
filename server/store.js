@@ -658,6 +658,39 @@ async function act(action) {
             sent: twin.status === "sent", at: twin.at, outbox: twin.id, queued: false } };
       }
     }
+    /* An out-of-catalogue request is linked to an opportunity or a party that
+       exists: the register it names is read here, before the change, and the
+       kind it resolved to is written into the copy the sync rule reads. */
+    let dispatch = action;
+    if (action && action.type === "rfq-catalog-link") {
+      const copy = Object.assign({}, action);
+      const ref = String(copy.catalogRef || "").trim().slice(0, 80);
+      if (!ref) {
+        return { ok: false, status: 400,
+          error: "name the opportunity or the party: catalogRef" };
+      }
+      const wanted = String(copy.catalogType || "").trim().toLowerCase();
+      if (wanted && wanted !== "opportunity" && wanted !== "party") {
+        return { ok: false, status: 400,
+          error: "catalogType is opportunity or party" };
+      }
+      const kind = wanted || (/^LEAD-/i.test(ref) ? "opportunity" : "party");
+      copy.catalogType = kind;
+      copy.catalogRef = ref;
+      if (kind === "opportunity") {
+        const lead = (await acquisition.load(ref)) ||
+          (await acquisition.load(ref.toUpperCase()));
+        if (!lead || String(lead.id || "").indexOf("LEAD-") !== 0) {
+          return { ok: false, status: 404, error: "unknown opportunity: " + ref };
+        }
+        copy.catalogRef = lead.id;
+      } else {
+        const party = await parties.find(ref);
+        if (!party) return { ok: false, status: 404, error: "unknown party: " + ref };
+        copy.catalogRef = party.id;
+      }
+      dispatch = copy;
+    }
     /* A list written from a page that read an older version is refused: another
        device changed the document after that page read it, and its list would
        delete the rows the other device added. A page that sends no version is
@@ -670,14 +703,14 @@ async function act(action) {
     }
     const change = await changeWith(function (draft) {
       if (actor) {
-        const allowed = scope.checkChange(actor, action, draft);
+        const allowed = scope.checkChange(actor, dispatch, draft);
         if (!allowed.ok) return allowed;
       }
-      const out = applyAction(draft, action);
+      const out = applyAction(draft, dispatch);
       /* The row this change made is stamped with the person who made it: one place,
          so no action can create a row nobody owns and a supplier or a seller can
          read its own. */
-      if (out.ok) scope.stampChange(actor, draft, action, out);
+      if (out.ok) scope.stampChange(actor, draft, dispatch, out);
       return out;
     });
     if (!change.saved) return change.result;
@@ -1311,12 +1344,15 @@ async function serviceDone(made) {
 }
 
 async function serviceList(input) {
-  return services.list(input);
+  return services.list(input, doc || {});
 }
 
 async function serviceCreate(input) {
   const body = input && typeof input === "object" ? input : {};
-  return serviceDone(await services.create(body, body.person || body));
+  return serviceDone(await services.create(body, body.person || body, {
+    requests: Array.isArray(doc && doc.requests) ? doc.requests : [],
+    deals: Array.isArray(doc && doc.deals) ? doc.deals : []
+  }));
 }
 
 async function serviceStep(input) {
@@ -1339,7 +1375,7 @@ async function costFromService(input) {
   if (!deal) return { ok: false, status: 404, error: "unknown deal" };
   const request = await services.find(body.serviceId);
   if (!request) return { ok: false, status: 404, error: "unknown service request" };
-  if (!services.mine(body.person || {}, request)) {
+  if (!services.mine(body.person || {}, request, doc || {})) {
     return { ok: false, status: 403, permission: "records:own",
       error: "another representative's request is not yours" };
   }

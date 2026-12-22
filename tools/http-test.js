@@ -8232,6 +8232,189 @@ async function stageBTest() {
       JSON.stringify([roadSvc.status, roadSvc.body && roadSvc.body.request &&
         roadSvc.body.request.mode, badModeSvc.status]).slice(0, 160));
 
+    /* ---- round 77: the out-of-catalogue request linked to an opportunity or a
+       party with its alert and audit line, and the service request referred from
+       the deal ---- */
+    const r77Party = await askB("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "buyer",
+        company: "Stage B Catalogue Co", country: "DE" }) });
+    const r77PartyId = String((r77Party.body && r77Party.body.party &&
+      r77Party.body.party.id) || "");
+    const r77Lead = await askB("/api/acquisition", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "discover", kind: "buyer",
+        company: "Stage B Lithium Buyer", country: "DE", product: "Lithium cells",
+        source: "a public trade directory", evidence: "the directory page" }) });
+    const r77LeadId = String((r77Lead.body && r77Lead.body.lead &&
+      r77Lead.body.lead.id) || "");
+    const r77Outside = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-create", product: "Lithium cells", qty: 500,
+        company: "Stage B Lithium Buyer", country: "Germany",
+        email: "stageb.lithium@example.com", path: "export",
+        requestId: "stage-b-rfq-outside" }) });
+    const r77OutsideId = String((r77Outside.body && r77Outside.body.answer &&
+      r77Outside.body.answer.id) || "");
+    const r77OutsideRow = ((r77Outside.body && r77Outside.body.data &&
+      r77Outside.body.data.rfqs) || []).filter(function (one) {
+        return one.id === r77OutsideId;
+      })[0] || {};
+    ok("round 77: a request for a product outside the catalogue is kept out-of-catalogue",
+      r77Outside.status === 200 && r77OutsideId.indexOf("RFQ-") === 0 &&
+      r77Outside.body.answer.caseId === "REQ-" + r77OutsideId &&
+      r77Outside.body.answer.catalogStatus === "outside" &&
+      r77OutsideRow.catalogStatus === "outside" && r77OutsideRow.catalogRef === "" &&
+      r77OutsideRow.catalogType === "",
+      r77Outside.text.slice(0, 200));
+    const r77Listed = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-create", product: "Akbari pistachios, roasted",
+        qty: 300, company: "Stage B Catalogue Co", country: "France",
+        email: "stageb.listed@example.com", path: "export",
+        requestId: "stage-b-rfq-listed" }) });
+    const r77ListedId = String((r77Listed.body && r77Listed.body.answer &&
+      r77Listed.body.answer.id) || "");
+    const r77ListedRow = ((r77Listed.body && r77Listed.body.data &&
+      r77Listed.body.data.rfqs) || []).filter(function (one) {
+        return one.id === r77ListedId;
+      })[0] || {};
+    ok("round 77: a request for a product the catalogue publishes is listed",
+      r77Listed.status === 200 && r77ListedId.indexOf("RFQ-") === 0 &&
+      r77Listed.body.answer.catalogStatus === "listed" &&
+      r77ListedRow.catalogStatus === "listed",
+      r77Listed.text.slice(0, 160));
+    const r77NoRef = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId }) });
+    const r77UnknownParty = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId,
+        catalogRef: "BUY-NOT-THERE" }) });
+    const r77UnknownLead = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId,
+        catalogRef: "LEAD-NOT-THERE", catalogType: "opportunity" }) });
+    const r77BadType = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId,
+        catalogRef: r77PartyId, catalogType: "railway" }) });
+    const r77ListedLink = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77ListedId,
+        catalogRef: r77PartyId }) });
+    ok("round 77: a link with no reference, an unknown party, an unknown opportunity, a wrong type or an in-catalogue request is refused",
+      r77NoRef.status === 400 &&
+      r77UnknownParty.status === 404 &&
+      String(r77UnknownParty.body.error).indexOf("unknown party") === 0 &&
+      r77UnknownLead.status === 404 &&
+      String(r77UnknownLead.body.error).indexOf("unknown opportunity") === 0 &&
+      r77BadType.status === 400 && r77ListedLink.status === 400 &&
+      String(r77ListedLink.body.error).indexOf("in the catalogue") > 0,
+      JSON.stringify([r77NoRef.status, r77UnknownParty.status, r77UnknownLead.status,
+        r77BadType.status, r77ListedLink.status]).slice(0, 240));
+    const r77Linked = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId,
+        catalogRef: r77PartyId }) });
+    const r77LinkAnswer = (r77Linked.body && r77Linked.body.answer) || {};
+    ok("round 77: the out-of-catalogue request is linked to its party with an alert and an audit line",
+      r77Linked.status === 200 && r77LinkAnswer.ok === true &&
+      r77LinkAnswer.catalogRef === r77PartyId &&
+      r77LinkAnswer.catalogType === "party" &&
+      r77LinkAnswer.status === "linked" &&
+      r77LinkAnswer.alert && r77LinkAnswer.alert.ref === r77OutsideId &&
+      Array.isArray(r77LinkAnswer.audit) &&
+      r77LinkAnswer.audit[0].action === "rfq.catalogLink" &&
+      r77LinkAnswer.audit[0].recordId === r77OutsideId &&
+      r77LinkAnswer.audit[0].after.catalogRef === r77PartyId &&
+      r77LinkAnswer.audit[0].after.catalogStatus === "linked",
+      r77Linked.text.slice(0, 240));
+    const r77State = await askB("/api/state", { headers: { cookie: owner.cookie } });
+    const r77StateData = (r77State.body && r77State.body.data) || {};
+    const r77Row = (r77StateData.rfqs || []).filter(function (one) {
+      return one.id === r77OutsideId;
+    })[0] || {};
+    ok("round 77: the request keeps its link and the alert is in the list",
+      r77State.status === 200 && r77Row.catalogRef === r77PartyId &&
+      r77Row.catalogType === "party" && r77Row.catalogStatus === "linked" &&
+      (r77StateData.alerts || []).some(function (one) {
+        return one.id === r77LinkAnswer.alert.id && one.ref === r77OutsideId &&
+          one.catalogRef === r77PartyId;
+      }),
+      JSON.stringify(r77Row).slice(0, 200));
+    const r77Audit = await askB("/api/audit", { headers: { cookie: owner.cookie } });
+    ok("round 77: the link is on the audit trail",
+      r77Audit.status === 200 && (r77Audit.body.trail || []).some(function (one) {
+        return one.action === "rfq.catalogLink" && one.recordId === r77OutsideId &&
+          one.requestId === "REQ-" + r77OutsideId &&
+          one.actor === "USR-OWNER" && one.role === "owner" &&
+          one.source === "action" && one.table === "rfqs";
+      }), r77Audit.text.slice(0, 160));
+    const r77Again = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId,
+        catalogRef: r77PartyId }) });
+    ok("round 77: the same link again is a duplicate",
+      r77Again.status === 409 && r77Again.body && r77Again.body.duplicate === true,
+      "status " + r77Again.status + " " + r77Again.text.slice(0, 140));
+    const r77ToLead = await askB("/api/action", { method: "POST", headers: owner,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: r77OutsideId,
+        catalogRef: r77LeadId, catalogType: "opportunity" }) });
+    ok("round 77: the out-of-catalogue request is linked to the opportunity that was found",
+      r77ToLead.status === 200 && r77LeadId.indexOf("LEAD-") === 0 &&
+      r77ToLead.body.answer.catalogRef === r77LeadId &&
+      r77ToLead.body.answer.catalogType === "opportunity" &&
+      r77ToLead.body.answer.status === "linked",
+      r77ToLead.text.slice(0, 200));
+
+    const r77Offer = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "offer-create", caseId: caseBId, side: "buyer",
+        price: "500", currency: "USD", incoterm: "CIF", readyDays: 3, transitDays: 10,
+        requestId: "stage-b-r77-offer" }) });
+    const r77OfferId = String((r77Offer.body && r77Offer.body.id) || "");
+    const r77Deal = await askB("/api/action", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ type: "deal-create", caseId: caseBId, offerId: r77OfferId,
+        requestId: "stage-b-r77-deal" }) });
+    const r77DealId = String((r77Deal.body && r77Deal.body.id) || "");
+    ok("round 77: the buyer account makes a buyer-side offer and the deal on its own case",
+      r77Offer.status === 200 && r77OfferId.indexOf("OFF-") === 0 &&
+      r77Deal.status === 200 && r77DealId.indexOf("DEAL-") === 0,
+      JSON.stringify([r77Offer.status, r77OfferId, r77Deal.status,
+        r77DealId]).slice(0, 200));
+    const r77SvcDeal = await askB("/api/services", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Stage B sea freight from the deal", destination: "Hamburg",
+        currency: "USD", dealId: r77DealId }) });
+    ok("round 77: the service request is referred from the deal and keeps the deal and the case",
+      r77SvcDeal.status === 200 &&
+      r77SvcDeal.body.request.dealId === r77DealId &&
+      r77SvcDeal.body.request.requestId === caseBId &&
+      r77SvcDeal.body.request.status === "draft" &&
+      r77SvcDeal.body.request.repId === "",
+      r77SvcDeal.text.slice(0, 220));
+    const r77SvcOther = await askB("/api/services", { method: "POST", headers: c.headers,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "Another account's deal service", destination: "Hamburg",
+        currency: "USD", dealId: r77DealId }) });
+    const r77SvcUnknown = await askB("/api/services", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "A missing deal service", destination: "Hamburg",
+        currency: "USD", dealId: "DEAL-NOPE" }) });
+    const r77SvcMismatch = await askB("/api/services", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "The wrong case service", destination: "Hamburg",
+        currency: "USD", dealId: r77DealId, requestId: "REQ-NOPE" }) });
+    ok("round 77: another account's deal is refused, an unknown deal is not found and another case is refused",
+      r77SvcOther.status === 403 && r77SvcOther.body.permission === "records:own" &&
+      r77SvcUnknown.status === 404 &&
+      String(r77SvcUnknown.body.error).indexOf("unknown deal") === 0 &&
+      r77SvcMismatch.status === 400 &&
+      String(r77SvcMismatch.body.error).indexOf("belongs to another case") > 0,
+      JSON.stringify([r77SvcOther.status, r77SvcUnknown.status,
+        r77SvcMismatch.status]).slice(0, 200));
+    const r77SvcId = String((r77SvcDeal.body && r77SvcDeal.body.request &&
+      r77SvcDeal.body.request.id) || "");
+    const r77SvcListB = await askB("/api/services", { headers: { cookie: b.cookie } });
+    const r77SvcListC = await askB("/api/services", { headers: { cookie: c.cookie } });
+    ok("round 77: the case and deal owner reads its referred service request, and another account reads none of it",
+      r77SvcListB.status === 200 && (r77SvcListB.body.requests || []).some(function (one) {
+        return one.id === r77SvcId && one.dealId === r77DealId &&
+          one.requestId === caseBId;
+      }) &&
+      r77SvcListC.status === 200 && r77SvcListC.body.requests.length === 0,
+      JSON.stringify([r77SvcListB.status, r77SvcListC.status,
+        (r77SvcListC.body.requests || []).length]).slice(0, 160));
+
     /* ---- B8: the duplicate check across the entities ---- */
     const partyD = await askB("/api/parties", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", kind: "buyer", company: "Stage B Dedupe Co",

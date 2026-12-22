@@ -96,6 +96,13 @@ const CONTACT_CARD_PREFIX = "irx:contactcard:";
    nobody reviewed. */
 const MESSAGE_REVIEW_PREFIX = "irx:msgreview:";
 
+/* The catalogue link of an out-of-catalogue RFQ (`catalogRef`, `catalogType`,
+   `catalogStatus` and its history) is kept in `meta` under
+   `irx:rfqcatalog:<id>` in the same transaction as the row: the rfqs table has
+   no such columns and a link to an opportunity or a party must read back after
+   a restart. */
+const RFQ_CATALOG_PREFIX = "irx:rfqcatalog:";
+
 let contactEmailReady = false;
 
 /* Migration 001 predates several fields on the current case model. Keep the full
@@ -589,6 +596,7 @@ async function write(client, doc, full, audit) {
     await writeOwner(client, "suppliers", supplier);
   }
 
+  const heldCatalogs = [];
   for (const rfq of doc.rfqs || []) {
     await client.query(
       "insert into rfqs (id, product, qty, dest_fa, dest_en, buyer, due_in_days, matched, quotes, stage, source) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)" +
@@ -611,6 +619,31 @@ async function write(client, doc, full, audit) {
       ]
     );
     await writeOwner(client, "rfqs", rfq);
+    const catalog = {
+      catalogRef: String(rfq.catalogRef || "").slice(0, 80),
+      catalogType: String(rfq.catalogType || "").slice(0, 20),
+      catalogStatus: String(rfq.catalogStatus || "").slice(0, 20),
+      catalogLinkedAt: Number(rfq.catalogLinkedAt) || 0,
+      catalogLinkedBy: String(rfq.catalogLinkedBy || "").slice(0, 80),
+      history: Array.isArray(rfq.history) ? rfq.history.slice(0, 30) : []
+    };
+    if (catalog.catalogRef || catalog.catalogStatus) {
+      heldCatalogs.push(RFQ_CATALOG_PREFIX + String(rfq.id));
+      await client.query(
+        "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+        [RFQ_CATALOG_PREFIX + String(rfq.id), JSON.stringify(catalog)]
+      );
+    }
+  }
+  /* A catalogue link whose RFQ is no longer in the document goes with it, so no
+     stale link is left in `meta` after the row is pruned. */
+  const staleCatalogs = await client.query(
+    "select key, value from meta where key like $1", [RFQ_CATALOG_PREFIX + "%"]);
+  for (const row of (staleCatalogs.rows || [])) {
+    const key = String(row.key || "");
+    if (key && heldCatalogs.indexOf(key) === -1) {
+      await client.query("delete from meta where key = $1", [key]);
+    }
   }
 
   /* ---- the trade core, when the migration has made its tables ----
@@ -1250,6 +1283,9 @@ async function read(pool) {
   const contactCards = await readContactCards(pool);
   /* P1: the review of every held message, read with the same document. */
   const messageReviews = await readMessageReviews(pool);
+  /* The catalogue link of every out-of-catalogue request, read with the same
+     document, so the link reads back after a restart. */
+  const rfqCatalogs = await readRfqCatalogs(pool);
   const units = mapped.units;
   const buyers = mapped.buyers;
   const suppliers = mapped.suppliers;
@@ -1357,6 +1393,7 @@ async function read(pool) {
       });
     }),
     rfqs: rfqs.rows.map(function (row) {
+      const catalog = rfqCatalogs[String(row.id)] || {};
       return sampleOf("rfqs", {
         id: row.id,
         product: row.product,
@@ -1368,7 +1405,15 @@ async function read(pool) {
         quotes: row.quotes,
         stage: row.stage,
         source: row.source,
-        ownerId: owners["rfqs:" + String(row.id)] || ""
+        ownerId: owners["rfqs:" + String(row.id)] || "",
+        /* The catalogue link the request wrote: a row made before the link
+           existed reads it empty, never a guessed one. */
+        catalogRef: catalog.catalogRef || "",
+        catalogType: catalog.catalogType || "",
+        catalogStatus: catalog.catalogStatus || "",
+        catalogLinkedAt: Number(catalog.catalogLinkedAt) || 0,
+        catalogLinkedBy: catalog.catalogLinkedBy || "",
+        history: Array.isArray(catalog.history) ? catalog.history : []
       });
     }),
     deals: deals.rows.map(function (row) {
@@ -1654,6 +1699,24 @@ async function readMessageReviews(pool) {
       } catch (err) { /* a value this file did not write is left alone */ }
     });
   } catch (err) { /* no meta table yet: no message is held after a restart */ }
+  return out;
+}
+
+/* P1 — the catalogue link of an out-of-catalogue request: kept in `meta`
+   under `irx:rfqcatalog:<id>`, in the same transaction as the row. A value
+   this file did not write is ignored. */
+async function readRfqCatalogs(pool) {
+  const out = {};
+  try {
+    const rows = await readMeta(pool, RFQ_CATALOG_PREFIX);
+    rows.forEach(function (row) {
+      try {
+        const id = String(row.key || "").slice(RFQ_CATALOG_PREFIX.length);
+        const one = JSON.parse(row.value);
+        if (id && one && typeof one === "object" && !Array.isArray(one)) out[id] = one;
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+  } catch (err) { /* no meta table yet: a request keeps its own columns */ }
   return out;
 }
 

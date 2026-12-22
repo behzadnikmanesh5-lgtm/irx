@@ -21,6 +21,9 @@ const scope = require("./scope.js");
 const rbac = require("./rbac.js");
 const registry = require("./registry.js");
 const taxonomy = require("./taxonomy.js");
+/* Whether a product is one the public catalogue publishes: the one list of the
+   site (content.js), read here so a request and a page cannot disagree. */
+const catalogue = require("./catalogue.js");
 
 const BUYER_FLOW = ["lead", "verified", "quoted", "negotiation", "deal"];
 
@@ -150,6 +153,13 @@ function applyAction(doc, action) {
       source: "action",
       note: "a validated RFQ and its linked records were created from the command action"
     });
+  }
+
+  /* An out-of-catalogue request is linked to the opportunity or the party it was
+     taken for; the store resolves the reference before this rule runs and the
+     row, its alert and its audit line are written together. */
+  if (type === "rfq-catalog-link") {
+    return linkRfqCatalog(doc, action || {});
   }
 
   if (type === "request-create") {
@@ -1839,6 +1849,11 @@ function createRFQ(doc, payload, origin) {
 
   const id = nextId(doc, "rfq", "RFQ");
   const buyerId = nextId(doc, "buy", "BUY");
+  /* Whether the product is one the public catalogue publishes: a request for a
+     product the catalogue does not publish is out-of-catalogue, and it is then
+     linked to the opportunity or the party it was taken for, never to a
+     catalogue row. */
+  const catalogStatus = catalogue.has(product) ? "listed" : "outside";
   const documents = Array.isArray(body.documents)
     ? body.documents.map(function (one) { return cleanText(one, 60); }).filter(Boolean)
     : (body.documents ? String(body.documents).split(/[,;]/)
@@ -1877,7 +1892,10 @@ function createRFQ(doc, payload, origin) {
     at: at,
     createdAt: at,
     source: source === "action" ? "action" : "website",
-    path: path
+    path: path,
+    catalogRef: "",
+    catalogType: "",
+    catalogStatus: catalogStatus
   };
   /* The case is opened with the request, so an offer has something to hang on from
      the first minute and no step has to be remembered later. A request whose case
@@ -1930,12 +1948,85 @@ function createRFQ(doc, payload, origin) {
       "Buyer note for " + id + ": " + message);
   }
 
-  return { ok: true, id: id, caseId: caseRecord.id, audit: [{
+  return { ok: true, id: id, caseId: caseRecord.id, catalogStatus: catalogStatus,
+    audit: [{
     action: "rfq.create", recordTable: "rfqs", recordId: id,
     requestId: caseRecord.id, actor: actor, role: role, source: source,
-    after: { buyerId: buyerId, caseId: caseRecord.id, product: product, qty: request.qty },
+    after: { buyerId: buyerId, caseId: caseRecord.id, product: product, qty: request.qty,
+      catalogStatus: catalogStatus },
     note: note
   }] };
+}
+
+/* Link an out-of-catalogue request to the opportunity or the party it was taken
+   for. The link is kept on the request itself (`catalogRef`, `catalogType`,
+   `catalogStatus`), one alert says so and one audit line records it, in the
+   same change as the request. A request whose product is in the catalogue is
+   not an out-of-catalogue request: it is linked to its catalogue row, and a
+   link to a lead or a party is refused. A link to the same reference twice is
+   a duplicate; another reference replaces it.
+
+   The store resolves the reference before this rule runs (an opportunity is
+   read through the acquisition register, a party through the party registry),
+   and a direct call keeps the reference as it is written. */
+function linkRfqCatalog(doc, payload) {
+  const body = payload && typeof payload === "object" ? payload : {};
+  const rfqs = list(doc, "rfqs");
+  const id = cleanText(body.id || body.rfqId, 80);
+  const row = findById(rfqs, id);
+  if (!row) return fail("unknown request: " + id);
+  const ref = cleanText(body.catalogRef, 80);
+  if (!ref) return fail("name the opportunity or the party: catalogRef");
+  const type = cleanText(body.catalogType, 20).toLowerCase() ||
+    (ref.indexOf("LEAD-") === 0 ? "opportunity" : "party");
+  if (type !== "opportunity" && type !== "party") {
+    return fail("catalogType is opportunity or party");
+  }
+  if (catalogue.has(row.product)) {
+    return fail("the product " + row.product +
+      " is in the catalogue: not an out-of-catalogue request");
+  }
+  if (row.catalogStatus === "linked" && row.catalogRef === ref) {
+    return { ok: false, duplicate: true, status: 409,
+      error: "this request is already linked to " + ref };
+  }
+  const person = body.person && typeof body.person === "object" ? body.person : {};
+  const actor = cleanText(body.actor, 80) || cleanText(person.id, 80) || "owner";
+  const role = cleanText(body.role, 40) || cleanText(person.role, 40) || "owner";
+  const at = Date.now();
+  const beforeRef = row.catalogRef || "";
+  const beforeStatus = row.catalogStatus || "outside";
+  row.catalogRef = ref;
+  row.catalogType = type;
+  row.catalogStatus = "linked";
+  row.catalogLinkedAt = at;
+  row.catalogLinkedBy = actor;
+  row.history = Array.isArray(row.history) ? row.history : [];
+  row.history.unshift({ at: at, by: actor, from: beforeRef, to: ref,
+    note: "linked to the out-of-catalogue " + type + " " + ref });
+  row.history = row.history.slice(0, 30);
+  const fa = "درخواست خارج کاتالوگ " + row.id + " به " + ref + " وصل شد";
+  const en = "The out-of-catalogue request " + row.id + " was linked to " + ref;
+  const alert = {
+    id: nextId(doc, "alert", "AL"),
+    level: "normal",
+    fa: fa,
+    en: en,
+    ref: row.id,
+    catalogRef: ref,
+    age: 0,
+    done: false
+  };
+  list(doc, "alerts").unshift(alert);
+  logBoth(doc, fa, en);
+  return { ok: true, id: row.id, caseId: "REQ-" + row.id, catalogRef: ref,
+    catalogType: type, status: "linked", alert: alert, audit: [{
+      action: "rfq.catalogLink", recordTable: "rfqs", recordId: row.id,
+      requestId: "REQ-" + row.id, actor: actor, role: role, source: "action",
+      before: { catalogRef: beforeRef, catalogStatus: beforeStatus },
+      after: { catalogRef: ref, catalogType: type, catalogStatus: "linked" },
+      note: en
+    }] };
 }
 
 function submitRFQ(doc, payload) {
@@ -1947,5 +2038,6 @@ function submitRFQ(doc, payload) {
 module.exports = {
   applyAction: applyAction,
   routeCommand: routeCommand,
-  submitRFQ: submitRFQ
+  submitRFQ: submitRFQ,
+  linkRfqCatalog: linkRfqCatalog
 };

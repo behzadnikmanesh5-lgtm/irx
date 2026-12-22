@@ -127,6 +127,7 @@ function view(record) {
     mode: record.mode || "",
     title: record.title,
     requestId: record.requestId,
+    dealId: record.dealId || "",
     repId: record.repId,
     origin: record.origin,
     destination: record.destination,
@@ -153,27 +154,41 @@ function view(record) {
 }
 
 /* Which requests this person may read: every one for a role that reads every row, the
-   one it asked for a representative, and the ones of its own case for the trade desk. */
-function mine(who, record) {
+   one it asked for a representative, and the ones of its own case or deal for the
+   trade desk. A request that names a case or a deal is read by the account whose
+   row that is, from the document rows the store hands in: the case and the deal
+   carry the one owner field server/scope.js reads for those two lists. */
+function mine(who, record, doc) {
   if (rbac.allows(who && who.role, "records:all")) return true;
   if (!who) return false;
   if (who.repId && record.repId === who.repId) return true;
+  if (!who.id) return false;
+  const source = doc && typeof doc === "object" ? doc : {};
+  const id = String(who.id);
+  if (record.requestId && Array.isArray(source.requests) &&
+      source.requests.some(function (one) {
+        return one && one.id === record.requestId && String(one.ownerId || "") === id;
+      })) return true;
+  if (record.dealId && Array.isArray(source.deals) &&
+      source.deals.some(function (one) {
+        return one && one.id === record.dealId && String(one.ownerId || "") === id;
+      })) return true;
   return false;
 }
 
-async function list(who) {
+async function list(who, doc) {
   await load();
   if (!who || !rbac.allows(who.role, "service:read")) {
     return { ok: false, status: 403, permission: "service:read",
       error: "this role may not read the service requests" };
   }
   const all = Array.from(requests.values()).filter(function (one) {
-    return mine(who, one);
+    return mine(who, one, doc);
   });
   return { ok: true, storage: mode(), requests: all.map(view) };
 }
 
-async function create(input, who) {
+async function create(input, who, context) {
   await load();
   const body = input && typeof input === "object" ? input : {};
   if (!rbac.allows(who && who.role, "service:write")) {
@@ -201,15 +216,50 @@ async function create(input, who) {
   const unit = text(body.unit, 20);
   const currency = text(body.currency, 3).toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, error: "the currency is three letters" };
-  const requestId = text(body.requestId, 80);
+  /* A request referred from a deal stays on the deal's case and the deal's owner:
+     the deal must exist in the document the store hands in, another account's
+     deal is refused, and a case named beside it must be the deal's own case. A
+     direct call with no document keeps the reference as it was given. */
+  const dealId = text(body.dealId || body.deal, 80);
+  const known = context && typeof context === "object" ? context : {};
+  let requestId = text(body.requestId, 80);
+  if (dealId && Array.isArray(known.deals)) {
+    const deal = known.deals.filter(function (one) {
+      return one && one.id === dealId;
+    })[0];
+    if (!deal) return { ok: false, status: 404, error: "unknown deal: " + dealId };
+    if (!rbac.allows(who && who.role, "records:all") &&
+        String(deal.ownerId || "") !== String(who.id || "")) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this deal belongs to another account" };
+    }
+    const dealCase = text(deal.requestId, 80);
+    if (requestId && dealCase && requestId !== dealCase) {
+      return { ok: false,
+        error: "the deal " + dealId + " belongs to another case (" + dealCase + ")" };
+    }
+    if (!requestId && dealCase) requestId = dealCase;
+  }
+  if (requestId && Array.isArray(known.requests)) {
+    const caseRow = known.requests.filter(function (one) {
+      return one && one.id === requestId;
+    })[0];
+    if (caseRow && !rbac.allows(who && who.role, "records:all") &&
+        caseRow.ownerId && String(caseRow.ownerId) !== String(who.id || "")) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this case belongs to another account" };
+    }
+  }
   if (requestId && requestId.indexOf("REQ-") !== 0) {
     return { ok: false, error: "a case is named REQ-…: " + requestId };
   }
   /* A representative opens a request for itself; a role that reads every row opens it
-     for the case it names, and the representative it is given is the one it asks. */
-  const repId = rbac.allows(who.role, "records:all")
-    ? text(body.repId, 80) : String(who.repId || "");
-  if (!rbac.allows(who.role, "records:all") && !repId) {
+     for the case it names, and the representative it is given is the one it asks.
+     A scoped account with no representative refers the request from a case or a
+     deal it owns: the case and the deal were checked above for another owner. */
+  const scoped = !rbac.allows(who.role, "records:all");
+  const repId = scoped ? String(who.repId || "") : text(body.repId, 80);
+  if (scoped && !repId && !requestId && !dealId) {
     return { ok: false, status: 403, permission: "records:own",
       error: "this account is not linked to a representative, so it asks for nobody" };
   }
@@ -240,6 +290,7 @@ async function create(input, who) {
     title: title,
     specs: text(body.specs, 1200),
     requestId: requestId,
+    dealId: dealId,
     repId: repId,
     origin: origin,
     destination: destination,
@@ -266,10 +317,14 @@ async function create(input, who) {
     createdByName: text(who.accountName || who.id, 80) || "owner",
     updated: at,
     history: [{ at: at, by: text(who.accountName || who.id, 80) || "owner",
-      to: "draft", note: "the request was opened" }]
+      to: "draft", note: dealId ? "the request was opened for the deal " + dealId
+        : "the request was opened" }]
   };
-  const audit = [entry("service.create", record, { after: { kind: kind,
-    destination: destination, repId: repId }, note: title })];
+  const audit = [entry("service.create", record, {
+    requestId: requestId,
+    after: { kind: kind, destination: destination, repId: repId,
+      requestId: requestId, dealId: dealId },
+    note: dealId ? title + " (deal " + dealId + ")" : title })];
   await save(record, audit);
   return { ok: true, request: view(record), storage: mode(), audit: audit };
 }

@@ -314,11 +314,20 @@ function checkChange(who, action, doc) {
   if (type === "records") {
     return denied("replacing a whole list requires records:all", String(body.list || ""));
   }
+  const source = doc && typeof doc === "object" ? doc : {};
+  /* An out-of-catalogue request is linked by the desk that works it: a public
+     request carries no owner, and a request an account opened is linked only by
+     that account. */
+  if (type === "rfq-catalog-link") {
+    const rfq = findRow(source.rfqs, String(body.id || body.rfqId || ""));
+    if (!rfq) return denied("this request is not available to this account", "rfqs");
+    if (!rfq.ownerId) return { ok: true };
+    return ownedTarget(who, "rfqs", rfq);
+  }
   const list = CHANGES[type];
   if (!list || LISTS.indexOf(list) === -1) {
     return denied("a role without records:all may not make this change yet: " + type);
   }
-  const source = doc && typeof doc === "object" ? doc : {};
   /* A buyer-side offer a case names is made on a case the account may read: the
      offer is the account's own book, and it needs no supplier id. An offer on
      an RFQ stays owner-level. */

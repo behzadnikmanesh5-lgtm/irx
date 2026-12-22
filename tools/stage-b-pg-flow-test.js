@@ -1032,6 +1032,84 @@ async function main() {
       JSON.stringify([pgCat.status, pgCatList.status,
         (pgCatList.body.providers || []).length]).slice(0, 240));
 
+    /* ---- 10j. The out-of-catalogue request linked to its party, and the service
+       request referred from the deal in this database ---- */
+    const pgR77Party = await ask(port1, "/api/parties", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", kind: "buyer",
+        company: "PG Flow Catalogue Co", country: "DE" }) });
+    const pgR77PartyId = String((pgR77Party.body && pgR77Party.body.party &&
+      pgR77Party.body.party.id) || "");
+    const pgR77Rfq = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "rfq-create", product: "Lithium cells", qty: 500,
+        company: "PG Flow Lithium Buyer", country: "Germany",
+        email: "pgflow.lithium@example.com", path: "export",
+        requestId: "pgflow-rfq-outside" }) });
+    const pgR77RfqId = String((pgR77Rfq.body && pgR77Rfq.body.answer &&
+      pgR77Rfq.body.answer.id) || "");
+    const pgR77Link = await ask(port1, "/api/action", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ type: "rfq-catalog-link", id: pgR77RfqId,
+        catalogRef: pgR77PartyId }) });
+    const pgR77Meta = await pool.query("select value from meta where key = $1",
+      ["irx:rfqcatalog:" + pgR77RfqId]);
+    const pgR77Audit = await pool.query(
+      "select action from audit_event where record_id = $1 order by id", [pgR77RfqId]);
+    ok("pg-flow: an out-of-catalogue request is linked to its party in the database, with its alert and its audit line",
+      pgR77Party.status === 200 && pgR77PartyId.indexOf("BUY-") === 0 &&
+      pgR77Rfq.status === 200 && pgR77RfqId.indexOf("RFQ-") === 0 &&
+      pgR77Link.status === 200 && pgR77Link.body.answer.catalogRef === pgR77PartyId &&
+      pgR77Link.body.answer.catalogStatus === "linked" &&
+      pgR77Link.body.answer.catalogType === "party" &&
+      pgR77Meta.rows.length === 1 &&
+      String(pgR77Meta.rows[0].value).indexOf(pgR77PartyId) >= 0 &&
+      pgR77Audit.rows.some(function (one) { return one.action === "rfq.catalogLink"; }) &&
+      pgR77Audit.rows.some(function (one) { return one.action === "rfq.create"; }),
+      JSON.stringify([pgR77Party.status, pgR77Rfq.status, pgR77Link.status,
+        pgR77Meta.rows.length]).slice(0, 240));
+
+    const pgDesk = await inviteAndSignIn(port1, owner.cookie, "PG Flow Deal Desk",
+      "pgflow.desk@irx.test", "sales");
+    const pgDeskCase = await ask(port1, "/api/requests", { method: "POST",
+      headers: headers(pgDesk.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 3, unit: "t",
+        path: "export", destCountry: "DE", currency: "USD" }) });
+    const pgDeskCaseId = String((pgDeskCase.body && pgDeskCase.body.id) || "");
+    const pgDeskOffer = await ask(port1, "/api/action", { method: "POST",
+      headers: headers(pgDesk.cookie),
+      body: JSON.stringify({ type: "offer-create", caseId: pgDeskCaseId, side: "buyer",
+        price: "800", currency: "USD", incoterm: "CIF", readyDays: 4, transitDays: 12,
+        requestId: "pgflow-desk-offer" }) });
+    const pgDeskOfferId = String((pgDeskOffer.body && pgDeskOffer.body.id) || "");
+    const pgDeskDeal = await ask(port1, "/api/action", { method: "POST",
+      headers: headers(pgDesk.cookie),
+      body: JSON.stringify({ type: "deal-create", caseId: pgDeskCaseId,
+        offerId: pgDeskOfferId, requestId: "pgflow-desk-deal" }) });
+    const pgDeskDealId = String((pgDeskDeal.body && pgDeskDeal.body.id) || "");
+    const pgDeskSvc = await ask(port1, "/api/services", { method: "POST",
+      headers: headers(pgDesk.cookie),
+      body: JSON.stringify({ action: "create", kind: "freight_sea",
+        title: "PG Flow deal desk freight", destination: "Hamburg", currency: "USD",
+        dealId: pgDeskDealId }) });
+    const pgDeskSvcId = String((pgDeskSvc.body && pgDeskSvc.body.request &&
+      pgDeskSvc.body.request.id) || "");
+    const pgDeskSvcMeta = await pool.query("select value from meta where key = $1",
+      ["irx:svc:" + pgDeskSvcId]);
+    const pgDeskSvcAudit = await pool.query(
+      "select action from audit_event where record_id = $1", [pgDeskSvcId]);
+    ok("pg-flow: a service request referred from a deal is written with its deal and its case, its row and its audit line in the database",
+      Boolean(pgDesk.cookie) && pgDeskCase.status === 200 &&
+      pgDeskCaseId.indexOf("REQ-") === 0 && pgDeskOffer.status === 200 &&
+      pgDeskOfferId.indexOf("OFF-") === 0 && pgDeskDeal.status === 200 &&
+      pgDeskDealId.indexOf("DEAL-") === 0 && pgDeskSvc.status === 200 &&
+      pgDeskSvcId.indexOf("SRV-") === 0 &&
+      pgDeskSvc.body.request.dealId === pgDeskDealId &&
+      pgDeskSvc.body.request.requestId === pgDeskCaseId &&
+      pgDeskSvcMeta.rows.length === 1 &&
+      String(pgDeskSvcMeta.rows[0].value).indexOf(pgDeskDealId) >= 0 &&
+      pgDeskSvcAudit.rows.some(function (one) { return one.action === "service.create"; }),
+      JSON.stringify([pgDeskCase.status, pgDeskOffer.status, pgDeskDeal.status,
+        pgDeskSvc.status, pgDeskSvcId,
+        pgDeskSvc.body && pgDeskSvc.body.error]).slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -1183,6 +1261,37 @@ async function main() {
       pgCatPublic.text.indexOf('"contact"') === -1,
       JSON.stringify([pgCatAfter.status, pgCatPublic.status,
         (pgCatAfter.body.providers || []).length]).slice(0, 240));
+
+    /* The out-of-catalogue request's link and the deal's service request read
+       back from the database after the restart, and the deal's owner still
+       reads its own service request. */
+    const pgR77StateAfter = await ask(port2, "/api/state",
+      { headers: { cookie: owner2.cookie } });
+    const pgR77DataAfter = (pgR77StateAfter.body && pgR77StateAfter.body.data) || {};
+    const pgR77RfqAfter = (pgR77DataAfter.rfqs || []).filter(function (one) {
+      return one.id === pgR77RfqId;
+    })[0] || {};
+    const pgR77AlertRows = await pool.query("select id from alerts where ref = $1",
+      [pgR77RfqId]);
+    ok("pg-flow: the out-of-catalogue request keeps its link and its alert after the restart",
+      pgR77StateAfter.status === 200 &&
+      pgR77RfqAfter.catalogRef === pgR77PartyId &&
+      pgR77RfqAfter.catalogType === "party" &&
+      pgR77RfqAfter.catalogStatus === "linked" &&
+      pgR77AlertRows.rows.length >= 1,
+      JSON.stringify(pgR77RfqAfter).slice(0, 240));
+    const pgDesk2 = await login(port2, "pgflow.desk@irx.test", PASS);
+    const pgDeskSvcAfter = await ask(port2, "/api/services",
+      { headers: { cookie: pgDesk2.cookie } });
+    ok("pg-flow: the service request referred from the deal reads back with its deal and case, and the deal's owner still reads it",
+      pgDesk2.status === 200 && Boolean(pgDesk2.cookie) &&
+      pgDeskSvcAfter.status === 200 &&
+      (pgDeskSvcAfter.body.requests || []).some(function (one) {
+        return one.id === pgDeskSvcId && one.dealId === pgDeskDealId &&
+          one.requestId === pgDeskCaseId;
+      }),
+      JSON.stringify([pgDesk2.status, pgDeskSvcAfter.status,
+        (pgDeskSvcAfter.body && pgDeskSvcAfter.body.requests || []).length]).slice(0, 240));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

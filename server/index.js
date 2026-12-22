@@ -4196,10 +4196,12 @@ async function handler(req, res) {
     try {
       const result = await store.act(Object.assign({}, body, { person: actor }));
       if (!result.ok) {
-        /* A conflict is a retry on fresh data (409); a storage failure is the
-           server's (503); anything else is the client's own mistake (400). */
+        /* A conflict is a retry on fresh data (409); a rule that names the
+           record it could not find is 404 and one that names a permission is
+           403; a storage failure is the server's (503); anything else is the
+           client's own mistake (400). */
         const status = result.permission ? 403 :
-          (result.conflict ? 409 : (result.storage ? 503 : 400));
+          (result.conflict ? 409 : (result.status || (result.storage ? 503 : 400)));
         sendJSON(res, status, result);
         return;
       }

@@ -9599,6 +9599,227 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the out-of-catalogue request and its link to an opportunity or a party,
+   and the service request referred from a deal or a case (rows 67 and 152) ---- */
+(async function () {
+  let where = "catalogue";
+  try {
+    const catalogue = require("../server/catalogue.js");
+    const actions = require("../server/actions.js");
+    const services = require("../server/services.js");
+    const owner = { role: "owner", id: "USR-OWNER", accountName: "owner" };
+    const sales = { role: "sales", id: "USR-SALES", accountName: "sales" };
+    const other = { role: "sales", id: "USR-OTHER", accountName: "other" };
+
+    catalogue.forget();
+    ok("the catalogue names the published products in both languages and no other product is in it",
+      catalogue.has("Akbari pistachios, roasted") === true &&
+      catalogue.has("زعفران، نگین درجه یک") === true &&
+      catalogue.has("Pistachio kernels") === false &&
+      catalogue.has("Lithium cells") === false &&
+      catalogue.has("") === false && catalogue.list().length >= 22,
+      JSON.stringify(catalogue.list().slice(0, 3)));
+
+    where = "rfq catalogue status";
+    const doc = {
+      seq: {}, buyers: [{ id: "BUY-A", company: "A's buyer", ownerId: "USR-A" },
+        { id: "BUY-B", company: "B's buyer", ownerId: "USR-B" }],
+      suppliers: [], rfqs: [], requests: [], offers: [], auctions: [], bids: [],
+      participants: [], tasks: [], alerts: [], deals: [], messages: [],
+      outbox: [], contacts: [], trash: [], log: []
+    };
+    const listedRfq = actions.applyAction(doc, { type: "rfq-create",
+      product: "Akbari pistachios, roasted", qty: 20, company: "Gulf Foods",
+      country: "Germany", email: "listed@example.com", path: "export",
+      person: owner, requestId: "r77-listed" });
+    const outsideRfq = actions.applyAction(doc, { type: "rfq-create",
+      product: "Lithium cells", qty: 500, company: "Gulf Foods",
+      country: "Germany", email: "outside@example.com", path: "export",
+      person: owner, requestId: "r77-outside" });
+    const listedRow = doc.rfqs.filter(function (one) { return one.id === listedRfq.id; })[0] || {};
+    const outsideRow = doc.rfqs.filter(function (one) { return one.id === outsideRfq.id; })[0] || {};
+    ok("a request for a product the catalogue publishes is listed, and one for another product is out-of-catalogue",
+      listedRfq.ok === true && listedRfq.catalogStatus === "listed" &&
+      listedRow.catalogStatus === "listed" && listedRow.catalogRef === "" &&
+      outsideRfq.ok === true && outsideRfq.catalogStatus === "outside" &&
+      outsideRow.catalogStatus === "outside" && outsideRow.catalogRef === "" &&
+      outsideRow.catalogType === "" &&
+      listedRfq.audit[0].after.catalogStatus === "listed" &&
+      outsideRfq.audit[0].after.catalogStatus === "outside",
+      JSON.stringify([listedRfq.ok, listedRfq.catalogStatus, outsideRfq.catalogStatus,
+        outsideRow.catalogStatus]));
+
+    where = "link refusals";
+    const alertsBefore = doc.alerts.length;
+    ok("an in-catalogue request is not linked to an opportunity or a party",
+      actions.linkRfqCatalog(doc, { id: listedRfq.id, catalogRef: "BUY-A" }).ok === false &&
+      doc.alerts.length === alertsBefore);
+    ok("a link with no reference, an unknown request or a type outside the two is refused",
+      actions.linkRfqCatalog(doc, { id: outsideRfq.id, catalogRef: "" }).ok === false &&
+      actions.linkRfqCatalog(doc, { id: "RFQ-NOPE", catalogRef: "BUY-A" }).ok === false &&
+      actions.linkRfqCatalog(doc, { id: outsideRfq.id, catalogRef: "BUY-A",
+        catalogType: "railway" }).ok === false &&
+      doc.alerts.length === alertsBefore);
+
+    where = "party link";
+    const linkedParty = actions.linkRfqCatalog(doc, { id: outsideRfq.id,
+      catalogRef: "BUY-A", catalogType: "party", actor: "USR-A", role: "sales" });
+    ok("an out-of-catalogue request is linked to its party with an alert and an audit line",
+      linkedParty.ok === true && linkedParty.id === outsideRfq.id &&
+      linkedParty.caseId === "REQ-" + outsideRfq.id &&
+      linkedParty.catalogRef === "BUY-A" && linkedParty.catalogType === "party" &&
+      linkedParty.status === "linked" &&
+      outsideRow.catalogRef === "BUY-A" && outsideRow.catalogType === "party" &&
+      outsideRow.catalogStatus === "linked" && outsideRow.catalogLinkedAt > 0 &&
+      outsideRow.catalogLinkedBy === "USR-A" &&
+      Array.isArray(outsideRow.history) && outsideRow.history.length === 1 &&
+      outsideRow.history[0].to === "BUY-A" &&
+      doc.alerts.length === alertsBefore + 1 &&
+      linkedParty.alert && linkedParty.alert.id === doc.alerts[0].id &&
+      doc.alerts[0].ref === outsideRfq.id && doc.alerts[0].catalogRef === "BUY-A" &&
+      doc.alerts[0].level === "normal" &&
+      Array.isArray(linkedParty.audit) &&
+      linkedParty.audit[0].action === "rfq.catalogLink" &&
+      linkedParty.audit[0].recordTable === "rfqs" &&
+      linkedParty.audit[0].recordId === outsideRfq.id &&
+      linkedParty.audit[0].requestId === "REQ-" + outsideRfq.id &&
+      linkedParty.audit[0].actor === "USR-A" && linkedParty.audit[0].role === "sales" &&
+      linkedParty.audit[0].before.catalogStatus === "outside" &&
+      linkedParty.audit[0].before.catalogRef === "" &&
+      linkedParty.audit[0].after.catalogRef === "BUY-A" &&
+      linkedParty.audit[0].after.catalogType === "party" &&
+      linkedParty.audit[0].after.catalogStatus === "linked",
+      JSON.stringify([linkedParty.ok, linkedParty.error, outsideRow]).slice(0, 240));
+
+    where = "duplicate link";
+    const againLink = actions.linkRfqCatalog(doc, { id: outsideRfq.id, catalogRef: "BUY-A" });
+    ok("the same link twice is a duplicate and adds no alert",
+      againLink.ok === false && againLink.duplicate === true &&
+      againLink.status === 409 && doc.alerts.length === alertsBefore + 1);
+
+    where = "opportunity link";
+    const linkedLead = actions.linkRfqCatalog(doc, { id: outsideRfq.id,
+      catalogRef: "LEAD-R77-1" });
+    ok("a reference that begins LEAD- is an opportunity when the type is not named, and the link replaces the party",
+      linkedLead.ok === true && linkedLead.catalogRef === "LEAD-R77-1" &&
+      linkedLead.catalogType === "opportunity" &&
+      outsideRow.catalogRef === "LEAD-R77-1" &&
+      outsideRow.catalogType === "opportunity" &&
+      outsideRow.catalogStatus === "linked" &&
+      outsideRow.history.length === 2 &&
+      linkedLead.audit[0].before.catalogRef === "BUY-A" &&
+      linkedLead.audit[0].before.catalogStatus === "linked" &&
+      linkedLead.audit[0].after.catalogType === "opportunity" &&
+      doc.alerts.length === alertsBefore + 2 &&
+      doc.alerts[0].catalogRef === "LEAD-R77-1",
+      JSON.stringify([linkedLead.ok, linkedLead.catalogType, outsideRow.catalogRef]));
+
+    where = "named opportunity";
+    const namedOpp = actions.linkRfqCatalog(doc, { id: outsideRfq.id,
+      catalogRef: "OPP-R77", catalogType: "opportunity" });
+    ok("a reference with the opportunity type is an opportunity and the link is kept",
+      namedOpp.ok === true && namedOpp.catalogType === "opportunity" &&
+      outsideRow.catalogRef === "OPP-R77" && outsideRow.catalogType === "opportunity" &&
+      doc.alerts.length === alertsBefore + 3);
+
+    where = "service from deal";
+    services.forget();
+    const caseDoc = {
+      requests: [{ id: "REQ-CASE-1", ownerId: "USR-SALES" },
+        { id: "REQ-OTHER-1", ownerId: "USR-OTHER" }],
+      deals: [{ id: "DEAL-1", requestId: "REQ-CASE-1", ownerId: "USR-SALES" },
+        { id: "DEAL-OTHER", requestId: "REQ-OTHER-1", ownerId: "USR-OTHER" },
+        { id: "DEAL-BARE", requestId: "", ownerId: "USR-SALES" }]
+    };
+    const context = { requests: caseDoc.requests, deals: caseDoc.deals };
+    const unknownDeal = await services.create({ kind: "freight_sea",
+      title: "Sea freight for a missing deal", destination: "Hamburg",
+      currency: "USD", dealId: "DEAL-NOPE" }, owner, context);
+    ok("a service request for a deal that is not in the document is refused",
+      unknownDeal.ok === false && unknownDeal.status === 404 &&
+      String(unknownDeal.error).indexOf("unknown deal") === 0);
+    const otherDeal = await services.create({ kind: "freight_sea",
+      title: "Sea freight on another account's deal", destination: "Hamburg",
+      currency: "USD", dealId: "DEAL-OTHER" }, sales, context);
+    ok("another account's deal is refused for a service request",
+      otherDeal.ok === false && otherDeal.status === 403 &&
+      otherDeal.permission === "records:own");
+    const mismatch = await services.create({ kind: "freight_sea",
+      title: "Sea freight on the wrong case", destination: "Hamburg",
+      currency: "USD", dealId: "DEAL-1", requestId: "REQ-OTHER-1" }, owner, context);
+    ok("a service request on a deal that belongs to another case is refused",
+      mismatch.ok === false && String(mismatch.error).indexOf("belongs to another case") > 0);
+
+    const fromDeal = await services.create({ kind: "freight_sea",
+      title: "Sea freight referred from the deal", destination: "Hamburg",
+      currency: "USD", dealId: "DEAL-1" }, sales, context);
+    ok("a service request is referred from a deal: the deal and the deal's case are kept on it, with the audit line",
+      fromDeal.ok === true && fromDeal.request.dealId === "DEAL-1" &&
+      fromDeal.request.requestId === "REQ-CASE-1" &&
+      fromDeal.request.status === "draft" &&
+      fromDeal.request.repId === "" &&
+      String(fromDeal.request.history[0].note).indexOf("DEAL-1") > 0 &&
+      Array.isArray(fromDeal.audit) &&
+      fromDeal.audit[0].action === "service.create" &&
+      fromDeal.audit[0].requestId === "REQ-CASE-1" &&
+      fromDeal.audit[0].after.dealId === "DEAL-1" &&
+      fromDeal.audit[0].after.requestId === "REQ-CASE-1",
+      JSON.stringify([fromDeal.ok, fromDeal.error, fromDeal.request &&
+        fromDeal.request.dealId, fromDeal.request && fromDeal.request.requestId]).slice(0, 240));
+
+    const fromCase = await services.create({ kind: "customs",
+      title: "Customs clearance referred from the case", destination: "Hamburg",
+      currency: "USD", requestId: "REQ-CASE-1" }, sales, context);
+    ok("a service request is referred from a case the account owns",
+      fromCase.ok === true && fromCase.request.requestId === "REQ-CASE-1" &&
+      fromCase.request.dealId === "",
+      JSON.stringify([fromCase.ok, fromCase.error]).slice(0, 200));
+
+    const otherCase = await services.create({ kind: "customs",
+      title: "Customs on another account's case", destination: "Hamburg",
+      currency: "USD", requestId: "REQ-OTHER-1" }, sales, context);
+    ok("another account's case is refused for a service request",
+      otherCase.ok === false && otherCase.status === 403 &&
+      otherCase.permission === "records:own");
+
+    const nobody = await services.create({ kind: "customs",
+      title: "Customs with nobody to ask", destination: "Hamburg",
+      currency: "USD" }, sales, context);
+    ok("an account with no representative and no case or deal asks for nobody",
+      nobody.ok === false && nobody.status === 403 &&
+      nobody.permission === "records:own");
+
+    where = "service list scope";
+    const fromDealListSales = await services.list(sales, caseDoc);
+    const fromDealListOther = await services.list(other, caseDoc);
+    const fromDealListOwner = await services.list(owner, caseDoc);
+    const fromDealListNobody = await services.list(
+      Object.assign({}, sales, { id: "USR-NOBODY" }), caseDoc);
+    ok("the owner of the case and the deal reads the service requests referred from them, and another account reads none",
+      fromDealListSales.ok === true && fromDealListSales.requests.length === 2 &&
+      fromDealListSales.requests.every(function (one) {
+        return one.id === fromDeal.request.id || one.id === fromCase.request.id;
+      }) &&
+      fromDealListSales.requests.some(function (one) {
+        return one.id === fromDeal.request.id && one.dealId === "DEAL-1" &&
+          one.requestId === "REQ-CASE-1";
+      }) &&
+      fromDealListSales.requests.some(function (one) {
+        return one.id === fromCase.request.id && one.dealId === "" &&
+          one.requestId === "REQ-CASE-1";
+      }) &&
+      fromDealListOther.ok === true && fromDealListOther.requests.length === 0 &&
+      fromDealListOwner.ok === true && fromDealListOwner.requests.length === 2 &&
+      fromDealListNobody.ok === true && fromDealListNobody.requests.length === 0,
+      JSON.stringify([fromDealListSales.requests.length, fromDealListOther.requests.length,
+        fromDealListOwner.requests.length, fromDealListNobody.requests.length]).slice(0, 200));
+    services.forget();
+  } catch (err) {
+    ok("the out-of-catalogue and deal referral rules failed at " + where +
+      " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
