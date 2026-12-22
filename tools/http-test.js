@@ -8559,6 +8559,231 @@ async function stageBTest() {
       r78InboxClosed.body.items.every(function (one) { return one.status === "closed"; }),
       r78InboxClosed.text.slice(0, 200));
 
+    /* ---- round 79: the case tools (search, match, translate and contract on
+       one caseId), the anonymous analytics and the status view of the
+       representatives and the introductions ---- */
+    const r79NoSession = await askB("/api/tools?case=" + encodeURIComponent(caseBId));
+    const r79NoAna = await askB("/api/analytics");
+    const r79NoRep = await askB("/api/rep-status");
+    ok("round 79: the tools, the analytics and the rep status need a session",
+      r79NoSession.status === 401 && r79NoAna.status === 401 && r79NoRep.status === 401,
+      JSON.stringify([r79NoSession.status, r79NoAna.status, r79NoRep.status]));
+    const r79OpenNoCase = await askB("/api/tools", { headers: { cookie: b.cookie } });
+    const r79OpenUnknown = await askB("/api/tools?case=REQ-NOPE",
+      { headers: { cookie: b.cookie } });
+    const r79OpenOther = await askB("/api/tools?case=" + encodeURIComponent(caseBId),
+      { headers: { cookie: c.cookie } });
+    const r79Open = await askB("/api/tools?case=" + encodeURIComponent(caseBId),
+      { headers: { cookie: b.cookie } });
+    ok("round 79: the tools open on the account's own case and refuse a missing, unknown or another account's case",
+      r79OpenNoCase.status === 400 && r79OpenUnknown.status === 404 &&
+      r79OpenOther.status === 403 && r79Open.status === 200 &&
+      r79Open.body.ok === true && r79Open.body.caseId === caseBId &&
+      r79Open.body.tools.join(",") === "search,match,translate,contract" &&
+      r79Open.body.scope === "own" && r79Open.body.may.contract === true &&
+      r79Open.body.case.product === "Pistachio kernels",
+      JSON.stringify([r79OpenNoCase.status, r79OpenUnknown.status,
+        r79OpenOther.status, r79Open.status]).slice(0, 200));
+    const r79BadTool = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "call",
+        requestId: "stage-b-79-badtool" }) });
+    const r79SearchOther = await askB("/api/tools", { method: "POST", headers: c.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "search",
+        requestId: "stage-b-79-othersearch" }) });
+    const r79Search = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "search", q: "Pistachio kernels",
+        requestId: "stage-b-79-search" }) });
+    const r79Match = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "match",
+        requestId: "stage-b-79-match" }) });
+    const r79BadLang = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "translate", text: "سلام",
+        from: "de", requestId: "stage-b-79-badlang" }) });
+    const r79Translate = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "translate",
+        text: "سلام قرارداد", requestId: "stage-b-79-translate" }) });
+    ok("round 79: the search, the match and the translation run on the case, with the written reasons and the glossary",
+      r79BadTool.status === 400 && r79SearchOther.status === 403 &&
+      r79Search.status === 200 && r79Search.body.ok === true &&
+      r79Search.body.tool === "search" && r79Search.body.caseId === caseBId &&
+      r79Search.body.hits.some(function (one) {
+        return one.kind === "supplier" && one.supplierId === capId && one.score === 1;
+      }) &&
+      r79Search.body.hits.some(function (one) {
+        return one.kind === "product" && one.score === 0.5;
+      }) &&
+      r79Match.status === 200 && r79Match.body.ok === true &&
+      r79Match.body.tool === "match" &&
+      r79Match.body.candidates.some(function (one) {
+        return one.supplierId === capId && one.score >= 40 && one.reasons.length >= 1;
+      }) &&
+      r79BadLang.status === 400 &&
+      r79Translate.status === 200 && r79Translate.body.ok === true &&
+      r79Translate.body.translated === "hello contract" &&
+      r79Translate.body.terms === 2 && r79Translate.body.method === "glossary",
+      JSON.stringify([r79BadTool.status, r79SearchOther.status, r79Search.status,
+        r79Search.body && (r79Search.body.hits || []).length, r79Match.status,
+        r79Translate.status, r79Translate.body && r79Translate.body.translated]).slice(0, 240));
+    const r79CaseNoSup = await askB("/api/requests", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ product: "Walnuts", qty: "3 tons", path: "export" }) });
+    const r79CaseNoSupId = String((r79CaseNoSup.body && r79CaseNoSup.body.id) || "");
+    const r79NoSup = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: r79CaseNoSupId, tool: "contract",
+        requestId: "stage-b-79-nosup" }) });
+    const r79WrongSup = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "contract",
+        supplierId: "SUP-000009", requestId: "stage-b-79-wrongsup" }) });
+    const r79Contract = await askB("/api/tools", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ caseId: caseBId, tool: "contract",
+        supplierId: "SUP-000001", requestId: "stage-b-79-contract" }) });
+    const r79ContractId = String((r79Contract.body && r79Contract.body.contract &&
+      r79Contract.body.contract.id) || "");
+    ok("round 79: the contract tool makes one draft on the case, and refuses a case without a supplier or a supplier not on it",
+      r79CaseNoSup.status === 200 && Boolean(r79CaseNoSupId) &&
+      r79NoSup.status === 400 && r79WrongSup.status === 404 &&
+      r79Contract.status === 200 && r79Contract.body.ok === true &&
+      r79Contract.body.tool === "contract" &&
+      r79ContractId.indexOf("CTR-") === 0 &&
+      r79Contract.body.contract.requestId === caseBId &&
+      r79Contract.body.contract.supplierId === "SUP-000001" &&
+      r79Contract.body.contract.status === "draft",
+      JSON.stringify([r79NoSup.status, r79WrongSup.status, r79Contract.status,
+        r79ContractId]).slice(0, 200));
+    const r79Audit = await askB("/api/audit?limit=80",
+      { headers: { cookie: owner.cookie } });
+    const r79Trail = (r79Audit.body && r79Audit.body.trail) || [];
+    const r79ToolLines = r79Trail.filter(function (one) {
+      return one && one.action === "case.tool" && one.recordId === caseBId;
+    });
+    ok("round 79: every tool run on the case is in the audit trail, and another account's refused run wrote none",
+      r79Audit.status === 200 && r79ToolLines.length >= 4 &&
+      r79ToolLines.every(function (one) { return one.source === "tools"; }) &&
+      r79ToolLines.some(function (one) {
+        return one.note && one.note.indexOf("search") >= 0;
+      }) &&
+      r79ToolLines.some(function (one) {
+        return one.note && one.note.indexOf("contract") >= 0;
+      }) &&
+      r79Trail.some(function (one) {
+        return one && one.action === "contract.create" && one.recordId === r79ContractId;
+      }) &&
+      r79Trail.filter(function (one) {
+        return one && one.action === "case.tool" && one.actor === c.id;
+      }).length === 0,
+      JSON.stringify([r79Audit.status, r79ToolLines.length, r79Trail.length]).slice(0, 160));
+
+    const r79Listing = await askB("/api/listings", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "create", product: "Stage B analytics shells",
+        country: "OM", category: "Nuts", path: "export", moq: "5 t", unit: "t",
+        description: "Stage B analytics listing" }) });
+    const r79ListingId = String((r79Listing.body && r79Listing.body.listing &&
+      r79Listing.body.listing.id) || "");
+    const r79Publish = await askB("/api/listings", { method: "POST", headers: b.headers,
+      body: JSON.stringify({ action: "publish", id: r79ListingId }) });
+    const r79View = await askB("/api/listings?id=" + encodeURIComponent(r79ListingId),
+      { headers: { cookie: c.cookie } });
+    const r79Inquire = await askB("/api/listings", { method: "POST", headers: c.headers,
+      body: JSON.stringify({ action: "inquire", id: r79ListingId,
+        text: "Stage B analytics inquiry", requestId: "stage-b-79-inquire" }) });
+    const r79Market = await askB("/api/markets", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "OM", path: "export",
+        currency: "USD", name: "Oman export" }) });
+    const r79AnaBad = await askB("/api/analytics?path=space",
+      { headers: { cookie: b.cookie } });
+    const r79Ana = await askB("/api/analytics?country=OM&product=" +
+      encodeURIComponent("Stage B analytics shells") + "&path=export",
+      { headers: { cookie: b.cookie } });
+    ok("round 79: the analytics count the published listing's views and inquiries, the cases and the market with no identity",
+      r79Listing.status === 200 && Boolean(r79ListingId) && r79Publish.status === 200 &&
+      r79View.status === 200 && r79Inquire.status === 200 && r79Market.status === 200 &&
+      r79AnaBad.status === 400 &&
+      r79Ana.status === 200 && r79Ana.body.ok === true &&
+      r79Ana.body.anonymous === true &&
+      r79Ana.body.groupBy.join(",") === "country,product,path" &&
+      r79Ana.body.total.listings === 1 && r79Ana.body.total.views === 1 &&
+      r79Ana.body.total.inquiries === 1 && r79Ana.body.total.requests === 0 &&
+      r79Ana.body.rows.length === 1 && r79Ana.body.rows[0].country === "OM" &&
+      r79Ana.body.rows[0].product === "stage b analytics shells" &&
+      r79Ana.body.rows[0].listings === 1 && r79Ana.body.rows[0].views === 1 &&
+      r79Ana.body.rows[0].inquiries === 1 &&
+      r79Ana.body.markets.length === 1 && r79Ana.body.markets[0].country === "OM" &&
+      r79Ana.body.markets[0].path === "export" &&
+      r79Ana.body.markets[0].active === true &&
+      r79Ana.body.markets[0].listings === 1 && r79Ana.body.markets[0].views === 1 &&
+      r79Ana.body.markets[0].inquiries === 1 &&
+      r79Ana.text.indexOf(r79ListingId) === -1 &&
+      r79Ana.text.indexOf("ownerId") === -1 && r79Ana.text.indexOf("supplierId") === -1 &&
+      r79Ana.text.indexOf("buyerId") === -1 && r79Ana.text.indexOf("accountId") === -1,
+      JSON.stringify([r79Listing.status, r79Publish.status, r79View.status,
+        r79Inquire.status, r79Market.status, r79Ana.status,
+        r79Ana.body && r79Ana.body.total]).slice(0, 260));
+
+    const r79RepCreate = await askB("/api/reps", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Rep Seventy Nine",
+        email: "stageb.rep79@example.com", country: "AE", region: "Gulf" }) });
+    const r79RepId = String((r79RepCreate.body && r79RepCreate.body.representative &&
+      r79RepCreate.body.representative.id) || "");
+    for (const r79Step of ["under_review", "approved", "active"]) {
+      await askB("/api/reps", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "status", id: r79RepId, status: r79Step }) });
+    }
+    const r79RepStatusOwner = await askB("/api/rep-status",
+      { headers: { cookie: owner.cookie } });
+    ok("round 79: the owner reads the network by status and the introductions through the status view",
+      r79RepCreate.status === 200 && r79RepId.indexOf("REP-") === 0 &&
+      r79RepStatusOwner.status === 200 && r79RepStatusOwner.body.ok === true &&
+      r79RepStatusOwner.body.scope === "all" &&
+      r79RepStatusOwner.body.network.total >= 1 &&
+      r79RepStatusOwner.body.network.active >= 1 &&
+      r79RepStatusOwner.body.representatives.some(function (one) {
+        return one.id === r79RepId && one.status === "active" && one.active === true;
+      }) &&
+      Array.isArray(r79RepStatusOwner.body.introductions) &&
+      r79RepStatusOwner.body.introductionsBy.total === 0,
+      JSON.stringify([r79RepCreate.status, r79RepStatusOwner.status,
+        r79RepStatusOwner.body && r79RepStatusOwner.body.network]).slice(0, 220));
+    const r79RepInvite = await askB("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Stage B Rep Account",
+        email: "stageb.rep79.acct@example.com", role: "sales", repId: r79RepId }) });
+    const r79RepToken = String((r79RepInvite.body && r79RepInvite.body.token) || "");
+    await askB("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: r79RepToken, password: "stage-b-pass-9" }) });
+    const r79RepSign = await askB("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "stageb.rep79.acct@example.com",
+        password: "stage-b-pass-9" }) });
+    const r79RepCookie = String(r79RepSign.headers.get("set-cookie") || "").split(";")[0];
+    const r79RepStatusOwn = await askB("/api/rep-status",
+      { headers: { cookie: r79RepCookie } });
+    const r79RepStatusC = await askB("/api/rep-status", { headers: { cookie: c.cookie } });
+    const r79RepStatusA = await askB("/api/rep-status", { headers: { cookie: a.cookie } });
+    ok("round 79: a representative reads its own record only and another account with no rep is refused",
+      r79RepInvite.status === 200 && r79RepSign.status === 200 &&
+      r79RepStatusOwn.status === 200 && r79RepStatusOwn.body.ok === true &&
+      r79RepStatusOwn.body.scope === "own" &&
+      r79RepStatusOwn.body.network.total === 1 &&
+      r79RepStatusOwn.body.representatives.length === 1 &&
+      r79RepStatusOwn.body.representatives[0].id === r79RepId &&
+      r79RepStatusC.status === 403 && r79RepStatusA.status === 403,
+      JSON.stringify([r79RepInvite.status, r79RepSign.status, r79RepStatusOwn.status,
+        r79RepStatusOwn.body && r79RepStatusOwn.body.network,
+        r79RepStatusC.status, r79RepStatusA.status]).slice(0, 240));
+    const r79RepSuspend = await askB("/api/reps", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "status", id: r79RepId, status: "suspended",
+        reason: "round 79 scope test" }) });
+    const r79RepStatusSusp = await askB("/api/rep-status",
+      { headers: { cookie: r79RepCookie } });
+    ok("round 79: a suspended representative reads nothing of the network and its record is withheld",
+      r79RepSuspend.status === 200 && r79RepStatusSusp.status === 200 &&
+      r79RepStatusSusp.body.network.total === 0 &&
+      r79RepStatusSusp.body.representatives.length === 0 &&
+      Array.isArray(r79RepStatusSusp.body.withheld) &&
+      r79RepStatusSusp.body.withheld.length >= 1,
+      JSON.stringify([r79RepSuspend.status, r79RepStatusSusp.status,
+        r79RepStatusSusp.body && r79RepStatusSusp.body.network,
+        r79RepStatusSusp.body && r79RepStatusSusp.body.withheld]).slice(0, 240));
+
     /* ---- B8: the duplicate check across the entities ---- */
     const partyD = await askB("/api/parties", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "create", kind: "buyer", company: "Stage B Dedupe Co",

@@ -42,6 +42,10 @@ const broker = require("./broker.js");
 const markets = require("./markets.js");
 const restrictions = require("./restrictions.js");
 const demand = require("./demand.js");
+const casetools = require("./casetools.js");
+const catalogue = require("./catalogue.js");
+const analytics = require("./analytics.js");
+const repstatus = require("./repstatus.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -1333,6 +1337,29 @@ async function repPerformance(input) {
   return reps.performance(input);
 }
 
+/* ---- the status view of the network and the introductions: the representatives
+   are read by their own rule (server/reps.js), and the introductions are the
+   rewards the owner approved in the collection ledgers (server/collections.js).
+   The view itself is server/repstatus.js and keeps the Scope: a representative
+   reads its own record and its own introductions only, and a representative
+   whose agreement is suspended or ended reads nothing of the network. ---- */
+async function repStatusRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const network = await reps.list(who);
+  if (!network.ok) return network;
+  const full = rbac.allows(who.role, "records:all");
+  const withheld = Array.isArray(network.withheld) ? network.withheld : [];
+  const approvals = withheld.length ? [] : await collections.allApprovals();
+  const out = repstatus.report({
+    representatives: network.representatives || [],
+    approvals: approvals, full: full,
+    repId: full ? "" : String((who && who.repId) || "")
+  });
+  return Object.assign({ storage: network.storage || mode }, out,
+    withheld.length ? { withheld: withheld } : {});
+}
+
 /* ---- the service requests: a quote asked of a provider, approved by a person,
    queued through the outbox, and answered. `queue` is the one sender this file is
    given: the store's own `send`, which writes the message and its outbox row in one
@@ -1689,6 +1716,64 @@ async function matchRequest(input) {
     request: { id: request.id, product: request.product, qty: request.qty,
       destCountry: request.destCountry || request.destination || "" },
     candidates: candidates, note: "a reading of the records, never a choice" };
+}
+
+/* ---- the tools of one case: search, match, translate and contract, in one
+   place and bound to its caseId (server/casetools.js). The module keeps the
+   Scope and the ownership; this file hands it the cases of the document, the
+   company registry read as the internal reader (no private contact), the
+   published catalogue, the contract room and the trail. ---- */
+async function caseToolOpen(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const snap = snapshot();
+  const requests = snap && snap.data && Array.isArray(snap.data.requests)
+    ? snap.data.requests : [];
+  return casetools.open({ caseId: body.caseId, requests: requests }, body.who || {});
+}
+
+async function caseToolRun(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const tool = String(body.tool || body.action || "").trim().toLowerCase();
+  const snap = snapshot();
+  const requests = snap && snap.data && Array.isArray(snap.data.requests)
+    ? snap.data.requests : [];
+  const deals = snap && snap.data && Array.isArray(snap.data.deals)
+    ? snap.data.deals : [];
+  const shared = { caseId: body.caseId, tool: tool, q: body.q || body.query,
+    text: body.text, from: body.from, to: body.to, supplierId: body.supplierId,
+    title: body.title, amount: body.amount, currency: body.currency,
+    kind: body.kind, terms: body.terms, obligations: body.obligations,
+    dealId: body.dealId, requests: requests };
+  if (tool === "search" || tool === "match") {
+    const companies = await parties.list({ role: "system" });
+    shared.parties = (companies && companies.parties) || [];
+    shared.catalogue = catalogue.list();
+  }
+  if (tool === "contract") shared.deals = deals;
+  const out = casetools.run(shared, who);
+  if (!out || out.ok !== true) return out;
+  const lines = Array.isArray(out.audit) ? out.audit : [];
+  const storage = (snap && snap.storage) || mode;
+  if (tool === "contract") {
+    /* The draft itself is the contract room's: it checks the case, the supplier
+       and the writer again and writes the record with its own audit line. */
+    const made = await contracts.create(Object.assign({}, shared, out.contract,
+      { cases: requests, deals: deals, who: who }), who);
+    if (!made || made.ok !== true) return made;
+    for (const line of lines) await recordEvent(line);
+    /* Without a database the contract room keeps the record in memory and writes
+       its own line into this process's trail here: on a database the room wrote
+       it with the row and it is not written a second time. */
+    if (!pool && Array.isArray(made.audit)) {
+      for (const line of made.audit) await recordEvent(line);
+    }
+    const withAccount = await withContractAccounting(made, who);
+    return Object.assign({}, withAccount, { tool: "contract", caseId: out.caseId,
+      storage: made.storage || storage });
+  }
+  for (const line of lines) await recordEvent(line);
+  return Object.assign({ storage: storage }, out);
 }
 
 /* ---- the acquisition register: discovered, reviewed, promoted or rejected ---- */
@@ -2629,6 +2714,27 @@ async function demandRead(input) {
   return Object.assign({ storage: (snap && snap.storage) || mode }, out);
 }
 
+/* ---- the anonymous analytics: the published listings' views and inquiries,
+   the cases and the markets they fall in, grouped by country, product and trade
+   path with no identity (server/analytics.js). The numbers are read from the
+   records themselves: the published catalogue (server/listings.js) and the
+   cases of the document, and the owner's markets (server/markets.js). ---- */
+async function analyticsRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const snap = snapshot();
+  const listingRows = await listings.everyListing();
+  const marketRows = await markets.every();
+  const out = analytics.report({
+    listings: listingRows,
+    requests: (snap && snap.data && Array.isArray(snap.data.requests))
+      ? snap.data.requests : [],
+    markets: marketRows,
+    country: body.country, product: body.product, path: body.path
+  });
+  if (!out.ok) return out;
+  return Object.assign({ storage: (snap && snap.storage) || mode }, out);
+}
+
 async function partyCheck(input) {
   const body = input && typeof input === "object" ? input : {};
   return parties.check(body, body.who || {});
@@ -3033,6 +3139,7 @@ module.exports = {
   repUnassign: guarded(repUnassign),
   repCommission: guarded(repCommission),
   repPerformance: repPerformance,
+  repStatusRead: repStatusRead,
   serviceList: serviceList,
   serviceCreate: guarded(serviceCreate),
   serviceStep: guarded(serviceStep),
@@ -3100,6 +3207,7 @@ module.exports = {
   marketReject: guarded(marketReject),
   partyList: partyList,
   demandRead: demandRead,
+  analyticsRead: analyticsRead,
   partyCheck: partyCheck,
   partyCreate: guarded(partyCreate),
   partyMove: guarded(partyMove),
@@ -3112,6 +3220,8 @@ module.exports = {
   heldList: heldList,
   heldReview: guarded(heldReview),
   matchRequest: matchRequest,
+  caseToolOpen: caseToolOpen,
+  caseToolRun: guarded(caseToolRun),
   acqList: acqList,
   acqDiscover: guarded(acqDiscover),
   acqMove: guarded(acqMove),

@@ -137,6 +137,11 @@
       caseNone: "Nothing is being followed up on this case.",
       caseProgress: "Progress", caseRoad: "Where the case stands",
       caseRoadHint: "The step your request has reached, read from the case itself: no page advances it.",
+      caseTools: "Case tools", caseToolSearch: "Search", caseToolMatch: "Match",
+      caseToolTranslate: "Translate", caseToolContract: "Contract",
+      toolHits: "hits", toolCandidates: "candidates",
+      toolTranslated: "Translation", toolContract: "Draft contract",
+      toolError: "The tool could not be run.",
       caseTaskDone: "done", caseTaskOpen: "open", caseTaskCancelled: "dropped",
       caseDue: "due", caseHistory: "The last lines of the case",
       stReceived: "Received", stBuyerCheck: "Buyer check", stValidated: "Validated",
@@ -202,6 +207,11 @@
       caseNone: "برای این پرونده پیگیری باز نیست.",
       caseProgress: "پیشرفت", caseRoad: "جای پرونده در مسیر",
       caseRoadHint: "گامی که درخواست شما به آن رسیده، از خود پرونده خوانده می‌شود؛ هیچ صفحه‌ای آن را جلو نمی‌برد.",
+      caseTools: "ابزارهای پرونده", caseToolSearch: "جست‌وجو", caseToolMatch: "تطبیق",
+      caseToolTranslate: "ترجمه", caseToolContract: "قرارداد",
+      toolHits: "نتیجه", toolCandidates: "نامزد",
+      toolTranslated: "ترجمه", toolContract: "پیش‌نویس قرارداد",
+      toolError: "ابزار اجرا نشد.",
       caseTaskDone: "انجام‌شده", caseTaskOpen: "باز", caseTaskCancelled: "کنارگذاشته",
       caseDue: "سررسید", caseHistory: "آخرین سطرهای پرونده",
       stReceived: "دریافت شد", stBuyerCheck: "بررسی خریدار", stValidated: "تأیید شد",
@@ -370,7 +380,16 @@
         "<h3>" + esc(t("caseFollow")) + "</h3>" +
         (rows ? "<ul class='fu'>" + rows + "</ul>"
           : "<p class='mut'>" + esc(t("caseNone")) + "</p>") +
-        (open.length ? "" : "") + "</div>";
+        (open.length ? "" : "") +
+        "<div class='case-tools' data-case-tools='" + esc(r.id) + "'>" +
+        "<h3>" + esc(t("caseTools")) + "</h3><div class='row'>" +
+        [["search", "caseToolSearch"], ["match", "caseToolMatch"],
+          ["translate", "caseToolTranslate"], ["contract", "caseToolContract"]]
+          .map(function (one) {
+            return "<button class='btn' type='button' data-case-tool='" + esc(r.id) +
+              "|" + one[0] + "'>" + esc(t(one[1])) + "</button>";
+          }).join(" ") + "</div>" +
+        "<div class='out mut' data-tool-out='" + esc(r.id) + "'></div></div></div>";
     }).join("");
     return "<section class='panel'><h2>" + esc(t("caseRoad")) + "</h2>" +
       "<p class='mut'>" + esc(t("caseRoadHint")) + "</p>" + cards + "</section>";
@@ -930,6 +949,7 @@
     wireRequest();
     wireTickets();
     wireListings();
+    wireCaseTools();
     Array.prototype.forEach.call(document.querySelectorAll("[data-path-form]"),
       function (form) {
         form.addEventListener("submit", function (event) {
@@ -1034,6 +1054,48 @@
         body: JSON.stringify({ action: "reply", id: S.ticket, message: val("treply") }) })
         .then(function () { S.ticket = ""; loadAll(); });
     });
+  }
+
+  /* The tools of a case from the case card itself: each button posts its tool
+     with the caseId to /api/tools, and the answer the server gives (its own
+     Scope, audit and draft contract) is shown beside the card. Nothing is
+     decided here. */
+  function wireCaseTools() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-case-tool]"),
+      function (button) {
+        button.addEventListener("click", function () {
+          var bits = String(button.getAttribute("data-case-tool") || "").split("|");
+          var caseId = bits[0] || "";
+          var tool = bits[1] || "";
+          var out = document.querySelector("[data-tool-out='" + caseId + "']");
+          if (!out) return;
+          out.textContent = "…";
+          api("/api/tools", { method: "POST",
+            headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+            body: JSON.stringify({ caseId: caseId, tool: tool,
+              requestId: "portal-tool-" + Date.now() }) }).then(function (res) {
+            var body = res.body || {};
+            if (res.status !== 200 || body.ok !== true) {
+              out.textContent = String(body.error || t("toolError"));
+              return;
+            }
+            var said = "";
+            if (tool === "search") {
+              said = t("caseToolSearch") + ": " + String((body.hits || []).length) +
+                " " + t("toolHits");
+            } else if (tool === "match") {
+              said = t("caseToolMatch") + ": " + String((body.candidates || []).length) +
+                " " + t("toolCandidates");
+            } else if (tool === "translate") {
+              said = t("toolTranslated") + ": " + String(body.translated || "");
+            } else {
+              said = t("toolContract") + ": " +
+                String((body.contract && body.contract.id) || "");
+            }
+            out.textContent = said;
+          }).catch(function () { out.textContent = t("noReach"); });
+        });
+      });
   }
 
   function wireRequest() {

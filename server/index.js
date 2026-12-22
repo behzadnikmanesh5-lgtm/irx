@@ -2635,6 +2635,58 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the tools of one case: search, match, translate and contract, in one
+     place and bound to its caseId (server/casetools.js). GET opens the case and
+     lists the tools; POST runs one tool and writes the trail. The server decides
+     the Scope (the case's own account, or a role that reads every row) and the
+     module keeps the same rules; a contract is the contract room's own draft. ---- */
+  if (pathname === "/api/tools") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (req.method === "GET") {
+      if (refuses(req, res, "state:read")) return;
+      try {
+        const openedTools = await store.caseToolOpen({
+          caseId: String(url.searchParams.get("case") || "").trim(),
+          who: personOf(req) });
+        sendJSON(res, openedTools.ok ? 200 : (openedTools.status || 400), openedTools);
+      } catch (err) {
+        console.error("[irx] the case tools could not be opened:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the case tools could not be opened" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:write")) return;
+    let toolBody = null;
+    try {
+      const raw = await readBody(req);
+      toolBody = raw ? JSON.parse(raw) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const ranTool = await store.caseToolRun(Object.assign({}, toolBody,
+        { who: personOf(req) }));
+      sendJSON(res, ranTool.ok ? 200 : (ranTool.permission ? 403 : (ranTool.status || 400)),
+        ranTool);
+    } catch (err) {
+      console.error("[irx] the case tool could not be run:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the case tool could not be run" });
+    }
+    return;
+  }
+
   /* ---- the acquisition register: a buyer, a supplier or an opportunity found in
      a permitted public source, with its evidence, and a person's review. A lead is
      discovered, reviewed, promoted (into a party record, its own verification still
@@ -3392,6 +3444,30 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the status view of the representatives and the introductions: the
+     network is read by server/reps.js and the introductions are the rewards the
+     owner approved in the collection ledgers; a representative reads its own
+     record and its own introductions only (server/repstatus.js). ---- */
+  if (pathname === "/api/rep-status") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "rep:read")) return;
+    try {
+      const statusView = await store.repStatusRead({ who: personOf(req) });
+      sendJSON(res, statusView.ok ? 200 : (statusView.status || 400), statusView);
+    } catch (err) {
+      console.error("[irx] the representative status could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the representative status could not be read" });
+    }
+    return;
+  }
+
   if (pathname === "/api/state") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3759,6 +3835,33 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the aggregate demand could not be read:", err.message);
       sendJSON(res, 500, { ok: false, error: "the aggregate demand could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the anonymous analytics: the published listings' views and inquiries,
+     the cases and the markets they fall in, grouped by country, product and
+     trade path with no identity in the answer (server/analytics.js). Every
+     number is added from the records; a path outside the four is refused. ---- */
+  if (pathname === "/api/analytics") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    try {
+      const readAnalytics = await store.analyticsRead({
+        country: String(url.searchParams.get("country") || "").trim(),
+        product: String(url.searchParams.get("product") || "").trim(),
+        path: String(url.searchParams.get("path") || "").trim() });
+      sendJSON(res, readAnalytics.ok ? 200 : (readAnalytics.status || 400), readAnalytics);
+    } catch (err) {
+      console.error("[irx] the analytics could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the analytics could not be read" });
     }
     return;
   }

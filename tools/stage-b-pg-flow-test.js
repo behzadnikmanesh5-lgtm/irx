@@ -1195,6 +1195,148 @@ async function main() {
       }),
       pgR78InboxBefore.text.slice(0, 240));
 
+    /* ---- 10l. The case tools, the rep status and the anonymous analytics in
+       this database: a tool run, a draft contract, an approved introduction, a
+       published listing's view and a buyer's case are written before the
+       restart and read back after it ---- */
+    const pgR79ToolParty = await ask(port1, "/api/parties", { method: "POST",
+      headers: ownHead,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "PG Flow Tool Supplier Co", country: "IR", levels: ["CIF"],
+        path: "export" }) });
+    const pgR79ToolPartyId = String((pgR79ToolParty.body && pgR79ToolParty.body.party &&
+      pgR79ToolParty.body.party.id) || "");
+    const pgR79Product = await ask(port1, "/api/parties", { method: "POST",
+      headers: ownHead,
+      body: JSON.stringify({ action: "product", id: pgR79ToolPartyId,
+        product: "Pistachio kernels", status: "verified" }) });
+    const pgR79ToolsOpen = await ask(port1, "/api/tools?case=" + encodeURIComponent(reqId),
+      { headers: { cookie: owner.cookie } });
+    const pgR79ToolsSup = await ask(port1, "/api/tools?case=" + encodeURIComponent(reqId),
+      { headers: { cookie: supplier.cookie } });
+    const pgR79Search = await ask(port1, "/api/tools", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ caseId: reqId, tool: "search", q: "Pistachio kernels",
+        requestId: "pgflow-r79-search" }) });
+    const pgR79Match = await ask(port1, "/api/tools", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ caseId: reqId, tool: "match",
+        requestId: "pgflow-r79-match" }) });
+    const pgR79Translate = await ask(port1, "/api/tools", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ caseId: reqId, tool: "translate", text: "سلام قرارداد",
+        requestId: "pgflow-r79-translate" }) });
+    const pgR79Contract = await ask(port1, "/api/tools", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ caseId: reqId, tool: "contract",
+        requestId: "pgflow-r79-contract" }) });
+    const pgR79ContractId = String((pgR79Contract.body && pgR79Contract.body.contract &&
+      pgR79Contract.body.contract.id) || "");
+    const pgR79ContractMeta = await pool.query("select key from meta where key = $1",
+      ["irx:contract:" + pgR79ContractId]);
+    const pgR79ToolAudit = await pool.query(
+      "select count(*)::int as n from audit_event where action = $1 and record_id = $2 and source = $3",
+      ["case.tool", reqId, "tools"]);
+    ok("pg-flow: the case tools open on the case, search, match, translate and make one draft contract, all written in this database and its trail",
+      pgR79ToolParty.status === 200 && pgR79ToolPartyId.indexOf("SUP-") === 0 &&
+      pgR79Product.status === 200 && pgR79ToolsOpen.status === 200 &&
+      pgR79ToolsOpen.body.ok === true && pgR79ToolsOpen.body.scope === "all" &&
+      pgR79ToolsOpen.body.tools.join(",") === "search,match,translate,contract" &&
+      pgR79ToolsSup.status === 403 && pgR79Search.status === 200 &&
+      pgR79Search.body.ok === true && pgR79Search.body.caseId === reqId &&
+      pgR79Search.body.hits.some(function (one) {
+        return one.kind === "supplier" && one.supplierId === pgR79ToolPartyId &&
+          one.score === 1;
+      }) && pgR79Search.body.hits.some(function (one) {
+        return one.kind === "product" && one.score === 0.5;
+      }) &&
+      pgR79Match.status === 200 && pgR79Match.body.ok === true &&
+      pgR79Match.body.candidates.some(function (one) {
+        return one.supplierId === pgR79ToolPartyId && one.reasons.length >= 1;
+      }) &&
+      pgR79Translate.status === 200 && pgR79Translate.body.ok === true &&
+      pgR79Translate.body.translated === "hello contract" &&
+      pgR79Translate.body.terms === 2 &&
+      pgR79Contract.status === 200 && pgR79Contract.body.ok === true &&
+      pgR79ContractId.indexOf("CTR-") === 0 &&
+      pgR79Contract.body.contract.requestId === reqId &&
+      pgR79Contract.body.contract.supplierId === "SUP-000002" &&
+      pgR79Contract.body.contract.amount === 42000 &&
+      pgR79Contract.body.contract.currency === "USD" &&
+      pgR79Contract.body.contract.status === "draft" &&
+      pgR79ContractMeta.rows.length === 1 && pgR79ToolAudit.rows[0].n >= 4,
+      JSON.stringify([pgR79ToolsOpen.status, pgR79ToolsSup.status, pgR79Search.status,
+        pgR79Match.status, pgR79Translate.status, pgR79Contract.status,
+        pgR79ContractId, pgR79ToolAudit.rows[0] && pgR79ToolAudit.rows[0].n]).slice(0, 260));
+
+    const pgR79Rep = await ask(port1, "/api/reps", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", name: "PG Flow Rep Web",
+        email: "pgflow.rep.web@irx.test", country: "AE", region: "Gulf" }) });
+    const pgR79RepId = String((pgR79Rep.body && pgR79Rep.body.representative &&
+      pgR79Rep.body.representative.id) || "");
+    for (const pgR79Step of ["under_review", "approved", "active"]) {
+      await ask(port1, "/api/reps", { method: "POST", headers: ownHead,
+        body: JSON.stringify({ action: "status", id: pgR79RepId, status: pgR79Step }) });
+    }
+    const pgR79RepAccount = await inviteAndSignIn(port1, owner.cookie,
+      "PG Flow Rep Account", "pgflow.rep.web.acct@irx.test", "sales",
+      { repId: pgR79RepId });
+    const pgR79CollAt = Number((ledgerCollect.body && ledgerCollect.body.ledger &&
+      ledgerCollect.body.ledger.events && ledgerCollect.body.ledger.events[0] &&
+      ledgerCollect.body.ledger.events[0].at) || Date.now());
+    const pgR79Approve = await ask(port1, "/api/collections", { method: "POST",
+      headers: ownHead,
+      body: JSON.stringify({ action: "reward-approve", dealId: dealId, eventId: "PG-C1",
+        attributions: [{ repId: pgR79RepId, side: "buyer", approvedAt: pgR79CollAt,
+          evidenced: true, registeredBy: "discovery" }],
+        note: "pg flow introduction" }) });
+    const pgR79Buyer = await inviteAndSignIn(port1, owner.cookie,
+      "PG Flow Analytics Buyer", "pgflow.analytics@irx.test", "sales", {});
+    const pgR79BuyerCase = await ask(port1, "/api/requests", { method: "POST",
+      headers: headers(pgR79Buyer.cookie),
+      body: JSON.stringify({ product: "PG flow pistachio kernels", qty: 5, unit: "t",
+        path: "export", destCountry: "IR" }) });
+    const pgR79BuyerCaseId = String((pgR79BuyerCase.body && pgR79BuyerCase.body.id) || "");
+    const pgR79ListingView = await ask(port1, "/api/listings?id=" + encodeURIComponent(lstId),
+      { headers: { cookie: pgR79Buyer.cookie } });
+    const pgR79Market = await ask(port1, "/api/markets", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "add", country: "IR", path: "export",
+        currency: "USD", name: "Iran export" }) });
+    const pgR79StatusBefore = await ask(port1, "/api/rep-status",
+      { headers: { cookie: owner.cookie } });
+    const pgR79AnaBefore = await ask(port1, "/api/analytics?country=IR&product=" +
+      encodeURIComponent("PG flow pistachio kernels") + "&path=export",
+      { headers: { cookie: owner.cookie } });
+    ok("pg-flow: the rep status counts the approved introduction and the analytics count the listing, its view and the buyer's case before the restart",
+      pgR79Rep.status === 200 && pgR79RepId.indexOf("REP-") === 0 &&
+      pgR79RepAccount.signed && pgR79RepAccount.signed.status === 200 &&
+      pgR79Approve.status === 200 && pgR79Approve.body.ok === true &&
+      pgR79Buyer.signed && pgR79Buyer.signed.status === 200 &&
+      Boolean(pgR79Buyer.cookie) && pgR79BuyerCase.status === 200 &&
+      pgR79BuyerCaseId.indexOf("REQ-") === 0 &&
+      pgR79ListingView.status === 200 && pgR79Market.status === 200 &&
+      pgR79StatusBefore.status === 200 && pgR79StatusBefore.body.ok === true &&
+      pgR79StatusBefore.body.network.total === 1 &&
+      pgR79StatusBefore.body.network.active === 1 &&
+      pgR79StatusBefore.body.introductions.some(function (one) {
+        return one.repId === pgR79RepId && one.side === "buyer" &&
+          one.state === "payable" && one.minor === 3900 && one.currency === "USD";
+      }) &&
+      pgR79StatusBefore.body.introductionsBy.minor.USD === 3900 &&
+      pgR79AnaBefore.status === 200 && pgR79AnaBefore.body.ok === true &&
+      pgR79AnaBefore.body.total.listings === 1 && pgR79AnaBefore.body.total.views === 1 &&
+      pgR79AnaBefore.body.total.requests === 1 &&
+      pgR79AnaBefore.body.rows.length === 1 &&
+      pgR79AnaBefore.body.rows[0].listings === 1 &&
+      pgR79AnaBefore.body.rows[0].views === 1 &&
+      pgR79AnaBefore.body.rows[0].requests === 1 &&
+      pgR79AnaBefore.body.markets.length === 1 &&
+      pgR79AnaBefore.body.markets[0].country === "IR" &&
+      pgR79AnaBefore.body.markets[0].path === "export" &&
+      pgR79AnaBefore.body.markets[0].active === true &&
+      pgR79AnaBefore.body.markets[0].views === 1,
+      JSON.stringify([pgR79Rep.status, pgR79Approve.status,
+        pgR79Approve.body && pgR79Approve.body.error,
+        pgR79BuyerCase.status, pgR79ListingView.status, pgR79Market.status,
+        pgR79StatusBefore.status, pgR79AnaBefore.status,
+        pgR79AnaBefore.body && pgR79AnaBefore.body.total]).slice(0, 260));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -1419,6 +1561,83 @@ async function main() {
       pgR78StateAfter.status === 200 && pgR78AlertAfter.channel === "instagram",
       JSON.stringify([pgR78InboxAfter.status, pgR78InboxEmail.status,
         pgR78InboxBad.status, pgR78AlertAfter.channel]).slice(0, 240));
+
+    /* ---- 11a. The case tools, the status view of the representatives and the
+       introductions, and the anonymous analytics read back from the database
+       after the restart: the case opens its tools, the draft contract and the
+       audit line are still there, the introduction is read by its own
+       representative only, and the analytics count the listing, its view and
+       the buyer's case with no identity ---- */
+    const pgR79ToolsAfter = await ask(port2, "/api/tools?case=" + encodeURIComponent(reqId),
+      { headers: { cookie: owner2.cookie } });
+    const pgR79ContractsAfter = await ask(port2, "/api/contracts?case=" +
+      encodeURIComponent(reqId), { headers: { cookie: owner2.cookie } });
+    const pgR79StatusAfter = await ask(port2, "/api/rep-status",
+      { headers: { cookie: owner2.cookie } });
+    const pgR79RepLogin = await login(port2, "pgflow.rep.web.acct@irx.test", PASS);
+    const pgR79StatusOwnAfter = await ask(port2, "/api/rep-status",
+      { headers: { cookie: pgR79RepLogin.cookie } });
+    const pgR79AuditAfter = await ask(port2, "/api/audit?limit=200",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the case tools, the draft contract and the status view read back after the restart",
+      pgR79ToolsAfter.status === 200 && pgR79ToolsAfter.body.ok === true &&
+      pgR79ToolsAfter.body.caseId === reqId &&
+      pgR79ToolsAfter.body.tools.join(",") === "search,match,translate,contract" &&
+      pgR79ContractsAfter.status === 200 &&
+      ((pgR79ContractsAfter.body && pgR79ContractsAfter.body.contracts) || [])
+        .some(function (one) {
+          return one && one.id === pgR79ContractId && one.requestId === reqId &&
+            one.status === "draft" && one.amount === 42000;
+        }) &&
+      pgR79StatusAfter.status === 200 && pgR79StatusAfter.body.ok === true &&
+      pgR79StatusAfter.body.network.total === 1 &&
+      pgR79StatusAfter.body.network.active === 1 &&
+      pgR79StatusAfter.body.introductions.some(function (one) {
+        return one.repId === pgR79RepId && one.minor === 3900 &&
+          one.state === "payable";
+      }) &&
+      pgR79RepLogin.status === 200 && pgR79StatusOwnAfter.status === 200 &&
+      pgR79StatusOwnAfter.body.ok === true && pgR79StatusOwnAfter.body.scope === "own" &&
+      pgR79StatusOwnAfter.body.network.total === 1 &&
+      pgR79StatusOwnAfter.body.representatives[0].id === pgR79RepId &&
+      pgR79StatusOwnAfter.body.introductions.length === 1 &&
+      pgR79StatusOwnAfter.body.introductions.every(function (one) {
+        return one.repId === pgR79RepId;
+      }) &&
+      ((pgR79AuditAfter.body && pgR79AuditAfter.body.trail) || []).some(function (one) {
+        return one && one.action === "case.tool" && one.recordId === reqId &&
+          one.source === "tools";
+      }) &&
+      ((pgR79AuditAfter.body && pgR79AuditAfter.body.trail) || []).some(function (one) {
+        return one && one.action === "contract.create" && one.recordId === pgR79ContractId;
+      }),
+      JSON.stringify([pgR79ToolsAfter.status, pgR79ContractsAfter.status,
+        pgR79StatusAfter.status, pgR79RepLogin.status, pgR79StatusOwnAfter.status,
+        pgR79StatusOwnAfter.body && pgR79StatusOwnAfter.body.network]).slice(0, 260));
+    const pgR79AnaAfter = await ask(port2, "/api/analytics?country=IR&product=" +
+      encodeURIComponent("PG flow pistachio kernels") + "&path=export",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the analytics read back after the restart and count the published listing, its view and the buyer's case with no identity",
+      pgR79AnaAfter.status === 200 && pgR79AnaAfter.body.ok === true &&
+      pgR79AnaAfter.body.anonymous === true &&
+      pgR79AnaAfter.body.total.listings === 1 && pgR79AnaAfter.body.total.views === 1 &&
+      pgR79AnaAfter.body.total.inquiries === 0 &&
+      pgR79AnaAfter.body.total.requests === 1 &&
+      pgR79AnaAfter.body.rows.length === 1 &&
+      pgR79AnaAfter.body.rows[0].country === "IR" &&
+      pgR79AnaAfter.body.rows[0].product === "pg flow pistachio kernels" &&
+      pgR79AnaAfter.body.rows[0].listings === 1 &&
+      pgR79AnaAfter.body.rows[0].views === 1 &&
+      pgR79AnaAfter.body.rows[0].requests === 1 &&
+      pgR79AnaAfter.body.markets.some(function (one) {
+        return one.country === "IR" && one.path === "export" && one.active === true &&
+          one.listings === 1 && one.views === 1 && one.requests === 1;
+      }) &&
+      pgR79AnaAfter.text.indexOf(lstId) === -1 &&
+      pgR79AnaAfter.text.indexOf("ownerId") === -1 &&
+      pgR79AnaAfter.text.indexOf("supplierId") === -1,
+      JSON.stringify([pgR79AnaAfter.status, pgR79AnaAfter.body && pgR79AnaAfter.body.total,
+        pgR79AnaAfter.body && (pgR79AnaAfter.body.rows || []).length]).slice(0, 240));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

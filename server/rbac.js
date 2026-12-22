@@ -232,6 +232,17 @@ const ROUTES = [
   ["GET", "/api/requests", "records:own"],
   ["POST", "/api/requests", "records:write"],
   ["GET", "/api/matching", "records:all"],
+  /* The tools of one case: opening reads the case it names; a run asks the
+     change right, and the module itself keeps the case's own account (and the
+     draft contract's writer) as its own check. */
+  ["GET", "/api/tools", "state:read"],
+  ["POST", "/api/tools", "records:write"],
+  /* The anonymous analytics of the catalogue and the cases: every signed-in
+     account reads them, and the answer names no person or company. */
+  ["GET", "/api/analytics", "state:read"],
+  /* The status view of the representatives and their introductions: a
+     representative reads its own row only, as the module keeps the Scope. */
+  ["GET", "/api/rep-status", "rep:read"],
   ["GET", "/api/acquisition", "party:read"],
   ["POST", "/api/acquisition", "records:write"],
   ["GET", "/api/ai-usage", "cost:read"],

@@ -1450,10 +1450,79 @@
   Object.assign(MORE.en, {
     /* The one inbox: the account's tickets, messages and negotiation threads
        in one list, by channel and status, and the one allowed channel list. */
-    inbox: "Inbox", inboxLoad: "Read the inbox"
+    inbox: "Inbox", inboxLoad: "Read the inbox",
+    /* The tools of a case: search, match, translate and contract, bound to the
+       case the caller names; and the anonymous analytics and the status view
+       of the representatives and the introductions. */
+    tools: "Case tools",
+    toolsHint: "The four tools of one case in one place: search the registry and the catalogue, match the suppliers with their reasons, translate a message and make a draft contract. Every call names its caseId; the server keeps the Scope and writes the trail.",
+    toolsCase: "Case id (IRX-REQ or REQ)",
+    toolsTool: "Tool",
+    toolsSearch: "Search the registry and the catalogue",
+    toolsMatch: "Match the suppliers",
+    toolsTranslate: "Translate (fa ↔ en)",
+    toolsContract: "Make a draft contract",
+    toolsQuery: "Search words (empty: the case product)",
+    toolsText: "Text to translate (empty: the case message or product)",
+    toolsSupplier: "Supplier id on the case (for a contract)",
+    toolsOpen: "Open the case tools",
+    toolsRun: "Run the tool",
+    toolsOut: "Result",
+    toolsSealed: "The case is open for this account",
+    toolsHits: "Search results",
+    toolsCands: "Candidates",
+    toolsTranslated: "Translation",
+    toolsContractMade: "Draft contract",
+    analytics: "Analytics",
+    analyticsHint: "Views, inquiries, requests and the markets they fall in, grouped by country, product and trade path with no identity: no buyer, no supplier, no owner, no account and no listing id is in the answer.",
+    analyticsLoad: "Read the analytics",
+    analyticsViews: "Views", analyticsInquiries: "Inquiries", analyticsRequests: "Requests",
+    analyticsListings: "Listings", analyticsMarkets: "Markets", analyticsRows: "Groups",
+    repStatus: "Rep & introduction status",
+    repStatusHint: "The representatives by their status and the introductions approved for them, counted from the records the caller may read; a representative reads its own record and its own introductions only.",
+    repStatusLoad: "Read the status",
+    repStatusNetwork: "Network", repStatusActive: "Active",
+    repStatusSuspended: "Suspended or ended", repStatusIntroductions: "Introductions",
+    repStatusPayable: "Payable", repStatusRep: "Representative", repStatusSide: "Side",
+    repStatusMinor: "Approved share", repStatusDeal: "Deal", repStatusApproved: "Approved",
+    repStatusNone: "No introduction is approved yet.",
+    repStatusGaps: "Records that could not be placed"
   });
   Object.assign(MORE.fa, {
-    inbox: "صندوق ورودی", inboxLoad: "خواندن صندوق"
+    inbox: "صندوق ورودی", inboxLoad: "خواندن صندوق",
+    tools: "ابزارهای پرونده",
+    toolsHint: "چهار ابزار یک پرونده در یک جا: جست‌وجوی رجیستری و کاتالوگ، تطبیق تأمین‌کنندگان با دلایل، ترجمهٔ پیام و ساخت پیش‌نویس قرارداد. هر فراخوانی caseId را می‌نامد؛ سرور Scope را نگه می‌دارد و خط Audit می‌نویسد.",
+    toolsCase: "شناسهٔ پرونده (IRX-REQ یا REQ)",
+    toolsTool: "ابزار",
+    toolsSearch: "جست‌وجوی رجیستری و کاتالوگ",
+    toolsMatch: "تطبیق تأمین‌کنندگان",
+    toolsTranslate: "ترجمه (فارسی ↔ انگلیسی)",
+    toolsContract: "ساخت پیش‌نویس قرارداد",
+    toolsQuery: "واژهٔ جست‌وجو (خالی: کالای پرونده)",
+    toolsText: "متن برای ترجمه (خالی: پیام یا کالای پرونده)",
+    toolsSupplier: "شناسهٔ تأمین‌کنندهٔ روی پرونده (برای قرارداد)",
+    toolsOpen: "بازکردن ابزارهای پرونده",
+    toolsRun: "اجرای ابزار",
+    toolsOut: "نتیجه",
+    toolsSealed: "پرونده برای این حساب باز است",
+    toolsHits: "نتیجه‌های جست‌وجو",
+    toolsCands: "نامزدها",
+    toolsTranslated: "ترجمه",
+    toolsContractMade: "پیش‌نویس قرارداد",
+    analytics: "تحلیل آمار",
+    analyticsHint: "بازدید، استعلام، درخواست و بازارهایی که در آن‌ها می‌افتند، به تفکیک کشور، کالا و مسیر تجاری و بدون هویت: هیچ خریدار، تأمین‌کننده، مالک، حساب و شناسهٔ فهرستی در این پاسخ نیست.",
+    analyticsLoad: "خواندن تحلیل",
+    analyticsViews: "بازدید", analyticsInquiries: "استعلام", analyticsRequests: "درخواست",
+    analyticsListings: "فهرست کالا", analyticsMarkets: "بازارها", analyticsRows: "گروه‌ها",
+    repStatus: "وضعیت نمایندگان و معرفی‌ها",
+    repStatusHint: "نمایندگان به تفکیک وضعیت و معرفی‌های تأییدشده برای آن‌ها، شمرده از رکوردهایی که این حساب می‌خواند؛ نماینده فقط پروندهٔ خودش و معرفی‌های خودش را می‌خواند.",
+    repStatusLoad: "خواندن وضعیت",
+    repStatusNetwork: "شبکه", repStatusActive: "فعال",
+    repStatusSuspended: "تعلیق‌شده یا پایان‌یافته", repStatusIntroductions: "معرفی‌ها",
+    repStatusPayable: "قابل پرداخت", repStatusRep: "نماینده", repStatusSide: "طرف",
+    repStatusMinor: "سهم تأییدشده", repStatusDeal: "معامله", repStatusApproved: "تأیید",
+    repStatusNone: "هنوز معرفی‌ای تأیید نشده است.",
+    repStatusGaps: "رکوردهایی که جای‌گذاری نشدند"
   });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });
@@ -2034,7 +2103,7 @@
     ["gDealPipeline", [["deals", 0]]],
     ["gBuyer", [["buyers", 0], ["parties", 0]]],
     ["gSupplier", [["suppliers", 0], ["sanctions", 0]]],
-    ["gRfq", [["rfqs", 0], ["matching", 0]]],
+    ["gRfq", [["rfqs", 0], ["matching", 0], ["tools", 0]]],
     ["gLogistics", [["logistics", 0], ["services", 0], ["risk", 0]]],
     ["gContracts", [["contracts", 0], ["negotiations", 0], ["disclosure", 0],
       ["documents", 0]]],
@@ -2045,7 +2114,7 @@
       ["opportunities", 0], ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
     ["gRegions", [["users", 0]]],
     ["gFinance", [["finance", 0], ["collections", 0], ["exportCost", 0]]],
-    ["gReports", [["reports", 0], ["audit", 0]]],
+    ["gReports", [["reports", 0], ["analytics", 0], ["repStatus", 0], ["audit", 0]]],
     ["gAI", [["ai", 0], ["discovery", 0], ["aiFinder", 0], ["growthEngine", 0], ["aiResearch", 6],
       ["aiAutomation", 6], ["knowledge", 0]]],
     ["gSettings", [["settings", 0], ["integrations", 0], ["readiness", 0], ["database", 2],
@@ -2067,6 +2136,9 @@
     reports: "<path d='M4 20V10M10 20V4M16 20v-7M22 20V7'/>",
     settings: "<circle cx='12' cy='12' r='3'/><path d='M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'/>",
     inbox: "<path d='M3 13l3-8h12l3 8v6H3z'/><path d='M3 13h5l1 3h6l1-3h5'/>",
+    repStatus: "<circle cx='9' cy='8' r='3'/><path d='M3 20c0-3 3-5 6-5s6 2 6 5'/><path d='M17 9l2 2 3-4'/>",
+    tools: "<path d='M4 7h16v12H4z'/><path d='M9 7V5h6v2'/><path d='M4 12h16'/>",
+    analytics: "<path d='M4 18l5-6 4 3 6-8'/><path d='M4 20h16'/>",
     more: "<circle cx='12' cy='12' r='7'/><path d='M12 8v8M8 12h8'/>"
   };
 
@@ -6405,6 +6477,236 @@
       esc(t(label)) + "</button>";
   }
 
+  /* The case tools: search, match, translate and contract, in one place and
+     bound to the case the caller names (server/casetools.js, /api/tools). The
+     page offers the case the server opened and the result it answered; every
+     rule of Scope, ownership and the draft contract is the server's. */
+  VIEWS.tools = function () {
+    var d = ROOM.data.tools;
+    var last = ROOM.data["tools.last"];
+    var out = "";
+    if (d && d.ok) {
+      var may = d.may || {};
+      out = "<p class='mut'><b>" + esc(String(d.caseId || "")) + "</b> · " +
+        esc(String((d.case && d.case.product) || "")) + " · " +
+        esc(String((d.case && d.case.qty) || "")) + " · " +
+        esc(String((d.case && d.case.status) || "")) + "</p>" +
+        "<div class='row'><span class='tag blue'>" + esc(t("toolsSealed")) + "</span>" +
+        (d.tools || []).map(function (one) {
+          return "<span class='tag'>" + esc(String(one)) + "</span>";
+        }).join(" ") + "</div>" +
+        (may.contract === false ? "<p class='mut'>" + esc(t("toolsContract")) + ": " +
+          esc(pick({ en: "a role that may write a document writes it",
+            fa: "نقشی که سند می‌نویسد آن را می‌نویسد" })) + "</p>" : "");
+    } else if (d && !d.ok) {
+      out = "<p class='err'>" + esc(String(d.error || "")) + "</p>";
+    }
+    var result = "";
+    if (last && last.ok) {
+      if (last.tool === "search") {
+        var hitRows = (last.hits || []).map(function (one) {
+          return "<tr><td><b>" + esc(String(one.company || one.name || "")) +
+            "</b><br><small>" + esc(String(one.kind || "")) + "</small></td><td>" +
+            esc(String(one.country || "—")) + "</td><td>" + num(one.score) + "</td></tr>";
+        }).join("") || "<tr><td colspan='3'><div class='empty'>" + esc(t("oppNone")) +
+          "</div></td></tr>";
+        result = "<p class='mut'><b>" + esc(String(last.query || "")) + "</b> · " +
+          esc(t("toolsHits")) + ": " + num((last.hits || []).length) + "</p>" +
+          "<div class='scroll'><table class='table'><thead><tr><th>" +
+          esc(t("toolsHits")) + "</th><th>" + esc(t("oppCountry")) + "</th><th>" +
+          esc(t("oppScore")) + "</th></tr></thead><tbody>" + hitRows + "</tbody></table></div>";
+      } else if (last.tool === "match") {
+        var candRows = (last.candidates || []).map(function (one) {
+          return "<tr><td><b>" + esc(String(one.company || "—")) + "</b></td><td>" +
+            esc(String(one.country || "—")) + "</td><td><b>" + num(one.score) +
+            "</b></td><td><small>" + esc((one.reasons || []).join(" · ")) +
+            "</small></td></tr>";
+        }).join("") || "<tr><td colspan='4'><div class='empty'>" + esc(t("oppNone")) +
+          "</div></td></tr>";
+        result = "<p class='mut'>" + esc(t("toolsCands")) + ": " +
+          num((last.candidates || []).length) + " · " + esc(String(last.note || "")) +
+          "</p><div class='scroll'><table class='table'><thead><tr><th>" +
+          esc(t("oppCompany")) + "</th><th>" + esc(t("oppCountry")) + "</th><th>" +
+          esc(t("oppScore")) + "</th><th>" + esc(t("oppReasons")) + "</th></tr></thead><tbody>" +
+          candRows + "</tbody></table></div>";
+      } else if (last.tool === "translate") {
+        result = "<p class='mut'>" + esc(t("toolsTranslated")) + " · " +
+          esc(String(last.from || "")) + " → " + esc(String(last.to || "")) + " · " +
+          esc(String(last.method || "")) + " · " + num(last.terms) + "</p>" +
+          "<p><b>" + esc(String(last.translated || "")) + "</b></p>" +
+          "<p class='mut'>" + esc(String(last.note || "")) + "</p>";
+      } else if (last.tool === "contract") {
+        var ctr = last.contract || {};
+        result = "<p class='mut'>" + esc(t("toolsContractMade")) + ": <b>" +
+          esc(String(ctr.id || "")) + "</b> · " + esc(String(ctr.title || "")) +
+          " · " + esc(String(ctr.status || "")) + " · " +
+          esc(String(ctr.supplierId || "")) + "</p>";
+      }
+    } else if (last && !last.ok) {
+      result = "<p class='err'>" + esc(String(last.error || last.why || "")) + "</p>";
+    }
+    var toolNames = [["search", "toolsSearch"], ["match", "toolsMatch"],
+      ["translate", "toolsTranslate"], ["contract", "toolsContract"]];
+    return pageHead("tools") +
+      "<p class='mut'>" + esc(t("toolsHint")) + "</p>" + roomNote("tools") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("tools")) + "</h2></div>" +
+      "<form id='toolsOpenForm' class='actions'>" +
+      roomField("toolsCaseIn", "toolsCase") +
+      "<button class='btn gold' type='submit'>" + esc(t("toolsOpen")) + "</button></form>" +
+      "<div id='toolsOut'>" + (out || "<p class='mut'>" + esc(t("toolsOpen")) + "</p>") +
+      "</div></section>" +
+      "<section class='panel'><div class='head'><h2>" + esc(t("toolsRun")) + "</h2></div>" +
+      "<form id='toolsRunForm' class='calcgrid'>" +
+      roomField("toolsRunCaseIn", "toolsCase") +
+      "<label class='field'><span>" + esc(t("toolsTool")) + "</span>" +
+      "<select id='toolsToolIn'>" + toolNames.map(function (one) {
+        return "<option value='" + one[0] + "'>" + esc(t(one[1])) + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("toolsQueryIn", "toolsQuery") +
+      roomField("toolsTextIn", "toolsText") +
+      roomField("toolsSupplierIn", "toolsSupplier") +
+      "<button class='btn gold' type='submit'>" + esc(t("toolsRun")) + "</button></form>" +
+      "<div id='toolsResult'>" + (result || "<p class='mut'>" + esc(t("toolsOut")) +
+        "</p>") + "</div></section>";
+  };
+
+  /* The anonymous analytics: the published listings' views and inquiries, the
+     cases and the markets, grouped by country, product and trade path
+     (server/analytics.js, /api/analytics). The answer names no person and no
+     company; the page only prints it. */
+  VIEWS.analytics = function () {
+    var d = ROOM.data.analytics;
+    var out = "";
+    if (d && d.ok) {
+      var total = d.total || {};
+      var groups = Array.isArray(d.rows) ? d.rows : [];
+      var markets = Array.isArray(d.markets) ? d.markets : [];
+      var marketRows = markets.map(function (one) {
+        return "<tr><td><b>" + esc(String(one.country || "")) + " · " +
+          esc(lstPathName(one.path)) + "</b><br><small>" + esc(String(one.name || "")) +
+          "</small></td><td>" + esc(one.active
+            ? pick({ en: "open", fa: "باز" }) : pick({ en: "closed", fa: "بسته" })) +
+          "</td><td>" + num(one.listings) + "</td><td>" + num(one.views) +
+          "</td><td>" + num(one.inquiries) + "</td><td>" + num(one.requests) +
+          "</td></tr>";
+      }).join("") || "<tr><td colspan='6'><div class='empty'>" +
+        esc(t("analyticsMarkets")) + "</div></td></tr>";
+      var groupRows = groups.map(function (one) {
+        return "<tr><td>" + esc(String(one.country || "—")) + "</td><td>" +
+          esc(String(one.product || "—")) + "</td><td>" +
+          esc(lstPathName(one.path)) + "</td><td>" + num(one.listings) + "</td><td>" +
+          num(one.views) + "</td><td>" + num(one.inquiries) + "</td><td>" +
+          num(one.requests) + "</td></tr>";
+      }).join("") || "<tr><td colspan='7'><div class='empty'>" +
+        esc(t("analyticsRows")) + "</div></td></tr>";
+      out = "<div class='row'>" +
+        "<span class='tag blue'>" + esc(t("analyticsListings")) + ": <b>" +
+        num(total.listings) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("analyticsViews")) + ": <b>" +
+        num(total.views) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("analyticsInquiries")) + ": <b>" +
+        num(total.inquiries) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("analyticsRequests")) + ": <b>" +
+        num(total.requests) + "</b></span></div>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("analyticsMarkets")) + "</th><th>" + esc(t("status")) + "</th><th>" +
+        esc(t("analyticsListings")) + "</th><th>" + esc(t("analyticsViews")) +
+        "</th><th>" + esc(t("analyticsInquiries")) + "</th><th>" +
+        esc(t("analyticsRequests")) + "</th></tr></thead><tbody>" + marketRows +
+        "</tbody></table></div>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("lstCountry")) + "</th><th>" + esc(t("lstProduct")) + "</th><th>" +
+        esc(t("lstPath")) + "</th><th>" + esc(t("analyticsListings")) + "</th><th>" +
+        esc(t("analyticsViews")) + "</th><th>" + esc(t("analyticsInquiries")) +
+        "</th><th>" + esc(t("analyticsRequests")) + "</th></tr></thead><tbody>" +
+        groupRows + "</tbody></table></div>" +
+        "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
+    } else if (d && !d.ok) {
+      out = "<p class='err'>" + esc(String(d.error || "")) + "</p>";
+    }
+    return pageHead("analytics") +
+      "<p class='mut'>" + esc(t("analyticsHint")) + "</p>" + roomNote("analytics") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("analytics")) + "</h2></div>" +
+      "<form id='anaFilterForm' class='calcgrid'>" +
+      roomField("anaCountryIn", "lstCountry") +
+      roomField("anaProductIn", "lstProduct") +
+      "<label class='field'><span>" + esc(t("lstPath")) + "</span>" +
+      "<select id='anaPathIn'><option value=''>" + esc(t("lstPathAll")) + "</option>" +
+      ["domestic", "export", "import", "service"].map(function (key) {
+        return "<option value='" + key + "'>" + esc(lstPathName(key)) + "</option>";
+      }).join("") + "</select></label>" +
+      "<button class='btn gold' type='submit'>" + esc(t("analyticsLoad")) +
+      "</button></form>" +
+      "<div id='anaOut'>" + (out || "<p class='mut'>" + esc(t("analyticsLoad")) + "</p>") +
+      "</div></section>";
+  };
+
+  /* The status view of the representatives and the introductions: the network by
+     status and the rewards the owner approved for introductions
+     (server/repstatus.js, /api/rep-status). A representative reads its own
+     record and its own introductions only; the page prints what it was given. */
+  VIEWS.repStatus = function () {
+    var d = ROOM.data.repStatus;
+    var out = "";
+    if (d && d.ok) {
+      var net = d.network || {};
+      var reps = Array.isArray(d.representatives) ? d.representatives : [];
+      var intros = Array.isArray(d.introductions) ? d.introductions : [];
+      var repRows = reps.map(function (one) {
+        return "<tr><td><b>" + esc(String(one.name || one.id || "")) + "</b><br><small>" +
+          esc(String(one.id || "")) + "</small></td><td>" + esc(String(one.country || "—")) +
+          " · " + esc(String(one.region || "—")) + "</td><td><span class='tag'>" +
+          esc(String(one.status || "")) + "</span></td><td>" + num(one.customers) +
+          "</td><td>" + num(one.missions) + "</td></tr>";
+      }).join("") || "<tr><td colspan='5'><div class='empty'>" +
+        esc(t("repStatusNetwork")) + "</div></td></tr>";
+      var introRows = intros.map(function (one) {
+        return "<tr><td>" + esc(String(one.repId || "")) + "</td><td>" +
+          esc(String(one.side || "")) + "</td><td>" + esc(String(one.dealId || "")) +
+          "</td><td>" + num(one.minor) + " " + esc(String(one.currency || "")) +
+          "</td><td><span class='tag'>" + esc(String(one.state || "")) + "</span></td><td>" +
+          esc(String(one.approvedAt || "")) + "</td></tr>";
+      }).join("") || "<tr><td colspan='6'><div class='empty'>" +
+        esc(t("repStatusNone")) + "</div></td></tr>";
+      var gaps = Array.isArray(d.gaps) ? d.gaps : [];
+      out = "<div class='row'>" +
+        "<span class='tag blue'>" + esc(t("repStatusNetwork")) + ": <b>" +
+        num(net.total) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("repStatusActive")) + ": <b>" +
+        num(net.active) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("repStatusSuspended")) + ": <b>" +
+        num(net.suspended) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("repStatusIntroductions")) + ": <b>" +
+        num((d.introductionsBy && d.introductionsBy.total) || 0) + "</b></span>" +
+        "<span class='tag blue'>" + esc(t("repStatusPayable")) + ": <b>" +
+        num((d.introductionsBy && d.introductionsBy.payable) || 0) + "</b></span>" +
+        "</div>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("repStatusRep")) + "</th><th>" + esc(t("lstCountry")) + "</th><th>" +
+        esc(t("status")) + "</th><th>" + esc(pick({ en: "Customers", fa: "مشتریان" })) +
+        "</th><th>" + esc(pick({ en: "Missions", fa: "مأموریت‌ها" })) +
+        "</th></tr></thead><tbody>" + repRows + "</tbody></table></div>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("repStatusRep")) + "</th><th>" + esc(t("repStatusSide")) + "</th><th>" +
+        esc(t("repStatusDeal")) + "</th><th>" + esc(t("repStatusMinor")) + "</th><th>" +
+        esc(t("status")) + "</th><th>" + esc(t("repStatusApproved")) +
+        "</th></tr></thead><tbody>" + introRows + "</tbody></table></div>" +
+        (gaps.length ? "<p class='err'>" + esc(t("repStatusGaps")) + ": " +
+          esc(gaps.map(function (one) { return String(one.repId || "") + " — " +
+            String(one.why || ""); }).join(" · ").slice(0, 300)) + "</p>" : "") +
+        "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
+    } else if (d && !d.ok) {
+      out = "<p class='err'>" + esc(String(d.error || "")) + "</p>";
+    }
+    return pageHead("repStatus") +
+      "<p class='mut'>" + esc(t("repStatusHint")) + "</p>" + roomNote("repStatus") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("repStatus")) +
+      "</h2></div><form id='repStatusForm' class='actions'>" +
+      "<button class='btn gold' type='submit'>" + esc(t("repStatusLoad")) +
+      "</button></form><div id='rsOut'>" +
+      (out || "<p class='mut'>" + esc(t("repStatusLoad")) + "</p>") + "</div></section>";
+  };
+
   VIEWS.documents = function () {
     var d = ROOM.data.documents;
     var rows = "";
@@ -7912,6 +8214,19 @@
     return "/api/inbox" + (query ? "?" + query.replace(/&$/, "") : "");
   }
 
+  /* The anonymous analytics, narrowed by the country, the product and the path
+     the page names: the server refuses a path outside the four. */
+  function analyticsUrl() {
+    var query = "";
+    var country = ledgerValue("anaCountryIn");
+    var product = ledgerValue("anaProductIn");
+    var path = ledgerValue("anaPathIn");
+    if (country) query += "country=" + encodeURIComponent(country) + "&";
+    if (product) query += "product=" + encodeURIComponent(product) + "&";
+    if (path) query += "path=" + encodeURIComponent(path) + "&";
+    return "/api/analytics" + (query ? "?" + query.replace(/&$/, "") : "");
+  }
+
   function wireRooms(view) {
     if (!ROOM.clicked) {
       ROOM.clicked = true;
@@ -8199,6 +8514,33 @@
       roomLoad("opportunities", "/api/matching?request=" +
         encodeURIComponent(ledgerValue("oppCaseIn")));
     });
+    var toolsOpenForm = document.getElementById("toolsOpenForm");
+    if (toolsOpenForm) toolsOpenForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("tools", "/api/tools?case=" +
+        encodeURIComponent(ledgerValue("toolsCaseIn")));
+    });
+    var toolsRunForm = document.getElementById("toolsRunForm");
+    if (toolsRunForm) toolsRunForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var runCase = ledgerValue("toolsRunCaseIn") ||
+        String((ROOM.data.tools && ROOM.data.tools.caseId) || "");
+      var runBody = { caseId: runCase, tool: ledgerValue("toolsToolIn"),
+        q: ledgerValue("toolsQueryIn"), text: ledgerValue("toolsTextIn") };
+      if (ledgerValue("toolsSupplierIn")) runBody.supplierId = ledgerValue("toolsSupplierIn");
+      roomSend("tools", "/api/tools", runBody,
+        runCase ? "/api/tools?case=" + encodeURIComponent(runCase) : "");
+    });
+    var anaForm = document.getElementById("anaFilterForm");
+    if (anaForm) anaForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("analytics", analyticsUrl());
+    });
+    var repStatusForm = document.getElementById("repStatusForm");
+    if (repStatusForm) repStatusForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomLoad("repStatus", "/api/rep-status");
+    });
     var svcStep = document.getElementById("svcStepForm");
     if (svcStep) svcStep.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -8367,7 +8709,8 @@
         view === "tickets" || view === "logistics" || view === "readiness" ||
         view === "users" || view === "services" || view === "security" ||
         view === "emailMgmt" || view === "opportunities" ||
-        view === "inbox" || view === "listings") wireRooms(view);
+        view === "inbox" || view === "listings" || view === "tools" ||
+        view === "analytics" || view === "repStatus") wireRooms(view);
 
     var contactForm = document.getElementById("contactForm");
     if (contactForm) contactForm.addEventListener("submit", function (event) {

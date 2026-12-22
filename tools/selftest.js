@@ -9963,6 +9963,312 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the case tools, the analytics and the status view of the representatives
+   and the introductions: one environment for search, match, translate and
+   contract on one caseId, the anonymous counts of views, inquiries, requests
+   and markets, and the status of the network and its introductions (rows 195,
+   196, 201 and 204) ---- */
+(async function () {
+  let where = "case tools";
+  try {
+    const casetools = require("../server/casetools.js");
+    const analytics = require("../server/analytics.js");
+    const repstatus = require("../server/repstatus.js");
+    const rbacRules = require("../server/rbac.js");
+    const owner = { id: "USR-OWNER", role: "owner" };
+    const seller = { id: "USR-S1", role: "sales" };
+    const other = { id: "USR-S2", role: "sales" };
+    const cases = [
+      { id: "REQ-1", code: "IRX-REQ-000001", product: "Pistachio kernels",
+        qty: "20 tons", unit: "t", destCountry: "DE", incoterm: "CIF",
+        currency: "USD", targetPrice: "5000", path: "export", status: "received",
+        ownerId: "USR-S1", suppliers: [{ id: "SUP-1", status: "invited" }],
+        offers: [{ id: "OFF-1", supplierId: "SUP-1", price: 42000, currency: "USD",
+          at: 1000 }, { id: "OFF-2", supplierId: "SUP-1", price: 41000,
+          currency: "USD", at: 2000 }] },
+      { id: "REQ-2", code: "IRX-REQ-000002", product: "Saffron", qty: 5,
+        destCountry: "AE", path: "export", status: "received", ownerId: "USR-S2",
+        suppliers: [], offers: [] }
+    ];
+    const parties = [
+      { id: "SUP-1", kind: "supplier", company: "Rafsanjan Pistachio Co",
+        country: "IR", status: "verified", products: [{ name: "Pistachio kernels",
+          status: "verified" }] },
+      { id: "BUY-1", kind: "buyer", company: "Pistachio Buyer Co",
+        country: "DE", status: "verified", products: [{ name: "Pistachio kernels",
+          status: "registered" }] }
+    ];
+    const catalogue = ["saffron, negin grade 1", "akbari pistachios, roasted",
+      "bitumen 60/70"];
+
+    const noCase = casetools.open({ requests: cases }, seller);
+    ok("the case tools refuse a call without its caseId",
+      noCase.ok === false && noCase.status === 400 && noCase.error.indexOf("caseId") > 0);
+    const unknown = casetools.open({ caseId: "REQ-9", requests: cases }, seller);
+    ok("the case tools refuse an unknown case with 404",
+      unknown.ok === false && unknown.status === 404);
+    const otherCase = casetools.open({ caseId: "REQ-1", requests: cases }, other);
+    ok("another account's case is refused with 403 and the scope right",
+      otherCase.ok === false && otherCase.status === 403 &&
+      otherCase.permission === "records:own");
+    const opened = casetools.open({ caseId: "REQ-1", requests: cases }, seller);
+    ok("the tools open on the account's own case with the four tools and the contract right",
+      opened.ok === true && opened.caseId === "REQ-1" &&
+      opened.tools.join(",") === "search,match,translate,contract" &&
+      opened.scope === "own" && opened.may.contract === true &&
+      opened.case.product === "Pistachio kernels");
+    const openedAll = casetools.open({ caseId: "REQ-2", requests: cases }, owner);
+    ok("a role that reads every row opens the tools on any case",
+      openedAll.ok === true && openedAll.scope === "all");
+
+    where = "search";
+    const noWords = casetools.run({ caseId: "REQ-1", tool: "search", q: "a",
+      requests: cases, parties: parties, catalogue: catalogue }, seller);
+    ok("a search needs its words", noWords.ok === false && noWords.status === 400);
+    const searched = casetools.run({ caseId: "REQ-1", tool: "search", requests: cases,
+      parties: parties, catalogue: catalogue }, seller);
+    ok("the search reads the registry and the catalogue for the case and names each hit with its score",
+      searched.ok === true && searched.tool === "search" && searched.caseId === "REQ-1" &&
+      searched.query === "Pistachio kernels" && searched.hits.length === 2 &&
+      searched.hits[0].kind === "supplier" && searched.hits[0].supplierId === "SUP-1" &&
+      searched.hits[0].score === 1 && searched.hits[1].kind === "product" &&
+      searched.hits[1].name.indexOf("pistachios") > 0 && searched.hits[1].score === 0.5 &&
+      searched.audit[0].action === "case.tool" && searched.audit[0].source === "tools" &&
+      searched.audit[0].recordId === "REQ-1" && searched.audit[0].after.tool === "search");
+    const badTool = casetools.run({ caseId: "REQ-1", tool: "call", requests: cases }, seller);
+    ok("a tool outside the four is refused", badTool.ok === false && badTool.status === 400);
+
+    where = "match";
+    const matched = casetools.run({ caseId: "REQ-1", tool: "match", requests: cases,
+      parties: parties }, seller);
+    ok("the match tool ranks the candidates for the case with their reasons",
+      matched.ok === true && matched.tool === "match" && matched.caseId === "REQ-1" &&
+      matched.candidates.length === 1 && matched.candidates[0].supplierId === "SUP-1" &&
+      matched.candidates[0].score >= 40 && matched.candidates[0].reasons.length >= 1 &&
+      matched.note.indexOf("never a choice") > 0 &&
+      matched.audit[0].after.tool === "match");
+
+    where = "translate";
+    const badLang = casetools.run({ caseId: "REQ-1", tool: "translate", text: "سلام",
+      from: "de", requests: cases }, seller);
+    ok("a translation outside fa and en is refused",
+      badLang.ok === false && badLang.status === 400);
+    const translated = casetools.run({ caseId: "REQ-1", tool: "translate",
+      text: "سلام قرارداد قیمت", requests: cases }, seller);
+    ok("the translate tool uses the free glossary and says how many terms it changed",
+      translated.ok === true && translated.from === "fa" && translated.to === "en" &&
+      translated.translated.indexOf("hello") >= 0 &&
+      translated.translated.indexOf("contract") >= 0 &&
+      translated.terms === 3 && translated.method === "glossary" &&
+      translated.audit[0].after.tool === "translate");
+
+    where = "contract";
+    const notWriter = casetools.run({ caseId: "REQ-1", tool: "contract",
+      requests: cases }, { id: "USR-S1", role: "supplier" });
+    ok("a role that writes no document makes no draft contract",
+      notWriter.ok === false && notWriter.status === 403 &&
+      notWriter.permission === "doc:write");
+    const noSupplier = casetools.run({ caseId: "REQ-2", tool: "contract",
+      requests: cases }, other);
+    ok("a case with no supplier takes no draft contract",
+      noSupplier.ok === false && noSupplier.status === 400 &&
+      noSupplier.error.indexOf("supplier") > 0);
+    const prepared = casetools.run({ caseId: "REQ-1", tool: "contract",
+      requests: cases }, seller);
+    ok("the contract tool prepares one draft on the case with the single supplier and its latest offer as the default amount",
+      prepared.ok === true && prepared.contract.requestId === "REQ-1" &&
+      prepared.contract.supplierId === "SUP-1" &&
+      prepared.contract.amount === 41000 && prepared.contract.currency === "USD" &&
+      prepared.contract.title.indexOf("IRX-REQ-000001") > 0 &&
+      prepared.contract.kind === "contract" &&
+      prepared.audit[0].after.tool === "contract");
+    const many = cases.concat([{ id: "REQ-3", code: "IRX-REQ-000003", product: "Dates",
+      qty: 10, path: "export", status: "received", ownerId: "USR-S1",
+      suppliers: [{ id: "SUP-1", status: "invited" }, { id: "SUP-2", status: "invited" }],
+      offers: [] }]);
+    const picks = casetools.run({ caseId: "REQ-3", tool: "contract", requests: many },
+      seller);
+    ok("a case with two suppliers asks for the supplierId rather than choosing",
+      picks.ok === false && picks.status === 400 &&
+      picks.error.indexOf("2 suppliers") > 0);
+
+    where = "analytics";
+    const listingRows = [
+      { id: "LST-1", status: "published", product: "Pistachio kernels", country: "IR",
+        category: "Nuts", path: "export", views: 7, inquiries: 2, ownerId: "USR-S1" },
+      { id: "LST-2", status: "draft", product: "Pistachio kernels", country: "IR",
+        category: "Nuts", path: "export", views: 9, inquiries: 4, ownerId: "USR-S1" },
+      { id: "LST-3", status: "published", product: "Saffron", country: "IR",
+        category: "Spices", path: "export", views: 3, inquiries: 1, ownerId: "USR-S2" }
+    ];
+    const requestRows = [
+      { id: "REQ-1", product: "Pistachio kernels", qty: 20, destCountry: "DE",
+        path: "export", ownerId: "USR-S1" },
+      { id: "REQ-2", product: "Saffron", qty: 5, destCountry: "IR", path: "domestic",
+        ownerId: "USR-S2" }
+    ];
+    const marketRows = [
+      { id: "MKT-IR-export", country: "IR", path: "export", name: "Iran export",
+        active: true, currency: "USD" },
+      { id: "MKT-IR-import", country: "IR", path: "import", name: "Iran import",
+        active: false, currency: "EUR" }
+    ];
+    const badPath = analytics.report({ listings: listingRows, requests: requestRows,
+      markets: marketRows, path: "space" });
+    ok("the analytics refuse a path outside the four trade paths",
+      badPath.ok === false && badPath.status === 400);
+    const allAn = analytics.report({ listings: listingRows, requests: requestRows,
+      markets: marketRows });
+    const rowOf = function (out, country, product, path) {
+      return out.rows.filter(function (one) {
+        return one.country === country && one.product === product && one.path === path;
+      })[0] || null;
+    };
+    const pst = allAn.ok ? rowOf(allAn, "IR", "pistachio kernels", "export") : null;
+    const saf = allAn.ok ? rowOf(allAn, "IR", "saffron", "export") : null;
+    const deRow = allAn.ok ? rowOf(allAn, "DE", "pistachio kernels", "export") : null;
+    const dom = allAn.ok ? rowOf(allAn, "IR", "saffron", "domestic") : null;
+    const marketEx = allAn.ok ? allAn.markets.filter(function (one) {
+      return one.country === "IR" && one.path === "export";
+    })[0] || null : null;
+    const marketIm = allAn.ok ? allAn.markets.filter(function (one) {
+      return one.country === "IR" && one.path === "import";
+    })[0] || null : null;
+    ok("the analytics count only the published listings' views and inquiries and the cases by country, product and path",
+      allAn.ok === true && allAn.anonymous === true &&
+      allAn.total.listings === 2 && allAn.total.views === 10 && allAn.total.inquiries === 3 &&
+      allAn.total.requests === 2 &&
+      pst && pst.listings === 1 && pst.views === 7 && pst.inquiries === 2 &&
+      pst.requests === 0 &&
+      saf && saf.listings === 1 && saf.views === 3 && saf.inquiries === 1 &&
+      saf.requests === 0 &&
+      deRow && deRow.listings === 0 && deRow.views === 0 && deRow.inquiries === 0 &&
+      deRow.requests === 1 &&
+      dom && dom.requests === 1,
+      JSON.stringify(allAn.total));
+    ok("the market performance carries the registry's state and the counts that fall in each market",
+      marketEx && marketEx.active === true && marketEx.currency === "USD" &&
+      marketEx.listings === 2 && marketEx.views === 10 && marketEx.inquiries === 3 &&
+      marketEx.requests === 0 &&
+      marketIm && marketIm.active === false && marketIm.currency === "EUR" &&
+      marketIm.listings === 0 && marketIm.views === 0 && marketIm.requests === 0);
+    const anonText = JSON.stringify(allAn);
+    ok("the analytics carry no buyer, supplier, owner, account or listing id",
+      anonText.indexOf("LST-") === -1 && anonText.indexOf("USR-") === -1 &&
+      anonText.indexOf("ownerId") === -1 && anonText.indexOf("buyerId") === -1 &&
+      anonText.indexOf("supplierId") === -1 && anonText.indexOf("accountId") === -1 &&
+      anonText.indexOf("listingId") === -1);
+    const byPath = analytics.report({ listings: listingRows, requests: requestRows,
+      markets: marketRows, path: "export" });
+    ok("the analytics filter by the trade path narrows the rows and the markets",
+      byPath.ok === true && byPath.rows.length === 3 &&
+      byPath.rows.every(function (one) { return one.path === "export"; }) &&
+      byPath.markets.length === 1 && byPath.markets[0].path === "export" &&
+      byPath.filters.path === "export");
+    const byCountry = analytics.report({ listings: listingRows, requests: requestRows,
+      markets: marketRows, country: "ir", product: "Saffron" });
+    ok("the analytics filter by country and product narrows the rows",
+      byCountry.ok === true && byCountry.rows.length === 2 &&
+      byCountry.rows[0].product === "saffron" && byCountry.rows[0].path === "export" &&
+      byCountry.rows[0].views === 3 &&
+      byCountry.rows[1].product === "saffron" && byCountry.rows[1].path === "domestic" &&
+      byCountry.rows[1].requests === 1 &&
+      byCountry.total.listings === 1 && byCountry.total.views === 3 &&
+      byCountry.total.requests === 1 &&
+      byCountry.markets.some(function (one) {
+        return one.path === "export" && one.views === 3;
+      }));
+
+    where = "rep status";
+    const repsRows = [
+      { id: "REP-1", name: "Karim Haddad", country: "AE", region: "Gulf",
+        status: "active", customers: 2, missions: 1,
+        commission: { mode: "percent", value: 10, currency: "USD" }, updated: 100 },
+      { id: "REP-2", name: "Sara Nouri", country: "TR", region: "Anatolia",
+        status: "registered", customers: 0, missions: 0,
+        commission: { mode: "fixed", value: 0, currency: "USD" }, updated: 50 }
+    ];
+    const approvals = [
+      { dealId: "DEAL-1", eventId: "COL-1", currency: "USD", state: "payable",
+        approvedAt: 5000, note: "first introduction",
+        rewards: [{ repId: "REP-1", side: "buyer", partyId: "BUY-1", bp: 1500,
+          minor: 3900, capped: false }] },
+      { dealId: "DEAL-2", eventId: "COL-2", currency: "USD", state: "payable",
+        approvedAt: 7000, note: "second introduction",
+        rewards: [{ repId: "REP-1", side: "supplier", partyId: "SUP-1", bp: 1500,
+          minor: 1400, capped: false },
+        { repId: "REP-9", side: "buyer", partyId: "BUY-9", bp: 1500,
+          minor: 100, capped: false }] }
+    ];
+    const statusAll = repstatus.report({ representatives: repsRows,
+      approvals: approvals, full: true, repId: "" });
+    ok("the status view counts the network by status and the approved introductions with their shares",
+      statusAll.ok === true && statusAll.scope === "all" &&
+      statusAll.network.total === 2 && statusAll.network.by.active === 1 &&
+      statusAll.network.by.registered === 1 && statusAll.network.active === 1 &&
+      statusAll.network.suspended === 0 &&
+      statusAll.introductions.length === 2 &&
+      statusAll.introductionsBy.total === 2 && statusAll.introductionsBy.payable === 2 &&
+      statusAll.introductionsBy.buyer === 1 && statusAll.introductionsBy.supplier === 1 &&
+      statusAll.introductionsBy.minor.USD === 5300 &&
+      statusAll.introductions[0].dealId === "DEAL-2" &&
+      statusAll.introductions[0].repId === "REP-1" &&
+      statusAll.introductions[0].side === "supplier" &&
+      statusAll.gaps.length === 1 && statusAll.gaps[0].repId === "REP-9",
+      JSON.stringify(statusAll.network));
+    const statusOwn = repstatus.report({ representatives: [repsRows[0]],
+      approvals: approvals, full: false, repId: "REP-1" });
+    ok("a representative reads its own record and its own introductions only",
+      statusOwn.ok === true && statusOwn.scope === "own" &&
+      statusOwn.network.total === 1 && statusOwn.representatives.length === 1 &&
+      statusOwn.representatives[0].id === "REP-1" &&
+      statusOwn.introductions.length === 2 &&
+      statusOwn.introductions.every(function (one) { return one.repId === "REP-1"; }) &&
+      statusOwn.gaps.length === 0 &&
+      statusOwn.introductionsBy.minor.USD === 5300);
+
+    where = "routes";
+    const indexText = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "server", "index.js"), "utf8");
+    const storeText = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "server", "store.js"), "utf8");
+    const commandPage = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "irx-command.html"), "utf8");
+    const portalPage = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "irx-portal.html"), "utf8");
+    const repsPage = require("fs").readFileSync(
+      require("path").join(__dirname, "..", "irx-reps.html"), "utf8");
+    ok("the case tools, the analytics and the rep status are routes with their rights",
+      rbacRules.permissionFor("GET", "/api/tools") === "state:read" &&
+      rbacRules.permissionFor("POST", "/api/tools") === "records:write" &&
+      rbacRules.permissionFor("GET", "/api/analytics") === "state:read" &&
+      rbacRules.permissionFor("GET", "/api/rep-status") === "rep:read" &&
+      indexText.indexOf('pathname === "/api/tools"') > 0 &&
+      indexText.indexOf('pathname === "/api/analytics"') > 0 &&
+      indexText.indexOf('pathname === "/api/rep-status"') > 0 &&
+      storeText.indexOf("caseToolRun: guarded(caseToolRun)") > 0 &&
+      storeText.indexOf("analyticsRead: analyticsRead") > 0 &&
+      storeText.indexOf("repStatusRead: repStatusRead") > 0);
+    ok("the command page joins the tools, the analytics and the rep status into its navigation and reads them from their routes",
+      commandPage.indexOf("VIEWS.tools") > 0 && commandPage.indexOf("VIEWS.analytics") > 0 &&
+      commandPage.indexOf("VIEWS.repStatus") > 0 &&
+      commandPage.indexOf('"/api/tools"') > 0 &&
+      commandPage.indexOf('"/api/analytics"') > 0 &&
+      commandPage.indexOf('"/api/rep-status"') > 0 &&
+      commandPage.indexOf('["tools", 0]') > 0 &&
+      commandPage.indexOf('["analytics", 0]') > 0 &&
+      commandPage.indexOf('["repStatus", 0]') > 0);
+    ok("the portal shows the case tools on the case card and the reps page shows the status view",
+      portalPage.indexOf('"/api/tools"') > 0 &&
+      portalPage.indexOf("data-case-tool") > 0 &&
+      portalPage.indexOf("wireCaseTools") > 0 &&
+      repsPage.indexOf('"/api/rep-status"') > 0 &&
+      repsPage.indexOf("renderStatus") > 0);
+  } catch (err) {
+    ok("the case tools and analytics rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

@@ -889,6 +889,20 @@ async function portalScenario(page, viewport, data) {
     "return got && !!tag && String(tag.textContent||'').trim()===String(rows.length);})()", 10000);
   ok(label + ": the new import case appears in the import section only, with its own count",
     pathImportShown === true);
+  /* The case tools of the buyer's own case: the search button posts the caseId
+     to /api/tools and the server's answer is shown beside the case card. */
+  const newCaseId = await page.ev("(function(){var rows=document.querySelectorAll(" +
+    "\"#app [data-path-sec='import'] table tbody tr\");if(!rows.length)return '';" +
+    "var cell=rows[0].querySelector('td');return cell?String(cell.textContent||'').trim():'';})()");
+  await page.click("[data-case-tool='" + String(newCaseId || "") + "|search']");
+  const caseToolShown = await page.waitFor("(function(){var o=document.querySelector(" +
+    "\"[data-tool-out='" + String(newCaseId || "") + "']\");if(!o)return false;" +
+    "var t=String(o.textContent||'');return t.indexOf('hits')>=0 || t.indexOf('نتیجه')>=0;})()", 8000);
+  const caseToolShape = await page.ev("(function(){return {width:document.documentElement.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the case tools button on the buyer's case card runs the search and shows the server's answer",
+    Boolean(newCaseId) && caseToolShown && caseToolShape &&
+    caseToolShape.width <= caseToolShape.inner + 1, String(newCaseId));
   await layout(page, label + " after the new case");
   await page.shot("portal-" + viewport.name);
   await checkLanguageToggle(page, label);
@@ -1518,6 +1532,9 @@ async function roomsScenario(page, viewport) {
     ["readiness", "[data-room-act=ready-load]", "readiness"],
     ["emailMgmt", "[data-room-act=mail-load]", "emailMgmt"],
     ["opportunities", "#oppLoadForm", "opportunities"],
+    ["tools", "#toolsOpenForm", "tools"],
+    ["analytics", "#anaFilterForm", "analytics"],
+    ["repStatus", "#repStatusForm", "repStatus"],
     ["listings", "#listingCreateForm", "listings"]
   ];
   for (const room of rooms) {
@@ -1534,6 +1551,7 @@ async function roomsScenario(page, viewport) {
     ok(label + ": the " + room[2] + " room renders its forms with no horizontal overflow",
       shown && shape && shape.buttons >= 1 &&
       (room[2] === "readiness" || room[2] === "security" || room[2] === "emailMgmt" ||
+        room[2] === "repStatus" ||
         (shape.forms >= 1 && shape.fields >= 1)) &&
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
@@ -1904,6 +1922,75 @@ async function roomsScenario(page, viewport) {
       (oppOut.ranked >= 1 || oppOut.empty.length > 0) &&
       oppOut.width <= oppOut.inner + 1, JSON.stringify(oppOut));
   }
+  /* The case tools: the case is read from the server, opened in its room and a
+     search runs on it; the case and its tools are shown, the search result is
+     the server's, the audit trail keeps the run, with no error and no
+     overflow. */
+  const toolsCase = await page.ev("fetch('/api/requests',{headers:{'Accept':'application/json'}})" +
+    ".then(function(r){return r.json();}).then(function(d){var rows=(d&&d.requests)||[];" +
+    "return rows.length?String(rows[0].id):'';})");
+  await page.ev("location.hash = '#/tools'");
+  await page.waitFor("document.getElementById('toolsOpenForm') !== null && " +
+    "document.getElementById('toolsRunForm') !== null", 8000);
+  await page.fillAndSubmit("#toolsOpenForm", { toolsCaseIn: String(toolsCase || "") });
+  const toolsShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf(" +
+    JSON.stringify(String(toolsCase || "")) + ")>=0 && t.indexOf('contract')>=0 && " +
+    "t.indexOf('search')>=0;})()", 8000);
+  const toolsShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the tools room opens the case on the server and lists its four tools",
+    Boolean(toolsCase) && toolsShown && toolsShape && toolsShape.err === "" &&
+    toolsShape.width <= toolsShape.inner + 1, JSON.stringify(toolsShape));
+  await page.setValue("#toolsToolIn", "search");
+  await page.submit("#toolsRunForm");
+  const toolsRan = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('Search results')>=0 || " +
+    "t.indexOf('نتیجه‌های جست‌وجو')>=0;})()", 8000);
+  const toolsRanShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": a tool runs on the case and its result is shown from the server with no error",
+    toolsRan && toolsRanShape && toolsRanShape.err === "" &&
+    toolsRanShape.width <= toolsRanShape.inner + 1, JSON.stringify(toolsRanShape));
+  const toolsAudit = await page.ev("fetch('/api/audit?limit=80'," +
+    "{headers:{'Accept':'application/json'}}).then(function(r){return r.json();})" +
+    ".then(function(d){var rows=(d&&d.trail)||[];return rows.some(function(one){" +
+    "return one&&one.action==='case.tool'&&String(one.recordId||'')===" +
+    JSON.stringify(String(toolsCase || "")) + ";});})");
+  ok(label + ": the tool run on the case is in the audit trail", toolsAudit === true);
+  /* The analytics: the form reads the anonymous counts from the server; the
+     page shows the four totals and the market table with no error and no
+     overflow. */
+  await page.ev("location.hash = '#/analytics'");
+  await page.waitFor("document.getElementById('anaFilterForm') !== null", 8000);
+  await page.fillAndSubmit("#anaFilterForm", { anaCountryIn: "", anaProductIn: "",
+    anaPathIn: "" });
+  const anaShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('Views')>=0 && " +
+    "t.indexOf('Requests')>=0 && t.indexOf('Markets')>=0;})()", 8000);
+  const anaShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the analytics room reads the anonymous counts from the server with no error",
+    anaShown && anaShape && anaShape.err === "" &&
+    anaShape.width <= anaShape.inner + 1, JSON.stringify(anaShape));
+  /* The rep and introduction status: the form reads the network and the
+     introductions from the server; the page shows the counts with no error and
+     no overflow. */
+  await page.ev("location.hash = '#/repStatus'");
+  await page.waitFor("document.getElementById('repStatusForm') !== null", 8000);
+  await page.submit("#repStatusForm");
+  const repShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('Network')>=0 && " +
+    "t.indexOf('Introductions')>=0;})()", 8000);
+  const repShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the rep status room reads the network and the introductions from the server with no error",
+    repShown && repShape && repShape.err === "" &&
+    repShape.width <= repShape.inner + 1, JSON.stringify(repShape));
   /* the sanctions register reads the server's answer: the load button fetches
      the list and the page shows it (empty or with entries), never an error */
   await page.ev("location.hash = '#/sanctions'");

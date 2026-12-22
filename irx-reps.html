@@ -71,6 +71,15 @@
       color:var(--muted);max-height:380px;overflow:auto;margin-top:9px"></pre>
   </section>
 
+  <section id="statusBox">
+    <h2>وضعیت نمایندگان و معرفی‌ها / Representatives &amp; introductions status</h2>
+    <div id="statusView"><small>…</small></div>
+    <div class="row" style="margin-top:8px">
+      <button id="statusLoad" type="button">خواندن وضعیت / Read the status</button>
+      <small>هر عدد از رکوردهایی شمرده می‌شود که این حساب می‌خواند؛ نماینده فقط پروندهٔ خودش و معرفی‌های خودش را می‌خواند.</small>
+    </div>
+  </section>
+
   <section id="central" class="hidden">
     <h2>مدیریت مرکزی / Central management</h2>
     <div class="grid">
@@ -173,7 +182,8 @@
 </main>
 
 <script>
-var state = { me: null, reps: [], services: [], pay: null, storage: "", rights: [] };
+var state = { me: null, reps: [], services: [], pay: null, status: null,
+  storage: "", rights: [] };
 
 function el(id) { return document.getElementById(id); }
 function say(text) { el("note").textContent = text || ""; }
@@ -330,6 +340,57 @@ function renderPay() {
   }).join("");
 }
 
+/* The status view of the network and the introductions: the server counts the
+   representatives by their status and the introductions the owner approved for
+   them, scoped to this account. The page prints what it was given and decides
+   no state itself. */
+function renderStatus() {
+  var box = el("statusView");
+  if (!box) return;
+  var d = state.status;
+  if (!d) { box.innerHTML = "<small>…</small>"; return; }
+  if (d.ok !== true) {
+    box.innerHTML = "<small>" + esc(window.IRX_ERROR
+      ? IRX_ERROR.text(d, "گزارش خوانده نشد / the status could not be read")
+      : (d.error || d.permission || "گزارش خوانده نشد / the status could not be read")) +
+      "</small>";
+    return;
+  }
+  var net = d.network || {};
+  var by = net.by || {};
+  var intro = d.introductionsBy || {};
+  var intros = d.introductions || [];
+  var min = intro.minor || {};
+  var shares = Object.keys(min).map(function (one) {
+    return esc(one) + " " + esc(String(min[one]));
+  }).join(" · ");
+  box.innerHTML =
+    '<div class="row">' + pill("نمایندگان / representatives " + (net.total || 0)) +
+    pill("فعال / active " + (net.active || 0), "run") +
+    pill("registered " + (by.registered || 0)) +
+    pill("under review " + (by.under_review || 0)) +
+    pill("approved " + (by.approved || 0)) +
+    pill("تعلیق/پایان / suspended " + (net.suspended || 0),
+      net.suspended ? "bad" : "") + "</div>" +
+    '<div class="row" style="margin-top:7px">' +
+    pill("معرفی‌ها / introductions " + (intro.total || 0)) +
+    pill("قابل پرداخت / payable " + (intro.payable || 0), intro.payable ? "gold" : "") +
+    pill("buyer " + (intro.buyer || 0)) + pill("supplier " + (intro.supplier || 0)) +
+    pill("service " + (intro.service || 0)) +
+    (shares ? pill("سهم تأییدشده / share " + shares) : "") + "</div>" +
+    ((d.withheld || []).length ? '<div class="row" style="margin-top:7px">' +
+      '<span class="pill bad">' + esc(String((d.withheld[0] && d.withheld[0].why) || "")) +
+      "</span></div>" : "") +
+    (intros.length ? "<div style=\"margin-top:9px\">" + intros.map(function (one) {
+      return '<div class="card"><div class="row"><span class="name">' + esc(one.repId) +
+        "</span>" + pill(one.side || "") + pill(one.state || "payable", "gold") +
+        '<small style="margin-inline-start:auto">' + esc(String(one.dealId || "")) +
+        "</small></div><small>" + esc(String(one.minor)) + " " + esc(String(one.currency)) +
+        (one.partyId ? " · " + esc(one.partyId) : "") + "</small></div>";
+    }).join("") + "</div>"
+      : "<small>هنوز معرفی‌ای تأیید نشده است. / No introduction is approved yet.</small>");
+}
+
 function render() {
   el("where").innerHTML = pill("storage: " + (state.storage || "—"),
     state.storage === "postgres" ? "run" : "") + pill("role: " + (state.me.role || "")) +
@@ -337,6 +398,7 @@ function render() {
   renderReps();
   renderServices();
   renderPay();
+  renderStatus();
 }
 
 /* The numbers are counted by the server from the records of this caller: no number
@@ -387,7 +449,7 @@ function renderSummary() {
 
 function load() {
   return Promise.all([ask("/api/auth/me"), ask("/api/reps"), ask("/api/services"),
-    ask("/api/rep-payments"), renderSummary()])
+    ask("/api/rep-payments"), renderSummary(), ask("/api/rep-status")])
     .then(function (out) {
       if (out[0].status === 401) { say("برای این صفحه وارد شوید / sign in first"); return; }
       state.me = out[0].body || {};
@@ -404,10 +466,13 @@ function load() {
       state.services = svc.ok ? (svc.requests || []) : [];
       var pay = out[3].body || {};
       state.pay = pay.ok && Array.isArray(pay.shares) ? pay.shares : null;
+      state.status = out[5].body || {};
       render();
       return null;
     }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
 }
+
+el("statusLoad").addEventListener("click", function () { load(); });
 
 function act(payload, path) {
   return ask(path || "/api/reps", { method: "POST", body: JSON.stringify(payload) })
