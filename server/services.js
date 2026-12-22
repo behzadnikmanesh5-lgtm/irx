@@ -188,8 +188,8 @@ async function create(input, who) {
      (freight_sea → sea) or the request names it, and a way outside the four
      is refused, never stored. Any other kind takes a mode when it names one. */
   const freight = kind.indexOf("freight_") === 0 ? kind.slice("freight_".length) : "";
-  const mode = text(body.mode, 20).toLowerCase() || freight;
-  if (mode && MODES.indexOf(mode) === -1) {
+  const travel = text(body.mode, 20).toLowerCase() || freight;
+  if (travel && MODES.indexOf(travel) === -1) {
     return { ok: false, error: "the transport mode is one of: " + MODES.join(", ") };
   }
   const title = text(body.title, 160);
@@ -236,7 +236,7 @@ async function create(input, who) {
   const record = {
     id: idOf(),
     kind: kind,
-    mode: mode,
+    mode: travel,
     title: title,
     specs: text(body.specs, 1200),
     requestId: requestId,
