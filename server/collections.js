@@ -450,7 +450,7 @@ async function approveReward(input) {
        representative claiming it again is a duplicate (409), whatever deal it
        names.
      A refused introduction writes nothing; the refusal names the introduction. */
-  const prior = await every();
+  const prior = await allApprovals();
   const seenParty = {};
   for (const one of list) {
     const repId = text(one && one.repId, 80);

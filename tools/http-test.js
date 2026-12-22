@@ -10226,7 +10226,7 @@ async function repsTest() {
       body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-3",
         eventId: "RD-4", attributions: [{ repId: dashRepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
-    const stolen = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
+    const stolenIntro = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
       body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-4",
         eventId: "RD-5", attributions: [{ repId: otherRepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
@@ -10237,13 +10237,13 @@ async function repsTest() {
     ok("a company on one side belongs to one representative: another claiming it is a conflict (409)",
       introParty.status === 200 && introPartyId.indexOf("SUP-") === 0 &&
       dashOwned.status === 200 && dashOwned.body.ok === true &&
-      stolen.status === 409 && stolen.body.duplicate === true &&
-      stolen.body.ownership === true &&
-      String(stolen.body.error).indexOf("another representative") >= 0 &&
+      stolenIntro.status === 409 && stolenIntro.body.duplicate === true &&
+      stolenIntro.body.ownership === true &&
+      String(stolenIntro.body.error).indexOf("another representative") >= 0 &&
       ownedAgain.status === 409 && ownedAgain.body.duplicate === true &&
       String(ownedAgain.body.error).indexOf("already introduced") >= 0,
-      JSON.stringify([dashOwned.status, stolen.status, stolen.body && stolen.body.error])
-        .slice(0, 220));
+      JSON.stringify([dashOwned.status, stolenIntro.status,
+        stolenIntro.body && stolenIntro.body.error]).slice(0, 220));
     const conflictTrail = await askR("/api/audit?limit=120",
       { headers: { cookie: ownerHeaders.cookie } });
     ok("a refused introduction is written in the Audit trail with its deal",

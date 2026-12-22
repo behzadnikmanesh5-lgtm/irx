@@ -2489,8 +2489,11 @@ async function repsScenario(page, viewport, ownerCookie) {
   await shape("in English");
 
   /* The two representatives of this viewport, created through the page's own
-     form: each keeps its own country, region and email. */
+     form: each keeps its own country, region and email. The search names the
+     representative being created, so the first page of a grown network still
+     shows the one just made. */
   const createRep = async function (one) {
+    await page.setValue("#repFilterQ", one.name);
     await page.setValue("#repName", one.name);
     await page.setValue("#repEmail", one.email);
     await page.setValue("#repCountry", one.country);
@@ -2507,6 +2510,14 @@ async function repsScenario(page, viewport, ownerCookie) {
   const madeTwo = await createRep(second);
   ok(label + ": the owner creates the second representative in the page form",
     madeTwo !== null, madeTwo ? "" : await page.ev("document.getElementById('note').textContent"));
+  const listedBoth = await applyFilters({ q: "Browser Rep" }, function (one) {
+    return one.count === (suffix === "phone" ? 2 : 4) &&
+      one.names.indexOf(first.name) !== -1 && one.names.indexOf(second.name) !== -1;
+  });
+  ok(label + ": the search lists both representatives of this viewport together",
+    listedBoth && listedBoth.names.indexOf(first.name) !== -1 &&
+    listedBoth.names.indexOf(second.name) !== -1 && listedBoth.count === (suffix === "phone" ? 2 : 4),
+    JSON.stringify(listedBoth && { count: listedBoth.count, names: listedBoth.names }).slice(0, 240));
   const repOne = await findRep(first.name);
   const repTwo = await findRep(second.name);
   const repOneId = String((repOne && repOne.id) || "");
@@ -2744,8 +2755,12 @@ async function repsScenario(page, viewport, ownerCookie) {
     repList && repList.status === 200 && repList.ok === true && repList.total === 0 &&
     repList.names.length === 0, JSON.stringify(repList).slice(0, 200));
   await page.shot("reps-dashboard-" + viewport.name);
+  /* Three refusals are asked for on purpose: the country that is not two
+     letters (400) and the dashboard of another representative (403) are logged
+     by the browser as failed loads; every other error is a fault. */
   const stray = page.errors.filter(function (one) {
-    return one.indexOf("migration-status") === -1;
+    return one.indexOf("migration-status") === -1 && one.indexOf("country=UAE") === -1 &&
+      one.indexOf("/api/rep-dashboard?repId=") === -1;
   });
   ok(label + ": no console error and no uncaught exception on the representatives pages",
     stray.length === 0, stray.join(" | ").slice(0, 320));

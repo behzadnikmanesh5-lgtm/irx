@@ -606,10 +606,9 @@ function loadReps(page) {
 
 function load() {
   return Promise.all([ask("/api/auth/me"), ask(repsUrl(1)), ask("/api/services"),
-    ask("/api/rep-payments"), renderSummary(), ask("/api/rep-status"),
-    ask("/api/rep-dashboard")])
+    ask("/api/rep-payments"), renderSummary(), ask("/api/rep-status")])
     .then(function (out) {
-      if (out[0].status === 401) { say("برای این صفحه وارد شوید / sign in first"); return; }
+      if (out[0].status === 401) { say("برای این صفحه وارد شوید / sign in first"); return null; }
       state.me = out[0].body || {};
       state.rights = state.me.rights || [];
       var reps_ = out[1].body || {};
@@ -628,9 +627,21 @@ function load() {
       var pay = out[3].body || {};
       state.pay = pay.ok && Array.isArray(pay.shares) ? pay.shares : null;
       state.status = out[5].body || {};
-      state.dash = out[6].body || null;
+      state.dash = null;
       render();
-      return null;
+      /* The dashboard belongs to the account invited for a representative: an
+         account with no repId asks for none, so the page never calls the route
+         that would refuse it. A role that reads every row names its repId. */
+      if (!state.me.repId) return null;
+      var dashUrl = "/api/rep-dashboard";
+      if (state.rights.indexOf("records:all") !== -1) {
+        dashUrl += "?repId=" + encodeURIComponent(state.me.repId);
+      }
+      return ask(dashUrl).then(function (dash) {
+        state.dash = dash.body || null;
+        renderDash();
+        return null;
+      }).catch(function () { return null; });
     }).catch(function () { say("سرور پاسخ نداد / the server did not answer"); });
 }
 

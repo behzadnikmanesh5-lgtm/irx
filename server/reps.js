@@ -177,7 +177,7 @@ async function all(who) {
 async function list(who) {
   const seen = await visible(who);
   if (!seen.ok) return seen;
-  const country = text(who && who.country, 2).toUpperCase();
+  const country = text(who && who.country, 80).toUpperCase();
   if (country && !COUNTRIES.test(country)) {
     return { ok: false, status: 400, error: "the country is two letters: AE, TR…" };
   }
@@ -335,7 +335,7 @@ async function create(input, by) {
   }
   const name = text(body.name, 80);
   const email = text(body.email, 160).toLowerCase();
-  const country = text(body.country, 2).toUpperCase();
+  const country = text(body.country, 80).toUpperCase();
   const region = text(body.region, 80);
   if (name.length < 2) return { ok: false, error: "a name is required" };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
