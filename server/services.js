@@ -26,7 +26,14 @@ const quote = require("./quote.js");
 const providers = require("./providers.js");
 
 const PREFIX = "irx:svc:";
+/* The trade paths the service kinds cover: the freight kinds are the four
+   transport modes, and the category kinds are the providers' capabilities —
+   a line, a forwarder, a warehouse, a port, a customs broker, an inspector,
+   an insurer and a specialised provider. One list, so the services and the
+   provider registry (server/providers.js) cannot disagree. */
+const MODES = providers.MODES;
 const KINDS = ["freight_sea", "freight_air", "freight_road", "freight_rail", "customs",
+  "shipping_line", "forwarder", "warehouse", "port", "specialized",
   "insurance", "inspection", "sampling", "storage", "packing", "documents",
   "local_rep", "banking", "other"];
 const STATES = ["draft", "pending_approval", "approved", "queued", "sent", "answered",
@@ -115,6 +122,9 @@ function view(record) {
   return {
     id: record.id,
     kind: record.kind,
+    /* The way it travels: one of the four for a freight kind, and whatever
+       the request named for any other (empty when it names none). */
+    mode: record.mode || "",
     title: record.title,
     requestId: record.requestId,
     repId: record.repId,
@@ -174,6 +184,14 @@ async function create(input, who) {
   if (KINDS.indexOf(kind) === -1) {
     return { ok: false, error: "the service is one of: " + KINDS.join(", ") };
   }
+  /* A freight request travels one of the four ways: the kind names it
+     (freight_sea → sea) or the request names it, and a way outside the four
+     is refused, never stored. Any other kind takes a mode when it names one. */
+  const freight = kind.indexOf("freight_") === 0 ? kind.slice("freight_".length) : "";
+  const mode = text(body.mode, 20).toLowerCase() || freight;
+  if (mode && MODES.indexOf(mode) === -1) {
+    return { ok: false, error: "the transport mode is one of: " + MODES.join(", ") };
+  }
   const title = text(body.title, 160);
   if (title.length < 3) return { ok: false, error: "a title is required" };
   const origin = text(body.origin, 80);
@@ -218,6 +236,7 @@ async function create(input, who) {
   const record = {
     id: idOf(),
     kind: kind,
+    mode: mode,
     title: title,
     specs: text(body.specs, 1200),
     requestId: requestId,
@@ -262,6 +281,7 @@ function compose(record) {
     "IRX — request for a service quote",
     "",
     "Service: " + record.kind.replace(/_/g, " "),
+    record.mode ? "Mode: " + record.mode : "",
     "Subject: " + record.title,
     record.origin ? "From: " + record.origin : "",
     "To: " + record.destination,
@@ -435,7 +455,9 @@ async function compare(input, who) {
    cost by an award: a person verifies it, against its document, as every line is. */
 const CATEGORY = {
   freight_sea: "freight", freight_air: "freight", freight_road: "freight",
-  freight_rail: "freight", insurance: "insurance", customs: "customs",
+  freight_rail: "freight", shipping_line: "freight", forwarder: "freight",
+  warehouse: "storage", port: "storage", specialized: "other",
+  insurance: "insurance", customs: "customs",
   documents: "documents", storage: "storage", packing: "packing",
   inspection: "inspection", sampling: "inspection", local_rep: "agent",
   banking: "banking", other: "other"
@@ -483,6 +505,7 @@ function forget() {
 
 module.exports = {
   KINDS: KINDS,
+  MODES: MODES,
   STATES: STATES,
   MOVES: MOVES,
   mode: mode,

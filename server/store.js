@@ -2620,7 +2620,16 @@ async function partyLink(input) {
    request. The kinds it may offer are the one list of server/services.js. ---- */
 async function providerList(input) {
   const body = input && typeof input === "object" ? input : {};
-  return providers.list(body.who || {});
+  /* The category, the country and the transport mode narrow the registry;
+     the kinds it may offer are still the one list of server/services.js. */
+  return providers.list(body.who || {}, body, services.KINDS);
+}
+
+/* The public profile of the service providers: the allow-list projection of
+   server/providers.js, read without a session and never a contact. */
+async function providerPublic(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return providers.publicRead(body);
 }
 
 async function providerCreate(input) {
@@ -2908,6 +2917,7 @@ module.exports = {
   supplierFile: supplierFile,
   supplierFileAnswer: guarded(supplierFileAnswer),
   providerList: providerList,
+  providerPublic: providerPublic,
   providerCreate: guarded(providerCreate),
   dedupeList: dedupeList,
   companyView: companyView,

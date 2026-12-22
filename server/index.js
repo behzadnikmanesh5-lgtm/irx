@@ -2755,7 +2755,8 @@ async function handler(req, res) {
          and any other scoped account those of the deals it owns, and no other. */
       try {
         const listed = await store.logisticList({
-          dealId: String(url.searchParams.get("deal") || "").trim(), who: shipWho });
+          dealId: String(url.searchParams.get("deal") || "").trim(),
+          mode: String(url.searchParams.get("mode") || "").trim(), who: shipWho });
         sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
       } catch (err) {
         console.error("[irx] the shipments could not be read:", err.message);
@@ -3318,7 +3319,14 @@ async function handler(req, res) {
     if (req.method === "GET") {
       if (refuses(req, res, "service:read")) return;
       try {
-        const listed = await store.providerList({ who: personOf(req) });
+        /* The category, the country and the transport mode narrow the
+           registry: a filter never widens what the role may read. */
+        const listed = await store.providerList({
+          who: personOf(req),
+          kind: String(url.searchParams.get("kind") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          mode: String(url.searchParams.get("mode") || "").trim()
+        });
         sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
       } catch (err) {
         console.error("[irx] the service providers could not be read:", err.message);
@@ -3912,6 +3920,30 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] outbox relay failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "the relay could not run" });
+    }
+    return;
+  }
+
+  /* ---- the public profile of the service providers: an allow-list read
+     without a session — the name, the country, the categories, the licence
+     validity, the rating and the category fields, and never a contact, an
+     e-mail or a phone. ---- */
+  if (pathname === "/api/public/provider") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    try {
+      const found = await store.providerPublic({
+        id: String(url.searchParams.get("id") || "").trim(),
+        kind: String(url.searchParams.get("kind") || "").trim(),
+        country: String(url.searchParams.get("country") || "").trim(),
+        mode: String(url.searchParams.get("mode") || "").trim()
+      });
+      sendJSON(res, found.ok ? 200 : (found.status || 400), found);
+    } catch (err) {
+      console.error("[irx] the provider profile could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the provider profile could not be read" });
     }
     return;
   }

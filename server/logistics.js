@@ -238,6 +238,12 @@ async function list(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || body;
   const dealId = text(body.dealId, 80);
+  /* The way the shipment travels narrows the register: one of the four, and a
+     word outside the four is refused, never ignored. */
+  const travel = text(body.mode, 20).toLowerCase();
+  if (travel && MODES.indexOf(travel) === -1) {
+    return { ok: false, status: 400, error: "a shipment travels by " + MODES.join(", ") };
+  }
   /* A role that reads every row reads the whole register. A supplier account
      reads the shipments of the deals whose supplier is its own supplier id
      (records:own), and any other scoped account the shipments of the deals it
@@ -256,10 +262,12 @@ async function list(input) {
   const mineDeals = scoped ? ownDeals(who, body.deals) : {};
   const rows = (await every()).filter(function (one) {
     if (dealId && one.dealId !== dealId) return false;
+    if (travel && one.mode !== travel) return false;
     if (scoped && !mineDeals[one.dealId]) return false;
     return true;
   }).sort(function (left, right) { return Number(right.updated || 0) - Number(left.updated || 0); });
   return { ok: true, storage: mode(), scoped: scoped,
+    filters: { dealId: dealId, mode: travel },
     shipments: rows.slice(0, 200).map(view) };
 }
 

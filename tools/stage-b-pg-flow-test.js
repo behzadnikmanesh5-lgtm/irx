@@ -1004,6 +1004,34 @@ async function main() {
         (pgTaxParty.body.parties || []).length,
         pgTaxListing.body && pgTaxListing.body.count]).slice(0, 240));
 
+    /* ---- 10i. The provider category with its fields in this database: an air
+       forwarder with its modes, the registry filter by the mode, and the
+       public profile without a contact. ---- */
+    const pgCat = await ask(port1, "/api/providers", { method: "POST", headers: ownHead,
+      body: JSON.stringify({ action: "create", name: "PG Flow Air Forwarder",
+        country: "AE", kinds: ["forwarder"],
+        licence: { number: "PG-LIC-R75", validUntil: "2027-01-01" },
+        details: { modes: ["air", "road"], network: "Gulf and Europe" },
+        contact: { name: "PG Contact", email: "pg.forwarder@example.com",
+          phone: "+971500000001" } }) });
+    const pgCatId = String((pgCat.body && pgCat.body.provider &&
+      pgCat.body.provider.id) || "");
+    const pgCatMeta = await pool.query("select value from meta where key = $1",
+      ["irx:provider:" + pgCatId]);
+    const pgCatList = await ask(port1, "/api/providers?kind=forwarder&country=AE&mode=air",
+      { headers: { cookie: owner.cookie } });
+    ok("pg-flow: a provider category with its fields is a provider row in the database and its register filters by the mode",
+      pgCat.status === 200 && pgCatId.indexOf("PRV-") === 0 &&
+      pgCat.body.provider.details.modes.join(",") === "air,road" &&
+      pgCat.body.provider.details.network === "Gulf and Europe" &&
+      pgCatMeta.rows.length === 1 &&
+      String(pgCatMeta.rows[0].value).indexOf("PG Flow Air Forwarder") >= 0 &&
+      pgCatList.status === 200 && pgCatList.body.providers.length === 1 &&
+      pgCatList.body.providers[0].id === pgCatId &&
+      pgCatList.body.filters.mode === "air",
+      JSON.stringify([pgCat.status, pgCatList.status,
+        (pgCatList.body.providers || []).length]).slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -1136,6 +1164,25 @@ async function main() {
       pgDemandText.indexOf("ownerId") === -1,
       JSON.stringify([pgDemand.status, pgDemand.body && pgDemand.body.total,
         pgDemand.body && pgDemand.body.rows]).slice(0, 240));
+
+    /* The provider category reads back from the database after the restart, and
+       its public profile stays an allow-list with no contact. */
+    const pgCatAfter = await ask(port2, "/api/providers?kind=forwarder&mode=air",
+      { headers: { cookie: owner2.cookie } });
+    const pgCatPublic = await ask(port2, "/api/public/provider?id=" + encodeURIComponent(pgCatId));
+    ok("pg-flow: the provider's category and its public profile read back after the restart without a contact",
+      pgCatAfter.status === 200 && pgCatAfter.body.providers.length === 1 &&
+      pgCatAfter.body.providers[0].id === pgCatId &&
+      pgCatAfter.body.providers[0].details.modes.join(",") === "air,road" &&
+      pgCatPublic.status === 200 && pgCatPublic.body.provider.id === pgCatId &&
+      pgCatPublic.body.provider.kinds.join(",") === "forwarder" &&
+      pgCatPublic.body.provider.details.network === "Gulf and Europe" &&
+      pgCatPublic.text.indexOf("pg.forwarder@example.com") === -1 &&
+      pgCatPublic.text.indexOf("PG Contact") === -1 &&
+      pgCatPublic.text.indexOf("971500000001") === -1 &&
+      pgCatPublic.text.indexOf('"contact"') === -1,
+      JSON.stringify([pgCatAfter.status, pgCatPublic.status,
+        (pgCatAfter.body.providers || []).length]).slice(0, 240));
 
     /* ---- 11b. The sign-in window and the authenticator step read back from the
        database: the new process refuses the same code and the same address ---- */

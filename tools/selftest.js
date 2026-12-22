@@ -9413,6 +9413,192 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the transport modes of the services and the shipments, the provider
+   categories with their own fields, and the public profile of a provider as
+   an allow-list without a contact (rows 53 to 64, 148 and 150) ---- */
+(async function () {
+  let where = "modes";
+  try {
+    const services = require("../server/services.js");
+    const providers = require("../server/providers.js");
+    const logistics = require("../server/logistics.js");
+    const owner = { role: "owner", id: "USR-OWNER", accountName: "owner" };
+    services.forget();
+    logistics.forget();
+    const seaSvc = await services.create({ kind: "freight_sea",
+      title: "R75 sea freight", destination: "Hamburg", currency: "USD" }, owner);
+    const roadSvc = await services.create({ kind: "freight_road",
+      title: "R75 road freight", destination: "Tehran", currency: "USD" }, owner);
+    const railSvc = await services.create({ kind: "freight_rail",
+      title: "R75 rail freight", destination: "Istanbul", currency: "USD" }, owner);
+    const airSvc = await services.create({ kind: "freight_air",
+      title: "R75 air freight", destination: "Dubai", currency: "USD" }, owner);
+    const fwdSvc = await services.create({ kind: "forwarder",
+      title: "R75 forwarder", destination: "Dubai", currency: "USD", mode: "air" }, owner);
+    const badMode = await services.create({ kind: "freight_sea", mode: "teleport",
+      title: "R75 bad mode", destination: "Hamburg", currency: "USD" }, owner);
+    ok("a service request travels road, sea, rail or air: the freight kind names its mode and another is refused",
+      seaSvc.ok === true && seaSvc.request.mode === "sea" &&
+      roadSvc.ok === true && roadSvc.request.mode === "road" &&
+      railSvc.ok === true && railSvc.request.mode === "rail" &&
+      airSvc.ok === true && airSvc.request.mode === "air" &&
+      fwdSvc.ok === true && fwdSvc.request.mode === "air" &&
+      badMode.ok === false &&
+      services.MODES.join(",") === providers.MODES.join(",") &&
+      services.MODES.join(",") === "road,sea,rail,air" &&
+      services.KINDS.indexOf("forwarder") >= 0 && services.KINDS.indexOf("port") >= 0,
+      JSON.stringify([seaSvc.request && seaSvc.request.mode, badMode.error]));
+
+    where = "shipment mode";
+    const railShip = await logistics.create({ dealId: "DEAL-R75", mode: "rail",
+      origin: "Tehran", destination: "Istanbul", simulated: true }, owner);
+    const badShip = await logistics.create({ dealId: "DEAL-R75", mode: "teleport",
+      origin: "Tehran", destination: "Istanbul", simulated: true }, owner);
+    const railList = await logistics.list({ dealId: "DEAL-R75", mode: "rail", who: owner });
+    const airList = await logistics.list({ dealId: "DEAL-R75", mode: "air", who: owner });
+    const badShipList = await logistics.list({ dealId: "DEAL-R75", mode: "teleport", who: owner });
+    ok("the shipment travels the four modes, refuses another, and its register filters by the mode it took",
+      railShip.ok === true && railShip.shipment.mode === "rail" &&
+      badShip.ok === false &&
+      railList.ok === true && railList.shipments.length === 1 &&
+      railList.shipments[0].id === railShip.shipment.id &&
+      railList.filters.mode === "rail" &&
+      airList.ok === true && airList.shipments.length === 0 &&
+      badShipList.ok === false && badShipList.status === 400,
+      JSON.stringify([badShip.error, badShipList.status]));
+
+    where = "provider categories";
+    providers.forget();
+    const lineProv = await providers.create({ name: "R75 Gulf Lines", country: "IR",
+      kinds: ["shipping_line"], licence: { number: "LIC-R75-1", validUntil: "2027-01-01" },
+      details: { vessels: ["M/V Gulf 1"], routes: ["Bandar Abbas → Jebel Ali"],
+        ports: ["IRBND", "AEJEA"], imo: "IMO 1234567" },
+      contact: { email: "line@r75.example", phone: "+98 912 000 1111" } },
+      owner, services.KINDS);
+    const fwdProv = await providers.create({ name: "R75 Air Forwarder", country: "IR",
+      kinds: ["forwarder"], licence: { number: "LIC-R75-2", validUntil: "2027-01-01" },
+      details: { modes: ["air", "road"], network: "Gulf and Europe" } }, owner, services.KINDS);
+    const whProv = await providers.create({ name: "R75 Cold Store", country: "IR",
+      kinds: ["warehouse"], licence: { number: "LIC-R75-3", validUntil: "2027-01-01" },
+      details: { city: "Tehran", capacity: 5000, cold: true, hazmat: false } },
+      owner, services.KINDS);
+    const portProv = await providers.create({ name: "R75 Port Terminal", country: "IR",
+      kinds: ["port"], licence: { number: "LIC-R75-4", validUntil: "2027-01-01" },
+      details: { portCode: "irbnd", terminal: "Shahid Rajaee", berths: 4 } },
+      owner, services.KINDS);
+    const cusProv = await providers.create({ name: "R75 Customs House", country: "IR",
+      kinds: ["customs"], licence: { number: "LIC-R75-5", validUntil: "2027-01-01" },
+      details: { offices: ["Bandar Abbas", "Tehran"] } }, owner, services.KINDS);
+    const insProv = await providers.create({ name: "R75 Cargo Insurer", country: "IR",
+      kinds: ["insurance"], licence: { number: "LIC-R75-6", validUntil: "2027-01-01" },
+      details: { coverages: ["cargo", "liability"], maxCover: 1000000, currency: "usd" } },
+      owner, services.KINDS);
+    const inpProv = await providers.create({ name: "R75 Inspection Co", country: "IR",
+      kinds: ["inspection"], licence: { number: "LIC-R75-7", validUntil: "2027-01-01" },
+      details: { standards: ["ISO 17020"], scope: "Quantity and quality survey" } },
+      owner, services.KINDS);
+    const specProv = await providers.create({ name: "R75 Specialised Co", country: "IR",
+      kinds: ["specialized"], licence: { number: "LIC-R75-8", validUntil: "2027-01-01" },
+      details: { scope: "Heavy lift survey", equipment: ["drone", "ultrasonic gauge"] } },
+      owner, services.KINDS);
+    ok("each provider category keeps its own fields and validates them: line, forwarder, warehouse, port, customs, insurance, inspection and specialised",
+      lineProv.ok === true && lineProv.provider.kinds.join(",") === "shipping_line" &&
+      lineProv.provider.details.imo === "IMO 1234567" &&
+      lineProv.provider.details.ports.join(",") === "IRBND,AEJEA" &&
+      fwdProv.ok === true && fwdProv.provider.details.modes.join(",") === "air,road" &&
+      whProv.ok === true && whProv.provider.details.capacity === 5000 &&
+      whProv.provider.details.cold === true && whProv.provider.details.hazmat === false &&
+      portProv.ok === true && portProv.provider.details.portCode === "IRBND" &&
+      portProv.provider.details.berths === 4 &&
+      cusProv.ok === true && cusProv.provider.details.offices.join(",") === "Bandar Abbas,Tehran" &&
+      insProv.ok === true && insProv.provider.details.currency === "USD" &&
+      insProv.provider.details.maxCover === 1000000 &&
+      inpProv.ok === true && inpProv.provider.details.standards.join(",") === "ISO 17020" &&
+      specProv.ok === true && specProv.provider.details.equipment.length === 2,
+      [lineProv.error, fwdProv.error, whProv.error, portProv.error, cusProv.error,
+        insProv.error, inpProv.error, specProv.error].join(" | ").slice(0, 240));
+
+    where = "category validation";
+    const wrongField = await providers.create({ name: "R75 Wrong Field", country: "IR",
+      kinds: ["warehouse"], licence: { number: "LIC-R75-9", validUntil: "2027-01-01" },
+      details: { portCode: "IRBND" } }, owner, services.KINDS);
+    const wrongCode = await providers.create({ name: "R75 Wrong Code", country: "IR",
+      kinds: ["port"], licence: { number: "LIC-R75-10", validUntil: "2027-01-01" },
+      details: { portCode: "TEH" } }, owner, services.KINDS);
+    const wrongMode = await providers.create({ name: "R75 Wrong Mode", country: "IR",
+      kinds: ["forwarder"], licence: { number: "LIC-R75-11", validUntil: "2027-01-01" },
+      details: { modes: ["hyperloop"] } }, owner, services.KINDS);
+    const wrongNumber = await providers.create({ name: "R75 Wrong Number", country: "IR",
+      kinds: ["warehouse"], licence: { number: "LIC-R75-12", validUntil: "2027-01-01" },
+      details: { capacity: -5 } }, owner, services.KINDS);
+    const wrongBoolean = await providers.create({ name: "R75 Wrong Boolean", country: "IR",
+      kinds: ["warehouse"], licence: { number: "LIC-R75-13", validUntil: "2027-01-01" },
+      details: { cold: "maybe" } }, owner, services.KINDS);
+    const afterRefusals = await providers.list(owner);
+    ok("a field outside the provider's category and a value outside its rule are refused, never stored",
+      wrongField.ok === false && String(wrongField.error).indexOf("not a field") > 0 &&
+      wrongCode.ok === false && String(wrongCode.error).indexOf("UN/LOCODE") > 0 &&
+      wrongMode.ok === false && String(wrongMode.error).indexOf("transport mode") > 0 &&
+      wrongNumber.ok === false && wrongBoolean.ok === false &&
+      afterRefusals.ok === true && afterRefusals.providers.length === 8,
+      JSON.stringify([wrongField.error, wrongCode.error, wrongMode.error,
+        wrongNumber.error, wrongBoolean.error]).slice(0, 240));
+
+    where = "provider filters";
+    const byKind = await providers.list(owner, { kind: "forwarder" }, services.KINDS);
+    const byMode = await providers.list(owner, { mode: "air" }, services.KINDS);
+    const byCountry = await providers.list(owner, { country: "ir", kind: "warehouse" },
+      services.KINDS);
+    const badKindFilter = await providers.list(owner, { kind: "teleport" }, services.KINDS);
+    const badModeFilter = await providers.list(owner, { mode: "teleport" }, services.KINDS);
+    ok("the provider registry filters by category, country and transport mode, and refuses a kind or a mode outside the lists",
+      byKind.ok === true && byKind.providers.length === 1 &&
+      byKind.providers[0].id === fwdProv.provider.id &&
+      byMode.ok === true && byMode.providers.length === 1 &&
+      byMode.providers[0].id === fwdProv.provider.id && byMode.filters.mode === "air" &&
+      byCountry.ok === true && byCountry.providers.length === 1 &&
+      byCountry.providers[0].id === whProv.provider.id &&
+      badKindFilter.ok === false && badKindFilter.status === 400 &&
+      badModeFilter.ok === false && badModeFilter.status === 400,
+      JSON.stringify([byKind.providers.length, byMode.providers.length,
+        badKindFilter.status, badModeFilter.status]).slice(0, 200));
+
+    where = "public profile";
+    const pubOne = await providers.publicRead({ id: lineProv.provider.id });
+    const pubAll = await providers.publicRead({ country: "IR" });
+    const pubByMode = await providers.publicRead({ kind: "forwarder", mode: "air" });
+    const pubUnknown = await providers.publicRead({ id: "PRV-NOPE" });
+    const pubBadMode = await providers.publicRead({ mode: "teleport" });
+    const pubText = JSON.stringify(pubOne.provider || {});
+    ok("the public provider profile is an allow-list without a contact, an e-mail or a phone, and reads by id, category, country and mode",
+      pubOne.ok === true && pubOne.provider.id === lineProv.provider.id &&
+      pubOne.provider.name === "R75 Gulf Lines" && pubOne.provider.country === "IR" &&
+      pubOne.provider.kinds.join(",") === "shipping_line" &&
+      pubOne.provider.licence.expired === false &&
+      pubOne.provider.details.vessels.join(",") === "M/V Gulf 1" &&
+      pubText.indexOf("line@r75.example") === -1 &&
+      pubText.indexOf("912 000") === -1 &&
+      pubText.indexOf('"contact"') === -1 &&
+      pubText.indexOf('"createdBy"') === -1 &&
+      pubText.indexOf('"history"') === -1 &&
+      pubText.indexOf("LIC-R75-1") === -1 &&
+      pubAll.ok === true && pubAll.providers.length === 8 &&
+      pubAll.providers.every(function (one) {
+        return one.contact === undefined && one.licence.number === undefined;
+      }) &&
+      pubByMode.ok === true && pubByMode.count === 1 &&
+      pubByMode.providers[0].id === fwdProv.provider.id &&
+      pubUnknown.status === 404 && pubBadMode.status === 400,
+      pubText.slice(0, 240));
+    providers.forget();
+    services.forget();
+    logistics.forget();
+  } catch (err) {
+    ok("the transport mode and provider category rules failed at " + where +
+      " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

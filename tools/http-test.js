@@ -2603,6 +2603,21 @@ async function ownerListsTest() {
       sameShipEventOther.status === 403 && sameShipEventOwn.status === 200 &&
       sameShipEventOwn.body.shipment.status === "in_transit",
       JSON.stringify([sameShipEventOther.status, sameShipEventOwn.status]).slice(0, 120));
+    /* ---- round 75: the shipment register filters by the mode it travels ---- */
+    const sameShipSea = await askL("/api/logistics?mode=sea",
+      { headers: { cookie: sameOne.cookie } });
+    const sameShipAir = await askL("/api/logistics?mode=air",
+      { headers: { cookie: sameOne.cookie } });
+    const sameShipBad = await askL("/api/logistics?mode=teleport",
+      { headers: { cookie: sameOne.cookie } });
+    ok("round 75: the shipment register filters by the mode it travels and refuses a mode outside the four",
+      sameShipSea.status === 200 && sameShipSea.body.shipments.length === 1 &&
+      sameShipSea.body.shipments[0].id === sameShipId &&
+      sameShipSea.body.filters.mode === "sea" &&
+      sameShipAir.status === 200 && sameShipAir.body.shipments.length === 0 &&
+      sameShipBad.status === 400,
+      JSON.stringify([sameShipSea.status, (sameShipSea.body.shipments || []).length,
+        (sameShipAir.body.shipments || []).length, sameShipBad.status]).slice(0, 160));
     const sameMeet = await askL("/api/meetings", { method: "POST", headers: sameOne,
       body: JSON.stringify({ action: "create", title: "Same-name desk meeting",
         startsAt: Date.now() + 6 * 86400000, timezone: "UTC",
@@ -8120,6 +8135,102 @@ async function stageBTest() {
         body: JSON.stringify({ action: "create", kind: "freight_sea",
           title: "Stage B sea freight bad", requestId: caseBId,
           destination: "Hamburg", currency: "USD", providers: ["PRV-NOT-THERE"] }) })).status === 404);
+
+    /* ---- round 75: the provider categories with their own fields, the
+       category / country / mode filters, the public profile without a contact
+       and the transport modes of a service request ---- */
+    const catLine = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Gulf Lines", country: "IR",
+        kinds: ["shipping_line"], licence: { number: "LIC-R75-1", validUntil: "2027-01-01" },
+        details: { vessels: ["M/V Stage B 1"], routes: ["Bandar Abbas → Jebel Ali"],
+          ports: ["IRBND", "AEJEA"] },
+        contact: { email: "stageb.line@example.com", phone: "+981234567891" } }) });
+    const catForwarder = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Air Forwarder", country: "IR",
+        kinds: ["forwarder"], licence: { number: "LIC-R75-2", validUntil: "2027-01-01" },
+        details: { modes: ["air", "road"], network: "Gulf and Europe" },
+        contact: { email: "stageb.fwd@example.com", phone: "+981234567892" } }) });
+    const catWarehouse = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Cold Store", country: "IR",
+        kinds: ["warehouse"], licence: { number: "LIC-R75-3", validUntil: "2027-01-01" },
+        details: { city: "Tehran", capacity: 5000, cold: true } }) });
+    const catPort = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Port Terminal", country: "IR",
+        kinds: ["port"], licence: { number: "LIC-R75-4", validUntil: "2027-01-01" },
+        details: { portCode: "irbnd", berths: 4 } }) });
+    const catLineId = String((catLine.body && catLine.body.provider && catLine.body.provider.id) || "");
+    const catFwdId = String((catForwarder.body && catForwarder.body.provider &&
+      catForwarder.body.provider.id) || "");
+    const badField = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Wrong Field", country: "IR",
+        kinds: ["warehouse"], licence: { number: "LIC-R75-5", validUntil: "2027-01-01" },
+        details: { portCode: "IRBND" } }) });
+    const badCode = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Bad Code", country: "IR",
+        kinds: ["port"], licence: { number: "LIC-R75-6", validUntil: "2027-01-01" },
+        details: { portCode: "TEH" } }) });
+    const badModeDetail = await askB("/api/providers", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Stage B Bad Mode", country: "IR",
+        kinds: ["forwarder"], licence: { number: "LIC-R75-7", validUntil: "2027-01-01" },
+        details: { modes: ["hyperloop"] } }) });
+    ok("round 75: the provider categories take their own fields, validate them and refuse a field or a value outside the category",
+      catLine.status === 200 && catLine.body.provider.kinds.join(",") === "shipping_line" &&
+      catLine.body.provider.details.vessels.join(",") === "M/V Stage B 1" &&
+      catForwarder.status === 200 &&
+      catForwarder.body.provider.details.modes.join(",") === "air,road" &&
+      catWarehouse.status === 200 && catWarehouse.body.provider.details.capacity === 5000 &&
+      catWarehouse.body.provider.details.cold === true &&
+      catPort.status === 200 && catPort.body.provider.details.portCode === "IRBND" &&
+      catPort.body.provider.details.berths === 4 &&
+      badField.status === 400 && badCode.status === 400 && badModeDetail.status === 400,
+      JSON.stringify([catLine.status, catPort.status, badField.status, badCode.status,
+        badModeDetail.status]).slice(0, 200));
+    const catList = await askB("/api/providers?kind=forwarder&country=ir&mode=air",
+      { headers: { cookie: owner.cookie } });
+    const catListMiss = await askB("/api/providers?mode=rail",
+      { headers: { cookie: owner.cookie } });
+    const catListBad = await askB("/api/providers?kind=teleport",
+      { headers: { cookie: owner.cookie } });
+    ok("round 75: the provider registry filters by category, country and transport mode and refuses another kind",
+      catList.status === 200 && catList.body.providers.length === 1 &&
+      catList.body.providers[0].id === catFwdId &&
+      catList.body.filters.mode === "air" &&
+      catListMiss.status === 200 && catListMiss.body.providers.length === 0 &&
+      catListBad.status === 400,
+      JSON.stringify([catList.status, (catList.body.providers || []).length,
+        (catListMiss.body.providers || []).length, catListBad.status]).slice(0, 200));
+    const pubOne = await askB("/api/public/provider?id=" + encodeURIComponent(catLineId));
+    const pubList = await askB("/api/public/provider?kind=forwarder&mode=air");
+    const pubMiss = await askB("/api/public/provider?id=PRV-NOPE");
+    ok("round 75: the public provider profile is an allow-list with no contact, no e-mail and no phone",
+      pubOne.status === 200 && pubOne.body.provider.id === catLineId &&
+      pubOne.body.provider.name === "Stage B Gulf Lines" &&
+      pubOne.body.provider.country === "IR" &&
+      pubOne.body.provider.kinds.join(",") === "shipping_line" &&
+      pubOne.body.provider.details.vessels.join(",") === "M/V Stage B 1" &&
+      pubOne.text.indexOf("stageb.line@example.com") === -1 &&
+      pubOne.text.indexOf("981234567891") === -1 &&
+      pubOne.text.indexOf('"contact"') === -1 &&
+      pubOne.text.indexOf('"history"') === -1 &&
+      pubOne.text.indexOf("LIC-R75-1") === -1 &&
+      pubList.status === 200 && pubList.body.count === 1 &&
+      pubList.body.providers[0].id === catFwdId &&
+      pubList.text.indexOf("stageb.fwd@example.com") === -1 &&
+      pubMiss.status === 404,
+      pubOne.text.slice(0, 220));
+    const roadSvc = await askB("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "freight_road",
+        title: "Round 75 road freight", requestId: caseBId, destination: "Tehran",
+        currency: "USD" }) });
+    const badModeSvc = await askB("/api/services", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "freight_sea", mode: "teleport",
+        title: "Round 75 bad mode", requestId: caseBId, destination: "Hamburg",
+        currency: "USD" }) });
+    ok("round 75: a service request travels one of the four modes and another is refused",
+      roadSvc.status === 200 && roadSvc.body.request.mode === "road" &&
+      badModeSvc.status === 400,
+      JSON.stringify([roadSvc.status, roadSvc.body && roadSvc.body.request &&
+        roadSvc.body.request.mode, badModeSvc.status]).slice(0, 160));
 
     /* ---- B8: the duplicate check across the entities ---- */
     const partyD = await askB("/api/parties", { method: "POST", headers: owner,
