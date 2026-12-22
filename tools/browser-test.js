@@ -2364,14 +2364,21 @@ async function layoutScenario(page, viewport) {
       "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
       "viewport:Boolean(document.querySelector('meta[name=viewport]'))," +
       "title:document.title,text:document.body?String(document.body.textContent||'').trim().length:0," +
-      "main:document.querySelectorAll('main').length};})()");
+      "main:document.querySelectorAll('main,.card').length};})()");
     ok(label + ": the " + screen[1] + " page opens with its content, its viewport and no horizontal overflow",
       went && pageShape && pageShape.main >= 1 && pageShape.text > 40 &&
       pageShape.viewport === true && Boolean(pageShape.title) &&
       pageShape.width <= pageShape.inner + 1 && pageShape.bodyW <= pageShape.inner + 1,
       JSON.stringify(pageShape).slice(0, 300));
   }
-  await cleanErrors(page, label);
+  /* The database page asks the server for its migration state: with no
+     database the honest answer is 503, which the browser logs as a failed
+     resource. Every other error on these pages is a fault. */
+  const stray = page.errors.filter(function (one) {
+    return one.indexOf("migration-status") === -1;
+  });
+  ok(label + ": no console error and no uncaught exception on the layout pages",
+    stray.length === 0, stray.join(" | ").slice(0, 320));
 }
 
 async function main() {

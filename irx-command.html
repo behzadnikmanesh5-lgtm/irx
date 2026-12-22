@@ -127,7 +127,7 @@
   .kpi p { font-size:.75rem; color:#b8c6d8; }
   .kpi small { font-size:.63rem; }
   .head { display:flex; align-items:center; justify-content:space-between; gap:8px;
-    margin-bottom:12px; }
+    margin-bottom:12px; flex-wrap:wrap; }
   .head h2 { display:flex; align-items:center; gap:7px; font-size:.88rem; font-weight:600; }
   .report-actions { justify-content:flex-start; flex-wrap:wrap; }
   .report-actions .btn { min-height:44px; max-width:100%; }
@@ -1505,7 +1505,8 @@
     mngCost: "Cost and price",
     mngReps: "Representatives and service requests",
     mngAccounts: "Accounts and access",
-    mngPortal: "Buyer portal"
+    mngPortal: "Buyer portal",
+    readiness: "Pilot readiness"
   });
   Object.assign(MORE.fa, {
     inbox: "صندوق ورودی", inboxLoad: "خواندن صندوق",
@@ -1549,7 +1550,8 @@
     mngCost: "هزینه و قیمت",
     mngReps: "نمایندگان و استعلام خدمات",
     mngAccounts: "حساب‌ها و دسترسی",
-    mngPortal: "درگاه خریدار"
+    mngPortal: "درگاه خریدار",
+    readiness: "آمادگی پایلوت"
   });
   ["en", "fa"].forEach(function (lang) {
     Object.keys(MORE[lang]).forEach(function (key) { T[lang][key] = MORE[lang][key]; });

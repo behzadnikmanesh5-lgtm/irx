@@ -10363,21 +10363,22 @@ ok("the audit trail can be read, and only read",
     const missingEn = wanted.filter(function (key) {
       return typeof dict.en[key] !== "string" || !dict.en[key].trim();
     });
-    ok("every word the page asks for is in the English dictionary", missingEn.length === 0,
-      missingEn.slice(0, 30).join(", "));
+    ok("every word the page asks for is in the English dictionary" +
+      (missingEn.length ? ": " + missingEn.slice(0, 25).join(", ") : ""), missingEn.length === 0);
     const missingFa = wanted.filter(function (key) {
       return typeof dict.fa[key] !== "string" || !dict.fa[key].trim();
     });
-    ok("every word the page asks for is in the Persian dictionary", missingFa.length === 0,
-      missingFa.slice(0, 30).join(", "));
+    ok("every word the page asks for is in the Persian dictionary" +
+      (missingFa.length ? ": " + missingFa.slice(0, 25).join(", ") : ""), missingFa.length === 0);
     const onlyEn = Object.keys(dict.en).filter(function (key) {
       return typeof dict.fa[key] !== "string" || !dict.fa[key].trim();
     });
     const onlyFa = Object.keys(dict.fa).filter(function (key) {
       return typeof dict.en[key] !== "string" || !dict.en[key].trim();
     });
-    ok("both dictionaries carry the same words", onlyEn.length === 0 && onlyFa.length === 0,
-      "en only: " + onlyEn.slice(0, 20).join(", ") + " | fa only: " + onlyFa.slice(0, 20).join(", "));
+    ok("both dictionaries carry the same words" +
+      (onlyEn.length || onlyFa.length ? ": en only " + onlyEn.slice(0, 25).join(", ") +
+        " | fa only " + onlyFa.slice(0, 25).join(", ") : ""), onlyEn.length === 0 && onlyFa.length === 0);
 
     where = "the other owner screens";
     ["irx-trade.html", "irx-cost.html", "irx-reps.html"].forEach(function (name) {
