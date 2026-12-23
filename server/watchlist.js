@@ -501,13 +501,24 @@ async function importText(input, who, sources) {
 /* The list every signed-in account reads: each market on the watch list with
    the engine's gap now, the demand that is new since the previous reading,
    the written reasons and the previous reading — newest first, and no
-   identity in the answer. */
+   identity in the answer.
+
+   The gaps filter: `gaps=new` keeps only the markets whose gap is new or
+   whose missing side changed since the previous reading (the rows `rowOf`
+   marks `gapNew`), with their written reasons, the new demand and the
+   missing side now; a market with no new gap is not in this view, and a
+   filter value other than `new` is 400. The filter runs here, in the
+   server, and not in a page. */
 async function list(input, who, sources) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
   if (!rbac.allows(actor.role, "state:read")) {
     return { ok: false, status: 403, permission: "state:read",
       error: "this role may not read the local market watch list" };
+  }
+  const gaps = lower(body.gaps, 20);
+  if (gaps && gaps !== "new") {
+    return { ok: false, status: 400, error: "the gaps filter is gaps=new" };
   }
   const all = await every();
   const rows = all.slice().sort(function (left, right) {
@@ -516,8 +527,14 @@ async function list(input, who, sources) {
     }
     return left.id < right.id ? 1 : (left.id > right.id ? -1 : 0);
   });
-  const kept = rows.slice(0, KEEP).map(function (one) { return rowOf(one, sources); });
-  return { ok: true, storage: mode(), count: rows.length, watches: kept, note: NOTE };
+  let kept = rows.slice(0, KEEP).map(function (one) { return rowOf(one, sources); });
+  let count = rows.length;
+  if (gaps === "new") {
+    kept = kept.filter(function (one) { return one.gapNew === true; });
+    count = kept.length;
+  }
+  return { ok: true, storage: mode(), count: count, gaps: gaps, watches: kept,
+    note: NOTE };
 }
 
 /* The owner puts one country and one trade path on the watch list: the market

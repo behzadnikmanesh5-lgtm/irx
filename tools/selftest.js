@@ -12848,6 +12848,136 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 94: the new-gap view of the watch list — the server's filter
+   keeps only the markets whose gap is new or whose missing side changed
+   since the previous reading, with the written reasons, the new demand and
+   the missing side now; a market with no new gap is not in this view, the
+   filter runs in the server and the answer carries no identity ---- */
+(async function () {
+  let stage = "the filter";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlBase = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-G1", status: "received", product: "Pistachio kernels", qty: 20,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    await wl.add({ country: "DE", path: "export" }, wlOwner, wlBase);
+    const wlBad = await wl.list({ gaps: "old" }, wlOwner, wlBase);
+    const wlEmpty = await wl.list({ gaps: "new" }, wlOwner, wlBase);
+    ok("the gaps filter is gaps=new — another value is 400 — and a market whose gap is not new is not in the view",
+      wlBad.ok === false && wlBad.status === 400 && wlEmpty.ok === true &&
+      wlEmpty.gaps === "new" && wlEmpty.count === 0 &&
+      Array.isArray(wlEmpty.watches) && wlEmpty.watches.length === 0,
+      JSON.stringify([wlBad.status, wlEmpty.count]).slice(0, 200));
+
+    stage = "the new demand";
+    const wlMore = Object.assign({}, wlBase, {
+      requests: wlBase.requests.concat([
+        { id: "REQ-G2", status: "received", product: "Pistachio kernels", qty: 5,
+          unit: "t", destCountry: "DE", path: "export" }
+      ])
+    });
+    const wlDemandOnly = await wl.list({ gaps: "new" }, wlOwner, wlMore);
+    ok("new demand alone without a new or changed gap keeps the market out of the view",
+      wlDemandOnly.ok === true && wlDemandOnly.count === 0,
+      JSON.stringify(wlDemandOnly.watches).slice(0, 200));
+
+    stage = "the changed gap";
+    const wlShelf = Object.assign({}, wlMore, {
+      listings: [{ id: "LST-G1", status: "published", country: "DE", path: "export",
+        product: "Pistachio kernels" }]
+    });
+    const wlView = await wl.list({ gaps: "new" }, wlOwner, wlShelf);
+    const wlRow = (wlView.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const wlText = JSON.stringify(wlView);
+    ok("a market whose missing side changed since the previous reading is in the view with its reasons, its new demand and its missing side now, and no identity",
+      wlView.ok === true && wlView.count === 1 && wlView.gaps === "new" &&
+      Boolean(wlRow) && wlRow.gapNew === true &&
+      wlRow.gap && wlRow.gap.side === "buyer" &&
+      Array.isArray(wlRow.gap.missing) && wlRow.gap.missing.indexOf("listing") === -1 &&
+      wlRow.gap.missing.indexOf("buyer") >= 0 &&
+      wlRow.new.cases === 1 && wlRow.new.qty === 5 &&
+      Array.isArray(wlRow.reasons) &&
+      wlRow.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      wlText.indexOf('"partyId"') === -1 && wlText.indexOf('"caseId"') === -1 &&
+      wlText.indexOf('"company"') === -1 && wlText.indexOf("REQ-G1") === -1,
+      JSON.stringify(wlRow).slice(0, 260));
+
+    stage = "the new gap";
+    const wlFresh = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-G3", status: "received", product: "Pistachio kernels", qty: 4,
+          destCountry: "FR", path: "import", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    await wl.add({ country: "FR", path: "import" }, wlOwner, wlFresh);
+    const wlBoth = { parties: [], markets: [],
+      requests: wlMore.requests.concat(wlFresh.requests),
+      listings: wlShelf.listings };
+    const wlNoNew = await wl.list({ gaps: "new" }, wlOwner, wlBoth);
+    ok("a market with a gap at its previous reading and no change is not in the view either",
+      wlNoNew.ok === true && wlNoNew.count === 1 &&
+      (wlNoNew.watches || []).every(function (one) { return one.country === "DE"; }),
+      JSON.stringify((wlNoNew.watches || []).map(function (one) {
+        return one.country;
+      })).slice(0, 120));
+    const wlFrShelf = Object.assign({}, wlBoth, {
+      listings: wlBoth.listings.concat([
+        { id: "LST-G2", status: "published", country: "FR", path: "import",
+          product: "Pistachio kernels" }
+      ])
+    });
+    const wlTwo = await wl.list({ gaps: "new" }, wlOwner, wlFrShelf);
+    const wlFrRow = (wlTwo.watches || []).filter(function (one) {
+      return one && one.country === "FR" && one.path === "import";
+    })[0] || null;
+    const wlTwoText = JSON.stringify(wlTwo);
+    ok("the gap whose missing side changed is in the view with its supplier side and its reason, and the view carries no identity",
+      wlTwo.ok === true && wlTwo.count === 2 && Boolean(wlFrRow) &&
+      wlFrRow.gapNew === true && wlFrRow.gap.side === "supplier" &&
+      wlFrRow.gap.missing.indexOf("listing") === -1 &&
+      wlFrRow.gap.missing.indexOf("supplier") >= 0 &&
+      wlFrRow.new.cases === 0 &&
+      wlFrRow.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      wlTwoText.indexOf('"partyId"') === -1 &&
+      wlTwoText.indexOf('"caseId"') === -1 &&
+      wlTwoText.indexOf('"company"') === -1,
+      JSON.stringify(wlFrRow).slice(0, 240));
+
+    stage = "the route and the page";
+    ok("the gaps view runs in the server and the page only asks for it",
+      wlIndex.indexOf('url.searchParams.get("gaps")') > 0 &&
+      wlIndex.indexOf('gaps: String(url.searchParams.get("gaps") || "").trim()') > 0 &&
+      wlPage.indexOf("data-room-act='wl-gaps'") > 0 &&
+      wlPage.indexOf("/api/watchlist?gaps=new") > 0 &&
+      wlPage.indexOf("wlGapsNone") > 0 &&
+      wlPage.indexOf("wlGaps:") > 0);
+    wl.forget();
+  } catch (err) {
+    ok("the watch gaps view rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

@@ -1726,6 +1726,103 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the owner takes the market off the watch list with its reason, and the list is empty again",
     wlButton && wlGone && wlAfter && wlAfter.err === "" && wlAfter.empty === true &&
     wlAfter.width <= wlAfter.inner + 1, JSON.stringify(wlAfter));
+  /* the new-gap view of the watch list: the button of the watch panel asks
+     the server for its own gaps=new answer — a market the owner puts on the
+     list has no gap yet, so the view is empty with its own empty text; a case
+     in that market makes its gap new, so the view shows only that market
+     with its missing side, its new demand and its written reasons, and no
+     identity; the owner takes it off with its reason, and the list is empty
+     again. Each viewport watches its own country. */
+  const wlGapsCountry = viewport.name === "phone" ? "FR" : "IT";
+  const wlGapsButton = await page.waitFor(
+    "document.querySelector(\"[data-room-act='wl-gaps']\") !== null", 8000);
+  if (wlGapsButton) await page.fillAndSubmit("#wlForm",
+    { wlCountryIn: wlGapsCountry, wlPathIn: "import" });
+  const wlGapsAdded = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelectorAll('table tbody tr').length >= 1 && " +
+    "out.textContent.indexOf(" + JSON.stringify(wlGapsCountry) + ") >= 0;})()", 8000);
+  if (wlGapsButton) await page.click("[data-room-act='wl-gaps']");
+  const wlGapsEmpty = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market has a new gap') >= 0;})()", 8000);
+  const wlGapsEmptyShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "note:out?out.textContent.indexOf('No market has a new gap or a changed missing side right now.')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlGapsCase = await page.ev("(async function(){var r=await fetch('/api/requests'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:1,path:'import'," +
+    "destCountry:" + JSON.stringify(wlGapsCountry) + "})});" +
+    "var d=await r.json();return {status:r.status,id:String((d&&d.id)||'')};})()");
+  if (wlGapsButton) await page.click("[data-room-act='wl-gaps']");
+  const wlGapsShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelectorAll('table tbody tr').length >= 1 && " +
+    "out.textContent.indexOf(" + JSON.stringify(wlGapsCountry) + ") >= 0 && " +
+    "out.textContent.indexOf('supplier') >= 0;})()", 8000);
+  const wlGapsShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "country:out?out.textContent.indexOf(" + JSON.stringify(wlGapsCountry) + ")>=0:false," +
+    "missing:out?out.textContent.indexOf('supplier')>=0:false," +
+    "demand:out?out.textContent.indexOf('1 · 1')>=0:false," +
+    "reason:out?out.textContent.indexOf('a gap is open in this market and none was open at the previous reading')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlGapsApi = await page.ev("(async function(){var r=await fetch('/api/watchlist?gaps=new'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var t=JSON.stringify(d);var q=String.fromCharCode(34);" +
+    "var one=(d&&d.watches||[]).filter(function(x){return x&&x.country===" +
+    JSON.stringify(wlGapsCountry) + "&&x.path==='import';})[0]||null;" +
+    "return {status:r.status,gaps:String((d&&d.gaps)||''),count:Number((d&&d.count)||0)," +
+    "rows:((d&&d.watches)||[]).length,gapNew:one?one.gapNew===true:false," +
+    "side:one&&one.gap?String(one.gap.side||''):''," +
+    "missing:one&&one.gap&&Array.isArray(one.gap.missing)?one.gap.missing.join(','):''," +
+    "newCases:one&&one.new?Number(one.new.cases):-1," +
+    "newQty:one&&one.new?Number(one.new.qty):-1," +
+    "why:one&&Array.isArray(one.reasons)&&one.reasons.some(function(x){" +
+    "return String(x).indexOf('a gap is open in this market and none was open at the previous reading')>=0;})," +
+    "identity:t.indexOf(q+'partyId'+q)>=0||t.indexOf(q+'caseId'+q)>=0||" +
+    "t.indexOf(q+'company'+q)>=0};})()");
+  ok(label + ": the new-gap view of the watch list is empty without a new gap, and keeps only the market whose gap is new with its missing side, its new demand and its reasons and no identity",
+    wlGapsButton && wlGapsAdded && wlGapsEmpty && wlGapsEmptyShape &&
+    wlGapsEmptyShape.err === "" && wlGapsEmptyShape.empty === true &&
+    wlGapsEmptyShape.note === true &&
+    wlGapsEmptyShape.width <= wlGapsEmptyShape.inner + 1 &&
+    wlGapsCase && wlGapsCase.status === 200 && wlGapsCase.id.length > 0 &&
+    wlGapsShown && wlGapsShape && wlGapsShape.err === "" &&
+    wlGapsShape.rows === 1 && wlGapsShape.empty === false &&
+    wlGapsShape.country === true && wlGapsShape.missing === true &&
+    wlGapsShape.demand === true && wlGapsShape.reason === true &&
+    wlGapsShape.width <= wlGapsShape.inner + 1 &&
+    wlGapsApi && wlGapsApi.status === 200 && wlGapsApi.gaps === "new" &&
+    wlGapsApi.count === 1 && wlGapsApi.rows === 1 && wlGapsApi.gapNew === true &&
+    wlGapsApi.side === "supplier" && wlGapsApi.missing.indexOf("supplier") >= 0 &&
+    wlGapsApi.newCases === 1 && wlGapsApi.newQty === 1 && wlGapsApi.why === true &&
+    wlGapsApi.identity === false,
+    JSON.stringify([wlGapsEmptyShape, wlGapsShape, wlGapsApi]).slice(0, 240));
+  const wlGapsRemoveButton = await page.waitFor(
+    "document.querySelector(\"[data-room-act^='wl-remove']\") !== null", 8000);
+  if (wlGapsRemoveButton) await page.setValue("#wlReasonIn", "the gaps view check is done");
+  if (wlGapsRemoveButton) await page.click("[data-room-act^='wl-remove']");
+  const wlGapsGone = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlGapsAfter = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlGapsAfterApi = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,count:Number((d&&d.count)||0)};})()");
+  ok(label + ": the owner takes the market of the gaps view off with its reason, and the list is empty again",
+    wlGapsRemoveButton && wlGapsGone && wlGapsAfter && wlGapsAfter.err === "" &&
+    wlGapsAfter.empty === true && wlGapsAfter.width <= wlGapsAfter.inner + 1 &&
+    wlGapsAfterApi && wlGapsAfterApi.status === 200 && wlGapsAfterApi.count === 0,
+    JSON.stringify([wlGapsAfter, wlGapsAfterApi]));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

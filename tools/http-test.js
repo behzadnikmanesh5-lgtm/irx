@@ -1658,6 +1658,100 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "remove", id: wlHistAgainWatch.id,
         reason: "the history check is done" }) });
 
+    /* ---- the new-gap view of the watch list over HTTP: the server's
+       gaps=new filter keeps only the markets whose gap is new or whose
+       missing side changed since the previous reading, with the written
+       reasons, the new demand and the missing side now; a market with no
+       new gap is not in the view, and the answer carries no identity ---- */
+    const wlGapsBad = await askC("/api/watchlist?gaps=old", { headers: { cookie: cookie } });
+    const wlGapsEmpty = await askC("/api/watchlist?gaps=new", { headers: { cookie: cookie } });
+    const wlGapsEmptyBody = dsvBody(wlGapsEmpty) || {};
+    ok("the gaps view is gaps=new — another value is 400 — and a market whose gap is not new is not in the view",
+      wlGapsBad.status === 400 && wlGapsEmpty.status === 200 &&
+      wlGapsEmptyBody.ok === true && wlGapsEmptyBody.gaps === "new" &&
+      wlGapsEmptyBody.count === 0 &&
+      (wlGapsEmptyBody.watches || []).length === 0,
+      wlGapsEmpty.text.slice(0, 200));
+    const wlGapsCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, unit: "t",
+        path: "import", destCountry: "DE" }) });
+    let wlGapsCaseId = "";
+    try { wlGapsCaseId = String(JSON.parse(wlGapsCase.text).id || ""); } catch (err) {}
+    const wlGapsNew = await askC("/api/watchlist?gaps=new", { headers: { cookie: cookie } });
+    const wlGapsNewBody = dsvBody(wlGapsNew) || {};
+    const wlGapsRow = (wlGapsNewBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    ok("a watched market whose gap is new since the previous reading is in the view with its missing side, its new demand and its written reasons, and no identity",
+      wlGapsCase.status === 200 && wlGapsNew.status === 200 &&
+      wlGapsNewBody.count === 1 && Boolean(wlGapsRow) &&
+      wlGapsRow.gapNew === true && wlGapsRow.gap &&
+      wlGapsRow.gap.side === "supplier" &&
+      wlGapsRow.gap.missing.indexOf("supplier") >= 0 &&
+      wlGapsRow.new.cases === 1 && wlGapsRow.new.qty === 2 &&
+      Array.isArray(wlGapsRow.reasons) &&
+      wlGapsRow.reasons.some(function (one) {
+        return one.indexOf("a gap is open in this market and none was open") >= 0;
+      }) &&
+      wlGapsNew.text.indexOf('"partyId"') === -1 &&
+      wlGapsNew.text.indexOf('"caseId"') === -1 &&
+      wlGapsNew.text.indexOf('"company"') === -1 &&
+      wlGapsNew.text.indexOf(wlGapsCaseId) === -1,
+      wlGapsNew.text.slice(0, 240));
+    const wlGapsRead = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlHistImport.id }) });
+    const wlGapsSupplier = await askC("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Gap View Supplier DE", country: "DE" }) });
+    let wlGapsSupplierId = "";
+    try {
+      wlGapsSupplierId = String(JSON.parse(wlGapsSupplier.text).party.id || "");
+    } catch (err) {}
+    const wlGapsVerified = await askC("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "status", id: wlGapsSupplierId,
+        status: "verified" }) });
+    const wlGapsChanged = await askC("/api/watchlist?gaps=new", { headers: { cookie: cookie } });
+    const wlGapsChangedBody = dsvBody(wlGapsChanged) || {};
+    const wlGapsChangedRow = (wlGapsChangedBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    ok("a gap whose missing side changed since the previous reading stays in the view with its changed reason and the missing side now",
+      wlGapsRead.status === 200 && wlGapsSupplier.status === 200 &&
+      wlGapsVerified.status === 200 &&
+      wlGapsChanged.status === 200 && wlGapsChangedBody.count === 1 &&
+      Boolean(wlGapsChangedRow) && wlGapsChangedRow.gapNew === true &&
+      wlGapsChangedRow.gap.side === "supplier" &&
+      wlGapsChangedRow.gap.missing.indexOf("listing") >= 0 &&
+      wlGapsChangedRow.gap.missing.indexOf("supplier") === -1 &&
+      wlGapsChangedRow.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      wlGapsChanged.text.indexOf('"caseId"') === -1,
+      wlGapsChanged.text.slice(0, 240));
+    const wlGapsAdd = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const wlGapsAddBody = dsvBody(wlGapsAdd) || {};
+    const wlGapsExportId = String((wlGapsAddBody.watch && wlGapsAddBody.watch.id) || "");
+    const wlGapsStill = await askC("/api/watchlist?gaps=new", { headers: { cookie: cookie } });
+    const wlGapsStillBody = dsvBody(wlGapsStill) || {};
+    const wlGapsFull = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlGapsFullBody = dsvBody(wlGapsFull) || {};
+    const wlGapsExportRow = (wlGapsFullBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    ok("a market whose gap is not new stays out of the view while the full list still has it with its gapNew flag",
+      wlGapsAdd.status === 200 && wlGapsStill.status === 200 &&
+      wlGapsStillBody.count === 1 &&
+      (wlGapsStillBody.watches || []).every(function (one) {
+        return one && !(one.country === "DE" && one.path === "export");
+      }) &&
+      wlGapsFull.status === 200 && wlGapsFullBody.count === 2 &&
+      Boolean(wlGapsExportRow) && wlGapsExportRow.gapNew === false,
+      wlGapsStill.text.slice(0, 200));
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlGapsExportId,
+        reason: "the gaps view check is done" }) });
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

@@ -1363,6 +1363,8 @@
     wlNew: "New since the previous reading", wlGap: "Gap",
     wlReasons: "Reasons", wlAt: "Previous reading",
     wlNone: "No market is on the watch list yet.",
+    wlGaps: "New gaps only",
+    wlGapsNone: "No market has a new gap or a changed missing side right now.",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1509,6 +1511,8 @@
     wlNew: "تازه از زمان خوانش پیشین", wlGap: "شکاف",
     wlReasons: "دلایل", wlAt: "خوانش پیشین",
     wlNone: "هنوز هیچ بازاری در فهرست دیده‌بان نیست.",
+    wlGaps: "فقط شکاف‌های تازه",
+    wlGapsNone: "هیچ بازاری اکنون شکاف تازه یا سمت کمبودِ عوض‌شده ندارد.",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7719,7 +7723,8 @@
       esc(t("wlDemand")) + "</th><th>" + esc(t("wlNew")) + "</th><th>" +
       esc(t("wlGap")) + "</th><th>" + esc(t("wlReasons")) + "</th><th>" +
       esc(t("wlAt")) + "</th><th></th></tr></thead><tbody>" +
-      (rows || "<tr><td colspan='8'><div class='empty'>" + esc(t("wlNone")) +
+      (rows || "<tr><td colspan='8'><div class='empty'>" +
+        esc(d.gaps === "new" ? t("wlGapsNone") : t("wlNone")) +
         "</div></td></tr>") + "</tbody></table></div>" +
       "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
   }
@@ -7826,7 +7831,9 @@
         return "<option value='" + one + "'>" + esc(engPathName(one)) + "</option>";
       }).join("") + "</select></label>" +
       "<div class='actions'><button class='btn gold' type='submit'>" +
-      esc(t("wlAdd")) + "</button></div></form>" +
+      esc(t("wlAdd")) + "</button>" +
+      "<button class='btn' type='button' data-room-act='wl-gaps'>" +
+      esc(t("wlGaps")) + "</button></div></form>" +
       "<label class='field'><span>" + esc(t("wlReason")) + "</span>" +
       "<input id='wlReasonIn' autocomplete='off' /></label>" +
       "<div id='wlOut'>" + wlOut() + "</div></section>";
@@ -8217,6 +8224,7 @@
     if (act === "dsv-load") { roomLoad("discoverySaves", "/api/discovery-saves"); return; }
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
+    if (act === "wl-gaps") { roomLoad("watchlist", "/api/watchlist?gaps=new"); return; }
     if (act === "rev-load") { roomLoad("reveal", "/api/disclosure-policy"); return; }
     if (act === "dsc-read") {
       roomLoad("disclosureRead", "/api/disclosure?id=" +

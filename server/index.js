@@ -2938,7 +2938,10 @@ async function handler(req, res) {
      reading — with counts and written reasons and no identity. Any signed-in
      account reads the list; only the owner adds a market, takes a new reading
      or takes a market off with its reason, and the module keeps that check
-     itself. The list carries no buyer, no company and no case id. ---- */
+     itself. The list carries no buyer, no company and no case id. The gaps
+     view of the list (`?gaps=new`) keeps only the markets whose gap is new
+     or whose missing side changed — filtered in the server, never in a
+     page, and still with no identity. ---- */
   if (pathname === "/api/watchlist") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -2957,7 +2960,9 @@ async function handler(req, res) {
         return;
       }
       try {
-        const listed = await store.watchList({ who: wlWho });
+        const listed = await store.watchList({
+          who: wlWho,
+          gaps: String(url.searchParams.get("gaps") || "").trim() });
         if (wlFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
           return;
