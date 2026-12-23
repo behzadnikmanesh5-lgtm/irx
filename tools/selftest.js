@@ -13193,7 +13193,7 @@ ok("the audit trail can be read, and only read",
       JSON.stringify(wlQuotedCsv.slice(0, 2)).slice(0, 200));
 
     stage = "the reading and the removal";
-    const wlRead = await wl.reading({ id: wlId }, wlOwner, wlSources);
+    const wlReadOut = await wl.reading({ id: wlId }, wlOwner, wlSources);
     const wlAfterRead = await wl.list({}, wlOwner, wlSources);
     const wlReadRow = (wlAfterRead.watches || []).filter(function (one) {
       return one && one.id === wlId;
@@ -13214,7 +13214,7 @@ ok("the audit trail can be read, and only read",
       return one && one.id === wlAgain.watch.id;
     })[0] || null;
     ok("a new reading keeps the note, an empty note clears it, and taking the market off takes its note too",
-      wlRead.ok === true && Boolean(wlReadRow) &&
+      wlReadOut.ok === true && Boolean(wlReadRow) &&
       wlReadRow.note === "Check, then call the office" &&
       wlCleared.ok === true && wlCleared.note === "" &&
       Boolean(wlClearRow) && wlClearRow.note === "" &&
