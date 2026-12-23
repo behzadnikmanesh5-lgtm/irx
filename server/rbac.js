@@ -242,6 +242,10 @@ const ROUTES = [
      one or take one off. */
   ["GET", "/api/discovery-saves", "records:all"],
   ["POST", "/api/discovery-saves", "records:all"],
+  /* The periodic discovery report: a reading of the discovery engine for a
+     range of days, counted by country, product and trade path with no identity
+     in the answer. The same right the discovery engine asks. */
+  ["GET", "/api/discovery-report", "records:all"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

@@ -11731,6 +11731,180 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 87: the periodic discovery report — the needs, the candidates
+   and the gaps of a range of days by country, product and trade path, from
+   the engine's reading alone and with no identity in the answer ---- */
+(function () {
+  let stage = "the range";
+  try {
+    const dr = require("../server/discoveryreport.js");
+    const drFs = require("fs");
+    const drPath = require("path");
+    const drRead = function (name) {
+      return drFs.readFileSync(drPath.join(__dirname, "..", name), "utf8");
+    };
+    const drRbac = require("../server/rbac.js");
+    const drMod = drRead("server/discoveryreport.js");
+
+    ok("the discovery report names its own report, its three keys and its bound",
+      dr.REPORT === "discovery-period" &&
+      dr.GROUP.join(",") === "country,product,path" && dr.KEEP === 200 &&
+      dr.dayOf("2026-04-10") === "2026-04-10" && dr.dayOf("2026-02-30") === "" &&
+      drMod.indexOf('require("./discovery.js")') > 0 &&
+      drMod.indexOf("discovery.read(") > 0 && drMod.indexOf("discovery.gapsOf(") > 0);
+
+    stage = "the sources";
+    const drAt = Date.parse("2026-04-10T10:00:00.000Z");
+    const drOld = Date.parse("2026-03-01T10:00:00.000Z");
+    const drSources = {
+      parties: [
+        { id: "SUP-A", kind: "supplier", company: "Anatolia Nuts", country: "IR",
+          status: "verified", capacity: "500 tons",
+          products: [{ name: "Pistachio kernels", status: "verified" }] },
+        { id: "SUP-S", kind: "supplier", company: "Suspended Co", country: "IR",
+          status: "suspended",
+          products: [{ name: "Pistachio kernels", status: "verified" }] }
+      ],
+      requests: [
+        { id: "REQ-IN", status: "received", product: "Pistachio kernels", qty: "20 tons",
+          destCountry: "DE", path: "export", createdAt: drAt, updatedAt: drAt },
+        { id: "REQ-OUT", status: "received", product: "Pistachio kernels", qty: "5 tons",
+          destCountry: "DE", path: "export", createdAt: drOld, updatedAt: drOld },
+        { id: "REQ-IN2", status: "received", product: "Saffron", qty: "2 tons",
+          destCountry: "AE", path: "import", createdAt: drAt, updatedAt: drAt }
+      ],
+      listings: [
+        { id: "LST-1", status: "published", product: "Pistachio kernels", country: "IR",
+          path: "export", supplierId: "SUP-A", updatedAt: drAt }
+      ],
+      markets: []
+    };
+    const drOwner = { role: "owner", id: "USR-OWNER" };
+    const drTrade = { role: "trade", id: "USR-TRD" };
+    const drSales = { role: "sales", id: "USR-SLS" };
+    const drAnon = { role: "", id: "" };
+
+    stage = "the refused ranges";
+    const drNoRange = dr.read({}, drSources, drOwner);
+    const drNoFrom = dr.read({ to: "2026-04-30" }, drSources, drOwner);
+    const drNoTo = dr.read({ from: "2026-04-01" }, drSources, drOwner);
+    const drBadDay = dr.read({ from: "2026-02-30", to: "2026-04-30" }, drSources, drOwner);
+    const drBackwards = dr.read({ from: "2026-04-30", to: "2026-04-01" }, drSources, drOwner);
+    const drBadShape = dr.read({ from: "2026-4-1", to: "2026-04-30" }, drSources, drOwner);
+    const drSalesRead = dr.read({ from: "2026-04-01", to: "2026-04-30" }, drSources, drSales);
+    const drAnonRead = dr.read({ from: "2026-04-01", to: "2026-04-30" }, drSources, drAnon);
+    ok("a range that is not two real days, or whose end is before its start, is 400, and a role without every row is 403",
+      drNoRange.status === 400 && drNoFrom.status === 400 && drNoTo.status === 400 &&
+      drBadDay.status === 400 && drBackwards.status === 400 &&
+      drBadShape.status === 400 && drSalesRead.status === 403 &&
+      drAnonRead.status === 403,
+      JSON.stringify([drNoRange.status, drNoFrom.status, drNoTo.status,
+        drBackwards.status, drSalesRead.status]));
+
+    stage = "the reading";
+    const drOut = dr.read({ from: "2026-04-01", to: "2026-04-30" }, drSources, drOwner);
+    const drRows = drOut.rows || [];
+    const drDE = drRows.filter(function (one) {
+      return one.country === "DE" && one.product === "pistachio kernels" &&
+        one.path === "export";
+    })[0] || null;
+    const drGapDE = drRows.filter(function (one) {
+      return one.country === "DE" && one.product === "" && one.path === "export";
+    })[0] || null;
+    const drGapAE = drRows.filter(function (one) {
+      return one.country === "AE" && one.product === "" && one.path === "import";
+    })[0] || null;
+    const drTradeRead = dr.read({ from: "2026-04-01", to: "2026-04-30" }, drSources, drTrade);
+    ok("the report counts the needs of the range and the candidates the engine names for them, by country, product and trade path, and a case outside the range is not counted",
+      drOut.ok === true && drOut.report === "discovery-period" &&
+      drOut.anonymous === true && drOut.engine === "internal-rules" &&
+      drOut.from === "2026-04-01" && drOut.to === "2026-04-30" && drOut.days === 30 &&
+      drOut.groupBy.join(",") === "country,product,path" &&
+      Boolean(drDE) && drDE.needs === 1 && drDE.candidates >= 1 &&
+      drRows.filter(function (one) {
+        return one.country === "DE" && one.needs > 0;
+      }).length === 1 &&
+      drTradeRead.ok === true && drTradeRead.totals.needs === drOut.totals.needs,
+      JSON.stringify([drOut.totals, drDE]).slice(0, 240));
+    ok("the report counts the engine's gaps over the cases of the range, with an empty product, and totals add up to the rows",
+      Boolean(drGapDE) && drGapDE.gaps >= 1 && drGapDE.needs === 0 &&
+      Boolean(drGapAE) && drGapAE.gaps >= 1 &&
+      drOut.totals.needs === drRows.reduce(function (sum, one) { return sum + one.needs; }, 0) &&
+      drOut.totals.candidates === drRows.reduce(function (sum, one) { return sum + one.candidates; }, 0) &&
+      drOut.totals.gaps === drRows.reduce(function (sum, one) { return sum + one.gaps; }, 0) &&
+      drOut.totals.rows === drRows.length &&
+      drRows.every(function (one) {
+        return Object.keys(one).sort().join(",") === "candidates,country,gaps,needs,path,product";
+      }),
+      JSON.stringify([drGapDE, drGapAE, drOut.totals]).slice(0, 240));
+    ok("the report carries no buyer, no company, no account and no case or listing id",
+      JSON.stringify(drOut).indexOf('"partyId"') === -1 &&
+      JSON.stringify(drOut).indexOf('"caseId"') === -1 &&
+      JSON.stringify(drOut).indexOf('"company"') === -1 &&
+      JSON.stringify(drOut).indexOf('"supplierId"') === -1 &&
+      JSON.stringify(drOut).indexOf('"email"') === -1 &&
+      JSON.stringify(drOut).indexOf('"contact"') === -1 &&
+      JSON.stringify(drOut).indexOf('"phone"') === -1 &&
+      JSON.stringify(drOut).indexOf("REQ-IN") === -1 &&
+      JSON.stringify(drOut).indexOf("SUP-A") === -1 &&
+      JSON.stringify(drOut).indexOf("Anatolia") === -1);
+    const drEmpty = dr.read({ from: "2025-01-01", to: "2025-01-31" }, drSources, drOwner);
+    ok("a range with no case of its own counts no need, no candidate and no gap",
+      drEmpty.ok === true && drEmpty.rows.length === 0 &&
+      drEmpty.totals.needs === 0 && drEmpty.totals.candidates === 0 &&
+      drEmpty.totals.gaps === 0 && drEmpty.days === 31,
+      JSON.stringify(drEmpty.totals));
+
+    stage = "the csv";
+    const drCsv = dr.csv(drOut);
+    const drCsvLines = drCsv.replace(/^\uFEFF/, "").split("\n");
+    const drCsvDE = drCsvLines.filter(function (line) {
+      return line.indexOf("DE,pistachio kernels,export,") === 0;
+    })[0] || "";
+    const drCsvFun = dr.csv({ rows: [{ country: "DE", product: "=SUM(A1)",
+      path: "export", needs: 1, candidates: 0, gaps: 0 }] });
+    const drCsvComma = dr.csv({ rows: [{ country: "DE", product: "nuts, raw",
+      path: "export", needs: 1, candidates: 0, gaps: 0 }] });
+    ok("the CSV is a header and one line per group, with the formula and the comma defused, and the file ends with a newline",
+      drCsv.indexOf("\uFEFF") === 0 &&
+      drCsvLines[0] === "country,product,path,needs,candidates,gaps" &&
+      drCsvLines.length === drOut.rows.length + 2 &&
+      drCsvDE.length > 0 && drCsvDE.indexOf(",1,") > 0 &&
+      drCsvComma.indexOf("\"nuts, raw\"") > 0 &&
+      drCsvFun.indexOf("'=SUM(A1)") > 0 &&
+      drCsv.indexOf("\n\n") === -1 && drCsv.slice(-1) === "\n",
+      drCsvLines.slice(0, 6).join(" | ").slice(0, 240));
+
+    stage = "the route";
+    const drIndex = drRead("server/index.js");
+    const drStore = drRead("server/store.js");
+    const drPage = drRead("irx-command.html");
+    ok("the discovery report is a route with the right of the engine, the store hands it the engine's records, and the command page reads it and offers its CSV",
+      drRbac.permissionFor("GET", "/api/discovery-report") === "records:all" &&
+      drRbac.allows("trade", "records:all") === true &&
+      drRbac.allows("sales", "records:all") === false &&
+      drIndex.indexOf('pathname === "/api/discovery-report"') > 0 &&
+      drIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      drIndex.indexOf("store.discoveryReportRead(") > 0 &&
+      drIndex.indexOf("drRules.csv(") > 0 &&
+      drStore.indexOf("discoveryReportRead: discoveryReportRead") > 0 &&
+      drStore.indexOf("discoveryreport.read(") > 0 &&
+      drStore.indexOf('parties.list({ role: "system" })') > 0 &&
+      drStore.indexOf("listings.everyListing()") > 0 &&
+      drStore.indexOf("markets.every()") > 0 &&
+      drPage.indexOf("/api/discovery-report") > 0 &&
+      drPage.indexOf("id='drForm'") > 0 &&
+      drPage.indexOf("drOut()") > 0 &&
+      drPage.indexOf('roomLoadButton("dr-load"') > 0 &&
+      drPage.indexOf("data-drcsv") > 0 &&
+      drPage.indexOf("drFromIn") > 0 &&
+      drPage.indexOf("drToIn") > 0 &&
+      drPage.indexOf("drHint") > 0);
+  } catch (err) {
+    ok("the discovery report rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

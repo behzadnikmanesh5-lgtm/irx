@@ -1078,6 +1078,62 @@ async function collectionLedgerTest() {
       JSON.stringify([dsvCaseGone.status, dsvCaseGoneAgain.status, dsvPartyGone.status,
         dsvEmptyBody.count]).slice(0, 160));
 
+    /* ---- the periodic discovery report over HTTP: the needs, the candidates
+       and the gaps of a range of days, counted by country, product and trade
+       path with no identity, as the numbers and as a CSV file ---- */
+    const drDay = function (offset) {
+      return new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+    };
+    const drFrom = drDay(-1);
+    const drTo = drDay(0);
+    const drRead = await askC("/api/discovery-report?from=" + drFrom + "&to=" + drTo,
+      { headers: { cookie: cookie } });
+    const drBodyOut = dsvBody(drRead) || {};
+    const drRow = (drBodyOut.rows || []).filter(function (one) {
+      return one && one.country === "DE" && one.product === "pistachio kernels" &&
+        one.path === "export";
+    })[0] || null;
+    ok("the discovery report counts the needs of the range and the candidates the engine names for them, by country, product and trade path, with no identity",
+      drRead.status === 200 && drBodyOut.ok === true &&
+      drBodyOut.report === "discovery-period" && drBodyOut.anonymous === true &&
+      drBodyOut.from === drFrom && drBodyOut.to === drTo && drBodyOut.days === 2 &&
+      drBodyOut.groupBy && drBodyOut.groupBy.join(",") === "country,product,path" &&
+      Boolean(drRow) && drRow.needs >= 1 && drRow.candidates >= 1 &&
+      drBodyOut.totals && drBodyOut.totals.needs >= 1 &&
+      drBodyOut.totals.candidates >= 1 && drBodyOut.totals.rows === drBodyOut.rows.length &&
+      drRead.text.indexOf('"partyId"') === -1 &&
+      drRead.text.indexOf('"caseId"') === -1 &&
+      drRead.text.indexOf('"company"') === -1 &&
+      drRead.text.indexOf('"contact"') === -1 &&
+      drRead.text.indexOf('"email"') === -1 &&
+      drRead.text.indexOf(caseId) === -1 && drRead.text.indexOf(partyId) === -1,
+      drRead.text.slice(0, 240));
+    ok("the discovery report refuses a range that is not two real days, a range whose end is before its start, a format it does not know, an anonymous caller and a scoped account",
+      (await askC("/api/discovery-report?from=" + drFrom,
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/discovery-report?from=" + drTo + "&to=" + drFrom,
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/discovery-report?from=2026-02-30&to=" + drTo,
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/discovery-report?from=" + drFrom + "&to=" + drTo + "&format=xml",
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/discovery-report?from=" + drFrom + "&to=" + drTo)).status === 401 &&
+      (await askC("/api/discovery-report?from=" + drFrom + "&to=" + drTo,
+        { headers: { cookie: salesCookie } })).status === 403);
+    const drCsv = await askC("/api/discovery-report?format=csv&from=" + drFrom + "&to=" + drTo,
+      { headers: { cookie: cookie } });
+    ok("the discovery report is a CSV file with its header and one line per group, and no identity in its rows",
+      drCsv.status === 200 &&
+      String(drCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(drCsv.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      Number(drCsv.headers.get("x-irx-rows") || "0") >= 1 &&
+      drCsv.text.indexOf("\uFEFF") === 0 &&
+      drCsv.text.indexOf("country,product,path,needs,candidates,gaps") >= 0 &&
+      drCsv.text.indexOf("\nDE,pistachio kernels,export,") >= 0 &&
+      drCsv.text.indexOf("partyId") === -1 && drCsv.text.indexOf("caseId") === -1 &&
+      drCsv.text.indexOf("Rafsanjan") === -1,
+      drCsv.text.slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

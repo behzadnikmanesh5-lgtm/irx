@@ -37,6 +37,7 @@ const disclosure = require("./disclosure.js");
 const reveal = require("./reveal.js");
 const discovery = require("./discovery.js");
 const discoverysaves = require("./discoverysaves.js");
+const discoveryreport = require("./discoveryreport.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -1890,6 +1891,35 @@ async function discoverySaveRemove(input) {
   return discoverySaveDone(await discoverysaves.remove(body, body.who || body));
 }
 
+/* ---- the periodic discovery report (server/discoveryreport.js): a reading of
+   the internal discovery engine for a range of days — the needs, the candidates
+   and the gaps of the range, counted by country, product and trade path with
+   no identity in the answer and nothing counted except from the engine's own
+   reading. The registry is read as the internal reader (no private contact),
+   the cases come from the document, the listings from the listings module and
+   the markets from the owner's registry; nothing is written and nothing is
+   sent. ---- */
+async function discoveryReportRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the discovery report is the company's own reading of its records" };
+  }
+  const snap = snapshot();
+  const registry = await parties.list({ role: "system" });
+  const listingRows = await listings.everyListing();
+  const marketRows = await markets.every();
+  const out = discoveryreport.read({ from: body.from, to: body.to }, {
+    parties: (registry && registry.parties) || [],
+    requests: (snap && snap.data && Array.isArray(snap.data.requests))
+      ? snap.data.requests : [],
+    listings: listingRows, markets: marketRows
+  }, who);
+  if (!out.ok) return out;
+  return Object.assign({}, out, { storage: (snap && snap.storage) || mode });
+}
+
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
    The engine (server/matching.js) is rules only; this file gathers the candidates
    from the buyer/supplier registry and the request from the case. It returns a
@@ -3471,6 +3501,7 @@ module.exports = {
   discoverySaveList: discoverySaveList,
   discoverySaveCreate: guarded(discoverySaveCreate),
   discoverySaveRemove: guarded(discoverySaveRemove),
+  discoveryReportRead: discoveryReportRead,
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

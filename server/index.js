@@ -2818,6 +2818,56 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the periodic discovery report (server/discoveryreport.js): a reading
+     of the internal discovery engine for a range of days — the needs, the
+     candidates and the gaps of the range, counted by country, product and
+     trade path with no identity in the answer, as the numbers and as a CSV
+     file. A range that is not two real days, or whose end is before its
+     start, is 400; nothing is counted except from the engine's own reading,
+     and the report writes nothing. ---- */
+  if (pathname === "/api/discovery-report") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    const drFormat = url.searchParams.get("format") || "json";
+    if (drFormat !== "json" && drFormat !== "csv") {
+      sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+      return;
+    }
+    try {
+      const drRead = await store.discoveryReportRead({
+        from: String(url.searchParams.get("from") || "").trim(),
+        to: String(url.searchParams.get("to") || "").trim(),
+        who: personOf(req)
+      });
+      if (drFormat === "json" || !drRead.ok) {
+        sendJSON(res, drRead.ok ? 200 : (drRead.status || 400), drRead);
+        return;
+      }
+      const drRules = require("./discoveryreport.js");
+      const drText = drRules.csv(drRead);
+      res.writeHead(200, {
+        "content-type": "text/csv; charset=utf-8",
+        "cache-control": "no-store",
+        "content-disposition": "attachment; filename=irx-discovery-report-" +
+          drRead.from + "-" + drRead.to + ".csv",
+        "x-irx-rows": String(drRead.rows.length),
+        "content-length": Buffer.byteLength(drText)
+      });
+      res.end(drText);
+    } catch (err) {
+      console.error("[irx] the discovery report could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the discovery report could not be read" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking

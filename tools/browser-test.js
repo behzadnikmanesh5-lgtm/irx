@@ -1630,6 +1630,53 @@ async function roomsScenario(page, viewport) {
   ok(label + ": the owner removes the saved discovery suggestion from the page, and the list is empty again",
     dsvButton && dsvGone && dsvAfter && dsvAfter.err === "" && dsvAfter.empty === true &&
     dsvAfter.width <= dsvAfter.inner + 1, JSON.stringify(dsvAfter));
+  /* the periodic discovery report: the range form in the opportunities view
+     reads the engine's report for the last two days — the needs, the
+     candidates and the gaps counted by country, product and trade path with
+     no identity, no error and no overflow — and the CSV is a file with its
+     header; an invalid range is answered 400 */
+  const drForm = await page.waitFor("document.getElementById('drForm') !== null", 8000);
+  const drDayAt = function (offset) {
+    return new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  };
+  const drFromDay = drDayAt(-1);
+  const drToDay = drDayAt(0);
+  await page.fillAndSubmit("#drForm", { drFromIn: drFromDay, drToIn: drToDay });
+  const drShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#drOut'):null;" +
+    "return out && out.querySelectorAll('table tbody tr').length >= 1 && " +
+    "out.textContent.indexOf('DE')>=0;})()", 8000);
+  const drShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#drOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "need:out?out.textContent.indexOf('pistachio kernels')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const drBaseline = page.errors.length;
+  const drApi = await page.ev("(async function(){" +
+    "var bad=await fetch('/api/discovery-report?from=2026-01-02&to=2026-01-01'," +
+    "{headers:{'Accept':'application/json'}});var b=await bad.json();" +
+    "var c=await fetch('/api/discovery-report?format=csv&from='+" +
+    "encodeURIComponent(" + JSON.stringify(drFromDay) + ")+'&to='+encodeURIComponent(" +
+    JSON.stringify(drToDay) + "));var t=await c.text();" +
+    "return {bad:bad.status,badOk:Boolean(b&&b.ok===false),csv:c.status," +
+    "csvType:String(c.headers.get('content-type')||''),head:t.slice(0,60)};})()");
+  ok(label + ": the periodic discovery report reads the needs and the candidates of the range by country, product and path, and its CSV is a file",
+    drForm && drShown && drShape && drShape.err === "" && drShape.rows >= 1 &&
+    drShape.need === true && drShape.width <= drShape.inner + 1 &&
+    drApi && drApi.bad === 400 && drApi.badOk === true && drApi.csv === 200 &&
+    drApi.csvType.indexOf("text/csv") === 0 &&
+    drApi.head.indexOf("country,product,path,needs,candidates,gaps") >= 0,
+    JSON.stringify([drShape, drApi]).slice(0, 240));
+  /* The invalid range was asked for on purpose: the browser logs it as one
+     failed load of the discovery report, and every other error is a fault. */
+  const drLogged = page.errors.slice(drBaseline);
+  page.errors.length = drBaseline;
+  ok(label + ": the invalid range logs only the refused load of the discovery report",
+    drLogged.length >= 1 && drLogged.every(function (one) {
+      return one.indexOf("400") >= 0 && one.indexOf("/api/discovery-report") >= 0;
+    }), drLogged.join(" | ").slice(0, 200));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

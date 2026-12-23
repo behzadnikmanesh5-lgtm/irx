@@ -3023,6 +3023,43 @@ async function main() {
       JSON.stringify([pgR86Removed.status, pgR86Gone.body && pgR86Gone.body.count,
         pgR86MetaGone.rows.length, pgR86Audit.rows.length]).slice(0, 200));
 
+    /* ---- 12i. The periodic discovery report after the restart: the engine's
+       reading of the cases of the range is read back from the database — the
+       needs, the candidates and the gaps counted by country, product and the
+       trade path with no identity in the answer, and its CSV is a file ---- */
+    const pgR87From = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const pgR87To = new Date(Date.now()).toISOString().slice(0, 10);
+    const pgR87Read = await ask(port2, "/api/discovery-report?from=" + pgR87From +
+      "&to=" + pgR87To, { headers: { cookie: owner2.cookie } });
+    const pgR87Row = ((pgR87Read.body && pgR87Read.body.rows) || []).filter(function (one) {
+      return one && one.country === "DE" && one.product === "pistachio kernels" &&
+        one.path === "export";
+    })[0] || null;
+    const pgR87Csv = await ask(port2, "/api/discovery-report?format=csv&from=" +
+      pgR87From + "&to=" + pgR87To, { headers: { cookie: owner2.cookie } });
+    const pgR87Bad = await ask(port2, "/api/discovery-report?from=" + pgR87To +
+      "&to=" + pgR87From, { headers: { cookie: owner2.cookie } });
+    const pgR87Anon = await ask(port2, "/api/discovery-report?from=" + pgR87From +
+      "&to=" + pgR87To);
+    ok("pg-flow: the periodic discovery report reads the needs of the range back from the database, its CSV is a file, and an invalid range is 400",
+      pgR87Read.status === 200 && pgR87Read.body.ok === true &&
+      pgR87Read.body.report === "discovery-period" &&
+      pgR87Read.body.from === pgR87From && pgR87Read.body.to === pgR87To &&
+      pgR87Read.body.days === 2 &&
+      Boolean(pgR87Row) && pgR87Row.needs >= 1 && pgR87Row.candidates >= 1 &&
+      pgR87Read.body.totals && pgR87Read.body.totals.needs >= pgR87Row.needs &&
+      pgR87Read.text.indexOf('"partyId"') === -1 &&
+      pgR87Read.text.indexOf('"caseId"') === -1 &&
+      pgR87Read.text.indexOf('"company"') === -1 &&
+      pgR87Read.text.indexOf(reqId) === -1 &&
+      pgR87Csv.status === 200 &&
+      String(pgR87Csv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      pgR87Csv.text.indexOf("country,product,path,needs,candidates,gaps") >= 0 &&
+      pgR87Csv.text.indexOf("\nDE,pistachio kernels,export,") >= 0 &&
+      pgR87Bad.status === 400 && pgR87Anon.status === 401,
+      JSON.stringify([pgR87Read.status, pgR87Read.body && pgR87Read.body.totals,
+        pgR87Row, pgR87Csv.status, pgR87Bad.status, pgR87Anon.status]).slice(0, 220));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);
