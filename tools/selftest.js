@@ -11173,11 +11173,17 @@ ok("the audit trail can be read, and only read",
         return reveal.LEVELS.every(function (level, index) {
           if (index === 0) return true;
           const lower = reveal.fields(kind, reveal.LEVELS[index - 1]);
-          return reveal.fields(kind, level).every(function (field) {
-            return lower.indexOf(field) !== -1;
+          const here = reveal.fields(kind, level);
+          return lower.every(function (field) {
+            return here.indexOf(field) !== -1;
           });
         });
-      }));
+      }),
+      reveal.KINDS.map(function (kind) {
+        return kind + ":" + reveal.LEVELS.map(function (level) {
+          return reveal.fields(kind, level).length;
+        }).join("/");
+      }).join(" "));
     ok("every step of a case carries a level, and the road ends where the disclosure allow-list ends",
       revealRequest.STEPS.length === 17 &&
       revealRequest.STEPS.every(function (step) {
