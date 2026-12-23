@@ -1593,6 +1593,71 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "remove", id: String((wlImportRunBody.ids || [])[1] || ""),
         reason: "the import check is done" }) });
 
+    /* ---- the history of the readings of each watch over HTTP: a new reading
+       keeps the previous reading it replaced in the market's own history —
+       newest first, at most ten, the day, the cases and the quantity, and no
+       identity; the list row gives it beside its previous reading, and
+       taking the market off takes its history with it ---- */
+    const wlHistList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlHistListBody = dsvBody(wlHistList) || {};
+    const wlHistImport = (wlHistListBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    ok("the watch list row carries an empty history before any new reading",
+      wlHistList.status === 200 && Boolean(wlHistImport) &&
+      Array.isArray(wlHistImport.history) && wlHistImport.history.length === 0,
+      wlHistList.text.slice(0, 200));
+    const wlHistAdd = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const wlHistAddBody = dsvBody(wlHistAdd) || {};
+    const wlHistId = String((wlHistAddBody.watch && wlHistAddBody.watch.id) || "");
+    const wlHistRead1 = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlHistId }) });
+    const wlHistRead2 = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlHistId }) });
+    const wlHistAfter = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlHistAfterBody = dsvBody(wlHistAfter) || {};
+    const wlHistRow = (wlHistAfterBody.watches || []).filter(function (one) {
+      return one && one.id === wlHistId;
+    })[0] || null;
+    const wlHistRows = Array.isArray(wlHistRow && wlHistRow.history)
+      ? wlHistRow.history : [];
+    ok("new readings keep the previous readings in the market's history, newest first, with the day, the cases and the quantity and no identity",
+      wlHistAdd.status === 200 && wlHistId.indexOf("WCH-") === 0 &&
+      wlHistRead1.status === 200 && wlHistRead2.status === 200 &&
+      wlHistAfter.status === 200 && Boolean(wlHistRow) &&
+      wlHistRows.length === 2 &&
+      wlHistRows[0].cases === 3 && wlHistRows[0].qty === 28 &&
+      wlHistRows[0].day === wsDay && wlHistRows[1].day === wsDay &&
+      wlHistRow.previous.cases === 3 &&
+      wlHistAfter.text.indexOf('"partyId"') === -1 &&
+      wlHistAfter.text.indexOf('"caseId"') === -1 &&
+      wlHistAfter.text.indexOf('"company"') === -1 &&
+      JSON.stringify(wlHistRows).indexOf("REQ-") === -1,
+      JSON.stringify(wlHistRows).slice(0, 240));
+    const wlHistRemove = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlHistId,
+        reason: "the history check is done" }) });
+    const wlHistAgain = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const wlHistAgainBody = dsvBody(wlHistAgain) || {};
+    const wlHistAgainWatch = wlHistAgainBody.watch || {};
+    const wlHistAgainList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlHistAgainListBody = dsvBody(wlHistAgainList) || {};
+    const wlHistAgainRow = (wlHistAgainListBody.watches || []).filter(function (one) {
+      return one && one.id === wlHistAgainWatch.id;
+    })[0] || null;
+    ok("taking the market off takes its history with it, and the market put on again starts with no history",
+      wlHistRemove.status === 200 && wlHistAgain.status === 200 &&
+      wlHistAgainWatch.id !== wlHistId &&
+      Boolean(wlHistAgainRow) && Array.isArray(wlHistAgainRow.history) &&
+      wlHistAgainRow.history.length === 0 &&
+      wlHistAgainRow.previous.cases === 3,
+      JSON.stringify(wlHistAgainRow && wlHistAgainRow.history).slice(0, 200));
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlHistAgainWatch.id,
+        reason: "the history check is done" }) });
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

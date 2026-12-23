@@ -3381,6 +3381,49 @@ async function main() {
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR92ImportId,
         reason: "the import check is done" }) });
+
+    /* ---- 12k5. The history of the readings of the watch after the
+       restart: the readings taken since it was put on are kept in the
+       market's own record and read back from the database — newest first,
+       at most ten, the day, the cases and the quantity — and the list row
+       gives the history beside its previous reading; taking the market off
+       takes its history too ---- */
+    const pgR93Day = new Date().toISOString().slice(0, 10);
+    const pgR93Read = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "read", id: pgR89WatchId }) });
+    const pgR93Meta = await pool.query(
+      "select value from meta where key = $1", ["irx:watch:" + pgR89WatchId]);
+    let pgR93Record = null;
+    try {
+      pgR93Record = JSON.parse(String((pgR93Meta.rows[0] || {}).value || "{}"));
+    } catch (err) { pgR93Record = null; }
+    const pgR93Hist = (pgR93Record && Array.isArray(pgR93Record.history))
+      ? pgR93Record.history : [];
+    const pgR93List = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR93Row = ((pgR93List.body && pgR93List.body.watches) || []).filter(function (one) {
+      return one && one.id === pgR89WatchId;
+    })[0] || null;
+    const pgR93Rows = (pgR93Row && Array.isArray(pgR93Row.history))
+      ? pgR93Row.history : [];
+    ok("pg-flow: the history of the readings is kept in the market's own record and read back after the restart, newest first with the day, the cases and the quantity, and the list row gives it beside its previous reading",
+      pgR93Read.status === 200 && pgR93Read.body.ok === true &&
+      pgR93Read.body.updated === 1 &&
+      pgR93Hist.length === 3 &&
+      pgR93Hist[0].cases === 4 && pgR93Hist[0].qty === 26 &&
+      pgR93Hist[1].cases === 3 && pgR93Hist[1].qty === 25 &&
+      pgR93Hist[2].cases === 2 && pgR93Hist[2].qty === 23 &&
+      pgR93Hist[0].day === pgR93Day && pgR93Hist[2].day === pgR93Day &&
+      pgR93List.status === 200 && Boolean(pgR93Row) &&
+      pgR93Rows.length === 3 && pgR93Rows[0].cases === 4 &&
+      pgR93Rows[0].qty === 26 && pgR93Rows[0].day === pgR93Day &&
+      pgR93Rows[2].cases === 2 && pgR93Rows[2].qty === 23 &&
+      pgR93List.text.indexOf('"partyId"') === -1 &&
+      pgR93List.text.indexOf('"caseId"') === -1 &&
+      pgR93List.text.indexOf('"company"') === -1 &&
+      pgR93List.text.indexOf(reqId) === -1,
+      JSON.stringify([pgR93Hist.length, pgR93Hist[0], pgR93Hist[2]]).slice(0, 240));
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,

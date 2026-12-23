@@ -35,6 +35,12 @@
      idempotency key is the day and the market — with no email, no phone and
      no link in the words, and nothing is sent: the row waits in the outbox
      for the relay;
+   - every new reading is kept in the market's own history: the previous
+     reading it replaces is put in `history` (newest first, at most ten with
+     the day, the cases and the quantity of each, and no identity), so the
+     list row beside its previous reading shows the demand trend; the history
+     lives in the same record, so it is read back after a restart, and taking
+     the market off takes its history with it;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -51,6 +57,7 @@ const PATHS = requestRules.PATHS;
 const COUNTRIES = /^[A-Z]{2}$/;
 const KEEP = 200;
 const REASON_MIN = 2;
+const HISTORY = 10;
 const CHANNEL = "internal";
 const LEVEL = "info";
 const KEY_PREFIX = "WATCH:";
@@ -223,9 +230,36 @@ function view(record) {
         missing: (reading.gap.missing || []).slice() } : null } };
 }
 
+/* The history of one market: the previous readings that a newer reading
+   replaced, newest first and at most ten — the day, the cases and the
+   quantity of each, and no identity of any buyer or company. */
+function historyOf(record) {
+  const rows = record && Array.isArray(record.history) ? record.history : [];
+  return rows.filter(function (one) {
+    return one && typeof one === "object";
+  }).map(function (one) {
+    const at = Number(one.at) || 0;
+    return { at: at, day: at ? dayOf(at) : text(one.day, 10),
+      cases: Number(one.cases) || 0, qty: Number(one.qty) || 0 };
+  }).slice(0, HISTORY);
+}
+
+/* A new reading replaces the previous one: the previous reading is put in
+   front of the history (at most ten are kept), and the newest reading takes
+   its place as the previous reading. */
+function pushHistory(record, reading) {
+  const at = Number(reading && reading.at) || 0;
+  const list = historyOf(record);
+  if (!at) return list;
+  list.unshift({ at: at, day: dayOf(at), cases: Number(reading.cases) || 0,
+    qty: Number(reading.qty) || 0 });
+  return list.slice(0, HISTORY);
+}
+
 /* One row of the list: the demand of the market now, what is new since the
-   previous reading, the engine's gap now and whether it is new, and the
-   written reasons — and no identity of any buyer, company or case. */
+   previous reading, the engine's gap now and whether it is new, the written
+   reasons and, beside the previous reading, its history — and no identity
+   of any buyer, company or case. */
 function rowOf(record, sources) {
   const prev = record.reading || { at: 0, cases: 0, qty: 0, gap: null };
   const now = demandOf(sources && sources.requests, record.country, record.path);
@@ -270,7 +304,8 @@ function rowOf(record, sources) {
     reasons: reasons,
     previous: { at: prev.at || 0, cases: wasCases, qty: wasQty,
       gap: prev.gap ? { side: prev.gap.side || "",
-        missing: (prev.gap.missing || []).slice() } : null } };
+        missing: (prev.gap.missing || []).slice() } : null },
+    history: historyOf(record) };
 }
 
 /* The day of a reading on the UTC clock, written YYYY-MM-DD. */
@@ -625,6 +660,7 @@ async function reading(input, who, sources) {
     }
     const before = record.reading || { at: 0, cases: 0, qty: 0, gap: null };
     const next = baseline(sources, record.country, record.path, at);
+    record.history = pushHistory(record, before);
     record.reading = next;
     record.updated = at;
     ids.push(record.id);
@@ -650,6 +686,7 @@ module.exports = {
   COUNTRIES: COUNTRIES,
   KEEP: KEEP,
   REASON_MIN: REASON_MIN,
+  HISTORY: HISTORY,
   CHANNEL: CHANNEL,
   LEVEL: LEVEL,
   KEY_PREFIX: KEY_PREFIX,
@@ -665,6 +702,8 @@ module.exports = {
   gapAt: gapAt,
   baseline: baseline,
   rowOf: rowOf,
+  historyOf: historyOf,
+  pushHistory: pushHistory,
   dayOf: dayOf,
   keyOf: keyOf,
   refOf: refOf,

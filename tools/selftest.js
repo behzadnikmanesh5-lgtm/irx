@@ -12722,6 +12722,132 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 93: the history of the readings of each watch — every new
+   reading keeps the previous reading it replaced in the market's own history
+   (newest first, at most ten, with the day, the cases and the quantity and
+   no identity); the list row beside its previous reading gives that history
+   so the demand trend is seen; taking the market off takes its history with
+   it, and the history lives in the same record ---- */
+(async function () {
+  let stage = "the rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+
+    const wlMany = [];
+    for (let i = 0; i < 12; i += 1) {
+      wlMany.push({ at: Date.parse("2026-04-01T00:00:00.000Z") + i * 86400000,
+        cases: i + 1, qty: (i + 1) * 2 });
+    }
+    const wlNorm = wl.historyOf({ history: wlMany });
+    ok("the history of a market keeps the last ten previous readings, newest first, with their day, cases and quantity and no identity",
+      wl.HISTORY === 10 && wlNorm.length === 10 &&
+      wlNorm[0].day === "2026-04-01" && wlNorm[0].cases === 1 && wlNorm[0].qty === 2 &&
+      wlNorm[9].day === "2026-04-10" && wlNorm[9].cases === 10 &&
+      wlNorm[9].qty === 20 &&
+      JSON.stringify(wlNorm).indexOf("@") === -1 &&
+      wlMod.indexOf("const HISTORY = 10;") > 0 &&
+      wlMod.indexOf("record.history = pushHistory(record, before);") > 0 &&
+      wlMod.indexOf("history: historyOf(record)") > 0 &&
+      wlPage.indexOf("function wlTrend(one)") > 0 &&
+      wlPage.indexOf("wlTrend(one)") > 0 &&
+      wlPage.indexOf("one.history") > 0,
+      JSON.stringify(wlNorm.slice(0, 2)).slice(0, 200));
+
+    stage = "the reading";
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlBase = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-H1", status: "received", product: "Pistachio kernels", qty: 20,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wlAdd = await wl.add({ country: "DE", path: "export" }, wlOwner, wlBase);
+    const wlRow = wlAdd.watch || {};
+    const wlFresh = await wl.list({}, wlOwner, wlBase);
+    const wlFreshRow = (wlFresh.watches || []).filter(function (one) {
+      return one && one.id === wlRow.id;
+    })[0] || null;
+    const wlMore = Object.assign({}, wlBase, {
+      requests: wlBase.requests.concat([
+        { id: "REQ-H2", status: "received", product: "Pistachio kernels", qty: 5,
+          unit: "t", destCountry: "DE", path: "export" }
+      ])
+    });
+    const wlReadOut = await wl.reading({ id: wlRow.id }, wlOwner, wlMore);
+    const wlAfter = await wl.list({}, wlOwner, wlMore);
+    const wlAfterRow = (wlAfter.watches || []).filter(function (one) {
+      return one && one.id === wlRow.id;
+    })[0] || null;
+    const wlHist = Array.isArray(wlAfterRow && wlAfterRow.history)
+      ? wlAfterRow.history : [];
+    ok("a new reading keeps the previous reading it replaced in the market's history, and the list row gives it beside its previous reading",
+      wlAdd.ok === true && wlReadOut.ok === true && wlReadOut.updated === 1 &&
+      Boolean(wlFreshRow) && Array.isArray(wlFreshRow.history) &&
+      wlFreshRow.history.length === 0 &&
+      Boolean(wlAfterRow) && wlHist.length === 1 &&
+      wlHist[0].cases === 1 && wlHist[0].qty === 20 &&
+      wlHist[0].at === wlRow.previous.at &&
+      wlHist[0].day === wl.dayOf(wlRow.previous.at) &&
+      wlAfterRow.previous.cases === 2 && wlAfterRow.previous.qty === 25 &&
+      wlAfterRow.history[0].cases !== wlAfterRow.previous.cases &&
+      JSON.stringify(wlAfterRow.history).indexOf("REQ-") === -1,
+      JSON.stringify(wlHist).slice(0, 200));
+
+    stage = "the trend";
+    for (let i = 0; i < 11; i += 1) {
+      await wl.reading({ id: wlRow.id }, wlOwner, wlMore);
+    }
+    const wlTrend = await wl.list({}, wlOwner, wlMore);
+    const wlTrendRow = (wlTrend.watches || []).filter(function (one) {
+      return one && one.id === wlRow.id;
+    })[0] || null;
+    const wlTrendList = Array.isArray(wlTrendRow && wlTrendRow.history)
+      ? wlTrendRow.history : [];
+    const wlTrendText = JSON.stringify(wlTrendRow || {});
+    ok("the history keeps at most ten previous readings, newest first, and carries no identity",
+      wlTrendList.length === 10 &&
+      wlTrendList.every(function (one) {
+        return one && Number(one.cases) >= 0 && Number(one.qty) >= 0 &&
+          String(one.day || "").length === 10;
+      }) &&
+      wlTrendList[0].cases === 2 && wlTrendList[0].qty === 25 &&
+      wlTrendText.indexOf('"partyId"') === -1 &&
+      wlTrendText.indexOf('"caseId"') === -1 &&
+      wlTrendText.indexOf('"company"') === -1,
+      JSON.stringify(wlTrendList.slice(0, 2)).slice(0, 200));
+
+    stage = "the removal";
+    const wlRemove = await wl.remove({ id: wlRow.id,
+      reason: "the history check is done" }, wlOwner);
+    const wlGone = await wl.every();
+    const wlAgain = await wl.add({ country: "DE", path: "export" }, wlOwner, wlMore);
+    const wlAgainList = await wl.list({}, wlOwner, wlMore);
+    const wlAgainRow = (wlAgainList.watches || []).filter(function (one) {
+      return one && one.id === wlAgain.watch.id;
+    })[0] || null;
+    ok("taking the market off takes its history with it, and a market put on again starts with no history",
+      wlRemove.ok === true && wlGone.length === 0 &&
+      wlAgain.ok === true && String(wlAgain.watch.id || "").indexOf("WCH-") === 0 &&
+      wlAgain.watch.id !== wlRow.id &&
+      Boolean(wlAgainRow) && Array.isArray(wlAgainRow.history) &&
+      wlAgainRow.history.length === 0 &&
+      wlAgainRow.previous.cases === 2 && wlAgainRow.previous.qty === 25,
+      JSON.stringify(wlAgainRow && wlAgainRow.history).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the watch history rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

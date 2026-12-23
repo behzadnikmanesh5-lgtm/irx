@@ -7681,6 +7681,17 @@
     try { return new Date(n).toISOString().slice(0, 10); } catch (err) { return "—"; }
   }
 
+  /* The demand trend of one market: the previous readings the history keeps,
+     each as its day, its cases and its quantity, newest first. The page
+     prints what the server answered and decides no rule. */
+  function wlTrend(one) {
+    var rows = Array.isArray(one && one.history) ? one.history : [];
+    if (!rows.length) return "";
+    return "<br><small>" + esc(rows.slice(0, 10).map(function (h) {
+      return String((h && h.day) || "—") + " " + num(h && h.cases) + "·" + num(h && h.qty);
+    }).join(" · ")) + "</small>";
+  }
+
   function wlOut() {
     var d = ROOM.data.watchlist;
     if (!d || !d.ok) return "";
@@ -7696,7 +7707,7 @@
         num(one.new && one.new.cases) + "</b> · " + num(one.new && one.new.qty) +
         "</td><td><small>" + gapText + "</small></td><td><small>" +
         esc((one.reasons || []).join(" · ")) + "</small></td><td><small>" +
-        esc(wlDay(one.at)) + "</small></td><td><button class='btn' type='button'" +
+        esc(wlDay(one.at)) + wlTrend(one) + "</small></td><td><button class='btn' type='button'" +
         " data-room-act='wl-read|" + esc(String(one.id || "")) + "'>" +
         esc(t("wlRead")) + "</button> <button class='btn' type='button'" +
         " data-room-act='wl-remove|" + esc(String(one.id || "")) + "'>" +
