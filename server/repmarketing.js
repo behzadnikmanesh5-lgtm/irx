@@ -31,6 +31,7 @@ const db = require("./db.js");
 const rbac = require("./rbac.js");
 const reps = require("./reps.js");
 const showcase = require("./showcase.js");
+const reveal = require("./reveal.js");
 
 const PREFIX = "irx:repcampaign:";
 const INVITE_PREFIX = "irx:repinvite:";
@@ -193,21 +194,19 @@ function viewInvite(record) {
   };
 }
 
-/* The public words of one local market invitation: an allow-list, so the local
-   company, its contact, an e-mail, a phone, the representative behind it and
-   the campaign title can never reach a public answer. The alias is the only
-   name shown, and the public words carry no way to reach anybody directly. */
+/* The public words of one local market invitation: the public rung of the one
+   disclosure ladder (server/reveal.js) — the alias, the country, the region, the
+   product, the state and the day, and no other field, so the local company, its
+   contact, an e-mail, a phone, the representative behind it and the campaign
+   title can never reach a public answer. The alias is the only name shown, and
+   the public words carry no way to reach anybody directly. */
 function publicView(record) {
   if (!record) return null;
-  return {
-    id: record.id,
-    alias: showcase.redact(record.alias),
-    country: record.country,
-    region: showcase.redact(record.region || ""),
-    product: showcase.redact(record.product || ""),
-    status: record.status,
-    at: record.at
-  };
+  const out = reveal.project("invite", "public", record);
+  out.alias = showcase.redact(out.alias || "");
+  out.region = showcase.redact(out.region || "");
+  out.product = showcase.redact(out.product || "");
+  return out;
 }
 
 /* The invitation the representative may send: the alias and the local market

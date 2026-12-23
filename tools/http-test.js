@@ -4587,6 +4587,46 @@ async function round41Test() {
       JSON.stringify([dscBadField.status, dscMark.status, dscHeld.body && dscHeld.body.released,
         dscRelease.status, dscRead.status]).slice(0, 180));
 
+    /* ---- the one disclosure ladder over HTTP: a field of a later rung waits
+       for it, the goods leave at the public rung, and the same payment term is
+       released once the case carries an offer ---- */
+    const revAnon = await askH("/api/disclosure-policy");
+    const revPolicy = await askH("/api/disclosure-policy", { headers: { cookie: owner.cookie } });
+    const revFresh = await askH("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Barley", qty: 20, unit: "t", path: "import",
+        paymentTerms: "cash against documents", budget: "12000 USD" }) });
+    const revFreshId = String((revFresh.body && revFresh.body.id) || "");
+    const revBudget = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: revFreshId,
+        fields: "budget", recipient: "HTTP Bank", purpose: "trade finance" }) });
+    const revPayment = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: revFreshId,
+        fields: "paymentTerms", recipient: "HTTP Bank", purpose: "trade finance" }) });
+    const revGoods = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: revFreshId,
+        fields: "product,qty", recipient: "HTTP Forwarder", purpose: "freight booking" }) });
+    const revOffered = await askH("/api/disclosure", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: payCaseId,
+        fields: "paymentTerms", recipient: "HTTP Bank",
+        purpose: "trade finance at the offer" }) });
+    ok("the written policy is read over HTTP, a later rung is refused at the public rung and released at the identity rung",
+      revAnon.status === 401 &&
+      revPolicy.status === 200 && revPolicy.body.ok === true &&
+      revPolicy.body.levels.length === 4 && revPolicy.body.stages.length === 17 &&
+      revPolicy.body.kinds.length === 6 &&
+      revFresh.status === 200 &&
+      revBudget.status === 400 && revBudget.body.level === "public" &&
+      revBudget.body.error.indexOf("contact") > 0 &&
+      revPayment.status === 400 && revPayment.body.level === "public" &&
+      revPayment.body.error.indexOf("identity") > 0 &&
+      revGoods.status === 200 && revGoods.body.level === "public" &&
+      revOffered.status === 200 && revOffered.body.level === "identity" &&
+      revOffered.body.disclosure.level === "identity" &&
+      revOffered.body.disclosure.fields.join(",") === "paymentTerms",
+      JSON.stringify([revAnon.status, revPolicy.status, revBudget.status,
+        revBudget.body && revBudget.body.error, revPayment.status, revGoods.status,
+        revOffered.status, revOffered.body && revOffered.body.level]).slice(0, 240));
+
     /* ---- the periodic finance summary over HTTP ---- */
     const finDue = await askH("/api/collections", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "due", dealId: "DEAL-HTTP-FIN", currency: "USD",
@@ -7004,6 +7044,7 @@ async function main() {
   await round42Test();
   await round43Test();
   await round46Test();
+  await leakTest();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));
@@ -10975,6 +11016,234 @@ async function servicesTest() {
           dealCost.body.totals.estimated.value));
   } catch (err) {
     ok("the service HTTP test completes", false, err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The leak test: one server, a company, a representative's invitation and a
+   banner each carrying a private detail, and then every public answer and every
+   scoped account's answer walked against the one disclosure ladder
+   (server/reveal.js). Two questions are asked of each answer: does it carry a
+   private word that was put into a record for this test, and does it carry a
+   field the ladder does not release at its rung. The pages are not asked to
+   decide anything here; the answers are. */
+async function leakTest() {
+  const port = 8151;
+  const base = "http://127.0.0.1:" + port;
+  const revealRules = require("../server/reveal.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askL(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  /* The private words written into a record and never allowed out: the company,
+     the person, the e-mail, the phone, the note, the campaign and the account.
+     Every answer of this test is searched for each of them. */
+  const tokens = [
+    "Leak Secret Company", "Leak Secret Person", "leak.secret@example.com",
+    "+98 912 555 0017", "Leak campaign title", "Leak local company",
+    "Leak local buyer", "leak.local@example.com", "+90 555 000 9017",
+    "leak banner note"
+  ];
+
+  function leaks(text) {
+    const found = tokens.filter(function (one) {
+      return String(text || "").indexOf(one) !== -1;
+    });
+    return found;
+  }
+
+  function outsideKeys(items, kind) {
+    const allowed = revealRules.fields(kind, "public");
+    const outside = [];
+    (Array.isArray(items) ? items : []).forEach(function (one) {
+      Object.keys(one || {}).forEach(function (field) {
+        if (allowed.indexOf(field) === -1 && outside.indexOf(field) === -1) outside.push(field);
+      });
+    });
+    return outside;
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askL("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the leak test server starts", false, log); return; }
+
+    const login = await askL("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: String(login.headers.get("set-cookie") || "").split(";")[0] };
+    const today = new Date().toISOString().slice(0, 10);
+
+    /* ---- a company with a private contact, an active representative with an
+       invitation to its own market, and a banner with a note ---- */
+    const leakParty = await askL("/api/parties", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Leak Secret Company",
+        contact: { name: "Leak Secret Person", email: "leak.secret@example.com",
+          phone: "+98 912 555 0017" },
+        country: "TR", city: "Istanbul", sector: "food",
+        publicAlias: "Leak Alias Only" }) });
+    const leakRep = await askL("/api/reps", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Leak Rep", country: "TR",
+        region: "Anatolia", email: "leak.rep@example.com" }) });
+    const leakRepId = String((leakRep.body && leakRep.body.representative &&
+      leakRep.body.representative.id) || "");
+    for (const status of ["under_review", "approved", "active"]) {
+      await askL("/api/reps", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "status", id: leakRepId, status: status }) });
+    }
+    const leakCampaign = await askL("/api/rep-marketing", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", repId: leakRepId, title: "Leak campaign title",
+        channel: "referral", country: "TR", region: "Anatolia" }) });
+    const leakCampaignId = String((leakCampaign.body && leakCampaign.body.campaign &&
+      leakCampaign.body.campaign.id) || "");
+    const leakInvite = await askL("/api/rep-marketing", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", repId: leakRepId, campaignId: leakCampaignId,
+        country: "TR", region: "Anatolia", product: "Pistachios",
+        company: "Leak local company", contact: "Leak local buyer",
+        email: "leak.local@example.com", phone: "+90 555 000 9017",
+        alias: "Leak Public Alias", note: "a private note of the invitation" }) });
+    const leakBanner = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ title: "Leak banner title", placement: "home",
+        starts: today, ends: today, note: "leak banner note" }) });
+    const leakPlain = await askL("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Leak Plain Sales",
+        email: "leak.plain.sales@example.com", role: "sales" }) });
+    await askL("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: leakPlain.body.token, password: "leak-plain-pass-9" }) });
+    const leakPlainLogin = await askL("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "leak.plain.sales@example.com",
+        password: "leak-plain-pass-9" }) });
+    const leakPlainCookie = String(leakPlainLogin.headers.get("set-cookie") || "").split(";")[0];
+    const leakInviteText = String((leakInvite.body && leakInvite.body.text) || "");
+    ok("the leak test seeds the company, the invitation and the banner it will look for",
+      leakParty.status === 200 && leakInvite.status === 200 && leakBanner.status === 200 &&
+      leakInviteText.indexOf("Leak Public Alias") >= 0 &&
+      leakCampaignId.indexOf("CMP-") === 0 &&
+      leakPlainCookie.indexOf("irx_session=") === 0,
+      JSON.stringify([leakParty.status, leakInvite.status, leakBanner.status,
+        leakPlainLogin.status]).slice(0, 200));
+
+    /* ---- the public banner answer: the banner rung and none of the private
+       words, nor the owner, the note or the state ---- */
+    const leakBanners = await askL("/api/public/banners?placement=home&day=" +
+      encodeURIComponent(today));
+    const leakBannerItems = (leakBanners.body && leakBanners.body.items) || [];
+    ok("the public banner answer carries no private word and only the banner rung",
+      leakBanners.status === 200 && leakBanners.body && leakBanners.body.ok === true &&
+      leakBannerItems.length >= 1 &&
+      leakBannerItems.every(function (one) {
+        return Object.keys(one).sort().join(",") === "ends,id,placement,starts,title";
+      }) &&
+      outsideKeys(leakBannerItems, "banner").length === 0 &&
+      leaks(leakBanners.text).length === 0,
+      JSON.stringify([leakBanners.status, leaks(leakBanners.text),
+        outsideKeys(leakBannerItems, "banner")]).slice(0, 200));
+
+    /* ---- the public invitation answer: the alias alone, the invitation rung
+       and none of the company, the contact, the e-mail, the phone, the campaign
+       or the representative ---- */
+    const leakInvites = await askL("/api/public/rep-invites");
+    const leakInviteItems = (leakInvites.body && leakInvites.body.items) || [];
+    ok("the public invitation answer carries no private word and only the invitation rung",
+      leakInvites.status === 200 && leakInvites.body && leakInvites.body.ok === true &&
+      leakInviteItems.length >= 1 &&
+      leakInvites.text.indexOf("Leak Public Alias") >= 0 &&
+      leakInviteItems.every(function (one) {
+        return Object.keys(one).sort().join(",") === "alias,at,country,id,product,region,status";
+      }) &&
+      outsideKeys(leakInviteItems, "invite").length === 0 &&
+      leaks(leakInvites.text).length === 0,
+      JSON.stringify([leakInvites.status, leaks(leakInvites.text),
+        outsideKeys(leakInviteItems, "invite")]).slice(0, 200));
+
+    /* ---- the public showcase: the listing rung, no company and no contact ---- */
+    const leakShowcase = await askL("/api/public/showcase");
+    const leakShowcaseItems = (leakShowcase.body && leakShowcase.body.items) || [];
+    ok("the public showcase answer carries no private word and only the listing rung",
+      leakShowcase.status === 200 && leakShowcase.body && leakShowcase.body.ok === true &&
+      outsideKeys(leakShowcaseItems, "listing").length === 0 &&
+      leaks(leakShowcase.text).length === 0,
+      JSON.stringify([leakShowcase.status, leaks(leakShowcase.text),
+        outsideKeys(leakShowcaseItems, "listing")]).slice(0, 200));
+
+    /* ---- a scoped account reads no company of another, and no contact ---- */
+    const leakPlainParties = await askL("/api/parties", { headers: { cookie: leakPlainCookie } });
+    const leakOwnerParties = await askL("/api/parties", { headers: { cookie: owner.cookie } });
+    const leakOwnerRow = ((leakOwnerParties.body && leakOwnerParties.body.parties) || [])
+      .filter(function (one) { return one.company === "Leak Secret Company"; })[0] || {};
+    ok("a company's contact reaches the role that may see it and no other answer",
+      leakOwnerParties.status === 200 && leakOwnerRow.contact &&
+      leakOwnerRow.contact.email === "leak.secret@example.com" &&
+      leakPlainParties.status === 200 &&
+      leaks(leakPlainParties.text).length === 0 &&
+      leakPlainParties.text.indexOf("Leak Secret Company") === -1,
+      JSON.stringify([leakPlainParties.status, leaks(leakPlainParties.text),
+        leakOwnerRow.contact && leakOwnerRow.contact.email]).slice(0, 200));
+
+    /* ---- the written policy is the one table these answers were read against:
+       every public rung of it carries the fields the answers showed, and the
+       ladder keeps a company's contact out of every rung ---- */
+    const leakPolicy = await askL("/api/disclosure-policy", { headers: { cookie: owner.cookie } });
+    const leakWritten = (leakPolicy.body && leakPolicy.body.ok === true) ? leakPolicy.body : {};
+    const leakKinds = leakWritten.kinds || [];
+    const ladderOf = function (kind) {
+      const found = leakKinds.filter(function (one) { return one.kind === kind; })[0];
+      return found && found.fields ? found.fields : {};
+    };
+    const bannerRung = ladderOf("banner").public || [];
+    const inviteRung = ladderOf("invite").public || [];
+    ok("the written policy is the one table the public answers were read against",
+      leakPolicy.status === 200 && leakWritten.ok === true &&
+      (leakWritten.levels || []).length === 4 &&
+      (leakWritten.stages || []).length === 17 &&
+      leakKinds.length === 6 &&
+      bannerRung.indexOf("title") !== -1 && bannerRung.indexOf("owner") === -1 &&
+      inviteRung.indexOf("alias") !== -1 && inviteRung.indexOf("company") === -1 &&
+      ((leakWritten.bypass || {}).families || []).join(",") ===
+        "messages,negotiations,contracts,documents,disclosures" &&
+      revealRules.fields("party", "contact").indexOf("email") === -1 &&
+      revealRules.fields("party", "contact").indexOf("phone") === -1,
+      JSON.stringify([leakPolicy.status, leakKinds.map(function (one) {
+        return one.kind;
+      })]).slice(0, 200));
+  } catch (err) {
+    ok("the leak test completes", false, err && err.message);
   } finally {
     child.kill("SIGKILL");
   }

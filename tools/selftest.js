@@ -11144,6 +11144,194 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 84: the one staged-disclosure ladder and the one coverage of the
+   bypass scan (rows 229 and 230). One table, read by every module: a field is
+   released only at the level it carries, a case rises with the facts on it, and
+   every public answer is the public rung of its own kind. ---- */
+(function () {
+  let stage = "the levels";
+  try {
+    const reveal = require("../server/reveal.js");
+    const revealRequest = require("../server/request.js");
+    const revealDisclosure = require("../server/disclosure.js");
+    const revealShowcase = require("../server/showcase.js");
+    const revealListings = require("../server/listings.js");
+    const revealBanners = require("../server/banners.js");
+    const revealProviders = require("../server/providers.js");
+    const revealMarketing = require("../server/repmarketing.js");
+    const revealRbac = require("../server/rbac.js");
+    const revealFs = require("fs");
+    const revealPath = require("path");
+    const revealRead = function (name) {
+      return revealFs.readFileSync(revealPath.join(__dirname, "..", name), "utf8");
+    };
+
+    stage = "the ladder";
+    ok("the staged disclosure has four levels in one order, and the ladder only grows",
+      reveal.LEVELS.join(",") === "public,alias,identity,contact" &&
+      reveal.KINDS.every(function (kind) {
+        return reveal.LEVELS.every(function (level, index) {
+          if (index === 0) return true;
+          const lower = reveal.fields(kind, reveal.LEVELS[index - 1]);
+          return reveal.fields(kind, level).every(function (field) {
+            return lower.indexOf(field) !== -1;
+          });
+        });
+      }));
+    ok("every step of a case carries a level, and the road ends where the disclosure allow-list ends",
+      revealRequest.STEPS.length === 17 &&
+      revealRequest.STEPS.every(function (step) {
+        return reveal.LEVELS.indexOf(reveal.STAGE_LEVEL[step]) !== -1;
+      }) &&
+      reveal.STAGE_LEVEL.received === "public" && reveal.STAGE_LEVEL.sourcing === "alias" &&
+      reveal.STAGE_LEVEL.negotiating === "identity" && reveal.STAGE_LEVEL.contract === "contact" &&
+      reveal.STAGE_LEVEL.closed === "contact");
+    stage = "the allow-list";
+    ok("a case's ladder ends exactly at the disclosure allow-list it had",
+      revealDisclosure.KIND_FIELDS.request.slice().sort().join(",") ===
+        ["budget", "code", "currency", "deliveryPlace", "deliveryWindow", "destCountry",
+          "documents", "dueDate", "incoterm", "originCountry", "packing", "path", "payment",
+          "paymentTerms", "port", "product", "qty", "quality", "status", "targetPrice",
+          "unit"].join(",") &&
+      reveal.needed("request", "budget") === "contact" &&
+      reveal.needed("request", "paymentTerms") === "identity" &&
+      reveal.needed("request", "quality") === "alias" &&
+      reveal.needed("request", "product") === "public",
+      revealDisclosure.KIND_FIELDS.request.slice().sort().join(","));
+    ok("a company's ladder ends exactly at its allow-list, and its contact is not on it at any level",
+      revealDisclosure.KIND_FIELDS.party.slice().sort().join(",") ===
+        ["aliases", "category", "certificates", "city", "company", "country", "group",
+          "levels", "officialName", "path", "products", "sector", "status", "subcategory",
+          "website"].join(",") &&
+      reveal.fields("party", "contact").indexOf("contact") === -1 &&
+      reveal.fields("party", "contact").indexOf("email") === -1 &&
+      reveal.fields("party", "contact").indexOf("phone") === -1 &&
+      reveal.needed("party", "company") === "identity" &&
+      reveal.needed("party", "country") === "alias");
+
+    stage = "the case rises";
+    ok("a case is read at the level of the step it reached and of the facts its own record proves",
+      reveal.levelOf("request", { status: "received" }) === "public" &&
+      reveal.levelOf("request", { status: "quotes" }) === "alias" &&
+      reveal.levelOf("request", { status: "negotiating" }) === "identity" &&
+      reveal.levelOf("request", { status: "contract" }) === "contact" &&
+      reveal.levelOf("request", {}) === "public" &&
+      reveal.levelOf("request", { status: "on_hold", step: 3 }) === "alias" &&
+      reveal.levelOf("request", { status: "received",
+        suppliers: [{ id: "SUP-1" }] }) === "alias" &&
+      reveal.levelOf("request", { status: "received", suppliers: [{ id: "SUP-1" }],
+        offers: [{ price: 10, status: "received" }] }) === "identity" &&
+      reveal.levelOf("request", { status: "received", suppliers: [{ id: "SUP-1" }],
+        offers: [{ price: 10, status: "chosen" }] }) === "contact" &&
+      reveal.levelOf("party", { status: "verified" }) === "identity" &&
+      reveal.levelOf("banner", {}) === "public");
+    ok("a field of a later level is refused with the level it waits for, and the same field passes at that level",
+      reveal.check("request", "public", ["product", "budget"]).ok === false &&
+      reveal.check("request", "public", ["product", "budget"]).outside.join(",") === "budget" &&
+      reveal.check("request", "public", ["product", "budget"]).error.indexOf("public") >= 0 &&
+      reveal.check("request", "public", ["product", "budget"]).error.indexOf("contact") >= 0 &&
+      reveal.check("request", "alias", ["product", "quality"]).ok === true &&
+      reveal.check("request", "contact", ["product", "budget"]).ok === true &&
+      reveal.check("party", "alias", ["company"]).ok === false &&
+      reveal.check("party", "identity", ["company"]).ok === true &&
+      reveal.check("request", "public", ["email"]).error.indexOf("any level") > 0 &&
+      reveal.check("unknown", "public", ["x"]).status === 400 &&
+      reveal.check("request", "nowhere", ["x"]).status === 400);
+    ok("the allow-list projection keeps only the fields of the level and never a private word",
+      (function () {
+        const row = { id: "RMI-1", alias: "Gulf Partner", country: "AE", region: "Gulf",
+          product: "Dates", status: "invited", at: 7, company: "Gulf Co",
+          contact: "Gulf Person", email: "gulf@example.com", phone: "+971 50 000 0000",
+          repId: "REP-1", campaignId: "CMP-1", note: "private" };
+        const shown = reveal.project("invite", "public", row);
+        return Object.keys(shown).sort().join(",") ===
+          "alias,at,country,id,product,region,status" &&
+          JSON.stringify(shown).indexOf("Gulf Co") === -1 &&
+          JSON.stringify(shown).indexOf("gulf@example.com") === -1 &&
+          JSON.stringify(shown).indexOf("CMP-1") === -1 &&
+          JSON.stringify(shown).indexOf("private") === -1;
+      })());
+
+    stage = "the modules";
+    ok("every module with a public face narrows to its own rung of the one table",
+      revealShowcase.PUBLIC_FIELDS.every(function (field) {
+        return reveal.fields("listing", "public").indexOf(field) !== -1;
+      }) &&
+      Object.keys(revealListings.publicView({ id: "LST-1", product: "Pistachio",
+        country: "IR", category: "nuts", publicAlias: "Alias", path: "export",
+        description: "good", moq: "1", unit: "t", specs: [], levels: [], status: "published",
+        publishedAt: 1, views: 0, inquiries: 0 }, Date.now())).every(function (field) {
+        return reveal.fields("listing", "public").indexOf(field) !== -1;
+      }) &&
+      Object.keys(revealBanners.publicView({ id: "BNR-1", title: "A banner",
+        placement: "home", starts: "2026-12-01", ends: "2026-12-02", owner: "USR-1",
+        role: "owner", note: "private", status: "active" })).sort().join(",") ===
+        "ends,id,placement,starts,title" &&
+      Object.keys(revealProviders.publicView({ id: "PRV-1", name: "A forwarder",
+        country: "TR", kinds: ["forwarder"], rating: 4, licence: { validUntil: "2027-01-01" },
+        details: {}, contact: { email: "x@example.com" } }, Date.now())).every(function (field) {
+        return reveal.fields("provider", "public").indexOf(field) !== -1;
+      }) &&
+      Object.keys(revealMarketing.publicView({ id: "RMI-1", alias: "Alias", country: "TR",
+        region: "Anatolia", product: "Dates", status: "invited", at: 1,
+        company: "A company", contact: "A person", email: "a@example.com" }))
+        .sort().join(",") === "alias,at,country,id,product,region,status");
+    ok("the disclosure module takes its allow-list from the ladder and asks it before a field leaves",
+      revealRead("server/disclosure.js").indexOf('reveal.fields("request", "contact")') > 0 &&
+      revealRead("server/disclosure.js").indexOf("reveal.check(kind, level, picked.fields)") > 0 &&
+      revealRead("server/disclosure.js").indexOf("reveal.levelOf(kind, subject)") > 0 &&
+      revealRead("server/banners.js").indexOf('reveal.project("banner", "public", record)') > 0 &&
+      revealRead("server/repmarketing.js").indexOf('reveal.project("invite", "public", record)') > 0);
+
+    stage = "the written policy";
+    const written = reveal.policy();
+    ok("the written policy names the levels, the steps, the kinds, the rules and the coverage of the scan",
+      written.ok === true && written.version === 1 &&
+      written.levels.length === 4 && written.stages.length === 17 &&
+      written.kinds.length === 6 && written.rules.length >= 6 &&
+      written.levels[0].key === "public" && written.levels[3].key === "contact" &&
+      written.levels.every(function (one) {
+        return one.fa.length > 3 && one.en.length > 2 && one.allowsEn.length > 20;
+      }) &&
+      written.kinds.every(function (one) {
+        return Boolean(one.fields && one.fields.public && one.adds && one.adds.contact) &&
+          Boolean(one.noteFa) && Boolean(one.noteEn);
+      }) &&
+      written.bypass.families.join(",") ===
+        "messages,negotiations,contracts,documents,disclosures");
+    ok("the one scan covers the four families of row 230 and its queue holds what it held",
+      written.bypass.parts.documents.indexOf("metadata") !== -1 &&
+      written.bypass.parts.documents.indexOf("body") !== -1 &&
+      written.bypass.parts.documents.indexOf("fileName") !== -1 &&
+      written.bypass.parts.contracts.indexOf("text") !== -1 &&
+      written.bypass.parts.messages.indexOf("text") !== -1 &&
+      written.bypass.families.indexOf("negotiations") !== -1 &&
+      written.bypass.hold.indexOf("qr") !== -1 && written.bypass.hold.indexOf("logo") !== -1 &&
+      written.bypass.signs.indexOf("price") !== -1 &&
+      written.bypass.hold.indexOf("price") === -1 &&
+      written.bypass.limits.join(" ").indexOf("pixels") > 0 &&
+      require("../server/evidence.js").KINDS.join(",") === written.bypass.families.join(","));
+
+    stage = "the route";
+    const revealIndex = revealRead("server/index.js");
+    const revealStore = revealRead("server/store.js");
+    const revealPage = revealRead("irx-command.html");
+    ok("the policy is a route with its right, the store hands it the caller, and the page reads it",
+      revealRbac.permissionFor("GET", "/api/disclosure-policy") === "state:read" &&
+      revealRbac.allows("sales", "state:read") && revealRbac.allows("supplier", "state:read") &&
+      revealIndex.indexOf('pathname === "/api/disclosure-policy"') > 0 &&
+      revealIndex.indexOf("store.disclosurePolicyRead(") > 0 &&
+      revealStore.indexOf("disclosurePolicyRead: disclosurePolicyRead") > 0 &&
+      revealStore.indexOf("reveal.policy()") > 0 &&
+      revealPage.indexOf("/api/disclosure-policy") > 0 &&
+      revealPage.indexOf('roomLoadButton("rev-load"') > 0 &&
+      revealPage.indexOf("revPanel") > 0 &&
+      revealPage.indexOf("revBypass") > 0);
+  } catch (err) {
+    ok("the staged-disclosure rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

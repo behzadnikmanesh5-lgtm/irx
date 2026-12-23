@@ -1736,6 +1736,31 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the one disclosure ladder, as the written policy every module and page
+     reads (server/reveal.js): the four levels and what each allows, the steps of
+     a case and the rung each proves, every kind of subject with the fields it
+     adds at each rung, and the coverage of the bypass scan and its one queue.
+     Nothing is written here; a signed-in account with `state:read` reads it. ---- */
+  if (pathname === "/api/disclosure-policy") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    try {
+      const written = await store.disclosurePolicyRead({ who: personOf(req) });
+      sendJSON(res, written.ok ? 200 : (written.status || 403), written);
+    } catch (err) {
+      console.error("[irx] the disclosure policy could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the disclosure policy could not be read" });
+    }
+    return;
+  }
+
   /* ---- disclosure control: a few allow-listed fields of a case or a company
      released to one named recipient. The words of the released fields are read
      by the one bypass filter: a text that carries a way to reach someone round

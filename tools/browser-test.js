@@ -1557,6 +1557,26 @@ async function roomsScenario(page, viewport) {
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }
+  /* the one disclosure ladder: the written policy is read from the server on the
+     disclosure page, and the table the page draws is the server's — the four
+     levels and what each allows, the steps of a case with the level each proves,
+     every kind of record with its fields, and the coverage of the one bypass
+     scan. The page decides no level of its own, writes no error and does not
+     overflow. */
+  await page.ev("location.hash = '#/disclosure'");
+  const revButton = await page.waitFor("document.querySelector(\"[data-room-act='rev-load']\") !== null", 8000);
+  if (revButton) await page.click("[data-room-act='rev-load']");
+  const revShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var t=v.textContent||'';return t.indexOf('One disclosure ladder')>=0 && " +
+    "t.indexOf('Anti-circumvention coverage')>=0 && t.indexOf('metadata')>=0 && " +
+    "t.indexOf('identity')>=0 && t.indexOf('contact')>=0;})()", 8000);
+  const revShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:v.querySelectorAll('table tbody tr').length," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the one disclosure ladder is read from the server and drawn as its own table",
+    revButton && revShown && revShape && revShape.err === "" && revShape.rows >= 20 &&
+    revShape.width <= revShape.inner + 1, JSON.stringify(revShape));
   /* the contract room renders its obligation fields inside the create form and
      the action form, so an obligation can be named and settled from the page */
   await page.ev("location.hash = '#/contracts'");

@@ -12,6 +12,11 @@
    - the fields are an allow-list per subject kind: a field outside the list,
      or a field the subject does not carry, is refused, and a private detail
      (a buyer's message, a company's contact) is only released when named;
+   - a subject is released only up to the rung of the one disclosure ladder it
+     has reached (server/reveal.js): a field of a later rung is refused with the
+     rung it waits for, so a bank reads the goods and the delivery terms early,
+     the payment record and the documents once there is an offer, and the
+     buyer's own target price and budget only once the deal is made;
    - the released words are read by the one bypass filter (`showcase.signs`):
      a text that carries a way to reach someone round IRX is held for the
      owner or the manager until it is released, and nothing leaves while held;
@@ -26,16 +31,16 @@ const db = require("./db.js");
 const rbac = require("./rbac.js");
 const bypass = require("./bypass.js");
 const parties = require("./parties.js");
+const reveal = require("./reveal.js");
 
 const PREFIX = "irx:disclose:";
+/* The allow-list of each subject kind is the top rung of the one disclosure
+   ladder (server/reveal.js): this module cannot carry a field the ladder does
+   not, and the same table narrows it for a record that has not reached the top
+   rung. */
 const KIND_FIELDS = {
-  request: ["code", "product", "qty", "unit", "quality", "packing", "currency",
-    "originCountry", "destCountry", "port", "incoterm", "deliveryPlace",
-    "deliveryWindow", "dueDate", "paymentTerms", "payment", "path", "status",
-    "targetPrice", "budget", "documents"],
-  party: ["company", "officialName", "aliases", "website", "country", "city",
-    "sector", "category", "subcategory", "group", "path", "levels",
-    "certificates", "products", "status"]
+  request: reveal.fields("request", "contact"),
+  party: reveal.fields("party", "contact")
 };
 const MARKERS = ["owner", "manager", "compliance"];
 const REVIEWERS = ["owner", "manager", "compliance"];
@@ -124,6 +129,9 @@ function view(record) {
   return { id: record.id, subjectKind: record.subjectKind, subjectId: record.subjectId,
     fields: (record.fields || []).slice(0, MAX_FIELDS), recipient: record.recipient || "",
     purpose: record.purpose || "", held: Boolean(record.held),
+    /* The rung of the one ladder this release was made at, and the step the
+       subject stood on: a reader sees how far the record had gone. */
+    level: record.level || "", stage: record.stage || "",
     flags: record.flags || null, sources: record.sources || null,
     review: record.review && typeof record.review === "object"
       ? Object.assign({}, record.review) : null,
@@ -246,6 +254,15 @@ async function mark(input, who) {
     return { ok: false, status: 400,
       error: "the subject carries no field: " + missing.join(", ") };
   }
+  /* The rung of the one ladder the subject has reached (server/reveal.js): a
+     field of a later rung waits for it, and the refusal names the rung. */
+  const level = reveal.levelOf(kind, subject);
+  const stage = kind === "request" ? reveal.stepOf(subject) : "";
+  const staged = reveal.check(kind, level, picked.fields);
+  if (!staged.ok) {
+    return { ok: false, status: 400, level: level, stage: stage,
+      outside: staged.outside, error: reveal.refused(kind, level, stage, staged) };
+  }
   const recipient = text(body.recipient, 120);
   if (!recipient) return { ok: false, status: 400, error: "a disclosure names its recipient" };
   const purpose = text(body.purpose || body.why, 200);
@@ -256,15 +273,17 @@ async function mark(input, who) {
   const record = { id: idOf(), subjectKind: kind, subjectId: subjectId,
     ownerId: kind === "request" ? text(subject.ownerId, 80) : "",
     fields: picked.fields, recipient: recipient, purpose: purpose,
+    level: level, stage: stage,
     held: scan.held, flags: scan.held ? scan.flags : null,
     sources: scan.held ? scan.sources : null, review: null,
     by: by, at: at, updated: at, note: text(body.note, 300) };
   const audit = [entry("disclosure.mark", record, actor, {
     after: { subjectKind: kind, subjectId: subjectId, fields: picked.fields,
-      recipient: recipient, held: scan.held }, note: purpose })];
+      recipient: recipient, level: level, stage: stage, held: scan.held },
+    note: purpose })];
   await save(record, audit);
-  return { ok: true, disclosure: view(record), held: scan.held,
-    fields: picked.fields, storage: mode(), audit: audit };
+  return { ok: true, disclosure: view(record), held: scan.held, level: level,
+    stage: stage, fields: picked.fields, storage: mode(), audit: audit };
 }
 
 /* The owner, the manager or compliance releases or rejects a held disclosure,

@@ -22,6 +22,7 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
+const reveal = require("./reveal.js");
 
 const PREFIX = "irx:banner:";
 const PLACEMENTS = ["home", "freight", "air"];
@@ -129,13 +130,12 @@ function view(record) {
     note: record.note || "", created: record.created || 0, updated: record.updated || 0 };
 }
 
-/* The public words of one banner: an allow-list, so the owner who recorded it,
-   the note and the state can never reach a visitor. Only the id, the title,
-   the placement and the two days are shown. */
+/* The public words of one banner: the public rung of the one disclosure ladder
+   (server/reveal.js) — the id, the title, the placement and the two days — so
+   the owner who recorded it, the note and the state can never reach a visitor. */
 function publicView(record) {
   if (!record) return null;
-  return { id: record.id, title: record.title, placement: record.placement,
-    starts: record.starts, ends: record.ends };
+  return reveal.project("banner", "public", record);
 }
 
 /* Every signed-in account with `state:read` reads the banners; only the owner

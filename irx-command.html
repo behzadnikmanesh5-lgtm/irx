@@ -1095,6 +1095,13 @@
     dscRecipient: "Recipient", dscPurpose: "Purpose", dscNote: "Note",
     dscRelease: "Release for disclosure", dscList: "Disclosures", dscId: "Disclosure id",
     dscRead: "Read it", dscReleased: "Released fields",
+    revTitle: "One disclosure ladder",
+    revHint: "How much of a record may be released, and at which point of the deal: the levels, the steps of a case with the level each proves, the fields every kind of record adds at each level, and the coverage of the one bypass scan. The server keeps this table; every module and every page reads it, and nothing is written here.",
+    revLoad: "Read the policy", revLevels: "Levels", revStages: "Steps of a case",
+    revKinds: "Kinds and their fields", revAdds: "Adds at this level",
+    revCarries: "Released at this level", revRules: "Rules", revBypass: "Anti-circumvention coverage",
+    revFamilies: "Families scanned", revParts: "Parts read", revSigns: "Signs",
+    revHold: "Signs that hold a record", revLimits: "Limits", revNoPolicy: "Read the policy to see the table.",
     finSummary: "Periodic finance summary",
     finHint: "A reading of the ledgers, the invoices and the commission payments for one period, by currency. Nothing is paid and no record is changed.",
     finFrom: "From (YYYY-MM-DD)", finTo: "To (YYYY-MM-DD)", finLoad: "Read the period",
@@ -1172,6 +1179,14 @@
     dscRecipient: "گیرنده", dscPurpose: "هدف", dscNote: "یادداشت",
     dscRelease: "آزادسازی افشا", dscList: "افشاها", dscId: "شناسهٔ افشا",
     dscRead: "خواندن", dscReleased: "فیلدهای آزادشده",
+    revTitle: "نردبان یکسان افشا",
+    revHint: "اینکه چه مقدار از یک رکورد و در کدام نقطهٔ معامله آزاد می‌شود: مرحله‌ها، گام‌های پرونده و مرحله‌ای که هر گام ثابت می‌کند، فیلدهایی که هر نوع رکورد در هر مرحله می‌افزاید، و پوشش اسکن یکسان ضد دورزدن. این جدول را سرور نگه می‌دارد؛ هر ماژول و هر صفحه آن را می‌خواند و چیزی اینجا نوشته نمی‌شود.",
+    revLoad: "خواندن سیاست", revLevels: "مرحله‌ها", revStages: "گام‌های پرونده",
+    revKinds: "نوع‌ها و فیلدهایشان", revAdds: "افزودهٔ این مرحله",
+    revCarries: "آزاد در این مرحله", revRules: "قاعده‌ها", revBypass: "پوشش ضد دورزدن",
+    revFamilies: "خانواده‌های اسکن‌شده", revParts: "بخش‌های خوانده‌شده",
+    revSigns: "نشان‌ها", revHold: "نشان‌هایی که رکورد را نگه می‌دارند",
+    revLimits: "محدودیت‌ها", revNoPolicy: "برای دیدن جدول، سیاست را بخوانید.",
     finSummary: "خلاصهٔ دوره‌ای مالی",
     finHint: "خوانشی از دفترهای وصول، صورتحساب‌ها و پرداخت‌های کمیسیون برای یک دوره، به تفکیک ارز. چیزی پرداخت نمی‌شود و رکوردی تغییر نمی‌کند.",
     finFrom: "از (YYYY-MM-DD)", finTo: "تا (YYYY-MM-DD)", finLoad: "خواندن دوره",
@@ -7843,6 +7858,7 @@
     if (act === "mkt-load") { roomLoad("market", "/api/market?reviews=1"); return; }
     if (act === "mkt-public") { roomLoad("marketPublic", "/api/market?public=1"); return; }
     if (act === "dsc-load") { roomLoad("disclosure", "/api/disclosure"); return; }
+    if (act === "rev-load") { roomLoad("reveal", "/api/disclosure-policy"); return; }
     if (act === "dsc-read") {
       roomLoad("disclosureRead", "/api/disclosure?id=" +
         encodeURIComponent(ledgerValue("dscReadId")));
@@ -8196,7 +8212,9 @@
           : (row.review ? "<span class='tag'>" + esc(String(row.review.decision)) + "</span>"
             : "<span class='tag good'>released</span>");
         return "<tr><td><b>" + esc(row.id) + "</b><br><small>" + esc(row.subjectKind) + " · " +
-          esc(row.subjectId) + "</small></td><td>" + esc((row.fields || []).join(", ")) +
+          esc(row.subjectId) + (row.level ? " · " + esc(row.level) : "") +
+          (row.stage ? " (" + esc(row.stage) + ")" : "") + "</small></td><td>" +
+          esc((row.fields || []).join(", ")) +
           "</td><td>" + esc(row.recipient) + "</td><td>" + esc(row.purpose) + "</td><td>" +
           mark + "</td></tr>";
       }).join("");
@@ -8210,8 +8228,81 @@
     } else if (one && !one.ok) {
       readOut = "<p class='err'>" + esc(String(one.error || "")) + "</p>";
     }
+    /* The one disclosure ladder as a written policy (/api/disclosure-policy):
+       the levels and what each allows, the steps of a case with the level each
+       proves, every kind of record with the fields it adds at each level, and the
+       coverage of the one bypass scan and its queue. The page draws the table as
+       the server sent it and decides no level of its own. */
+    var rev = ROOM.data.reveal;
+    var revLevels = "";
+    var revStages = "";
+    var revKinds = "";
+    if (rev && rev.ok) {
+      revLevels = (rev.levels || []).map(function (one) {
+        return "<tr><td><b>" + esc(one.key) + "</b><br><small>" +
+          esc(state.lang === "fa" ? one.fa : one.en) + "</small></td><td>" +
+          esc(state.lang === "fa" ? one.allowsFa : one.allowsEn) + "</td></tr>";
+      }).join("");
+      revStages = (rev.stages || []).map(function (one) {
+        return "<tr><td>" + num(one.index) + "</td><td><b>" + esc(one.step) + "</b></td><td><span class='tag " +
+          (one.level === "contact" ? "good" : (one.level === "public" ? "" : "warn")) + "'>" +
+          esc(one.level) + "</span></td></tr>";
+      }).join("");
+      revKinds = (rev.kinds || []).map(function (one) {
+        var rungs = ["public", "alias", "identity", "contact"].map(function (level) {
+          var added = (one.adds && one.adds[level]) || [];
+          return "<tr><td><span class='tag " + (level === "public" ? "" : "warn") + "'>" +
+            esc(level) + "</span></td><td><small dir='ltr'>" +
+            esc(added.join(", ") || "—") + "</small></td><td><small dir='ltr'>" +
+            esc(((one.fields && one.fields[level]) || []).join(", ")) + "</small></td></tr>";
+        }).join("");
+        return "<div class='panel'><div class='head'><h2>" + esc(one.kind) + "</h2></div>" +
+          "<p class='mut'>" + esc(state.lang === "fa" ? (one.noteFa || "") : (one.noteEn || "")) +
+          "</p><div class='scroll'><table class='table'><thead><tr><th>" +
+          esc(t("revLevels")) + "</th><th>" + esc(t("revAdds")) + "</th><th>" +
+          esc(t("revCarries")) + "</th></tr></thead><tbody>" + rungs +
+          "</tbody></table></div></div>";
+      }).join("");
+    }
+    var revBypass = rev && rev.ok && rev.bypass
+      ? "<p class='mut'><b>" + esc(t("revFamilies")) + ":</b> <span dir='ltr'>" +
+        esc((rev.bypass.families || []).join(", ")) + "</span></p>" +
+        "<div class='scroll'><table class='table'><thead><tr><th>" +
+        esc(t("revFamilies")) + "</th><th>" + esc(t("revParts")) + "</th></tr></thead><tbody>" +
+        Object.keys(rev.bypass.parts || {}).map(function (kind) {
+          return "<tr><td><b>" + esc(kind) + "</b></td><td><small dir='ltr'>" +
+            esc((rev.bypass.parts[kind] || []).join(", ")) + "</small></td></tr>";
+        }).join("") + "</tbody></table></div>" +
+        "<p class='mut'><b>" + esc(t("revSigns")) + ":</b> <span dir='ltr'>" +
+        esc((rev.bypass.signs || []).join(", ")) + "</span> · <b>" +
+        esc(t("revHold")) + ":</b> <span dir='ltr'>" +
+        esc((rev.bypass.hold || []).join(", ")) + "</span></p>" +
+        ((rev.bypass.limits || []).length
+          ? "<p class='mut' dir='ltr'><b>" + esc(t("revLimits")) + ":</b> " +
+            esc(rev.bypass.limits.join(" · ")) + "</p>" : "")
+      : "";
+    var revRules = rev && rev.ok && Array.isArray(rev.rules)
+      ? "<ol class='feed'>" + rev.rules.map(function (one) {
+        return "<li><span dir='ltr'>" + esc(one) + "</span></li>";
+      }).join("") + "</ol>"
+      : "";
+    var revPanel = "<section class='panel'><div class='head'><h2>" + esc(t("revTitle")) +
+      "</h2>" + roomLoadButton("rev-load", "revLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("revHint")) + "</p>" + roomNote("reveal") +
+      (rev && rev.ok
+        ? "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("revLevels")) +
+          "</th><th>" + esc(t("revCarries")) + "</th></tr></thead><tbody>" + revLevels +
+          "</tbody></table></div>" +
+          "<h3>" + esc(t("revStages")) + "</h3><div class='scroll'><table class='table'><thead><tr><th>#</th><th>" +
+          esc(t("status")) + "</th><th>" + esc(t("revLevels")) + "</th></tr></thead><tbody>" +
+          revStages + "</tbody></table></div>" +
+          "<h3>" + esc(t("revKinds")) + "</h3>" + revKinds +
+          "<h3>" + esc(t("revRules")) + "</h3>" + revRules +
+          "<h3>" + esc(t("revBypass")) + "</h3>" + revBypass
+        : "<p class='mut'>" + esc(t("revNoPolicy")) + "</p>") + "</section>";
     return pageHead("disclosure") +
       "<p class='mut'>" + esc(t("dscHint")) + "</p>" + roomNote("disclosure") +
+      revPanel +
       "<section class='panel'><div class='head'><h2>" + esc(t("dscList")) + "</h2>" +
       roomLoadButton("dsc-load", "ledgerLoad") + "</div>" +
       "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("dscId")) +

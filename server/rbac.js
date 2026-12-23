@@ -248,6 +248,9 @@ const ROUTES = [
   ["GET", "/api/ai-usage", "cost:read"],
   ["GET", "/api/policy", "state:read"],
   ["POST", "/api/policy", "state:read"],
+  /* The one disclosure ladder as a written policy: every signed-in account reads
+     it, the module keeps who may, and nothing is stored. */
+  ["GET", "/api/disclosure-policy", "state:read"],
   /* The market registry: every signed-in account reads the markets and the
      settings of each; the module itself lets only the owner write. */
   ["GET", "/api/markets", "state:read"],

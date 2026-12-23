@@ -34,6 +34,7 @@ const sanctions = require("./sanctions.js");
 const contracts = require("./contracts.js");
 const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
+const reveal = require("./reveal.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -2649,6 +2650,20 @@ async function disclosureRead(input) {
   return disclosure.read(body, body.who || {});
 }
 
+/* ---- the one disclosure ladder as a written policy (server/reveal.js): the
+   levels and what each allows, the steps of a case with the rung each proves,
+   every kind of subject with the fields it adds at each rung, and the coverage
+   of the bypass scan and its one queue. Nothing is stored: the rule is read, and
+   a role without `state:read` reads none of it. ---- */
+async function disclosurePolicyRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  if (!rbac.allows((body.who || {}).role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the disclosure policy" };
+  }
+  return Object.assign(reveal.policy(), { storage: mode });
+}
+
 /* ---- the product listings and My Lists: a supplier's listing with its trade
    path, its stats and its display rank, and a customer's own saved lists. Every
    rule (the draft → published → archived flow, who may change a listing, the
@@ -3334,6 +3349,7 @@ module.exports = {
   disclosureMark: guarded(disclosureMark),
   disclosureRelease: guarded(disclosureRelease),
   disclosureRead: disclosureRead,
+  disclosurePolicyRead: disclosurePolicyRead,
   listingRead: listingRead,
   listingAct: guarded(listingAct),
   myListRead: myListRead,
