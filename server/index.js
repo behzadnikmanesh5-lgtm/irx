@@ -2868,6 +2868,70 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the market gap alert for the local representative
+     (server/repgapalerts.js): when the internal discovery engine finds a gap
+     in the country of an active representative, an internal notification and
+     an outbox row are queued for the account that representative holds — on
+     the allowed internal channel, once for each gap on each day, with no
+     contact in the words, and only from the engine's gap reading. GET reads
+     what the day would queue and what is already queued; POST queues the new
+     ones; only a role that reads every row reaches it, and nothing is sent:
+     the row waits in the outbox for the relay. ---- */
+  if (pathname === "/api/rep-gap-alerts") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    const gapWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.repGapAlertsRead({
+          day: String(url.searchParams.get("day") || "").trim(),
+          who: gapWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the market gap alerts could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the market gap alerts could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let gapBody = null;
+    try {
+      const rawGap = await readBody(req);
+      gapBody = rawGap ? JSON.parse(rawGap) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.repGapAlertsRun({
+        day: String((gapBody && gapBody.day) || "").trim(),
+        who: gapWho });
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the market gap alerts could not be queued:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the market gap alerts could not be queued" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking

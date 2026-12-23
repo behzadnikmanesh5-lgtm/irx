@@ -38,6 +38,7 @@ const reveal = require("./reveal.js");
 const discovery = require("./discovery.js");
 const discoverysaves = require("./discoverysaves.js");
 const discoveryreport = require("./discoveryreport.js");
+const repgapalerts = require("./repgapalerts.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -1920,6 +1921,123 @@ async function discoveryReportRead(input) {
   return Object.assign({}, out, { storage: (snap && snap.storage) || mode });
 }
 
+/* ---- the market gap alerts for the local representative
+   (server/repgapalerts.js): the gaps the internal discovery engine reads, in
+   the country of an active representative — an internal notification and an
+   outbox row are queued for the account that representative holds, once for
+   each gap on each day, with no contact in the words and on the internal
+   channel. The registry is read as the internal reader (no private contact),
+   the cases come from the document, the listings from the listings module,
+   the markets from the owner's registry, the representatives from their own
+   registry and the accounts from the account registry; nothing is sent — the
+   row waits in the outbox for the relay. ---- */
+async function repGapSources() {
+  const snap = snapshot();
+  const registry = await parties.list({ role: "system" });
+  const listingRows = await listings.everyListing();
+  const marketRows = await markets.every();
+  const repRows = await reps.all({ role: "owner" });
+  const accountRows = await accounts.list();
+  return { snap: snap, parties: (registry && registry.parties) || [],
+    requests: (snap && snap.data && Array.isArray(snap.data.requests))
+      ? snap.data.requests : [],
+    listings: listingRows, markets: marketRows,
+    reps: (repRows && repRows.representatives) || [],
+    accounts: accountRows || [] };
+}
+
+async function repGapAlertsRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the market gap alerts are the company's own reading of its records" };
+  }
+  const source = await repGapSources();
+  const out = repgapalerts.read({ day: body.day }, {
+    parties: source.parties, requests: source.requests, listings: source.listings,
+    markets: source.markets, reps: source.reps, accounts: source.accounts,
+    outbox: outboxRows()
+  }, who);
+  if (!out.ok) return out;
+  return Object.assign({}, out, { storage: (source.snap && source.snap.storage) || mode });
+}
+
+/* The pass: every gap of the engine's reading in the country of an active
+   representative is queued once for each account of that representative on the
+   day — an internal notification and an outbox row written in one change. A
+   second pass of the same day writes nothing: the row of the day is already
+   in the outbox and its key is the answer. */
+async function repGapAlertsRun(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the market gap alerts are the company's own reading of its records" };
+  }
+  const source = await repGapSources();
+  return serializeWrite(async function () {
+    const preview = repgapalerts.read({ day: body.day }, {
+      parties: source.parties, requests: source.requests, listings: source.listings,
+      markets: source.markets, reps: source.reps, accounts: source.accounts,
+      outbox: outboxRows()
+    }, who);
+    if (!preview.ok) return preview;
+    const fresh = preview.rows.filter(function (one) { return !one.queued; });
+    if (!fresh.length) {
+      return { ok: true, storage: mode, engine: preview.engine, channel: preview.channel,
+        day: preview.day, gaps: preview.gaps, alerts: preview.alerts,
+        queued: 0, repeated: preview.rows.length, notifications: [],
+        counts: preview.counts, note: preview.note };
+    }
+    const change = await changeWith(function (draft) {
+      const plan = repgapalerts.read({ day: body.day }, {
+        parties: source.parties,
+        requests: Array.isArray(draft.requests) ? draft.requests : source.requests,
+        listings: source.listings, markets: source.markets, reps: source.reps,
+        accounts: source.accounts,
+        outbox: Array.isArray(draft.outbox) ? draft.outbox : []
+      }, who);
+      if (!plan.ok) return plan;
+      const at = Date.now();
+      const made = [];
+      const audit = [];
+      plan.rows.forEach(function (row) {
+        if (row.queued) return;
+        const alertMade = applyAction(draft, Object.assign({ type: "alert-create" },
+          repgapalerts.alertOf(row)));
+        if (!alertMade || alertMade.ok !== true) return;
+        const alertRow = (Array.isArray(draft.alerts) ? draft.alerts : []).filter(function (one) {
+          return one && one.id === alertMade.id;
+        })[0] || null;
+        if (alertRow) alertRow.ownerId = row.accountId;
+        const queued = outbox.queue(draft, repgapalerts.outboxOf(row, at));
+        if (!queued || queued.ok !== true) return;
+        const outboxId = queued.entry ? String(queued.entry.id || "") : "";
+        made.push({ key: row.key, day: row.day, repId: row.repId,
+          accountId: row.accountId, country: row.country, path: row.path,
+          alertId: alertMade.id, outboxId: outboxId });
+        audit.push({ action: "gap.alert", recordTable: "alerts",
+          recordId: alertMade.id, source: "discovery",
+          actor: String(who.id || "") || "owner",
+          role: String(who.role || "") || "owner",
+          after: { repId: row.repId, accountId: row.accountId, country: row.country,
+            path: row.path, day: row.day },
+          note: "a market gap " + row.country + "/" + row.path +
+            " was queued for " + row.accountId + " on " + row.day });
+      });
+      return { ok: true, engine: plan.engine, channel: plan.channel, day: plan.day,
+        gaps: plan.gaps, alerts: plan.alerts, queued: made.length,
+        repeated: plan.rows.length - made.length, notifications: made,
+        counts: { gaps: plan.counts.gaps, alerts: plan.counts.alerts,
+          queued: plan.counts.queued + made.length, fresh: made.length },
+        audit: audit, note: plan.note };
+    });
+    if (!change.saved) return change.result;
+    return Object.assign({}, change.result, { storage: mode });
+  });
+}
+
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
    The engine (server/matching.js) is rules only; this file gathers the candidates
    from the buyer/supplier registry and the request from the case. It returns a
@@ -3502,6 +3620,8 @@ module.exports = {
   discoverySaveCreate: guarded(discoverySaveCreate),
   discoverySaveRemove: guarded(discoverySaveRemove),
   discoveryReportRead: discoveryReportRead,
+  repGapAlertsRead: repGapAlertsRead,
+  repGapAlertsRun: guarded(repGapAlertsRun),
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

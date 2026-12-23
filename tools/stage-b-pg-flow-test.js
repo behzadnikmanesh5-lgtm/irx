@@ -3060,6 +3060,85 @@ async function main() {
       JSON.stringify([pgR87Read.status, pgR87Read.body && pgR87Read.body.totals,
         pgR87Row, pgR87Csv.status, pgR87Bad.status, pgR87Anon.status]).slice(0, 220));
 
+    /* ---- 12j. The market gap alert for the local representative after the
+       restart: a gap the discovery engine reads in a fresh country with an
+       active representative and its account is queued as an internal
+       notification and one outbox row on the internal channel — the rows are
+       in the database, a second run of the day queues nothing, and the
+       representative's account reads its own alert ---- */
+    const pgR88Day = new Date().toISOString().slice(0, 10);
+    const pgR88Case = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 3, unit: "t",
+        path: "export", destCountry: "OM" }) });
+    await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, unit: "t",
+        path: "export", destCountry: "OM" }) });
+    await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: "export", destCountry: "OM" }) });
+    const pgR88Rep = await ask(port2, "/api/reps", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "create", name: "PG Flow Gap Rep",
+        email: "pgflow.gaprep@irx.test", country: "OM", region: "Gulf" }) });
+    const pgR88RepId = String((pgR88Rep.body && pgR88Rep.body.representative &&
+      pgR88Rep.body.representative.id) || "");
+    for (const pgR88Step of ["under_review", "approved", "active"]) {
+      await ask(port2, "/api/reps", { method: "POST", headers: headers(owner2.cookie),
+        body: JSON.stringify({ action: "status", id: pgR88RepId, status: pgR88Step }) });
+    }
+    const pgR88Account = await inviteAndSignIn(port2, owner2.cookie,
+      "PG Flow Gap Account", "pgflow.gapacct@irx.test", "sales",
+      { repId: pgR88RepId }, "198.51.100.81");
+    const pgR88AccountId = String((pgR88Account.invited && pgR88Account.invited.body &&
+      pgR88Account.invited.body.account && pgR88Account.invited.body.account.id) || "");
+    const pgR88Run = await ask(port2, "/api/rep-gap-alerts", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ day: pgR88Day }) });
+    const pgR88Made = ((pgR88Run.body && pgR88Run.body.notifications) || []).filter(function (one) {
+      return one && one.accountId === pgR88AccountId;
+    })[0] || null;
+    const pgR88Again = await ask(port2, "/api/rep-gap-alerts", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ day: pgR88Day }) });
+    const pgR88OutRows = await pool.query(
+      "select id, channel, to_ref, idempotency_key, body from outbox where idempotency_key = $1",
+      [String((pgR88Made && pgR88Made.key) || "")]);
+    const pgR88AlertRows = await pool.query(
+      "select id, level, ref, done from alerts where id = $1",
+      [String((pgR88Made && pgR88Made.alertId) || "")]);
+    const pgR88State = await ask(port2, "/api/state",
+      { headers: { cookie: pgR88Account.cookie || "" } });
+    const pgR88Alerts = (pgR88State.body && pgR88State.body.data &&
+      pgR88State.body.data.alerts) || [];
+    ok("pg-flow: the market gap alert queues an internal notification and one outbox row after the restart, the rows are in the database, a second run queues nothing and the representative's account reads its own alert",
+      pgR88Case.status === 200 && pgR88Rep.status === 200 &&
+      pgR88RepId.indexOf("REP-") === 0 && pgR88AccountId.indexOf("USR-") === 0 &&
+      pgR88Run.status === 200 && pgR88Run.body.ok === true &&
+      pgR88Run.body.channel === "internal" && Boolean(pgR88Made) &&
+      String(pgR88Made.alertId || "").indexOf("AL-") === 0 &&
+      String(pgR88Made.outboxId || "").indexOf("OUT-") === 0 &&
+      pgR88OutRows.rows.length === 1 &&
+      pgR88OutRows.rows[0].channel === "internal" &&
+      pgR88OutRows.rows[0].to_ref === pgR88AccountId &&
+      pgR88OutRows.rows[0].idempotency_key === pgR88Made.key &&
+      String(pgR88OutRows.rows[0].body || "").indexOf("@") === -1 &&
+      pgR88AlertRows.rows.length === 1 &&
+      pgR88AlertRows.rows[0].level === "info" &&
+      pgR88AlertRows.rows[0].ref === "gap:OM:export:" + pgR88Day &&
+      pgR88AlertRows.rows[0].done === false &&
+      pgR88Alerts.some(function (one) {
+        return one && one.id === pgR88Made.alertId && one.channel === "internal" &&
+          one.ownerId === pgR88AccountId;
+      }) &&
+      pgR88Again.status === 200 && pgR88Again.body.queued === 0 &&
+      pgR88Again.body.repeated >= 1,
+      JSON.stringify([pgR88Case.status, pgR88Rep.status, pgR88Run.status,
+        pgR88Made, pgR88OutRows.rows.length, pgR88AlertRows.rows.length,
+        pgR88Again.body && pgR88Again.body.queued]).slice(0, 240));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

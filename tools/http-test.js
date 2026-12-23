@@ -1133,6 +1133,132 @@ async function collectionLedgerTest() {
       drCsv.text.indexOf("Rafsanjan") === -1,
       drCsv.text.slice(0, 200));
 
+    /* ---- the market gap alert for the local representative over HTTP: the
+       gap the discovery engine reads in DE is queued as an internal
+       notification and an outbox row for the active representative's account
+       on the internal channel — once on the day, with no contact ---- */
+    const rgRep = await askC("/api/reps", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", name: "Dina Gap Rep",
+        email: "dina.gap.rep@example.com", country: "DE", region: "North" }) });
+    let rgRepId = "";
+    try { rgRepId = String(JSON.parse(rgRep.text).representative.id || ""); } catch (err) {}
+    for (const rgStep of ["under_review", "approved", "active"]) {
+      await askC("/api/reps", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "status", id: rgRepId, status: rgStep }) });
+    }
+    const rgInvited = await askC("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Dina Gap Account",
+        email: "dina.gap.acct@example.com", role: "sales", repId: rgRepId }) });
+    let rgToken = "";
+    let rgAccountId = "";
+    try {
+      rgToken = String(JSON.parse(rgInvited.text).token || "");
+      rgAccountId = String((JSON.parse(rgInvited.text).account || {}).id || "");
+    } catch (err) {}
+    const rgHead = { "content-type": "application/json", "x-forwarded-for": "203.0.113.63" };
+    const rgAccepted = await askC("/api/accounts/accept", { method: "POST",
+      headers: rgHead,
+      body: JSON.stringify({ token: rgToken, password: "gap-alert-check-9" }) });
+    const rgLogin = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        "x-forwarded-for": "203.0.113.63" },
+      body: JSON.stringify({ email: "dina.gap.acct@example.com",
+        password: "gap-alert-check-9" }) });
+    const rgCookie = String(rgLogin.headers.get("set-cookie") || "").split(";")[0];
+    ok("the representative of DE is active with its own account for the market gap alert",
+      rgRep.status === 200 && rgRepId.indexOf("REP-") === 0 &&
+      rgInvited.status === 200 && rgAccountId.indexOf("USR-") === 0 &&
+      rgAccepted.status === 200 && rgLogin.status === 200 &&
+      rgCookie.indexOf("irx_session=") === 0,
+      JSON.stringify([rgRep.status, rgInvited.status, rgAccepted.status,
+        rgLogin.status]).slice(0, 160));
+    const rgDay = new Date().toISOString().slice(0, 10);
+    const rgNextDay = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const rgPlanGet = await askC("/api/rep-gap-alerts?day=" + rgDay,
+      { headers: { cookie: cookie } });
+    const rgPlan = dsvBody(rgPlanGet) || {};
+    const rgPlanRow = (rgPlan.rows || []).filter(function (one) {
+      return one && one.accountId === rgAccountId && one.country === "DE" &&
+        one.path === "export";
+    })[0] || null;
+    ok("the market gap alert reads the discovery engine's gap in DE and names the representative's account, not yet queued, with no contact",
+      rgPlanGet.status === 200 && rgPlan.ok === true &&
+      rgPlan.channel === "internal" && rgPlan.day === rgDay && rgPlan.gaps >= 1 &&
+      Boolean(rgPlanRow) && rgPlanRow.repId === rgRepId &&
+      rgPlanRow.queued === false &&
+      rgPlanGet.text.indexOf("@") === -1 &&
+      rgPlanGet.text.indexOf('"email"') === -1 &&
+      rgPlanGet.text.indexOf('"phone"') === -1,
+      rgPlanGet.text.slice(0, 240));
+    const rgRun = await askC("/api/rep-gap-alerts", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: rgDay }) });
+    const rgRan = dsvBody(rgRun) || {};
+    const rgMade = (rgRan.notifications || []).filter(function (one) {
+      return one && one.accountId === rgAccountId;
+    })[0] || null;
+    ok("the pass queues an internal notification and an outbox row for the account on the internal channel",
+      rgRun.status === 200 && rgRan.ok === true && rgRan.channel === "internal" &&
+      rgRan.day === rgDay && rgRan.queued >= 1 && Boolean(rgMade) &&
+      String(rgMade.alertId || "").indexOf("AL-") === 0 &&
+      String(rgMade.outboxId || "").indexOf("OUT-") === 0 &&
+      rgRun.text.indexOf("@") === -1 &&
+      rgRun.text.indexOf("dina.gap.rep@example.com") === -1 &&
+      rgRun.text.indexOf("dina.gap.acct@example.com") === -1,
+      rgRun.text.slice(0, 240));
+    const rgRepState = await askC("/api/state", { headers: { cookie: rgCookie } });
+    const rgRepBody = dsvBody(rgRepState) || {};
+    const rgAlertRow = ((rgRepBody.data && rgRepBody.data.alerts) || []).filter(function (one) {
+      return one && one.id === (rgMade && rgMade.alertId);
+    })[0] || null;
+    ok("the representative's account reads its own internal notification, tied to its gap and day",
+      rgRepState.status === 200 && Boolean(rgAlertRow) &&
+      rgAlertRow.channel === "internal" && rgAlertRow.done === false &&
+      rgAlertRow.ownerId === rgAccountId &&
+      String(rgAlertRow.en || "").indexOf("DE") >= 0 &&
+      String(rgAlertRow.fa || "").indexOf("DE") >= 0 &&
+      JSON.stringify(rgAlertRow).indexOf("@") === -1,
+      JSON.stringify(rgAlertRow).slice(0, 200));
+    const rgOutboxGet = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const rgOutboxBody = dsvBody(rgOutboxGet) || {};
+    const rgOutboxRow = (rgOutboxBody.rows || []).filter(function (one) {
+      return one && one.id === (rgMade && rgMade.outboxId);
+    })[0] || null;
+    ok("the outbox row waits on the internal channel for the account's id, with no contact in its words",
+      rgOutboxGet.status === 200 && Boolean(rgOutboxRow) &&
+      rgOutboxRow.channel === "internal" && rgOutboxRow.to === rgAccountId &&
+      rgOutboxRow.status === "queued" &&
+      String(rgOutboxRow.body || "").indexOf("DE") >= 0 &&
+      String(rgOutboxRow.body || "").indexOf("@") === -1,
+      JSON.stringify(rgOutboxRow).slice(0, 200));
+    const rgAgain = await askC("/api/rep-gap-alerts", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: rgDay }) });
+    const rgAgainBody = dsvBody(rgAgain) || {};
+    ok("the same gap is not queued a second time on the same day",
+      rgAgain.status === 200 && rgAgainBody.ok === true && rgAgainBody.queued === 0 &&
+      rgAgainBody.repeated >= 1 && (rgAgainBody.notifications || []).length === 0,
+      JSON.stringify([rgAgainBody.queued, rgAgainBody.repeated]).slice(0, 120));
+    const rgNext = await askC("/api/rep-gap-alerts", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: rgNextDay }) });
+    const rgNextBody = dsvBody(rgNext) || {};
+    const rgNextMade = (rgNextBody.notifications || []).filter(function (one) {
+      return one && one.accountId === rgAccountId;
+    })[0] || null;
+    ok("the next day queues the gap again as a new row",
+      rgNext.status === 200 && rgNextBody.ok === true && rgNextBody.queued >= 1 &&
+      Boolean(rgNextMade) && rgNextMade.outboxId !== (rgMade && rgMade.outboxId) &&
+      rgNextMade.alertId !== (rgMade && rgMade.alertId),
+      rgNext.text.slice(0, 160));
+    ok("the market gap alert refuses a day that is no date, an anonymous caller and a scoped account",
+      (await askC("/api/rep-gap-alerts?day=2026-02-30",
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/rep-gap-alerts", { method: "POST", headers: owner,
+        body: JSON.stringify({ day: "2026-13-01" }) })).status === 400 &&
+      (await askC("/api/rep-gap-alerts?day=" + rgDay)).status === 401 &&
+      (await askC("/api/rep-gap-alerts?day=" + rgDay,
+        { headers: { cookie: salesCookie } })).status === 403 &&
+      (await askC("/api/rep-gap-alerts", { method: "POST", headers: salesHeaders,
+        body: JSON.stringify({ day: rgDay }) })).status === 403);
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

@@ -11905,6 +11905,169 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 88: the market gap alert for the local representative — an
+   internal notification and an outbox row queued for the account of an active
+   representative in the country of a gap, once for each gap on each day, with
+   no contact and only from the discovery engine's gap reading ---- */
+(function () {
+  let stage = "the rules";
+  try {
+    const rg = require("../server/repgapalerts.js");
+    const rgFs = require("fs");
+    const rgPath = require("path");
+    const rgRead = function (name) {
+      return rgFs.readFileSync(rgPath.join(__dirname, "..", name), "utf8");
+    };
+    const rgMod = rgRead("server/repgapalerts.js");
+    const rgRbac = require("../server/rbac.js");
+    const rgOutbox = require("../server/outbox.js");
+    const rgBypass = require("../server/bypass.js");
+
+    ok("the market gap alert uses the internal channel of the one allowed list, the gap key and the engine's own gap reading",
+      rg.CHANNEL === "internal" && rgOutbox.CHANNELS.indexOf(rg.CHANNEL) !== -1 &&
+      rg.KEY_PREFIX === "GAP:" && rg.LEVEL === "info" && rg.KEEP === 200 &&
+      rg.dayOf("2026-04-10") === "2026-04-10" && rg.dayOf("2026-02-30") === "" &&
+      rgMod.indexOf('require("./discovery.js")') > 0 &&
+      rgMod.indexOf("discovery.gapsOf(") > 0 &&
+      rgMod.indexOf('require("./outbox.js")') > 0);
+
+    stage = "the sources";
+    const rgSources = {
+      parties: [],
+      requests: [
+        { id: "REQ-GAP", status: "received", product: "Pistachio kernels", qty: "20 tons",
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ],
+      listings: [],
+      markets: [],
+      reps: [
+        { id: "REP-A", name: "A", email: "rep.a@example.test", country: "DE",
+          status: "active" },
+        { id: "REP-B", name: "B", email: "rep.b@example.test", country: "AE",
+          status: "active" },
+        { id: "REP-C", name: "C", email: "rep.c@example.test", country: "DE",
+          status: "approved" },
+        { id: "REP-D", name: "D", email: "rep.d@example.test", country: "DE",
+          status: "suspended" },
+        { id: "REP-E", name: "E", email: "rep.e@example.test", country: "DE",
+          status: "active" }
+      ],
+      accounts: [
+        { id: "USR-REPA", role: "sales", repId: "REP-A", active: true },
+        { id: "USR-PEND", role: "sales", repId: "REP-A", active: false },
+        { id: "USR-REPC", role: "sales", repId: "REP-C", active: true },
+        { id: "USR-REPB", role: "sales", repId: "REP-B", active: true }
+      ],
+      outbox: []
+    };
+    const rgOwner = { role: "owner", id: "USR-OWNER" };
+    const rgSales = { role: "sales", id: "USR-REPA" };
+    const rgAnon = { role: "", id: "" };
+
+    stage = "the reading";
+    const rgNoDay = rg.read({ day: "2026-02-30" }, rgSources, rgOwner);
+    const rgSalesRead = rg.read({ day: "2026-04-10" }, rgSources, rgSales);
+    const rgAnonRead = rg.read({ day: "2026-04-10" }, rgSources, rgAnon);
+    ok("a day that is no date is 400 and a role without every row is 403",
+      rgNoDay.status === 400 && rgSalesRead.status === 403 && rgAnonRead.status === 403,
+      JSON.stringify([rgNoDay.status, rgSalesRead.status, rgAnonRead.status]));
+
+    const rgOut = rg.read({ day: "2026-04-10" }, rgSources, rgOwner);
+    const rgRows = rgOut.rows || [];
+    ok("only the active representative of the gap's country with an active account is told — no other representative or account",
+      rgOut.ok === true && rgOut.channel === "internal" &&
+      rgOut.day === "2026-04-10" && rgOut.gaps >= 1 &&
+      rgRows.length === 1 && rgRows[0].repId === "REP-A" &&
+      rgRows[0].accountId === "USR-REPA" && rgRows[0].country === "DE" &&
+      rgRows[0].path === "export" && rgRows[0].queued === false &&
+      rgOut.counts.fresh === 1 && rgOut.counts.queued === 0,
+      JSON.stringify(rgRows).slice(0, 240));
+    ok("the reading of the alert carries no contact and no email of the representative",
+      JSON.stringify(rgOut).indexOf("@") === -1 &&
+      JSON.stringify(rgOut).indexOf('"email"') === -1 &&
+      JSON.stringify(rgOut).indexOf('"phone"') === -1 &&
+      JSON.stringify(rgOut).indexOf("contact") === -1,
+      JSON.stringify(rgOut).slice(0, 240));
+
+    stage = "the alert and the queue";
+    const rgWords = rg.wordsFor({ country: "DE", path: "export" });
+    const rgScan = rgBypass.scan({ text: [rgWords.fa, rgWords.en] });
+    ok("the words of the alert name the country and the path and carry no way to reach anyone",
+      rgWords.en.indexOf("DE") >= 0 && rgWords.en.indexOf("export") >= 0 &&
+      rgWords.fa.indexOf("DE") >= 0 && rgWords.fa.indexOf("صادرات") >= 0 &&
+      rgScan.held === false && rgScan.flags.email === false &&
+      rgScan.flags.phone === false && rgScan.flags.link === false &&
+      rgScan.flags.handle === false && rgScan.flags.qr === false &&
+      rgScan.flags.logo === false && rgScan.flags.price === false,
+      JSON.stringify([rgWords, rgScan.flags]).slice(0, 240));
+
+    const rgRow = rgRows[0] || {};
+    const rgAlert = rg.alertOf(rgRow);
+    const rgScanAlert = rgBypass.scan({ text: [rgAlert.fa, rgAlert.en] });
+    ok("the alert is internal, on the representative's account, tied to its gap and day, and carries no contact",
+      rgAlert.level === "info" && rgAlert.channel === "internal" &&
+      rgAlert.ownerId === "USR-REPA" && rgAlert.done === false &&
+      rgAlert.ref === "gap:DE:export:2026-04-10" &&
+      rgAlert.en.indexOf("DE") >= 0 && rgAlert.fa.indexOf("DE") >= 0 &&
+      rgScanAlert.held === false,
+      JSON.stringify(rgAlert).slice(0, 240));
+    const rgQueueDoc = { alerts: [], outbox: [] };
+    const rgQueued = rgOutbox.queue(rgQueueDoc, rg.outboxOf(rgRow, 5000));
+    const rgQueuedRow = (rgQueued && rgQueued.entry) || {};
+    ok("the outbox row waits on the internal channel for the account itself, with the day's own key and no contact",
+      rgQueued.ok === true && rgQueuedRow.channel === "internal" &&
+      rgQueuedRow.to === "USR-REPA" && rgQueuedRow.status === "queued" &&
+      rgQueuedRow.idempotencyKey === rgRow.key &&
+      rgQueuedRow.idempotencyKey === "GAP:2026-04-10:USR-REPA:DE:export" &&
+      rgQueuedRow.body === rgAlert.en && rgQueuedRow.body.indexOf("@") === -1 &&
+      rgQueuedRow.body.indexOf("rep.a@example.test") === -1,
+      JSON.stringify(rgQueuedRow).slice(0, 240));
+    const rgAgain = rg.read({ day: "2026-04-10" }, Object.assign({}, rgSources,
+      { outbox: rgQueueDoc.outbox }), rgOwner);
+    const rgNext = rg.read({ day: "2026-04-11" }, Object.assign({}, rgSources,
+      { outbox: rgQueueDoc.outbox }), rgOwner);
+    ok("each gap is queued once for each account on each day: the same day is already queued and the next day is a new row",
+      rgAgain.ok === true && rgAgain.rows.length === 1 && rgAgain.rows[0].queued === true &&
+      rgAgain.counts.fresh === 0 && rgAgain.counts.queued === 1 &&
+      rgNext.ok === true && rgNext.rows.length === 1 && rgNext.rows[0].queued === false &&
+      rgNext.rows[0].key !== rgRow.key &&
+      rg.keyOf("2026-04-10", "USR-REPA", "DE", "export") !==
+        rg.keyOf("2026-04-11", "USR-REPA", "DE", "export") &&
+      rg.keyOf("2026-04-10", "USR-REPA", "DE", "export") !==
+        rg.keyOf("2026-04-10", "USR-REPA", "DE", "import"),
+      JSON.stringify([rgAgain.counts, rgNext.rows && rgNext.rows[0].key]).slice(0, 240));
+    const rgNoGap = rg.read({ day: "2026-04-10" }, Object.assign({}, rgSources,
+      { requests: [] }), rgOwner);
+    ok("a registry with no demand in the representative's country queues nothing",
+      rgNoGap.ok === true && rgNoGap.gaps === 0 && rgNoGap.rows.length === 0 &&
+      rgNoGap.counts.fresh === 0 && rgNoGap.counts.queued === 0,
+      JSON.stringify(rgNoGap.counts));
+
+    stage = "the route";
+    const rgIndex = rgRead("server/index.js");
+    const rgStore = rgRead("server/store.js");
+    ok("the market gap alert is a route with the right of the engine, the store runs it in one change, and nothing is sent by it",
+      rgRbac.permissionFor("GET", "/api/rep-gap-alerts") === "records:all" &&
+      rgRbac.permissionFor("POST", "/api/rep-gap-alerts") === "records:all" &&
+      rgRbac.allows("sales", "records:all") === false &&
+      rgIndex.indexOf('pathname === "/api/rep-gap-alerts"') > 0 &&
+      rgIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      rgIndex.indexOf("store.repGapAlertsRun(") > 0 &&
+      rgIndex.indexOf("store.repGapAlertsRead(") > 0 &&
+      rgStore.indexOf("repGapAlertsRead: repGapAlertsRead") > 0 &&
+      rgStore.indexOf("repGapAlertsRun: guarded(repGapAlertsRun)") > 0 &&
+      rgStore.indexOf("repgapalerts.read(") > 0 &&
+      rgStore.indexOf("repgapalerts.alertOf(") > 0 &&
+      rgStore.indexOf("repgapalerts.outboxOf(") > 0 &&
+      rgStore.indexOf("outbox.queue(draft,") > 0 &&
+      rgStore.indexOf('reps.all({ role: "owner" })') > 0 &&
+      rgStore.indexOf("accounts.list()") > 0 &&
+      rgStore.indexOf('parties.list({ role: "system" })') > 0);
+  } catch (err) {
+    ok("the market gap alert rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
