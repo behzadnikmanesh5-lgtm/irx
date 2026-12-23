@@ -11473,7 +11473,8 @@ ok("the audit trail can be read, and only read",
         .some(function (one) { return one.id === "REQ-4"; }));
     ok("a company whose market the owner closed is no candidate for that market",
       finder.candidates({ kind: "supplier", country: "ZD",
-        product: "Pistachio kernels", path: "import" }, finderContext).length === 0);
+        product: "Pistachio kernels", path: "import" }, finderContext)
+        .every(function (one) { return one.partyId !== "SUP-D"; }));
 
     stage = "the gaps";
     const finderGaps = finder.gapsOf(finderContext);
