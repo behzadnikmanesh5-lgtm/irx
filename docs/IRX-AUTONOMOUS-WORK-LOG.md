@@ -2393,3 +2393,46 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 ### آنچه انجام نشد
 
 Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. اعلان هیچ تماسی ندارد و ردیف در صندوق خروجی برای Relay می‌ماند؛ صفحهٔ فرمان تغییری نخواست.
+
+
+## ۸۰. دور ۸۹ — فهرست دیده‌بان بازار محلی (آخرین ویژگی تازهٔ فرارودی جدول ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+موتور کشف داخلی (دور ۸۵) شکاف بازار را می‌خواند و تقاضا را از پرونده‌ها می‌شمارد، ولی مالک نمی‌توانست یک کشور و یک مسیر تجاری را روی فهرستی بگذارد تا هر بار فقط خوانش تازهٔ همان بازار را ببیند. بند نقشهٔ کار: مالک یک کشور و مسیر تجاری را در فهرست دیده‌بان می‌گذارد و صفحهٔ فرمان شکاف‌ها و تقاضای تازهٔ آن بازار را از زمان خوانش پیشین نشان می‌دهد، با شمار و دلیل و بی‌هویت؛ برداشتن با دلیل ثبت می‌شود و هر کشور و مسیر در فهرست یکی است. این آخرین بند از ۲۴ بند نقشهٔ کار بود و نقشه اکنون کامل است.
+
+### پیاده‌سازی (Code)
+
+- `server/watchlist.js` (جدید، ۴۴۶ سطر): `PREFIX = "irx:watch:"`، `PATHS` از `server/request.js`، `COUNTRIES = /^[A-Z]{2}$/`، `KEEP = 200`، `REASON_MIN = 2`؛ رکورد `{id: "WCH-…", country, path, by, created, updated, status: "watching", reading: {at, cases, qty, gap}}`؛ `demandOf` (پرونده‌های همان کشور و مسیر، شمار و مقدار)؛ `gapAt` (تنها ردیف `discovery.gapsOf` موتور برای همان بازار؛ هیچ شکافی این‌جا محاسبه نمی‌شود)؛ `add` (فقط مالک؛ کشور دو حرفی وگرنه ۴۰۰؛ مسیر از چهار وگرنه ۴۰۰؛ یکتایی ۴۰۹ `duplicate` با `watch`؛ خوانش پیشین؛ Audit `watch.add`)؛ `list` (هر حساب واردشده؛ هر ردیف `{id, country, path, by, created, updated, at, demand, new, gap, gapNew, reasons, previous}`؛ `new = max(0, now − previous)`؛ دلیل‌های نوشته «N پروندهٔ تازه…»، «مقدار تازه…»، «شکاف باز است و پیش‌تر نبود» یا «سمت کمبود عوض شد» و دلیل‌های موتور؛ بی‌هویت)؛ `remove` (فقط مالک؛ دلیل ≥۲ حرف وگرنه ۴۰۰؛ ناموجود/بار دوم ۴۰۴؛ Audit `watch.remove` با `reason` در `audit` و در `note` هم)؛ `reading` (فقط مالک؛ شناسهٔ اختیاری؛ ناموجود ۴۰۴؛ خوانش تازه جای خوانش پیشین و Audit `watch.reading`).
+- `server/discovery.js`: `gapsOf(context, wanted)` — آرگومان اختیاری کشور و مسیر؛ بازار نام‌برده ردیف خودش را از همان خوانش موتور می‌خواند حتی بیرون از پنج شکافِ خوانش کل؛ بدون آن رفتار پیشین بی‌تغییر است.
+- `server/store.js`: `watchSources` (`parties.list({ role: "system" })`، `snapshot().data.requests`، `listings.everyListing()`، `markets.every()`)، `watchDone`، `watchList`، `watchAdd`/`watchRemove`/`watchReading` (با `guarded`) و `watchlist.attach(pool)`/`attach(null)`.
+- `server/index.js`: مسیر `GET/POST /api/watchlist` پیش از `/api/matching` (۴۰۵/۴۰۱/۴۰۳ `state:read`/۴۰۰/۴۰۴/۴۰۹/۵۰۰؛ کنش‌های `add`/`remove`/`read`؛ برداشتن بی `id` ۴۰۰).
+- `server/rbac.js`: `["GET", "/api/watchlist", "state:read"]` و `["POST", "/api/watchlist", "state:read"]` (هیچ حق تازه‌ای نیامد).
+- `irx-command.html`: ۱۶ واژهٔ دوزبانه در هر دو فرهنگ (`wlTitle` … `wlNone`)؛ `wlDay`/`wlOut()`؛ پنل «فهرست دیده‌بان بازار محلی» در نمای `opportunities` پس از پنل گزارش دوره‌ای (`#wlForm` با `#wlCountryIn`/`#wlPathIn`، `#wlReasonIn`، `#wlOut`، `wl-load`، `wl-read|`، `wl-remove|`، wire در `wireRooms`).
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` **۱۱۶۵** (۱۱۵۱ + ۱۴ بررسی تازه در بلوک دور ۸۹: پیشوند/مسیرها/مرز؛ فقط مالک ۴۰۳ و کشور/مسیر ۴۰۰؛ یکتایی ۴۰۹؛ همان کشور روی مسیر دیگر؛ خوانش هر حساب واردشده؛ شکاف موتور و تقاضا و `new: 0` و بی‌هویت؛ پروندهٔ تازه با دلیل؛ خوانش تازه ۴۰۴/۴۰۳/`updated 1`؛ شکاف نو با برداشتن فهرست و `gapNew`؛ بازار نام‌برده بیرون از پنج شکاف؛ برداشتن بی‌دلیل ۴۰۰ و Audit با `reason`؛ بار دوم ۴۰۴؛ بررسی‌های ایستا).
+- `tools/http-test.js` **۱۰۶۳** (۱۰۵۵ + ۸ بررسی تازه در `collectionLedgerTest`).
+- `tools/stage-b-pg-flow-test.js` **۱۴۰** (۱۳۶ + ۴ بررسی تازه پس از Restart واقعی).
+- `tools/browser-test.js` **۶۳۲** (۶۲۸ + ۲ بررسی تازه در هر اندازه)، `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- اجرای سرخ `f1a9633` (job `158634607825`، run `51347604822`): فقط `stage-b-pg-flow` — در آن پایگاه داده DE/export رتبهٔ ششم شکاف‌ها بود و پنجرهٔ پنج‌تایی `gapsOf` آن را نمی‌داد؛ بقیهٔ گام‌ها سبز بودند.
+- اصلاح `d819c8a`: `gapsOf(context, wanted)`.
+- **`d819c8a` (job `158643318636`، run `51350114878`) success (2m 35s) در اجرای نخست:** `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۴۰، `browser-test` ۶۳۲ (Chrome 159، تلفن 430×932 و دسکتاپ 1280×800)، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` ۳۶ فایل 8,502,223 بایت (ID `17669704242`، SHA256 `42a1684564e4377f9d44cfaed93332083dcd181762c6bbe9444dd614dbd6f274`).
+
+### جدول ۳۲۱
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور آخرین ویژگی فرارودی جدول ۳۲۱ را بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. فهرست دیده‌بان فقط با قواعد می‌خواند و چیزی ارسال نمی‌کند؛ Safari/WebKit و Android در این محیط در دسترس نیست؛ Firefox سناریوی چیدمان را اجرا نمی‌کند (۹۲ بررسی بی‌تغییر).
+
+### کارهای مالک (کمینه)
+
+- `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
+- تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
+- دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
