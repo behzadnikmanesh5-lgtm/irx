@@ -12333,6 +12333,169 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 90: the watch alert in the outbox — a new reading that finds new
+   demand or a new gap in a watched market queues an internal alert and one
+   outbox row on the internal channel for the owner's account, once for each
+   market on each day with the day's own key, with no contact in the words and
+   nothing sent ---- */
+(async function () {
+  let stage = "the rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlOutbox = require("../server/outbox.js");
+    const wlBypass = require("../server/bypass.js");
+    wl.forget();
+
+    ok("the watch alert uses the internal channel of the one allowed list, the day's own key and the engine's gap reading",
+      wl.CHANNEL === "internal" && wlOutbox.CHANNELS.indexOf(wl.CHANNEL) !== -1 &&
+      wl.LEVEL === "info" && wl.KEY_PREFIX === "WATCH:" &&
+      wl.keyOf("2026-04-10", "DE", "export") === "WATCH:2026-04-10:DE:export" &&
+      wl.keyOf("2026-04-10", "DE", "export") !== wl.keyOf("2026-04-11", "DE", "export") &&
+      wl.keyOf("2026-04-10", "DE", "export") !== wl.keyOf("2026-04-10", "DE", "import") &&
+      wl.dayOf(Date.parse("2026-04-10T10:00:00.000Z")) === "2026-04-10" &&
+      wlMod.indexOf('require("./outbox.js")') > 0 &&
+      wlMod.indexOf("discovery.gapsOf(") > 0);
+
+    stage = "the words";
+    const wlWords = wl.wordsFor({ country: "DE", path: "export" });
+    const wlScan = wlBypass.scan({ text: [wlWords.fa, wlWords.en] });
+    ok("the words of the alert name the country and the path and carry no way to reach anyone",
+      wlWords.en.indexOf("DE") >= 0 && wlWords.en.indexOf("export") >= 0 &&
+      wlWords.fa.indexOf("DE") >= 0 && wlWords.fa.indexOf("صادرات") >= 0 &&
+      wlScan.held === false && wlScan.flags.email === false &&
+      wlScan.flags.phone === false && wlScan.flags.link === false &&
+      wlScan.flags.handle === false && wlScan.flags.qr === false &&
+      wlScan.flags.logo === false && wlScan.flags.price === false,
+      JSON.stringify([wlWords, wlScan.flags]).slice(0, 240));
+
+    const wlAlert = wl.alertOf({ country: "DE", path: "export", day: "2026-04-10",
+      accountId: "USR-OWNER" });
+    const wlScanAlert = wlBypass.scan({ text: [wlAlert.fa, wlAlert.en] });
+    ok("the alert is internal, on the owner's account, tied to its market and day, and carries no contact",
+      wlAlert.level === "info" && wlAlert.channel === "internal" &&
+      wlAlert.ownerId === "USR-OWNER" && wlAlert.done === false &&
+      wlAlert.ref === "watch:DE:export:2026-04-10" &&
+      wlAlert.en.indexOf("DE") >= 0 && wlAlert.fa.indexOf("DE") >= 0 &&
+      wlScanAlert.held === false,
+      JSON.stringify(wlAlert).slice(0, 240));
+    const wlQueueDoc = { alerts: [], outbox: [] };
+    const wlQueued = wlOutbox.queue(wlQueueDoc, wl.outboxOf({ key: "WATCH:2026-04-10:DE:export",
+      accountId: "USR-OWNER", country: "DE", path: "export", day: "2026-04-10" }, 5000));
+    const wlQueuedRow = (wlQueued && wlQueued.entry) || {};
+    ok("the outbox row waits on the internal channel for the owner's account with the day's own key and no contact",
+      wlQueued.ok === true && wlQueuedRow.channel === "internal" &&
+      wlQueuedRow.to === "USR-OWNER" && wlQueuedRow.status === "queued" &&
+      wlQueuedRow.idempotencyKey === "WATCH:2026-04-10:DE:export" &&
+      wlQueuedRow.body === wlAlert.en && wlQueuedRow.body.indexOf("@") === -1,
+      JSON.stringify(wlQueuedRow).slice(0, 240));
+
+    stage = "the reading";
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlBase = {
+      parties: [], listings: [], markets: [], outbox: [],
+      requests: [
+        { id: "REQ-W1", status: "received", product: "Pistachio kernels", qty: "20 tons",
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wlAdd = await wl.add({ country: "DE", path: "export" }, wlOwner, wlBase);
+    const wlRow = wlAdd.watch || {};
+    const wlMore = Object.assign({}, wlBase, {
+      requests: wlBase.requests.concat([
+        { id: "REQ-W2", status: "received", product: "Pistachio kernels", qty: 5,
+          unit: "t", destCountry: "DE", path: "export" }
+      ])
+    });
+    const wlRead = await wl.reading({ id: wlRow.id }, wlOwner, wlMore);
+    const wlPlans = Array.isArray(wlRead.alerts) ? wlRead.alerts : [];
+    const wlDay = wl.dayOf(wlRead.at);
+    ok("a new reading that finds new demand queues one internal alert and one outbox row for the owner's account",
+      wlAdd.ok === true && wlRead.ok === true && wlRead.updated === 1 &&
+      wlPlans.length === 1 && wlPlans[0].key === "WATCH:" + wlDay + ":DE:export" &&
+      wlPlans[0].day === wlDay && wlPlans[0].country === "DE" &&
+      wlPlans[0].path === "export" && wlPlans[0].accountId === "USR-OWNER" &&
+      wlPlans[0].watchId === wlRow.id &&
+      wlPlans[0].alert && wlPlans[0].alert.channel === "internal" &&
+      wlPlans[0].alert.ownerId === "USR-OWNER" &&
+      wlPlans[0].alert.ref === "watch:DE:export:" + wlDay &&
+      wlPlans[0].outbox && wlPlans[0].outbox.channel === "internal" &&
+      wlPlans[0].outbox.to === "USR-OWNER" &&
+      wlPlans[0].outbox.key === wlPlans[0].key &&
+      JSON.stringify(wlPlans[0]).indexOf("@") === -1,
+      JSON.stringify(wlPlans).slice(0, 260));
+
+    const wlSame = Object.assign({}, wlMore, {
+      requests: wlMore.requests.concat([
+        { id: "REQ-W3", destCountry: "DE", path: "export", qty: 2 }
+      ]),
+      outbox: [{ id: "OUT-1", idempotencyKey: wlPlans[0].key, status: "queued" }]
+    });
+    const wlOnce = await wl.reading({ id: wlRow.id }, wlOwner, wlSame);
+    const wlOncePlans = Array.isArray(wlOnce.alerts) ? wlOnce.alerts : [];
+    const wlFailedRead = await wl.reading({ id: wlRow.id }, wlOwner,
+      Object.assign({}, wlSame, {
+        requests: wlSame.requests.concat([
+          { id: "REQ-W4", destCountry: "DE", path: "export", qty: 3 }
+        ]),
+        outbox: [{ id: "OUT-0", idempotencyKey: wlPlans[0].key, status: "failed" }]
+      }));
+    const wlFailedPlans = Array.isArray(wlFailedRead.alerts) ? wlFailedRead.alerts : [];
+    ok("each market is queued once on each day: the day's key already queued queues no second alert, and a failed row is not a queued one",
+      wlOnce.ok === true && wlOnce.updated === 1 && wlOncePlans.length === 0 &&
+      wlFailedRead.ok === true && wlFailedPlans.length === 1 &&
+      wlFailedPlans[0].key === wlPlans[0].key,
+      JSON.stringify([wlOncePlans.length, wlFailedPlans.length]).slice(0, 200));
+    const wlQuiet = await wl.reading({ id: wlRow.id }, wlOwner, wlSame);
+    ok("a reading with nothing new queues no alert",
+      wlQuiet.ok === true && Array.isArray(wlQuiet.alerts) && wlQuiet.alerts.length === 0,
+      JSON.stringify(wlQuiet.alerts).slice(0, 120));
+
+    stage = "the new gap";
+    const wlGapBase = {
+      parties: [{ id: "SUP-FR", kind: "supplier", status: "verified", country: "FR" }],
+      requests: [{ id: "REQ-FR", status: "received", product: "Pistachio kernels", qty: 4,
+        destCountry: "FR", path: "import" }],
+      listings: [{ id: "LST-FR", status: "published", country: "FR", path: "import",
+        product: "Pistachio kernels" }],
+      markets: [], outbox: []
+    };
+    const wlFr = await wl.add({ country: "FR", path: "import" }, wlOwner, wlGapBase);
+    const wlFrRead = await wl.reading({ id: wlFr.watch.id }, wlOwner,
+      Object.assign({}, wlGapBase, { listings: [] }));
+    const wlFrPlans = Array.isArray(wlFrRead.alerts) ? wlFrRead.alerts : [];
+    ok("a gap that appears in a watched market since the previous reading queues its alert too",
+      wlFr.ok === true && wlFr.watch.previous.gap === null &&
+      wlFrRead.ok === true && wlFrPlans.length === 1 &&
+      wlFrPlans[0].key === "WATCH:" + wl.dayOf(wlFrRead.at) + ":FR:import" &&
+      wlFrPlans[0].alert && wlFrPlans[0].alert.ref ===
+        "watch:FR:import:" + wl.dayOf(wlFrRead.at),
+      JSON.stringify(wlFrPlans).slice(0, 240));
+
+    stage = "the store and the route";
+    const wlStore = wlRead("server/store.js");
+    const wlIndex = wlRead("server/index.js");
+    ok("the reading in the store queues the alert and the outbox row in one change, and nothing is sent by it",
+      wlStore.indexOf("watchlist.alertOf(") > 0 &&
+      wlStore.indexOf("watchlist.outboxOf(") > 0 &&
+      wlStore.indexOf("outbox.queue(draft,") > 0 &&
+      wlStore.indexOf('applyAction(draft, Object.assign({ type: "alert-create" }') > 0 &&
+      wlStore.indexOf('action: "watch.alert"') > 0 &&
+      wlStore.indexOf('source: "watchlist"') > 0 &&
+      wlStore.indexOf("source.outbox = outboxRows()") > 0 &&
+      wlStore.indexOf("changeWith(") > 0 &&
+      wlIndex.indexOf("store.watchReading(wlShared)") > 0);
+    wl.forget();
+  } catch (err) {
+    ok("the watch alert rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

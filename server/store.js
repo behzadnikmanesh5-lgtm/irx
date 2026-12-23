@@ -2048,8 +2048,10 @@ async function repGapAlertsRun(input) {
    previous reading — with counts and written reasons and no identity. The
    registry is read as the internal reader (no private contact), the cases
    come from the document, the listings from the listings module and the
-   markets from the owner's registry; nothing is written except the list and
-   its audit line, and nothing is sent. ---- */
+   markets from the owner's registry. A reading that finds new demand or a
+   new gap queues an internal alert and an outbox row for the owner's account
+   in one change, once for each market on each day; nothing is sent, and the
+   rows wait in the outbox for the relay. ---- */
 async function watchSources() {
   const snap = snapshot();
   const registry = await parties.list({ role: "system" });
@@ -2087,10 +2089,59 @@ async function watchRemove(input) {
   return watchDone(await watchlist.remove(body, body.who || body));
 }
 
+/* The reading of the watch list and the alert it queues: when the reading
+   finds new demand or a new gap in a watched market, an internal alert and an
+   outbox row are queued for the owner's account in one change, once for each
+   market on each day — the key is the day and the market, and a row already
+   queued for that key is the same alert. The rows wait for the relay:
+   nothing is sent from here. */
 async function watchReading(input) {
   const body = input && typeof input === "object" ? input : {};
-  const source = await watchSources();
-  return watchDone(await watchlist.reading(body, body.who || body, source));
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    const source = await watchSources();
+    source.outbox = outboxRows();
+    const read = watchDone(await watchlist.reading(body, who, source));
+    if (!read.ok) return read;
+    const plans = Array.isArray(read.alerts) ? read.alerts : [];
+    const out = Object.assign({}, read, { alerts: [] });
+    if (!plans.length) return out;
+    const change = await changeWith(function (draft) {
+      const at = Date.now();
+      const made = [];
+      const audit = [];
+      plans.forEach(function (plan) {
+        const alertMade = applyAction(draft, Object.assign({ type: "alert-create" },
+          plan.alert));
+        if (!alertMade || alertMade.ok !== true) return;
+        const alertRow = (Array.isArray(draft.alerts) ? draft.alerts : []).filter(function (one) {
+          return one && one.id === alertMade.id;
+        })[0] || null;
+        if (alertRow) alertRow.ownerId = plan.accountId;
+        const queued = outbox.queue(draft, plan.outbox);
+        if (!queued || queued.ok !== true) return;
+        const outboxId = queued.entry ? String(queued.entry.id || "") : "";
+        made.push({ key: plan.key, day: plan.day, country: plan.country,
+          path: plan.path, accountId: plan.accountId, watchId: plan.watchId,
+          alertId: alertMade.id, outboxId: outboxId });
+        audit.push({ action: "watch.alert", recordTable: "alerts",
+          recordId: alertMade.id, source: "watchlist",
+          actor: String(who.id || "") || "owner",
+          role: String(who.role || "") || "owner",
+          after: { country: plan.country, path: plan.path, day: plan.day,
+            key: plan.key, accountId: plan.accountId },
+          note: "a watched market " + plan.country + "/" + plan.path +
+            " was queued for " + plan.accountId + " on " + plan.day });
+      });
+      return { ok: true, alerts: made, audit: audit };
+    });
+    if (!change.saved) {
+      return Object.assign(out, { alertError: (change.result && change.result.error) || "" });
+    }
+    return Object.assign(out, {
+      alerts: (change.result && change.result.alerts) || [],
+      audit: (read.audit || []).concat((change.result && change.result.audit) || []) });
+  });
 }
 
 /* ---- matching: which verified suppliers could serve one request, with the reasons.

@@ -29,6 +29,12 @@
      contact — only the country, the path, the counts and the reasons;
    - taking a market off needs its reason (two letters at least), and the
      reason is written in the audit line with the removal;
+   - a new reading that finds new demand or a new gap in a watched market
+     queues one internal alert and one outbox row on the allowed internal
+     channel for the owner's account, once for each market on each day — the
+     idempotency key is the day and the market — with no email, no phone and
+     no link in the words, and nothing is sent: the row waits in the outbox
+     for the relay;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -38,12 +44,17 @@ const rbac = require("./rbac.js");
 const taxonomy = require("./taxonomy.js");
 const requestRules = require("./request.js");
 const discovery = require("./discovery.js");
+const outbox = require("./outbox.js");
 
 const PREFIX = "irx:watch:";
 const PATHS = requestRules.PATHS;
 const COUNTRIES = /^[A-Z]{2}$/;
 const KEEP = 200;
 const REASON_MIN = 2;
+const CHANNEL = "internal";
+const LEVEL = "info";
+const KEY_PREFIX = "WATCH:";
+const PATH_FA = { domestic: "داخلی", export: "صادرات", import: "واردات", service: "خدمات" };
 const NOTE = "the local market watch list: a country and a trade path on the " +
   "watch list, and, for each market, the discovery engine's gap and the demand " +
   "that is new since the previous reading — with counts and written reasons and " +
@@ -262,6 +273,56 @@ function rowOf(record, sources) {
         missing: (prev.gap.missing || []).slice() } : null } };
 }
 
+/* The day of a reading on the UTC clock, written YYYY-MM-DD. */
+function dayOf(at) {
+  return new Date(Number(at) || nowMs()).toISOString().slice(0, 10);
+}
+
+/* One event, one key: the day and the market. A second reading of the same
+   market on the same day finds the same key, and the next day or another
+   market is another. */
+function keyOf(day, country, path) {
+  return (KEY_PREFIX + text(day, 10) + ":" + text(country, 60).toUpperCase() + ":" +
+    text(path, 20).toLowerCase()).slice(0, 64);
+}
+
+function refOf(row) {
+  return "watch:" + text(row && row.country, 60).toUpperCase() + ":" +
+    text(row && row.path, 20).toLowerCase() + ":" + text(row && row.day, 10);
+}
+
+/* The words of the alert: the country and the trade path of the market, and
+   nothing that reaches a person — no email, no phone, no link and no handle. */
+function wordsFor(row) {
+  const country = text(row && row.country, 60).toUpperCase() || "—";
+  const path = text(row && row.path, 20).toLowerCase();
+  const faPath = PATH_FA[path] || path;
+  const en = "A market on your watch list has something new: " + country + " / " + path +
+    ". New demand or a new gap was read there since the previous reading. " +
+    "The watch list is read on the command page.";
+  const fa = "بازاری در فهرست دیده‌بان شما تازه‌ای دارد: " + country + " / " + faPath +
+    ". تقاضای تازه یا شکاف تازه‌ای از زمان خوانش پیشین در آن خوانده شد. " +
+    "فهرست دیده‌بان در صفحهٔ فرمان خوانده می‌شود.";
+  return { fa: fa, en: en };
+}
+
+/* The notification of one market for the owner's account: internal, on the
+   account itself (`ownerId`), tied to its market and its day, and never a
+   contact in its words. */
+function alertOf(row) {
+  const words = wordsFor(row);
+  return { level: LEVEL, fa: words.fa, en: words.en, ref: refOf(row),
+    channel: CHANNEL, age: 0, done: false, ownerId: text(row && row.accountId, 80) };
+}
+
+/* The outbox row of one market: on the internal channel, to the owner's
+   account id — never an address — with the day's key and the alert's own words. */
+function outboxOf(row, at) {
+  const words = wordsFor(row);
+  return { channel: CHANNEL, to: text(row && row.accountId, 80), body: words.en,
+    key: text(row && row.key, 64), at: Number(at) || nowMs() };
+}
+
 /* The list every signed-in account reads: each market on the watch list with
    the engine's gap now, the demand that is new since the previous reading,
    the written reasons and the previous reading — newest first, and no
@@ -377,7 +438,10 @@ async function remove(input, who) {
 /* A new reading of the watch list, or of one market when an id is named: the
    reading of each market now is stored as its previous reading, and the audit
    line says whether the demand and the gap had changed since the one before.
-   An id that is not on the list is 404. */
+   A market whose reading finds new demand or a new gap is put in the plan of
+   the alerts — one per market on the day, unless the day's key is already in
+   the outbox — and the store queues each one as an internal alert and an
+   outbox row for the owner's account. An id that is not on the list is 404. */
 async function reading(input, who, sources) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -397,9 +461,28 @@ async function reading(input, who, sources) {
     if (!targets.length) return { ok: false, status: 404, error: "unknown watch: " + id };
   }
   const at = nowMs();
+  const day = dayOf(at);
+  const queuedRows = Array.isArray(sources && sources.outbox) ? sources.outbox : [];
   const ids = [];
   const audit = [];
+  const alerts = [];
   for (const record of targets) {
+    const plan = rowOf(record, sources);
+    const fresh = plan.new.cases > 0 || plan.new.qty > 0 || plan.gapNew === true;
+    if (fresh) {
+      const key = keyOf(day, record.country, record.path);
+      const twin = queuedRows.filter(function (one) {
+        return one && one.idempotencyKey === key &&
+          one.status !== "failed" && one.status !== "dead";
+      })[0] || null;
+      if (!twin) {
+        const piece = { key: key, day: day, country: record.country,
+          path: record.path, watchId: record.id,
+          accountId: text(actor.id, 80) || text(record.by, 80) || "owner" };
+        alerts.push(Object.assign({}, piece, {
+          alert: alertOf(piece), outbox: outboxOf(piece, at) }));
+      }
+    }
     const before = record.reading || { at: 0, cases: 0, qty: 0, gap: null };
     const next = baseline(sources, record.country, record.path, at);
     record.reading = next;
@@ -412,7 +495,7 @@ async function reading(input, who, sources) {
       note: "watch " + record.id + " read again: " + record.country + "/" + record.path }));
     await persist(record, audit[audit.length - 1]);
   }
-  return { ok: true, updated: ids.length, at: at, ids: ids,
+  return { ok: true, updated: ids.length, at: at, ids: ids, alerts: alerts,
     storage: mode(), audit: audit };
 }
 
@@ -427,6 +510,10 @@ module.exports = {
   COUNTRIES: COUNTRIES,
   KEEP: KEEP,
   REASON_MIN: REASON_MIN,
+  CHANNEL: CHANNEL,
+  LEVEL: LEVEL,
+  KEY_PREFIX: KEY_PREFIX,
+  PATH_FA: PATH_FA,
   NOTE: NOTE,
   mode: mode,
   attach: attach,
@@ -437,6 +524,12 @@ module.exports = {
   gapAt: gapAt,
   baseline: baseline,
   rowOf: rowOf,
+  dayOf: dayOf,
+  keyOf: keyOf,
+  refOf: refOf,
+  wordsFor: wordsFor,
+  alertOf: alertOf,
+  outboxOf: outboxOf,
   list: list,
   add: add,
   remove: remove,

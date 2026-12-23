@@ -1358,6 +1358,70 @@ async function collectionLedgerTest() {
       wlAfterRow.demand.cases === wlNewRow.demand.cases,
       JSON.stringify([wlReadBody.updated, wlAfterRow && wlAfterRow.new,
         wlAfterRow && wlAfterRow.demand]).slice(0, 200));
+    /* the watch alert: the reading above found new demand in DE/export and
+       queues an internal alert and an outbox row on the internal channel for
+       the owner's account — once for each market on the day, with the day's
+       own key, no contact in the words and nothing sent ---- */
+    const wlAlertDay = new Date().toISOString().slice(0, 10);
+    const wlAlertKey = "WATCH:" + wlAlertDay + ":DE:export";
+    const wlAlertRow = (wlReadBody.alerts || []).filter(function (one) {
+      return one && one.key === wlAlertKey;
+    })[0] || null;
+    const wlStateNow = await askC("/api/state", { headers: { cookie: cookie } });
+    const wlStateNowBody = dsvBody(wlStateNow) || {};
+    const wlAlertKept = ((wlStateNowBody.data && wlStateNowBody.data.alerts) || []).filter(function (one) {
+      return one && one.id === (wlAlertRow && wlAlertRow.alertId);
+    })[0] || null;
+    ok("the new reading queues an internal alert for the owner's account, tied to its market and day and with no contact in the words",
+      wlRead.status === 200 && Boolean(wlAlertRow) &&
+      String(wlAlertRow.alertId || "").indexOf("AL-") === 0 &&
+      String(wlAlertRow.outboxId || "").indexOf("OUT-") === 0 &&
+      wlAlertRow.accountId === wlAddWatch.by && wlAlertRow.country === "DE" &&
+      wlAlertRow.path === "export" && wlAlertRow.watchId === wlAddWatch.id &&
+      wlAlertDay.length === 10 &&
+      Boolean(wlAlertKept) && wlAlertKept.channel === "internal" &&
+      wlAlertKept.ownerId === wlAddWatch.by && wlAlertKept.done === false &&
+      wlAlertKept.ref === "watch:DE:export:" + wlAlertDay &&
+      String(wlAlertKept.en || "").indexOf("DE") >= 0 &&
+      String(wlAlertKept.fa || "").indexOf("DE") >= 0 &&
+      JSON.stringify(wlAlertKept).indexOf("@") === -1,
+      JSON.stringify([wlAlertRow, wlAlertKept]).slice(0, 240));
+    const wlOutboxGet = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wlOutboxBody = dsvBody(wlOutboxGet) || {};
+    const wlOutboxRow = (wlOutboxBody.rows || []).filter(function (one) {
+      return one && one.id === (wlAlertRow && wlAlertRow.outboxId);
+    })[0] || null;
+    ok("the outbox row waits on the internal channel for the owner's account with no contact in its words",
+      wlOutboxGet.status === 200 && Boolean(wlOutboxRow) &&
+      wlOutboxRow.channel === "internal" && wlOutboxRow.to === wlAddWatch.by &&
+      wlOutboxRow.status === "queued" &&
+      String(wlOutboxRow.body || "").indexOf("DE / export") >= 0 &&
+      String(wlOutboxRow.body || "").indexOf("@") === -1,
+      JSON.stringify(wlOutboxRow).slice(0, 200));
+    const wlSameCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 3, unit: "t",
+        path: "export", destCountry: "DE" }) });
+    const wlSameRead = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlAddWatch.id }) });
+    const wlSameBody = dsvBody(wlSameRead) || {};
+    const wlOutboxAgain = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wlOutboxAgainBody = dsvBody(wlOutboxAgain) || {};
+    const wlOutboxSame = (wlOutboxAgainBody.rows || []).filter(function (one) {
+      return one && one.channel === "internal" && one.to === wlAddWatch.by &&
+        String(one.body || "").indexOf("DE / export") >= 0;
+    });
+    const wlQuietRead = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlAddWatch.id }) });
+    const wlQuietBody = dsvBody(wlQuietRead) || {};
+    ok("each market is queued once on each day: a second new demand on the same day queues no second alert, and a reading with nothing new queues none",
+      wlSameCase.status === 200 && wlSameRead.status === 200 &&
+      wlSameBody.ok === true && wlSameBody.updated === 1 &&
+      Array.isArray(wlSameBody.alerts) && wlSameBody.alerts.length === 0 &&
+      wlOutboxSame.length === 1 &&
+      wlQuietRead.status === 200 && wlQuietBody.updated === 1 &&
+      Array.isArray(wlQuietBody.alerts) && wlQuietBody.alerts.length === 0,
+      JSON.stringify([wlSameBody.alerts && wlSameBody.alerts.length,
+        wlOutboxSame.length, wlQuietBody.alerts && wlQuietBody.alerts.length]).slice(0, 200));
     const wlReadUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "read", id: "WCH-NOPE" }) });
     const wlNoReason = await askC("/api/watchlist", { method: "POST", headers: owner,

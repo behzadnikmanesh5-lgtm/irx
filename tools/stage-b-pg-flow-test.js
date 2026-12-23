@@ -3213,6 +3213,73 @@ async function main() {
       JSON.stringify([pgR89NewCase.status, pgR89NewRow && pgR89NewRow.new,
         pgR89Read.body && pgR89Read.body.updated,
         pgR89AfterRow && pgR89AfterRow.new]).slice(0, 240));
+
+    /* ---- 12k2. The watch alert after the restart: the reading above found
+       new demand in DE/export and queued an internal alert and an outbox row
+       for the owner's account — the rows are in the database with the day's
+       own key, no contact in the words and nothing sent; a second new demand
+       in the same market on the same day is not queued again ---- */
+    const pgR90Day = new Date().toISOString().slice(0, 10);
+    const pgR90Key = "WATCH:" + pgR90Day + ":DE:export";
+    const pgR90Made = ((pgR89Read.body && pgR89Read.body.alerts) || []).filter(function (one) {
+      return one && one.key === pgR90Key;
+    })[0] || null;
+    const pgR90AlertRows = await pool.query(
+      "select id, level, ref, done from alerts where id = $1",
+      [String((pgR90Made && pgR90Made.alertId) || "")]);
+    const pgR90OutRows = await pool.query(
+      "select id, channel, to_ref, idempotency_key, body from outbox where idempotency_key = $1",
+      [pgR90Key]);
+    const pgR90OwnRows = await pool.query(
+      "select value from meta where key = $1",
+      ["irx:own:alerts:" + String((pgR90Made && pgR90Made.alertId) || "")]);
+    const pgR90State = await ask(port2, "/api/state", { headers: { cookie: owner2.cookie } });
+    const pgR90Alerts = (pgR90State.body && pgR90State.body.data &&
+      pgR90State.body.data.alerts) || [];
+    ok("pg-flow: the watch alert queues an internal alert and one outbox row for the owner's account after the restart, the rows are in the database, and nothing is sent",
+      pgR89Read.status === 200 && Boolean(pgR90Made) &&
+      String(pgR90Made.alertId || "").indexOf("AL-") === 0 &&
+      String(pgR90Made.outboxId || "").indexOf("OUT-") === 0 &&
+      pgR90Made.accountId === "USR-OWNER" && pgR90Made.country === "DE" &&
+      pgR90Made.path === "export" && pgR90Made.watchId === pgR89WatchId &&
+      pgR90AlertRows.rows.length === 1 &&
+      pgR90AlertRows.rows[0].level === "info" &&
+      pgR90AlertRows.rows[0].ref === "watch:DE:export:" + pgR90Day &&
+      pgR90AlertRows.rows[0].done === false &&
+      pgR90OwnRows.rows.length === 1 &&
+      String(pgR90OwnRows.rows[0].value).indexOf("USR-OWNER") >= 0 &&
+      pgR90OutRows.rows.length === 1 &&
+      pgR90OutRows.rows[0].channel === "internal" &&
+      pgR90OutRows.rows[0].to_ref === "USR-OWNER" &&
+      pgR90OutRows.rows[0].idempotency_key === pgR90Key &&
+      String(pgR90OutRows.rows[0].body || "").indexOf("DE / export") >= 0 &&
+      String(pgR90OutRows.rows[0].body || "").indexOf("@") === -1 &&
+      pgR90Alerts.some(function (one) {
+        return one && one.id === pgR90Made.alertId && one.channel === "internal" &&
+          one.ownerId === "USR-OWNER" && one.done === false;
+      }),
+      JSON.stringify([pgR90Made, pgR90AlertRows.rows.length, pgR90OutRows.rows.length,
+        pgR90OwnRows.rows.length]).slice(0, 240));
+    const pgR90Case = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: "export", destCountry: "DE" }) });
+    const pgR90Read = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "read", id: pgR89WatchId }) });
+    const pgR90OutAgain = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key = $1", [pgR90Key]);
+    const pgR90AlertAgain = await pool.query(
+      "select count(*)::int as n from alerts where ref = $1",
+      ["watch:DE:export:" + pgR90Day]);
+    ok("pg-flow: a second new demand in the watched market on the same day is not queued again — one alert and one outbox row for the market on the day",
+      pgR90Case.status === 200 && pgR90Read.status === 200 &&
+      pgR90Read.body.ok === true && pgR90Read.body.updated === 1 &&
+      Array.isArray(pgR90Read.body.alerts) && pgR90Read.body.alerts.length === 0 &&
+      pgR90OutAgain.rows[0].n === 1 && pgR90AlertAgain.rows[0].n === 1,
+      JSON.stringify([pgR90Case.status, pgR90Read.body && pgR90Read.body.alerts &&
+        pgR90Read.body.alerts.length, pgR90OutAgain.rows[0].n,
+        pgR90AlertAgain.rows[0].n]).slice(0, 240));
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,
