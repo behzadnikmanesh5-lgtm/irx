@@ -3025,6 +3025,166 @@ async function ownerListsTest() {
       JSON.stringify([rstRemoved.status, rstOfferOpen.status, rstCaseOpen.status,
         rstGone.body && rstGone.body.count, rstRemoveAgain.status]).slice(0, 160));
 
+    /* ---- round 83: the banners of the site. The owner records a banner with
+       its placement (the home page, the freight services or the air services),
+       the day it starts, the day it ends and the owner in the record; every
+       signed-in account reads the list; the public route shows only the
+       banners whose days include the day asked, only at their own placement,
+       and only their public words (no owner, no note). ---- */
+    const bnrAnon = await askL("/api/banners");
+    const bnrSalesBefore = await askL("/api/banners", { headers: { cookie: a.cookie } });
+    const bnrSalesPost = await askL("/api/banners", { method: "POST", headers: a,
+      body: JSON.stringify({ action: "create", title: "Sales banner", placement: "home",
+        starts: "2026-12-01", ends: "2026-12-31" }) });
+    const bnrBadPlace = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 83 bad place", placement: "roof",
+        starts: "2026-12-01", ends: "2026-12-31" }) });
+    const bnrBadTitle = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "ab", placement: "home",
+        starts: "2026-12-01", ends: "2026-12-31" }) });
+    const bnrBadDay = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 83 bad day", placement: "home",
+        starts: "2026-02-30", ends: "2026-12-31" }) });
+    const bnrBadOrder = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 83 bad order", placement: "home",
+        starts: "2026-12-31", ends: "2026-12-01" }) });
+    const bnrBadAction = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "edit", title: "Round 83 bad action",
+        placement: "home", starts: "2026-12-01", ends: "2026-12-31" }) });
+    const bnrNoId = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove" }) });
+    const bnrHome = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 83 home banner",
+        placement: "home", starts: "2026-12-01", ends: "2026-12-31",
+        note: "private note of the owner" }) });
+    const bnrHomeId = String((bnrHome.body && bnrHome.body.banner &&
+      bnrHome.body.banner.id) || "");
+    const bnrFreight = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 83 freight banner",
+        placement: "freight", starts: "2026-12-10", ends: "2026-12-20" }) });
+    const bnrFreightId = String((bnrFreight.body && bnrFreight.body.banner &&
+      bnrFreight.body.banner.id) || "");
+    const bnrAir = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Round 83 air banner",
+        placement: "air", starts: "2026-12-10", ends: "2026-12-20" }) });
+    const bnrAirId = String((bnrAir.body && bnrAir.body.banner &&
+      bnrAir.body.banner.id) || "");
+    ok("a banner is recorded by the owner only, with a placement, two real days and the owner in the record",
+      bnrAnon.status === 401 && bnrSalesBefore.status === 200 &&
+      bnrSalesBefore.body.count === 0 &&
+      bnrSalesPost.status === 403 && bnrSalesPost.body.permission === "state:read" &&
+      String(bnrSalesPost.body.error || "").indexOf("owner") > 0 &&
+      bnrBadPlace.status === 400 && bnrBadTitle.status === 400 &&
+      bnrBadDay.status === 400 && bnrBadOrder.status === 400 &&
+      bnrBadAction.status === 400 && bnrNoId.status === 400 &&
+      bnrHome.status === 200 && bnrHomeId.indexOf("BNR-") === 0 &&
+      bnrHome.body.banner.placement === "home" &&
+      bnrHome.body.banner.starts === "2026-12-01" &&
+      bnrHome.body.banner.ends === "2026-12-31" &&
+      bnrHome.body.banner.owner === "USR-OWNER" &&
+      bnrHome.body.banner.status === "active" &&
+      bnrHome.body.audit[0].action === "banner.create" &&
+      bnrHome.body.audit[0].recordTable === "banners" &&
+      bnrHome.body.audit[0].source === "banner" &&
+      bnrHome.body.audit[0].actor === "USR-OWNER" &&
+      bnrHome.body.audit[0].role === "owner" &&
+      bnrFreight.status === 200 && bnrAir.status === 200,
+      JSON.stringify([bnrAnon.status, bnrSalesPost.status, bnrBadPlace.status,
+        bnrHome.status, bnrHome.body && bnrHome.body.error]).slice(0, 240));
+
+    const bnrPublic = await askL("/api/public/banners?placement=home&day=2026-12-15");
+    const bnrBefore = await askL("/api/public/banners?placement=home&day=2026-11-30");
+    const bnrFirst = await askL("/api/public/banners?placement=home&day=2026-12-01");
+    const bnrLast = await askL("/api/public/banners?placement=home&day=2026-12-31");
+    const bnrAfter = await askL("/api/public/banners?placement=home&day=2027-01-01");
+    const bnrFreightRead = await askL("/api/public/banners?placement=freight&day=2026-12-15");
+    const bnrAirRead = await askL("/api/public/banners?placement=air&day=2026-12-15");
+    const bnrPublicToday = await askL("/api/public/banners?placement=home");
+    const bnrBadPlacement = await askL("/api/public/banners?placement=roof");
+    const bnrNoPlacement = await askL("/api/public/banners");
+    const bnrBadReadDay = await askL("/api/public/banners?placement=home&day=2026-02-30");
+    ok("the public banners show a banner only at its own placement and on the days its own window includes, and only its public words",
+      bnrPublic.status === 200 && bnrPublic.body.ok === true &&
+      bnrPublic.body.count === 1 && bnrPublic.body.items.length === 1 &&
+      bnrPublic.body.items[0].id === bnrHomeId &&
+      bnrPublic.body.items[0].title === "Round 83 home banner" &&
+      bnrPublic.body.items[0].placement === "home" &&
+      bnrPublic.body.filters.placement === "home" &&
+      bnrPublic.body.filters.day === "2026-12-15" &&
+      bnrPublic.text.indexOf("private note of the owner") === -1 &&
+      bnrPublic.text.indexOf("USR-OWNER") === -1 &&
+      bnrPublic.body.items.every(function (one) {
+        return Object.keys(one).sort().join(",") === "ends,id,placement,starts,title";
+      }) &&
+      bnrBefore.body.count === 0 && bnrFirst.body.count === 1 &&
+      bnrLast.body.count === 1 && bnrAfter.body.count === 0 &&
+      bnrFreightRead.status === 200 && bnrFreightRead.body.count === 1 &&
+      bnrFreightRead.body.items[0].title === "Round 83 freight banner" &&
+      bnrAirRead.status === 200 && bnrAirRead.body.count === 1 &&
+      bnrAirRead.body.items[0].title === "Round 83 air banner" &&
+      bnrPublicToday.status === 200 && bnrPublicToday.body.ok === true &&
+      bnrPublicToday.body.filters.day.indexOf("20") === 0 &&
+      bnrBadPlacement.status === 400 && bnrNoPlacement.status === 400 &&
+      bnrBadReadDay.status === 400,
+      JSON.stringify([bnrPublic.status, bnrPublic.body && bnrPublic.body.count,
+        bnrFreightRead.body && bnrFreightRead.body.count,
+        bnrAirRead.body && bnrAirRead.body.count, bnrBadPlacement.status,
+        bnrNoPlacement.status, bnrBadReadDay.status]).slice(0, 240));
+
+    const bnrListSales = await askL("/api/banners", { headers: { cookie: a.cookie } });
+    const bnrListAll = await askL("/api/banners?placement=home",
+      { headers: { cookie: owner.cookie } });
+    const bnrListBad = await askL("/api/banners?placement=roof",
+      { headers: { cookie: owner.cookie } });
+    const bnrAudit = await askL("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
+    const bnrTrail = (bnrAudit.body && bnrAudit.body.trail) || [];
+    ok("every signed-in account reads the banners, and the owner's recording of one is in the Audit trail",
+      bnrListSales.status === 200 && bnrListSales.body.ok === true &&
+      bnrListSales.body.count === 3 &&
+      bnrListSales.body.placements.join(",") === "home,freight,air" &&
+      bnrListAll.status === 200 && bnrListAll.body.count === 1 &&
+      bnrListAll.body.banners[0].id === bnrHomeId &&
+      bnrListBad.status === 400 &&
+      bnrTrail.some(function (one) {
+        return one && one.action === "banner.create" && one.recordId === bnrHomeId &&
+          one.table === "banners" && one.source === "banner" &&
+          one.actor === "USR-OWNER" && one.role === "owner";
+      }),
+      JSON.stringify([bnrListSales.status, bnrListSales.body && bnrListSales.body.count,
+        bnrListAll.body && bnrListAll.body.count, bnrListBad.status]).slice(0, 200));
+
+    const bnrSalesRemove = await askL("/api/banners", { method: "POST", headers: a,
+      body: JSON.stringify({ action: "remove", id: bnrHomeId }) });
+    const bnrUnknownRemove = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: "BNR-NOPE" }) });
+    const bnrRemoved = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: bnrHomeId }) });
+    const bnrRemovedAgain = await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: bnrHomeId }) });
+    const bnrGone = await askL("/api/public/banners?placement=home&day=2026-12-15");
+    const bnrLeft = await askL("/api/banners", { headers: { cookie: owner.cookie } });
+    const bnrAuditAfter = await askL("/api/audit?limit=200", { headers: { cookie: owner.cookie } });
+    const bnrTrailAfter = (bnrAuditAfter.body && bnrAuditAfter.body.trail) || [];
+    ok("only the owner takes a banner off, and a removed banner leaves the public list with its removal in the Audit trail",
+      bnrSalesRemove.status === 403 && bnrSalesRemove.body.permission === "state:read" &&
+      bnrUnknownRemove.status === 404 &&
+      bnrRemoved.status === 200 && bnrRemoved.body.id === bnrHomeId &&
+      bnrRemoved.body.audit[0].action === "banner.remove" &&
+      bnrRemovedAgain.status === 404 &&
+      bnrGone.status === 200 && bnrGone.body.count === 0 &&
+      bnrLeft.status === 200 && bnrLeft.body.count === 2 &&
+      bnrTrailAfter.some(function (one) {
+        return one && one.action === "banner.remove" && one.recordId === bnrHomeId &&
+          one.table === "banners" && one.source === "banner";
+      }),
+      JSON.stringify([bnrSalesRemove.status, bnrUnknownRemove.status, bnrRemoved.status,
+        bnrRemovedAgain.status, bnrGone.body && bnrGone.body.count,
+        bnrLeft.body && bnrLeft.body.count]).slice(0, 200));
+    await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: bnrFreightId }) });
+    await askL("/api/banners", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: bnrAirId }) });
+
     /* ---- round 73: the one party registry with its kinds (buyer, supplier,
        provider, forwarder) and the one taxonomy — country, category, product,
        activity — in the parties, the cases, the listings and the offers. A

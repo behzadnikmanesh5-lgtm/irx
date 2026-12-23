@@ -1967,6 +1967,78 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the banners of the site (server/banners.js): a banner at its placement
+     — the home page, the freight transport services or the air services — with
+     the day it starts, the day it ends and the owner who recorded it. Every
+     signed-in account reads the list; only the owner records a banner or takes
+     one off. The public read is a separate route without a session and shows
+     only the public words of a banner on the days its own window includes. ---- */
+  if (pathname === "/api/banners") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const bannerWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.bannerList({
+          placement: String(url.searchParams.get("placement") || "").trim(),
+          who: bannerWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the banners could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the banners could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let bannerBody = null;
+    try {
+      const rawBanner = await readBody(req);
+      bannerBody = rawBanner ? JSON.parse(rawBanner) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const bannerAction = String((bannerBody && bannerBody.action) || "create")
+      .trim().toLowerCase();
+    if (bannerAction !== "create" && bannerAction !== "remove") {
+      sendJSON(res, 400, { ok: false, error: "action must be create or remove" });
+      return;
+    }
+    if (bannerAction === "remove" && !(bannerBody && bannerBody.id)) {
+      sendJSON(res, 400, { ok: false, error: "a removal names the banner: id" });
+      return;
+    }
+    const bannerShared = Object.assign({}, bannerBody,
+      { action: bannerAction, who: bannerWho });
+    try {
+      const made = bannerAction === "remove" ? await store.bannerRemove(bannerShared)
+        : await store.bannerCreate(bannerShared);
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the banner could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the banner could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the brokerage boundary (server/broker.js): the platform's position, the
      data contract of the fields it never carries, and the one check a write goes
      through. GET reads the declaration; POST answers a payload with the rule it
@@ -4205,6 +4277,29 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the local market invitations could not be read:", err.message);
       sendJSON(res, 500, { ok: false, error: "the local market invitations could not be read" });
+    }
+    return;
+  }
+
+  /* ---- the public banners: a read without a session, by the placement the
+     visitor stands on (the home page, the freight transport services or the
+     air services), on the day asked (today, by default). Only the banners
+     whose own days include that day are answered, and only their allow-list
+     words — the id, the title, the placement, the start and the end day. ---- */
+  if (pathname === "/api/public/banners") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    try {
+      const shown = await store.bannerPublicRead({
+        placement: String(url.searchParams.get("placement") || "").trim(),
+        day: String(url.searchParams.get("day") || "").trim()
+      });
+      sendJSON(res, shown.ok ? 200 : (shown.status || 400), shown);
+    } catch (err) {
+      console.error("[irx] the public banners could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the public banners could not be read" });
     }
     return;
   }

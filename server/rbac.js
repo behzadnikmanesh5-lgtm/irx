@@ -252,6 +252,11 @@ const ROUTES = [
      settings of each; the module itself lets only the owner write. */
   ["GET", "/api/markets", "state:read"],
   ["POST", "/api/markets", "state:read"],
+  /* The banners of the site: every signed-in account reads the list; the
+     module itself lets only the owner record a banner or take one off. The
+     public list is a separate route without a session. */
+  ["GET", "/api/banners", "state:read"],
+  ["POST", "/api/banners", "state:read"],
   /* The country restrictions: every signed-in account reads the list; the
      module itself lets only the owner add or take a restriction off. */
   ["GET", "/api/restrictions", "state:read"],

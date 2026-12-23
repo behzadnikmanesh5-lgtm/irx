@@ -1383,6 +1383,34 @@ async function main() {
         pgR79Campaign.body && pgR79Campaign.body.error,
         pgR79Invite.body && pgR79Invite.body.error]).slice(0, 200));
 
+    /* The banners of the site are recorded before the restart too: one on the
+       home page and one in the air services, each with its own days and the
+       owner who recorded it. */
+    const pgR83Home = await ask(port1, "/api/banners", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "create", title: "PG flow home banner",
+        placement: "home", starts: "2026-12-01", ends: "2026-12-31",
+        note: "the banner before the restart" }) });
+    const pgR83HomeId = String((pgR83Home.body && pgR83Home.body.banner &&
+      pgR83Home.body.banner.id) || "");
+    const pgR83Air = await ask(port1, "/api/banners", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "create", title: "PG flow air banner",
+        placement: "air", starts: "2026-12-10", ends: "2026-12-20" }) });
+    const pgR83AirId = String((pgR83Air.body && pgR83Air.body.banner &&
+      pgR83Air.body.banner.id) || "");
+    ok("pg-flow: the banners of the home page and the air services are recorded before the restart with their own days",
+      pgR83Home.status === 200 && pgR83HomeId.indexOf("BNR-") === 0 &&
+      pgR83Home.body.banner.placement === "home" &&
+      pgR83Home.body.banner.starts === "2026-12-01" &&
+      pgR83Home.body.banner.ends === "2026-12-31" &&
+      pgR83Home.body.banner.owner === "USR-OWNER" &&
+      pgR83Air.status === 200 && pgR83AirId.indexOf("BNR-") === 0 &&
+      pgR83Air.body.banner.placement === "air",
+      JSON.stringify([pgR83Home.status, pgR83Air.status,
+        pgR83Home.body && pgR83Home.body.error,
+        pgR83Air.body && pgR83Air.body.error]).slice(0, 200));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -2832,6 +2860,63 @@ async function main() {
       }),
       JSON.stringify([pgR80Rows.rows.length, pgR80AuditRows.rows.length,
         pgR80AuditRows.rows.slice(0, 3)]).slice(0, 240));
+
+    /* ---- 12g. The banners of the site after the restart: the banner recorded
+       before the restart is read back from the database with its owner, the
+       public list shows it only at its own placement and on its own days, and
+       its public words carry no note; removing it leaves the public list and
+       is written in the audit table. ---- */
+    const pgR83List = await ask(port2, "/api/banners", { headers: { cookie: owner2.cookie } });
+    const pgR83Public = await ask(port2, "/api/public/banners?placement=home&day=2026-12-15");
+    const pgR83Before = await ask(port2, "/api/public/banners?placement=home&day=2026-11-30");
+    const pgR83AirRead = await ask(port2, "/api/public/banners?placement=air&day=2026-12-15");
+    const pgR83Rows = await pool.query(
+      "select key from meta where key like $1", ["irx:banner:%"]);
+    ok("pg-flow: a banner recorded before the restart is read back from the database, its public list keeps its placement and its days, and its public words carry no note",
+      pgR83List.status === 200 && pgR83List.body.ok === true &&
+      pgR83List.body.count === 2 &&
+      pgR83List.body.banners.some(function (one) {
+        return one.id === pgR83HomeId && one.placement === "home" &&
+          one.starts === "2026-12-01" && one.ends === "2026-12-31" &&
+          one.owner === "USR-OWNER" && one.status === "active" &&
+          one.note === "the banner before the restart";
+      }) &&
+      pgR83Public.status === 200 && pgR83Public.body.count === 1 &&
+      pgR83Public.body.items[0].id === pgR83HomeId &&
+      pgR83Public.body.items[0].title === "PG flow home banner" &&
+      pgR83Public.text.indexOf("the banner before the restart") === -1 &&
+      pgR83Public.text.indexOf("USR-OWNER") === -1 &&
+      pgR83Before.status === 200 && pgR83Before.body.count === 0 &&
+      pgR83AirRead.status === 200 && pgR83AirRead.body.count === 1 &&
+      pgR83AirRead.body.items[0].id === pgR83AirId &&
+      pgR83Rows.rows.some(function (row) { return row.key === "irx:banner:" + pgR83HomeId; }) &&
+      pgR83Rows.rows.some(function (row) { return row.key === "irx:banner:" + pgR83AirId; }),
+      JSON.stringify([pgR83List.status, pgR83List.body && pgR83List.body.count,
+        pgR83Public.body && pgR83Public.body.count, pgR83Before.body && pgR83Before.body.count,
+        pgR83AirRead.status, pgR83Rows.rows.length]).slice(0, 240));
+    const pgR83Removed = await ask(port2, "/api/banners", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "remove", id: pgR83HomeId }) });
+    const pgR83Gone = await ask(port2, "/api/public/banners?placement=home&day=2026-12-15");
+    const pgR83Audit = await pool.query(
+      "select action, record_table, actor, role, source, record_id from audit_event" +
+        " where action like $1", ["banner.%"]);
+    ok("pg-flow: the owner takes the banner off, it leaves the public list, and the recording and the removal are audit rows",
+      pgR83Removed.status === 200 && pgR83Removed.body.ok === true &&
+      pgR83Gone.status === 200 && pgR83Gone.body.count === 0 &&
+      pgR83Audit.rows.some(function (one) {
+        return one.action === "banner.create" && one.record_id === pgR83HomeId &&
+          one.record_table === "banners" && one.source === "banner" &&
+          one.actor === "USR-OWNER" && one.role === "owner";
+      }) &&
+      pgR83Audit.rows.some(function (one) {
+        return one.action === "banner.remove" && one.record_id === pgR83HomeId &&
+          one.record_table === "banners" && one.source === "banner";
+      }),
+      JSON.stringify([pgR83Removed.status, pgR83Gone.body && pgR83Gone.body.count,
+        pgR83Audit.rows.length]).slice(0, 200));
+    await ask(port2, "/api/banners", { method: "POST", headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "remove", id: pgR83AirId }) });
 
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(

@@ -10984,6 +10984,166 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- the banners of the site: a banner with its placement, the day it starts
+   and the day it ends and the owner who recorded it, shown on the home page and
+   the freight and air service categories (rows 141, 142 and 240) ---- */
+(function () {
+  try {
+    const banners = require("../server/banners.js");
+    ok("the banner placements are the home page, the freight services and the air services",
+      banners.PLACEMENTS.join(",") === "home,freight,air");
+    const sample = { id: "BNR-1", title: "Gulf freight lanes", placement: "freight",
+      starts: "2026-12-01", ends: "2026-12-31", owner: "USR-OWNER",
+      ownerRole: "owner", status: "active", note: "private note", created: 1000 };
+    const shown = banners.publicView(sample);
+    const shownText = JSON.stringify(shown);
+    ok("the public view of a banner names the title, the placement and the two days only: no owner, status or note",
+      shown.id === "BNR-1" && shown.title === "Gulf freight lanes" &&
+      shown.placement === "freight" && shown.starts === "2026-12-01" &&
+      shown.ends === "2026-12-31" &&
+      shownText.indexOf("USR-OWNER") === -1 &&
+      shownText.indexOf("private note") === -1 &&
+      shownText.indexOf("active") === -1 &&
+      Object.keys(shown).sort().join(",") === "ends,id,placement,starts,title");
+    const readFs = require("fs");
+    const nodePath = require("path");
+    const indexText = readFs.readFileSync(nodePath.join(__dirname, "..", "server", "index.js"), "utf8");
+    const storeText = readFs.readFileSync(nodePath.join(__dirname, "..", "server", "store.js"), "utf8");
+    const commandPage = readFs.readFileSync(nodePath.join(__dirname, "..", "irx-command.html"), "utf8");
+    const homePage = readFs.readFileSync(nodePath.join(__dirname, "..", "index.html"), "utf8");
+    const appText = readFs.readFileSync(nodePath.join(__dirname, "..", "app.js"), "utf8");
+    const rules = require("../server/rbac.js");
+    ok("the banners of the site are a route with its right, a public route, and the home page and the service categories show them",
+      rules.permissionFor("GET", "/api/banners") === "state:read" &&
+      rules.permissionFor("POST", "/api/banners") === "state:read" &&
+      rules.permissionFor("GET", "/api/public/banners") === "" &&
+      indexText.indexOf('pathname === "/api/banners"') > 0 &&
+      indexText.indexOf('pathname === "/api/public/banners"') > 0 &&
+      storeText.indexOf("bannerList: bannerList") > 0 &&
+      storeText.indexOf("bannerCreate: guarded(bannerCreate)") > 0 &&
+      storeText.indexOf("bannerRemove: guarded(bannerRemove)") > 0 &&
+      storeText.indexOf("bannerPublicRead: bannerPublicRead") > 0 &&
+      commandPage.indexOf('"/api/banners"') > 0 &&
+      commandPage.indexOf("VIEWS.banners") > 0 &&
+      commandPage.indexOf("data-room-act='bn-remove|") > 0 &&
+      commandPage.indexOf("id='bannerForm'") > 0 &&
+      homePage.indexOf('data-banner-placement="home"') > 0 &&
+      homePage.indexOf('data-banner-placement="freight"') > 0 &&
+      homePage.indexOf('data-banner-placement="air"') > 0 &&
+      appText.indexOf("/api/public/banners?placement=") > 0);
+  } catch (err) {
+    ok("the banner rules failed (" + err.message + ")", false);
+  }
+})();
+
+(async function () {
+  let where = "banner create";
+  try {
+    const banners = require("../server/banners.js");
+    banners.forget();
+    const owner = { role: "owner", id: "USR-OWNER" };
+    const sales = { role: "sales", id: "USR-BNR" };
+    const anon = { role: "", id: "" };
+    const badPlacement = await banners.create({ title: "A banner", placement: "roof",
+      starts: "2026-12-01", ends: "2026-12-10" }, owner);
+    const badTitle = await banners.create({ title: "ab", placement: "home",
+      starts: "2026-12-01", ends: "2026-12-10" }, owner);
+    const badStart = await banners.create({ title: "A banner", placement: "home",
+      starts: "2026-02-30", ends: "2026-12-10" }, owner);
+    const badEnd = await banners.create({ title: "A banner", placement: "home",
+      starts: "2026-12-01", ends: "2026-12-32" }, owner);
+    const badOrder = await banners.create({ title: "A banner", placement: "home",
+      starts: "2026-12-10", ends: "2026-12-01" }, owner);
+    const salesCreate = await banners.create({ title: "A banner", placement: "home",
+      starts: "2026-12-01", ends: "2026-12-10" }, sales);
+    const anonCreate = await banners.create({ title: "A banner", placement: "home",
+      starts: "2026-12-01", ends: "2026-12-10" }, anon);
+    const homeBanner = await banners.create({ title: "Home banner December", placement: "home",
+      starts: "2026-12-01", ends: "2026-12-31", note: "inside note" }, owner);
+    const homeId = String((homeBanner.banner && homeBanner.banner.id) || "");
+    const freightBanner = await banners.create({ title: "Freight lanes banner",
+      placement: "freight", starts: "2026-12-10", ends: "2026-12-20" }, owner);
+    const airBanner = await banners.create({ title: "Air cargo banner",
+      placement: "air", starts: "2026-12-10", ends: "2026-12-20" }, owner);
+    ok("a banner is recorded by the owner only, with a placement, two real days and an owner in the record",
+      badPlacement.status === 400 && badTitle.status === 400 &&
+      badStart.status === 400 && badEnd.status === 400 && badOrder.status === 400 &&
+      salesCreate.status === 403 && salesCreate.permission === "state:read" &&
+      anonCreate.status === 403 && homeBanner.ok === true &&
+      homeId.indexOf("BNR-") === 0 &&
+      homeBanner.banner.placement === "home" &&
+      homeBanner.banner.owner === "USR-OWNER" &&
+      homeBanner.banner.status === "active" &&
+      homeBanner.banner.starts === "2026-12-01" &&
+      homeBanner.banner.ends === "2026-12-31" &&
+      homeBanner.audit && homeBanner.audit[0].action === "banner.create" &&
+      homeBanner.audit[0].recordTable === "banners" &&
+      homeBanner.audit[0].actor === "USR-OWNER" &&
+      freightBanner.ok === true && airBanner.ok === true,
+      JSON.stringify([badPlacement.status, salesCreate.status, homeBanner.ok,
+        homeBanner.error]).slice(0, 200));
+
+    where = "banner public";
+    const before = await banners.publicRead({ placement: "home", day: "2026-11-30" });
+    const firstDay = await banners.publicRead({ placement: "home", day: "2026-12-01" });
+    const inside = await banners.publicRead({ placement: "home", day: "2026-12-15" });
+    const lastDay = await banners.publicRead({ placement: "home", day: "2026-12-31" });
+    const after = await banners.publicRead({ placement: "home", day: "2027-01-01" });
+    const freightBefore = await banners.publicRead({ placement: "freight", day: "2026-12-09" });
+    const freightIn = await banners.publicRead({ placement: "freight", day: "2026-12-15" });
+    const airIn = await banners.publicRead({ placement: "air", day: "2026-12-15" });
+    const badRead = await banners.publicRead({ placement: "roof", day: "2026-12-15" });
+    const badDay = await banners.publicRead({ placement: "home", day: "2026-02-30" });
+    const badNoPlacement = await banners.publicRead({});
+    const publicText = JSON.stringify(inside);
+    ok("the public read shows a banner only at its own placement and on the days its own window includes, and only its public words",
+      before.ok === true && before.count === 0 &&
+      firstDay.count === 1 && firstDay.items[0].id === homeId &&
+      inside.count === 1 && inside.items[0].title === "Home banner December" &&
+      lastDay.count === 1 && after.count === 0 &&
+      freightBefore.count === 0 && freightIn.count === 1 &&
+      freightIn.items[0].title === "Freight lanes banner" &&
+      airIn.count === 1 && airIn.items[0].title === "Air cargo banner" &&
+      inside.items.every(function (one) {
+        return Object.keys(one).sort().join(",") === "ends,id,placement,starts,title";
+      }) &&
+      publicText.indexOf("USR-OWNER") === -1 && publicText.indexOf("inside note") === -1 &&
+      inside.filters.placement === "home" && inside.filters.day === "2026-12-15" &&
+      badRead.status === 400 && badDay.status === 400 && badNoPlacement.status === 400,
+      JSON.stringify([inside.count, freightIn.count, airIn.count, badRead.status]).slice(0, 200));
+
+    where = "banner list and remove";
+    const anonList = await banners.list({}, anon);
+    const salesList = await banners.list({}, sales);
+    const ownerList = await banners.list({}, owner);
+    const homeList = await banners.list({ placement: "home" }, owner);
+    const badList = await banners.list({ placement: "roof" }, owner);
+    const salesRemove = await banners.remove({ id: homeId }, sales);
+    const unknownRemove = await banners.remove({ id: "BNR-NOPE" }, owner);
+    const removed = await banners.remove({ id: homeId }, owner);
+    const removedAgain = await banners.remove({ id: homeId }, owner);
+    const afterRemove = await banners.publicRead({ placement: "home", day: "2026-12-15" });
+    const removedList = await banners.list({}, owner);
+    ok("every signed-in account reads the banners, only the owner takes one off, and a removed banner leaves the public list",
+      anonList.status === 403 && salesList.ok === true && salesList.count === 3 &&
+      ownerList.ok === true && ownerList.count === 3 &&
+      ownerList.placements.join(",") === "home,freight,air" &&
+      homeList.ok === true && homeList.count === 1 &&
+      badList.status === 400 &&
+      salesRemove.status === 403 && unknownRemove.status === 404 &&
+      removed.ok === true && removed.id === homeId &&
+      removed.audit && removed.audit[0].action === "banner.remove" &&
+      removedAgain.status === 404 &&
+      afterRemove.count === 0 && removedList.count === 2 &&
+      removedList.banners.every(function (one) { return one.id !== homeId; }),
+      JSON.stringify([salesList.count, ownerList.count, salesRemove.status,
+        removed.status, removedAgain.status, afterRemove.count]).slice(0, 240));
+    banners.forget();
+  } catch (err) {
+    ok("the banner rules failed at " + where + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

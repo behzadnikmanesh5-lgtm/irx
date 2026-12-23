@@ -2111,7 +2111,7 @@ const COMMAND_VIEWS = ["mngTools", "dashboard", "today", "map", "aiStatus", "dea
   "logistics", "services", "risk", "contracts", "negotiations", "disclosure",
   "documents", "inbox", "messaging", "contacts", "tickets", "emailMgmt",
   "notifications", "tasks", "notes", "followup", "products", "listings", "paths",
-  "market", "globalResearch", "opportunities", "competitors", "priceIntel",
+  "market", "banners", "globalResearch", "opportunities", "competitors", "priceIntel",
   "tradeData", "users", "finance", "collections", "exportCost", "reports",
   "analytics", "repStatus", "audit", "ai", "discovery", "aiFinder", "growthEngine",
   "aiResearch", "aiAutomation", "knowledge", "settings", "integrations",
@@ -2847,6 +2847,108 @@ async function repsScenario(page, viewport, ownerCookie) {
     stray.length === 0, stray.join(" | ").slice(0, 320));
 }
 
+/* The banners of the site in the real browser: the owner records a banner at
+   the home page, one in the freight services and one in the air services on the
+   command page, and the home page shows each one at its own place only — the
+   home banner on the home page and the freight and air banners in their own
+   service categories — with the public words alone and no note. A banner whose
+   days are over and one whose days have not come are not shown; the page fits
+   the screen and its console is clean. */
+async function bannersScenario(page, viewport) {
+  const label = "banners/" + viewport.name;
+  const suffix = viewport.name;
+  const dayAt = function (offset) {
+    return new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  };
+  const from = dayAt(-2);
+  const to = dayAt(2);
+  const titles = { home: "Browser Home Banner " + suffix,
+    freight: "Browser Freight Banner " + suffix, air: "Browser Air Banner " + suffix,
+    past: "Browser Past Banner " + suffix, later: "Browser Later Banner " + suffix };
+  page.errors.length = 0;
+  const opened = await page.goto("/irx-command.html");
+  ok(label + ": the command page loads so the owner can record a banner",
+    opened && await page.waitFor("document.getElementById('p') !== null", 8000));
+  await wait(150);
+  page.errors.length = 0;
+  await page.setValue("#p", OWNER_PASS);
+  await page.submit("#f");
+  const signed = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
+  ok(label + ": the owner signs in before the banner checks", signed);
+  if (!signed) return;
+  await page.ev("location.hash = '#/banners'");
+  const bannersShown = await page.waitFor("document.getElementById('bannerForm') !== null && " +
+    "document.getElementById('bnTitle') !== null && " +
+    "document.getElementById('bnPlacement') !== null && " +
+    "document.getElementById('bnStarts') !== null && " +
+    "document.getElementById('bnEnds') !== null && " +
+    "document.querySelectorAll('#view h1').length >= 1", 10000);
+  ok(label + ": the command page opens the banners view with its form and its title",
+    bannersShown);
+  if (!bannersShown) return;
+  const createBanner = async function (title, placement, starts, ends) {
+    await page.setValue("#bnTitle", title);
+    await page.setValue("#bnPlacement", placement);
+    await page.setValue("#bnStarts", starts);
+    await page.setValue("#bnEnds", ends);
+    await page.setValue("#bnNote", "private note " + suffix);
+    await page.click("#bannerForm button[type='submit']");
+    return page.waitFor("(function(){var v=document.getElementById('view');" +
+      "return Boolean(v)&&String(v.textContent||'').indexOf(" + JSON.stringify(title) + ")>=0;})()", 10000);
+  };
+  const madeHome = await createBanner(titles.home, "home", from, to);
+  ok(label + ": the owner records a home page banner in the command page", madeHome);
+  const madeFreight = await createBanner(titles.freight, "freight", from, to);
+  const madeAir = await createBanner(titles.air, "air", from, to);
+  ok(label + ": the owner records a freight services banner and an air services banner",
+    madeFreight && madeAir);
+  const madePast = await createBanner(titles.past, "home", dayAt(-20), dayAt(-10));
+  const madeLater = await createBanner(titles.later, "air", dayAt(10), dayAt(20));
+  ok(label + ": the owner records a banner whose days are over and one whose days have not come",
+    madePast && madeLater);
+  await page.goto("/");
+  const homeShown = await page.waitFor("(function(){var b=document.getElementById('adverts');" +
+    "if(!b||b.hidden)return false;" +
+    "var t=String(b.textContent||'');" +
+    "return t.indexOf(" + JSON.stringify(titles.home) + ")>=0&&" +
+    "t.indexOf(" + JSON.stringify(titles.freight) + ")===-1&&" +
+    "t.indexOf(" + JSON.stringify(titles.air) + ")===-1&&" +
+    "t.indexOf(" + JSON.stringify(titles.past) + ")===-1;})()", 10000);
+  ok(label + ": the home page shows the home banner alone, never the freight, the air or the past one",
+    homeShown);
+  const catsShown = await page.waitFor("(function(){var f=document.querySelector('[data-banner-cat=\"freight\"]');" +
+    "var a=document.querySelector('[data-banner-cat=\"air\"]');" +
+    "if(!f||f.hidden||!a||a.hidden)return false;" +
+    "var ft=String(f.textContent||''),at=String(a.textContent||'');" +
+    "return ft.indexOf(" + JSON.stringify(titles.freight) + ")>=0&&" +
+    "ft.indexOf(" + JSON.stringify(titles.home) + ")===-1&&" +
+    "at.indexOf(" + JSON.stringify(titles.air) + ")>=0&&" +
+    "at.indexOf(" + JSON.stringify(titles.later) + ")===-1;})()", 10000);
+  ok(label + ": the freight and air service categories show their own banners alone, never the home banner or a future one",
+    catsShown);
+  const pruned = await page.ev("(function(){var b=document.body;" +
+    "var t=String(b?b.textContent:'');" +
+    "var band=document.getElementById('adverts');" +
+    "return {past:t.indexOf(" + JSON.stringify(titles.past) + ")," +
+    "later:t.indexOf(" + JSON.stringify(titles.later) + ")," +
+    "note:t.indexOf('private note " + suffix + "')," +
+    "adverts:document.querySelectorAll('.advert-label').length," +
+    "home:band?band.querySelectorAll('.advert').length:0," +
+    "width:document.documentElement.scrollWidth,bodyW:b?b.scrollWidth:0,inner:window.innerWidth};})()");
+  ok(label + ": a past banner, a banner not yet started and the private note are nowhere on the home page, and the page fits the screen",
+    pruned && pruned.past === -1 && pruned.later === -1 && pruned.note === -1 &&
+    pruned.adverts >= 3 && pruned.home >= 1 &&
+    pruned.width <= pruned.inner + 1 && pruned.bodyW <= pruned.inner + 1,
+    JSON.stringify(pruned).slice(0, 240));
+  await page.shot("banners-home-" + viewport.name);
+  const stray = page.errors.filter(function (one) {
+    return one.indexOf("migration-status") === -1;
+  });
+  ok(label + ": no console error and no uncaught exception on the banner pages",
+    stray.length === 0, stray.join(" | ").slice(0, 320));
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -3076,6 +3178,10 @@ async function main() {
       try {
         await repsScenario(pageEleven, viewport, ownerCookie);
       } finally { await pageEleven.dispose(); }
+      const pageTwelve = await openPage(cdp, viewport);
+      try {
+        await bannersScenario(pageTwelve, viewport);
+      } finally { await pageTwelve.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();

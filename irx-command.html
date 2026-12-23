@@ -1231,6 +1231,19 @@
     mktRemove: "Remove", mktNone: "No market is loaded yet.",
     mktOwnerOnly: "Only the owner manages a market.",
     mktYes: "active", mktNo: "closed",
+    gMarketing: "Marketing",
+    banners: "Banners",
+    bannerHint: "A banner at one placement of the site — the home page, the freight transport services or the air services — with the day it starts and the day it ends. Only the owner records a banner or takes one off; every signed-in account reads the list. The public site shows a banner only on the days its own window includes, and only its public words: no owner and no note.",
+    bannerLoad: "Load the banners", bannerTitleL: "Banner text",
+    bannerPlacement: "Placement", bannerStarts: "Start day (YYYY-MM-DD)",
+    bannerEnds: "End day (YYYY-MM-DD)", bannerNote: "Note (private)",
+    bannerSave: "Record the banner", bannerRemove: "Remove",
+    bannerNone: "No banner is loaded yet.",
+    bannerOwnerOnly: "Only the owner records or takes off a banner.",
+    bannerActive: "shown", bannerRemoved: "removed",
+    bannerDays: "Days", bannerOwner: "Owner",
+    placementHome: "Home page", placementFreight: "Freight transport services",
+    placementAir: "Air services",
     ticketHint: "One ticket of one person, its thread and its closing. A complaint or a dispute keeps the deal it is about; a closed ticket takes no reply.",
     ticketLoad: "Load the tickets", ticketCreate: "Open a ticket", ticketSubject: "Subject",
     ticketKind: "Kind", ticketPriority: "Priority", ticketDeal: "Deal id (optional)",
@@ -1323,6 +1336,19 @@
     mktRemove: "برداشتن", mktNone: "هنوز بازاری خوانده نشده.",
     mktOwnerOnly: "فقط مالک بازار را مدیریت می‌کند.",
     mktYes: "فعال", mktNo: "بسته",
+    gMarketing: "بازاریابی",
+    banners: "بنرها",
+    bannerHint: "بنر در یک جایگاه از سایت — صفحهٔ اصلی، خدمات حمل و نقل یا خدمات هوایی — با روز شروع و روز پایان. فقط مالک بنر را ثبت یا برمی‌دارد؛ هر حساب واردشده فهرست را می‌خواند. سایت عمومی بنر را فقط در روزهای پنجرهٔ خودش و فقط با واژه‌های عمومی نشان می‌دهد: بی‌مالک و بی‌یادداشت.",
+    bannerLoad: "خواندن بنرها", bannerTitleL: "متن بنر",
+    bannerPlacement: "جایگاه", bannerStarts: "روز شروع (YYYY-MM-DD)",
+    bannerEnds: "روز پایان (YYYY-MM-DD)", bannerNote: "یادداشت (خصوصی)",
+    bannerSave: "ثبت بنر", bannerRemove: "برداشتن",
+    bannerNone: "هنوز بنری خوانده نشده.",
+    bannerOwnerOnly: "فقط مالک بنر را ثبت یا برمی‌دارد.",
+    bannerActive: "نمایش", bannerRemoved: "برداشته‌شده",
+    bannerDays: "روزها", bannerOwner: "مالک",
+    placementHome: "صفحهٔ اصلی", placementFreight: "خدمات حمل و نقل",
+    placementAir: "خدمات هوایی",
     ticketHint: "یک تیکت از یک شخص، رشتهٔ آن و بستنش. شکایت یا اختلاف معامله‌ای را که دربارهٔ آن است نگه می‌دارد؛ تیکت بسته پاسخ نمی‌پذیرد.",
     ticketLoad: "خواندن تیکت‌ها", ticketCreate: "باز کردن تیکت", ticketSubject: "موضوع",
     ticketKind: "نوع", ticketPriority: "اولویت", ticketDeal: "شناسهٔ معامله (اختیاری)",
@@ -2148,6 +2174,7 @@
     ["gTasks", [["tasks", 0], ["notes", 0], ["followup", 0]]],
     ["gProduct", [["products", 0], ["listings", 0], ["paths", 0], ["market", 0], ["globalResearch", 4],
       ["opportunities", 0], ["competitors", 4], ["priceIntel", 4], ["tradeData", 4]]],
+    ["gMarketing", [["banners", 0]]],
     ["gRegions", [["users", 0]]],
     ["gFinance", [["finance", 0], ["collections", 0], ["exportCost", 0]]],
     ["gReports", [["reports", 0], ["analytics", 0], ["repStatus", 0], ["audit", 0]]],
@@ -2173,6 +2200,7 @@
     settings: "<circle cx='12' cy='12' r='3'/><path d='M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'/>",
     inbox: "<path d='M3 13l3-8h12l3 8v6H3z'/><path d='M3 13h5l1 3h6l1-3h5'/>",
     repStatus: "<circle cx='9' cy='8' r='3'/><path d='M3 20c0-3 3-5 6-5s6 2 6 5'/><path d='M17 9l2 2 3-4'/>",
+    banners: "<path d='M5 4h14v15l-7-4-7 4z'/><path d='M9 8h6'/>",
     tools: "<path d='M4 7h16v12H4z'/><path d='M9 7V5h6v2'/><path d='M4 12h16'/>",
     analytics: "<path d='M4 18l5-6 4 3 6-8'/><path d='M4 20h16'/>",
     mngTools: "<rect x='3' y='3' width='7' height='7' rx='1.6'/><rect x='14' y='3' width='7' height='7' rx='1.6'/><rect x='3' y='14' width='7' height='7' rx='1.6'/><rect x='14' y='14' width='7' height='7' rx='1.6'/>",
@@ -6792,6 +6820,60 @@
       (out || "<p class='mut'>" + esc(t("repStatusLoad")) + "</p>") + "</div></section>";
   };
 
+  /* The banners of the site: a banner at one placement — the home page, the
+     freight transport services or the air services — with the day it starts
+     and the day it ends, recorded by the owner (server/banners.js,
+     /api/banners). The server decides who may write and which days a banner is
+     shown on; the page only sends what was typed and shows the list it was
+     given. */
+  VIEWS.banners = function () {
+    var d = ROOM.data.banners;
+    var mayWrite = Boolean(state.server && state.server.role === "owner");
+    var placementLabel = function (key) {
+      var name = String(key || "");
+      return t("placement" + name.charAt(0).toUpperCase() + name.slice(1));
+    };
+    var rows = "";
+    if (d && Array.isArray(d.banners)) {
+      rows = d.banners.map(function (one) {
+        var on = one.status === "active";
+        return "<tr><td><b>" + esc(one.title) + "</b><br><small>" + esc(one.id) +
+          "</small></td><td>" + esc(placementLabel(one.placement)) + "</td><td>" +
+          esc(one.starts) + " → " + esc(one.ends) + "</td><td><span class='tag " +
+          (on ? "good" : "warn") + "'>" + esc(on ? t("bannerActive") : t("bannerRemoved")) +
+          "</span></td><td>" + esc(one.owner || "") + "</td><td>" +
+          (mayWrite && on ? "<button class='btn mini' type='button' data-room-act='bn-remove|" +
+            esc(one.id) + "'>" + esc(t("bannerRemove")) + "</button>" : "") +
+          "</td></tr>";
+      }).join("");
+    }
+    return pageHead("banners") +
+      "<p class='mut'>" + esc(t("bannerHint")) + "</p>" + roomNote("banners") +
+      "<section class='panel'><div class='head'><h2>" + esc(t("banners")) + "</h2>" +
+      roomLoadButton("bn-load", "bannerLoad") + "</div>" +
+      (mayWrite ? "" : "<p class='mut'>" + esc(t("bannerOwnerOnly")) + "</p>") +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("bannerTitleL")) + "</th><th>" + esc(t("bannerPlacement")) + "</th><th>" +
+      esc(t("bannerDays")) + "</th><th>" + esc(t("status")) + "</th><th>" +
+      esc(t("bannerOwner")) + "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='6'><div class='empty'>" + esc(t("bannerNone")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      (mayWrite
+        ? "<form id='bannerForm' class='calcgrid'>" +
+          roomField("bnTitle", "bannerTitleL") +
+          "<label class='field'><span>" + esc(t("bannerPlacement")) +
+          "</span><select id='bnPlacement'>" +
+          ["home", "freight", "air"].map(function (one) {
+            return "<option value='" + one + "'>" + esc(placementLabel(one)) + "</option>";
+          }).join("") + "</select></label>" +
+          roomField("bnStarts", "bannerStarts") +
+          roomField("bnEnds", "bannerEnds") +
+          roomField("bnNote", "bannerNote") +
+          "<div class='actions'><button class='btn gold' type='submit'>" +
+          esc(t("bannerSave")) + "</button></div></form>"
+        : "") + "</section>";
+  };
+
   VIEWS.documents = function () {
     var d = ROOM.data.documents;
     var rows = "";
@@ -7617,6 +7699,12 @@
   function roomClick(act) {
     if (act === "held-load") { roomLoad("held", heldUrl()); return; }
     if (act === "mkt-load") { roomLoad("markets", "/api/markets"); return; }
+    if (act === "bn-load") { roomLoad("banners", "/api/banners"); return; }
+    if (String(act || "").indexOf("bn-remove|") === 0) {
+      roomSend("banners", "/api/banners", { action: "remove", id: act.split("|")[1] },
+        "/api/banners");
+      return;
+    }
     if (String(act || "").indexOf("mkt-toggle|") === 0) {
       roomSend("markets", "/api/markets", { action: "toggle", id: act.split("|")[1] },
         "/api/markets");
@@ -8350,6 +8438,14 @@
         note: ledgerValue("mktNoteIn") };
       if (mktId) mktBody.id = mktId;
       roomSend("markets", "/api/markets", mktBody, "/api/markets");
+    });
+    var bannerForm = document.getElementById("bannerForm");
+    if (bannerForm) bannerForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("banners", "/api/banners", { action: "create",
+        title: ledgerValue("bnTitle"), placement: ledgerValue("bnPlacement"),
+        starts: ledgerValue("bnStarts"), ends: ledgerValue("bnEnds"),
+        note: ledgerValue("bnNote") }, "/api/banners");
     });
     var heldForm = document.getElementById("heldFilterForm");
     if (heldForm) heldForm.addEventListener("submit", function (event) {

@@ -348,11 +348,60 @@ function setupForm() {
   });
 }
 
+/* The banners the owner recorded for a placement of this page: the home page
+   or one of the two service categories — the freight transport services and
+   the air services. The public route answers only the banners whose own days
+   include today, and only their public words. A banner never blocks the page:
+   a banner that cannot be read leaves its place empty. */
+function bannerElement(item) {
+  const node = document.createElement("p");
+  node.className = "advert";
+  const label = document.createElement("span");
+  label.className = "advert-label";
+  label.textContent = "Advertisement";
+  const words = document.createElement("strong");
+  words.textContent = item.title;
+  node.append(label, words);
+  return node;
+}
+
+async function loadBanners() {
+  const slots = Array.from(document.querySelectorAll("[data-banner-placement]"));
+  for (const slot of slots) {
+    const placement = slot.getAttribute("data-banner-placement") || "";
+    if (!placement) continue;
+    try {
+      const response = await fetch(
+        `/api/public/banners?placement=${encodeURIComponent(placement)}`);
+      if (!response.ok) continue;
+      const data = await response.json();
+      const items = data && data.ok && Array.isArray(data.items) ? data.items : [];
+      slot.innerHTML = "";
+      items.forEach((item) => {
+        if (!item || !has(item.title)) return;
+        slot.appendChild(bannerElement(item));
+      });
+      slot.hidden = items.length === 0;
+    } catch (err) {
+      /* A banner never blocks the page. */
+    }
+  }
+  document.querySelectorAll("[data-banner-cat]").forEach((category) => {
+    const slot = category.querySelector("[data-banner-placement]");
+    category.hidden = !slot || slot.hidden;
+  });
+  document.querySelectorAll("[data-banner-band]").forEach((band) => {
+    const bandSlots = Array.from(band.querySelectorAll("[data-banner-placement]"));
+    band.hidden = bandSlots.every((slot) => slot.hidden);
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   renderContact();
   renderProducts("all");
   setupFilters();
   setupNav();
+  loadBanners();
   if (!mountEmbeddedForm()) {
     setupForm();
   }

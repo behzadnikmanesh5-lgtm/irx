@@ -1067,3 +1067,72 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 }
 
 .card-img img { filter: saturate(1.03) contrast(1.02); }
+
+
+
+/* ---------------- banner ads ---------------- */
+
+.adverts-band {
+  border-top: 1px solid var(--hairline);
+  background: var(--tint);
+}
+
+.adverts-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: clamp(20px, 4vw, 32px) 22px;
+}
+
+.adverts-heading {
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin: 0 0 12px;
+}
+
+.adverts-row { display: grid; gap: 12px; }
+
+.advert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--hairline);
+  border-inline-start: 3px solid var(--gold);
+  border-radius: 12px;
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+
+.advert-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.advert strong { font-weight: 600; font-size: 0.98rem; color: var(--ink); }
+
+.service-banners { grid-column: 1 / -1; display: grid; gap: 16px; margin-top: 6px; }
+
+.service-category {
+  padding: 16px 18px;
+  border: 1px solid rgba(201, 164, 92, 0.26);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.service-category-title {
+  font-family: var(--display);
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+  color: rgba(201, 164, 92, 0.9);
+  margin: 0 0 10px;
+}
+
+.service-category .advert { background: rgba(8, 24, 42, 0.9); color: #f2efe7; border-color: rgba(201, 164, 92, 0.3); }
+.service-category .advert strong { color: #fbf9f4; }

@@ -47,6 +47,7 @@ const catalogue = require("./catalogue.js");
 const analytics = require("./analytics.js");
 const repstatus = require("./repstatus.js");
 const repmarketing = require("./repmarketing.js");
+const banners = require("./banners.js");
 const readiness = require("./readiness.js");
 const usage = require("./aiusage.js");
 const rbac = require("./rbac.js");
@@ -245,6 +246,8 @@ async function init() {
       await markets.attach(pool);
       /* The owner's country restrictions and the refusal they carry. */
       await restrictions.attach(pool);
+      /* The banner ads of the site: a placement, its own days and its owner. */
+      await banners.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -335,6 +338,7 @@ async function init() {
   if (!pool) await expenses.attach(null);
   if (!pool) await markets.attach(null);
   if (!pool) await restrictions.attach(null);
+  if (!pool) await banners.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1443,6 +1447,41 @@ async function repMarketingInvite(input) {
 async function repMarketingPublic(input) {
   const body = input && typeof input === "object" ? input : {};
   return repmarketing.publicRead(body);
+}
+
+/* ---- the banners of the site (server/banners.js): a banner with its
+   placement, its own start and end day and the owner who recorded it. The audit
+   lines go into this process's trail when there is no database, and into
+   `audit_event` in the same transaction with the record when there is. Only
+   the owner records or takes one off; the public read carries the public
+   words alone. ---- */
+function bannerDone(made) {
+  if (made && Array.isArray(made.audit) && !pool) {
+    remember_audit(made.audit.map(function (line) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, line);
+    }));
+  }
+  return made;
+}
+
+async function bannerList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return bannerDone(await banners.list(body, body.who || body));
+}
+
+async function bannerCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return bannerDone(await banners.create(body, body.who || body));
+}
+
+async function bannerRemove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return bannerDone(await banners.remove(body, body.who || body));
+}
+
+async function bannerPublicRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return banners.publicRead(body);
 }
 
 /* ---- the service requests: a quote asked of a provider, approved by a person,
@@ -3250,6 +3289,10 @@ module.exports = {
   repMarketingCost: guarded(repMarketingCost),
   repMarketingInvite: guarded(repMarketingInvite),
   repMarketingPublic: repMarketingPublic,
+  bannerList: bannerList,
+  bannerCreate: guarded(bannerCreate),
+  bannerRemove: guarded(bannerRemove),
+  bannerPublicRead: bannerPublicRead,
   serviceList: serviceList,
   serviceCreate: guarded(serviceCreate),
   serviceStep: guarded(serviceStep),
