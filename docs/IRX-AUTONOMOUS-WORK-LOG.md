@@ -2323,3 +2323,39 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 ### آنچه انجام نشد
 
 Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. فهرست ذخیره‌ها هیچ تماسی ندارد و رجیستری با خوانندهٔ داخلی خوانده می‌شود.
+
+
+## ۷۸. دور ۸۷ — گزارش دوره‌ای کشف و شکاف بازار (ویژگی تازهٔ فرارودی جدول ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+موتور کشف داخلی (دور ۸۵) و فهرست ذخیرهٔ آن (دور ۸۶) هر دو خوانش لحظه‌ای می‌دهند: برای یک بازهٔ روز هیچ گزارشی نبود که شمار نیازها، کاندیداها و شکاف‌ها را به تفکیک کشور، کالا و مسیر تجاری بدهد و با فایل CSV همراه باشد. بند نقشهٔ کار: خوانشی دوره‌ای از موتور کشف برای یک بازهٔ روز، بی‌هویت هیچ کس، در صفحهٔ فرمان و CSV؛ بازهٔ نامعتبر ۴۰۰ و داده‌ای جز از خوانش موتور نمی‌آید.
+
+### پیاده‌سازی (Code)
+
+- `server/discoveryreport.js` (جدید، ۱۸۸ سطر): `REPORT = "discovery-period"`، `GROUP = country, product, path`، `KEEP = 200`؛ `dayOf` روز واقعی `YYYY-MM-DD` و `whenOf` (`updatedAt || createdAt || at`)؛ `read` فقط با `records:all` (دیگر ۴۰۳)؛ بازهٔ دو روز واقعی با پایان نه پیش از آغاز (وگرنه ۴۰۰) با `days` و `range`؛ نیازها = پرونده‌های بازه که خود موتور با `discovery.read({caseId, now})` می‌خواند و کاندیداها را می‌دهد؛ شکاف‌ها = `discovery.gapsOf` روی پرونده‌های بازه با کالای خالی؛ ردیف فقط `{country, product, path, needs, candidates, gaps}` بی‌هویت و بی‌شناسه؛ `totals`؛ `csv` با سرستون `country,product,path,needs,candidates,gaps`، BOM و دفاع فرمول/کاما.
+- `server/store.js`: `discoveryReportRead` — `parties.list({ role: "system" })`، `snapshot().data.requests`، `listings.everyListing()` و `markets.every()`.
+- `server/index.js`: مسیر `GET /api/discovery-report` پیش از `/api/matching` با `format=json|csv`؛ در CSV: `text/csv; charset=utf-8`، `attachment`، `x-irx-rows` و `content-length`.
+- `server/rbac.js`: `["GET", "/api/discovery-report", "records:all"]` (هیچ حق تازه‌ای نیامد).
+- `irx-command.html`: پنل «گزارش دوره‌ای کشف و شکاف بازار» در نمای `opportunities` (`#drForm`، `#drOut`، `dr-load`، `data-drcsv`، واژه‌های دوزبانه در هر دو فرهنگ).
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` **۱۱۴۱** (۸ بررسی تازه در بلوک دور ۸۷).
+- `tools/http-test.js` **۱۰۴۷** (۳ بررسی تازه در `collectionLedgerTest`).
+- `tools/stage-b-pg-flow-test.js` **۱۳۵** (۱ بررسی تازه پس از Restart واقعی).
+- `tools/browser-test.js` **۶۲۸** (۲ بررسی تازه در هر اندازه).
+- `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- اجرای سرخ `16b3c7b` (job `158560187208`، run `51325788326`): فقط `http-test` — بررسی CSV نشانهٔ BOM را در متن `fetch().text()` می‌خواست، ولی خواندن UTF-8 آن را برمی‌دارد؛ بقیهٔ گام‌ها (از جمله `stage-b-pg-flow` و هر دو مرورگر) سبز بودند.
+- **`4b5ad6c` (job `158563599745`، run `51326781880`) success (2m 46s):** Stage A: `selftest` ۱۱۴۱، `store-test` سبز، `http-test` ۱۰۴۷، `stage-a-gap` ۱۵؛ `outbox-test` ۱۵؛ `offline-test` ۱۴؛ `stage-b-pg` ۱۷۲؛ `backup-pg` ۱۵؛ `stage-b-pg-flow` ۱۳۵؛ `browser-test` ۶۲۸ (Chrome 159، تلفن 430×932 و دسکتاپ 1280×800)؛ `firefox-test` ۹۲؛ artifact `browser-shots` ۳۶ فایل 8,500,257 بایت (ID `17658359389`، SHA256 `1a3a41371e6935a63991b30d02f353e3cdcf446806e143a0b4fff7e6fe698658`).
+
+### جدول ۳۲۱
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور ویژگی تازه‌ای فرارودی جدول ۳۲۱ بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. گزارش هیچ چیزی نمی‌نویسد و هیچ تماسی ندارد؛ همهٔ شمارها از خوانش موتور کشف می‌آید.
