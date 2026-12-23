@@ -2286,3 +2286,40 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 ### آنچه انجام نشد
 
 Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. موتور کشف وزن یادگرفته‌شده یا تماس بیرونی ندارد و هیچ چیزی نمی‌نویسد؛ پیکسل‌های تصویر کدگشایی نمی‌شوند.
+
+
+
+## ۷۷. دور ۸۶ — ذخیرهٔ پیشنهاد کشف برای پیگیری (ویژگی تازهٔ فرارودی جدول ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+موتور کشف داخلی (دور ۸۵) هر پیشنهاد شرکت و رکورد باز را در همان پاسخ نشان می‌داد و هیچ‌جا نمی‌ماند: مالک نمی‌توانست یک شرکت یا پروندهٔ باز یا فهرست منتشرشده را با یادداشت و روزِ پیگیری نگه دارد. بند نقشهٔ کار «ذخیرهٔ پیشنهاد کشف برای پیگیری»: هر پیشنهاد ذخیره‌شده یکی است، پس از Restart خوانده می‌شود، فقط مالک یا مدیر ذخیره و برمی‌دارد، و هیچ تماسی در فهرست نیست.
+
+### پیاده‌سازی (Code)
+
+- `server/discoverysaves.js` (جدید، ۳۲۷ سطر): `PREFIX = "irx:dsv:"`، `KINDS = party, case, listing`، `KEEPERS = owner, manager`، `KEEP = 200`، `NOTE_MAX = 300`؛ `every`/`load`/`persist` روی `meta` (`db.readMeta`/`db.writeMetaAudited`)؛ `suggestion` (شرکت رجیستری بی‌رد/معلق، پروندهٔ باز، فهرست منتشرشده؛ کالا و کشور از `taxonomy`)؛ `view` allow-list دقیق ۱۳ کلید بی‌تماس؛ `create` (فقط مالک یا مدیر، دیگر ۴۰۳؛ نوع/شناسه/یادداشت/روز بد ۴۰۰؛ پیشنهاد ناموجود ۴۰۴؛ یکتایی ۴۰۹ `duplicate` با `saved` و `claims` هم‌زمانی)؛ `remove` (فقط مالک یا مدیر؛ ناشناس/بار دوم ۴۰۴؛ `db.deleteMeta` + `db.appendAudit`)؛ `list` با `records:all`؛ Audit `discovery.save`/`discovery.unsave` با `recordTable:"discovery_saves"` و `source:"discovery"`.
+- `server/store.js`: `discoverysaves.attach(pool)`/`attach(null)`؛ `discoverySaveList`، `discoverySaveCreate` (با `guarded`؛ `parties.list({ role: "system" })`، پرونده‌ها و `listings.everyListing()`) و `discoverySaveRemove` (با `guarded`)؛ `discoverySaveDone` برای صف Audit در حالت حافظه؛ صادرات.
+- `server/index.js`: مسیر `GET/POST /api/discovery-saves` پیش از `/api/matching` (۴۰۵، ۴۰۱، `refuses(req, res, "records:all")`، کنش `save`/`remove`، دیگر ۴۰۰).
+- `server/rbac.js`: `["GET", "/api/discovery-saves", "records:all"]` و `["POST", "/api/discovery-saves", "records:all"]` (هیچ حق تازه‌ای نیامد).
+- `irx-command.html`: پنل «پیگیری‌های ذخیره‌شدهٔ کشف» در نمای `opportunities` (`#dsvForm`، `#dsvOut`، `dsv-load`، `dsv-remove|<id>`، واژه‌های دوزبانه در هر دو فرهنگ)؛ و `render()` در `gate()` پس از پاسخ `/api/auth/me`.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` **۱۱۳۲** (۸ بررسی تازه در بلوک دور ۸۶).
+- `tools/http-test.js` **۱۰۴۴** (۶ بررسی تازه در `collectionLedgerTest`؛ مدیر واقعی با احرازگرش از نشانی جدا).
+- `tools/stage-b-pg-flow-test.js` **۱۳۴** (۳ بررسی تازه پس از Restart واقعی: خواندن از `meta`، یکتایی، برداشتن و Audit).
+- `tools/browser-test.js` **۶۲۴** (۲ بررسی تازه در هر اندازه).
+- `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- اجرای سرخ `b4ba023` (job `158508642647`، run `51310654254`): `http-test` — دو پذیرش تازهٔ مدیر سهمیهٔ ده‌تایی مسیر پذیرش (شریک با دستیار) را از 127.0.0.1 پر کرد و پذیرش مالک دوم ۴۲۹ شد؛ `browser-test` — «بنرها/تلفن» فرم `#bannerForm` را نداشت چون `state.server` پس از کشیدن نمای هش می‌رسید.
+- **`b7382e7` (job `158532360435`، run `51317613905`) success (2m 44s):** Stage A: `selftest` ۱۱۳۲، `store-test` سبز، `http-test` ۱۰۴۴، `stage-a-gap` ۱۵؛ `outbox-test` ۱۵؛ `offline-test` ۱۴؛ `stage-b-pg` ۱۷۲؛ `backup-pg` ۱۵؛ `stage-b-pg-flow` ۱۳۴؛ `browser-test` ۶۲۴ (Chrome 159، تلفن ۴۳۰×۹۳۲ و دسکتاپ 1280×800)؛ `firefox-test` ۹۲؛ artifact `browser-shots` ۳۶ فایل 8,501,782 بایت (ID `17655987493`، SHA256 `ec4272bd002833f427d72c330b80b6ea653feeebcd6bbac4bd9d48ebfdbb08d9`).
+
+### جدول ۳۲۱
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور ویژگی تازه‌ای فرارودی جدول ۳۲۱ بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. فهرست ذخیره‌ها هیچ تماسی ندارد و رجیستری با خوانندهٔ داخلی خوانده می‌شود.
