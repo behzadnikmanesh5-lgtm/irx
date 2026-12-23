@@ -12412,11 +12412,11 @@ ok("the audit trail can be read, and only read",
           unit: "t", destCountry: "DE", path: "export" }
       ])
     });
-    const wlRead = await wl.reading({ id: wlRow.id }, wlOwner, wlMore);
-    const wlPlans = Array.isArray(wlRead.alerts) ? wlRead.alerts : [];
-    const wlDay = wl.dayOf(wlRead.at);
+    const wlReadOut = await wl.reading({ id: wlRow.id }, wlOwner, wlMore);
+    const wlPlans = Array.isArray(wlReadOut.alerts) ? wlReadOut.alerts : [];
+    const wlDay = wl.dayOf(wlReadOut.at);
     ok("a new reading that finds new demand queues one internal alert and one outbox row for the owner's account",
-      wlAdd.ok === true && wlRead.ok === true && wlRead.updated === 1 &&
+      wlAdd.ok === true && wlReadOut.ok === true && wlReadOut.updated === 1 &&
       wlPlans.length === 1 && wlPlans[0].key === "WATCH:" + wlDay + ":DE:export" &&
       wlPlans[0].day === wlDay && wlPlans[0].country === "DE" &&
       wlPlans[0].path === "export" && wlPlans[0].accountId === "USR-OWNER" &&
