@@ -19,6 +19,9 @@
    - a party is a candidate only for the kind of party asked for (buyer,
      supplier, provider or forwarder); a company that is rejected or suspended is
      never a candidate, and neither is one whose market the owner has closed;
+   - a need that names a product does not fit a company of other goods: a
+     product of the company must be the same goods by the similarity rule the
+     quote matching uses (half or more of the words in common);
    - the keys are the four of server/taxonomy.js — country, category, product and
      activity — so a filter finds the same company, case and listing the other
      lists find, whatever family the word came from;
@@ -246,6 +249,9 @@ function scoreParty(need, party, context) {
       reasons.push("a product of the company is the same goods (" +
         Math.round(similar * 100) + "% of the words in common)");
     }
+    /* A need that names a product does not fit a company of other goods: the
+       same rule the quote matching uses, half or more of the words in common. */
+    if (!exact && similar < HALF) return null;
   }
   if (need.category && keys.category && keys.category === need.category) {
     score += 10;
