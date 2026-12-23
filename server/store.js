@@ -36,6 +36,7 @@ const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
 const reveal = require("./reveal.js");
 const discovery = require("./discovery.js");
+const discoverysaves = require("./discoverysaves.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -250,6 +251,8 @@ async function init() {
       await restrictions.attach(pool);
       /* The banner ads of the site: a placement, its own days and its owner. */
       await banners.attach(pool);
+      /* The saved discovery follow-ups: a suggestion saved with its note and day. */
+      await discoverysaves.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -341,6 +344,7 @@ async function init() {
   if (!pool) await markets.attach(null);
   if (!pool) await restrictions.attach(null);
   if (!pool) await banners.attach(null);
+  if (!pool) await discoverysaves.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -1844,6 +1848,46 @@ async function discoveryRead(input) {
   }, who);
   if (!out.ok) return out;
   return Object.assign({}, out, { storage: (snap && snap.storage) || mode });
+}
+
+/* ---- the saved discovery follow-ups (server/discoverysaves.js): a suggestion
+   the discovery engine shows — a company, an open case or a published listing —
+   the owner or a manager saves with a note and a day, so it stays on the
+   command page. The registry is read as the internal reader (no private
+   contact), the cases come from the document and the listings from the listings
+   module; the audit lines go into this process's trail when there is no
+   database, and into `audit_event` with the record when there is. ---- */
+function discoverySaveDone(made) {
+  if (made && Array.isArray(made.audit) && !pool) {
+    remember_audit(made.audit.map(function (line) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, line);
+    }));
+  }
+  return made;
+}
+
+async function discoverySaveList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return discoverySaveDone(await discoverysaves.list(body, body.who || body));
+}
+
+async function discoverySaveCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const snap = snapshot();
+  const registry = await parties.list({ role: "system" });
+  const listingRows = await listings.everyListing();
+  const made = await discoverysaves.create(body, body.who || body, {
+    parties: (registry && registry.parties) || [],
+    requests: (snap && snap.data && Array.isArray(snap.data.requests))
+      ? snap.data.requests : [],
+    listings: listingRows
+  });
+  return discoverySaveDone(made);
+}
+
+async function discoverySaveRemove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return discoverySaveDone(await discoverysaves.remove(body, body.who || body));
 }
 
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
@@ -3424,6 +3468,9 @@ module.exports = {
   heldReview: guarded(heldReview),
   matchRequest: matchRequest,
   discoveryRead: discoveryRead,
+  discoverySaveList: discoverySaveList,
+  discoverySaveCreate: guarded(discoverySaveCreate),
+  discoverySaveRemove: guarded(discoverySaveRemove),
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

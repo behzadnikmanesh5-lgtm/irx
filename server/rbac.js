@@ -236,6 +236,12 @@ const ROUTES = [
      fits, and the markets where demand has no verified supply. The internal
      decision logic, so the same right the matching engine asks. */
   ["GET", "/api/discovery", "records:all"],
+  /* The saved discovery follow-ups: a suggestion the discovery engine shows,
+     saved with a note and a day by the owner or a manager. The same right the
+     discovery engine asks; the module lets only the owner or a manager save
+     one or take one off. */
+  ["GET", "/api/discovery-saves", "records:all"],
+  ["POST", "/api/discovery-saves", "records:all"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

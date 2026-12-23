@@ -949,6 +949,132 @@ async function collectionLedgerTest() {
         discByCaseBody.need && discByCaseBody.need.product,
         discGapsBody.gaps && discGapsBody.gaps.length]).slice(0, 240));
 
+    /* ---- the saved discovery follow-ups over HTTP: a suggestion the discovery
+       engine shows — a company or an open record — saved by the owner or a
+       manager with a note and a day, unique, read back after a restart, and
+       only the owner or a manager saves or takes one off ---- */
+    const dsvBody = function (one) {
+      try { return JSON.parse(one.text); } catch (err) { return null; }
+    };
+    const dsvSalesSave = await askC("/api/discovery-saves", { method: "POST",
+      headers: salesHeaders, body: JSON.stringify({ action: "save", kind: "party",
+        refId: partyId, note: "A scoped account's note", day: "2026-03-01" }) });
+    const dsvAnonList = await askC("/api/discovery-saves");
+    const dsvSalesList = await askC("/api/discovery-saves",
+      { headers: { cookie: salesCookie } });
+    const dsvBadKind = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "save", kind: "broker", refId: partyId,
+        note: "A kind outside the three", day: "2026-03-01" }) });
+    const dsvBadDay = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "save", kind: "party", refId: partyId,
+        note: "A day that is no date", day: "2026-02-30" }) });
+    const dsvNoNote = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "save", kind: "party", refId: partyId,
+        note: " ", day: "2026-03-01" }) });
+    const dsvUnknown = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "save", kind: "party", refId: "SUP-NOPE",
+        note: "A company not in the registry", day: "2026-03-01" }) });
+    const dsvBadAction = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "steal", id: "DSV-1" }) });
+    const dsvInvited = await askC("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "invite", name: "Dina Followup",
+        email: "dina.followup@example.com", role: "manager" }) });
+    let dsvToken = "";
+    try { dsvToken = String(JSON.parse(dsvInvited.text).token || ""); } catch (err) {}
+    const dsvStep = await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: dsvToken, password: "followup-ledger-9" }) });
+    let dsvSecret = "";
+    try { dsvSecret = String(JSON.parse(dsvStep.text).secret || ""); } catch (err) {}
+    const dsvActivated = await askC("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: dsvToken, password: "followup-ledger-9",
+        mfaSecret: dsvSecret, code: mfa.code(dsvSecret, Date.now()) }) });
+    const dsvLogin = await askC("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "dina.followup@example.com",
+        password: "followup-ledger-9", code: mfa.code(dsvSecret, Date.now()) }) });
+    const dsvCookie = String(dsvLogin.headers.get("set-cookie") || "").split(";")[0];
+    const dsvManager = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: dsvCookie };
+    ok("an invitation activates a manager with its own authenticator and its own code, and it signs in",
+      dsvInvited.status === 200 && dsvStep.status === 428 && dsvSecret.length >= 10 &&
+      dsvActivated.status === 200 && dsvLogin.status === 200 &&
+      dsvCookie.indexOf("irx_session=") === 0,
+      JSON.stringify([dsvInvited.status, dsvStep.status, dsvActivated.status,
+        dsvLogin.status]).slice(0, 160));
+    const dsvCaseSave = await askC("/api/discovery-saves", { method: "POST",
+      headers: dsvManager, body: JSON.stringify({ action: "save", kind: "case",
+        refId: caseId, note: "Watch the buyer's answer", day: "2026-03-05" }) });
+    const dsvCaseBody = dsvBody(dsvCaseSave) || {};
+    const dsvCaseSaved = dsvCaseBody.saved || {};
+    ok("the manager saves an open case the discovery engine shows, with its note and its day",
+      dsvCaseSave.status === 200 && dsvCaseBody.ok === true &&
+      dsvCaseSaved.kind === "case" && dsvCaseSaved.refId === caseId &&
+      dsvCaseSaved.note === "Watch the buyer's answer" &&
+      dsvCaseSaved.day === "2026-03-05" && dsvCaseSaved.ownerRole === "manager" &&
+      dsvCaseSave.text.indexOf('"contact"') === -1 &&
+      dsvCaseSave.text.indexOf('"email"') === -1 &&
+      dsvCaseSave.text.indexOf('"phone"') === -1,
+      dsvCaseSave.text.slice(0, 200));
+    const dsvPartySave = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "save", kind: "party", refId: partyId,
+        note: "Ask for a quote next week", day: "2026-03-01" }) });
+    const dsvPartyBody = dsvBody(dsvPartySave) || {};
+    const dsvPartySaved = dsvPartyBody.saved || {};
+    ok("the owner saves a company suggestion with its note and its day, and the saved row carries no contact",
+      dsvPartySave.status === 200 && dsvPartyBody.ok === true &&
+      String(dsvPartySaved.id || "").indexOf("DSV-") === 0 &&
+      dsvPartySaved.kind === "party" && dsvPartySaved.refId === partyId &&
+      dsvPartySaved.title === "Rafsanjan Union" &&
+      dsvPartySaved.note === "Ask for a quote next week" &&
+      dsvPartySaved.day === "2026-03-01" && dsvPartySaved.ownerRole === "owner",
+      dsvPartySave.text.slice(0, 200));
+    const dsvTwin = await askC("/api/discovery-saves", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "save", kind: "party", refId: partyId,
+        note: "A second note", day: "2026-04-01" }) });
+    const dsvTwinBody = dsvBody(dsvTwin) || {};
+    ok("the same suggestion saved twice is one row and the second save is a conflict naming the row it already is",
+      dsvTwin.status === 409 && dsvTwinBody.ok === false && dsvTwinBody.duplicate === true &&
+      dsvTwinBody.saved && dsvTwinBody.saved.id === dsvPartySaved.id,
+      dsvTwin.text.slice(0, 160));
+    const dsvList = await askC("/api/discovery-saves", { headers: { cookie: cookie } });
+    const dsvListBody = dsvBody(dsvList) || {};
+    ok("a save refuses a kind outside the three, an empty note, a day that is no date, an unknown suggestion and an action nobody knows; and the list is read with the two rows and no contact",
+      dsvBadKind.status === 400 && dsvBadDay.status === 400 && dsvNoNote.status === 400 &&
+      dsvUnknown.status === 404 && dsvBadAction.status === 400 &&
+      dsvAnonList.status === 401 && dsvSalesList.status === 403 &&
+      dsvSalesSave.status === 403 &&
+      dsvList.status === 200 && dsvListBody.ok === true &&
+      dsvListBody.count === 2 &&
+      (dsvListBody.saves || []).every(function (one) {
+        return ["party", "case"].indexOf(one.kind) >= 0;
+      }) &&
+      dsvList.text.indexOf('"contact"') === -1 &&
+      dsvList.text.indexOf('"email"') === -1 &&
+      dsvList.text.indexOf('"phone"') === -1,
+      JSON.stringify([dsvBadKind.status, dsvBadDay.status, dsvNoNote.status,
+        dsvUnknown.status, dsvAnonList.status, dsvSalesList.status,
+        dsvListBody.count]).slice(0, 200));
+    const dsvCaseGone = await askC("/api/discovery-saves", { method: "POST",
+      headers: dsvManager, body: JSON.stringify({ action: "remove", id: dsvCaseSaved.id }) });
+    const dsvCaseGoneBody = dsvBody(dsvCaseGone) || {};
+    const dsvCaseGoneAgain = await askC("/api/discovery-saves", { method: "POST",
+      headers: owner, body: JSON.stringify({ action: "remove", id: dsvCaseSaved.id }) });
+    const dsvPartyGone = await askC("/api/discovery-saves", { method: "POST",
+      headers: owner, body: JSON.stringify({ action: "remove", id: dsvPartySaved.id }) });
+    const dsvEmpty = await askC("/api/discovery-saves", { headers: { cookie: cookie } });
+    const dsvEmptyBody = dsvBody(dsvEmpty) || {};
+    ok("the manager or the owner takes a saved suggestion off, a second removal is 404, and the list is empty after the last one",
+      dsvCaseGone.status === 200 && dsvCaseGoneBody.ok === true &&
+      dsvCaseGoneBody.id === dsvCaseSaved.id &&
+      dsvCaseGoneAgain.status === 404 &&
+      dsvPartyGone.status === 200 &&
+      dsvEmpty.status === 200 && dsvEmptyBody.count === 0 &&
+      Array.isArray(dsvEmptyBody.saves) && dsvEmptyBody.saves.length === 0,
+      JSON.stringify([dsvCaseGone.status, dsvCaseGoneAgain.status, dsvPartyGone.status,
+        dsvEmptyBody.count]).slice(0, 160));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

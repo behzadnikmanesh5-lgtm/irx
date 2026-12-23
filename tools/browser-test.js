@@ -1587,6 +1587,49 @@ async function roomsScenario(page, viewport) {
     discSeed && discSeed.id.length > 0 && discSeed.product === 200 && discForm && discShown &&
     discShape && discShape.err === "" && discShape.rows >= 1 &&
     discShape.width <= discShape.inner + 1, JSON.stringify(discShape));
+  /* the saved discovery follow-ups: the suggestion the engine shows is saved
+     with a note and a day in the opportunities view, the saved row is read
+     back from the server with no contact and no error, and the owner removes
+     it from the page; the list is empty again and the page does not overflow */
+  const dsvForm = await page.waitFor("document.getElementById('dsvForm') !== null", 8000);
+  await page.fillAndSubmit("#dsvForm", { dsvKindIn: "party", dsvRefIn: discSeed.id,
+    dsvNoteIn: "Follow up on the quote", dsvDayIn: "2026-03-01" });
+  const dsvShown = await page.waitFor("(function(){var out=document.getElementById('dsvOut');" +
+    "return out && (out.textContent||'').indexOf(" + JSON.stringify(discSeed.id) + ")>=0;})()", 8000);
+  const dsvShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#dsvOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "note:out?out.textContent.indexOf('Follow up on the quote')>=0:false," +
+    "day:out?out.textContent.indexOf('2026-03-01')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const dsvApi = await page.ev("(async function(){var r=await fetch('/api/discovery-saves'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var t=JSON.stringify(d);var q=String.fromCharCode(34);" +
+    "return {status:r.status,count:Number((d&&d.count)||0)," +
+    "party:(d&&d.saves||[]).some(function(one){return one.kind==='party'&&" +
+    "one.refId===" + JSON.stringify(discSeed.id) + "&&one.note==='Follow up on the quote';})," +
+    "contact:t.indexOf(q+'contact'+q)>=0||t.indexOf(q+'email'+q)>=0||" +
+    "t.indexOf(q+'phone'+q)>=0};})()");
+  ok(label + ": the saved discovery suggestion is saved with its note and its day, read back from the server with no contact, and the page does not overflow",
+    dsvForm && dsvShown && dsvShape && dsvShape.err === "" && dsvShape.rows >= 1 &&
+    dsvShape.note && dsvShape.day && dsvShape.width <= dsvShape.inner + 1 &&
+    dsvApi && dsvApi.status === 200 && dsvApi.count === 1 && dsvApi.party &&
+    dsvApi.contact === false, JSON.stringify([dsvShape, dsvApi]).slice(0, 240));
+  const dsvButton = await page.waitFor(
+    "document.querySelector(\"[data-room-act^='dsv-remove']\") !== null", 8000);
+  if (dsvButton) await page.click("[data-room-act^='dsv-remove']");
+  const dsvGone = await page.waitFor("(function(){var out=document.getElementById('dsvOut');" +
+    "return out && out.querySelector('.empty') !== null;})()", 8000);
+  const dsvAfter = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#dsvOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the owner removes the saved discovery suggestion from the page, and the list is empty again",
+    dsvButton && dsvGone && dsvAfter && dsvAfter.err === "" && dsvAfter.empty === true &&
+    dsvAfter.width <= dsvAfter.inner + 1, JSON.stringify(dsvAfter));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

@@ -1411,6 +1411,25 @@ async function main() {
         pgR83Home.body && pgR83Home.body.error,
         pgR83Air.body && pgR83Air.body.error]).slice(0, 200));
 
+    /* The saved discovery follow-up is recorded before the restart too: the
+       company the discovery engine shows is saved with its note and its day,
+       so the suggestion is read back from the database after the restart. */
+    const pgR86Save = await ask(port1, "/api/discovery-saves", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "save", kind: "party", refId: pgR79ToolPartyId,
+        note: "the suggestion before the restart", day: "2026-03-01" }) });
+    const pgR86SaveId = String((pgR86Save.body && pgR86Save.body.saved &&
+      pgR86Save.body.saved.id) || "");
+    ok("pg-flow: a discovery suggestion is saved before the restart with its note and its day",
+      pgR86Save.status === 200 && pgR86SaveId.indexOf("DSV-") === 0 &&
+      pgR86Save.body.saved.kind === "party" &&
+      pgR86Save.body.saved.refId === pgR79ToolPartyId &&
+      pgR86Save.body.saved.note === "the suggestion before the restart" &&
+      pgR86Save.body.saved.day === "2026-03-01" &&
+      pgR86Save.body.saved.ownerRole === "owner",
+      JSON.stringify([pgR86Save.status, pgR86SaveId,
+        pgR86Save.body && pgR86Save.body.error]).slice(0, 200));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -2942,6 +2961,67 @@ async function main() {
         pgR83Audit.rows.length]).slice(0, 200));
     await ask(port2, "/api/banners", { method: "POST", headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR83AirId }) });
+
+    /* ---- 12h. The saved discovery follow-ups after the restart: the suggestion
+       saved before it is read back from the database with its note and its
+       day, saved a second time it is the same row, a scoped account changes
+       nothing, and the owner takes it off: the removal is an audit row. ---- */
+    const pgR86List = await ask(port2, "/api/discovery-saves",
+      { headers: { cookie: owner2.cookie } });
+    const pgR86Rows = await pool.query(
+      "select key from meta where key like $1", ["irx:dsv:%"]);
+    const pgR86ScopedSave = await ask(port2, "/api/discovery-saves", { method: "POST",
+      headers: headers(pgR79RepLogin.cookie),
+      body: JSON.stringify({ action: "save", kind: "party", refId: pgR79ToolPartyId,
+        note: "a scoped account's note", day: "2026-03-01" }) });
+    const pgR86Twin = await ask(port2, "/api/discovery-saves", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "save", kind: "party", refId: pgR79ToolPartyId,
+        note: "a second note", day: "2026-04-01" }) });
+    ok("pg-flow: the saved discovery suggestion is read back from the database after the restart, unique, and a scoped account is refused",
+      pgR86List.status === 200 && pgR86List.body.ok === true &&
+      pgR86List.body.count === 1 &&
+      pgR86List.body.saves.some(function (one) {
+        return one.id === pgR86SaveId && one.kind === "party" &&
+          one.refId === pgR79ToolPartyId &&
+          one.note === "the suggestion before the restart" &&
+          one.day === "2026-03-01" && one.owner === "USR-OWNER" && one.status === "saved";
+      }) &&
+      pgR86List.text.indexOf('"contact"') === -1 &&
+      pgR86List.text.indexOf('"email"') === -1 &&
+      pgR86List.text.indexOf('"phone"') === -1 &&
+      pgR86Rows.rows.some(function (row) { return row.key === "irx:dsv:" + pgR86SaveId; }) &&
+      pgR86Twin.status === 409 && pgR86Twin.body.duplicate === true &&
+      pgR86Twin.body.saved && pgR86Twin.body.saved.id === pgR86SaveId &&
+      pgR86ScopedSave.status === 403,
+      JSON.stringify([pgR86List.status, pgR86List.body && pgR86List.body.count,
+        pgR86Twin.status, pgR86ScopedSave.status, pgR86Rows.rows.length]).slice(0, 220));
+    const pgR86Removed = await ask(port2, "/api/discovery-saves", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "remove", id: pgR86SaveId }) });
+    const pgR86Gone = await ask(port2, "/api/discovery-saves",
+      { headers: { cookie: owner2.cookie } });
+    const pgR86MetaGone = await pool.query(
+      "select key from meta where key = $1", ["irx:dsv:" + pgR86SaveId]);
+    const pgR86Audit = await pool.query(
+      "select action, record_table, actor, role, source, record_id from audit_event" +
+        " where action like $1", ["discovery.%"]);
+    ok("pg-flow: the owner takes the saved suggestion off after the restart, the row leaves meta and the list, and both acts are audit rows",
+      pgR86Removed.status === 200 && pgR86Removed.body.ok === true &&
+      pgR86Removed.body.id === pgR86SaveId &&
+      pgR86Gone.status === 200 && pgR86Gone.body.count === 0 &&
+      pgR86MetaGone.rows.length === 0 &&
+      pgR86Audit.rows.some(function (one) {
+        return one.action === "discovery.save" && one.record_id === pgR86SaveId &&
+          one.record_table === "discovery_saves" && one.source === "discovery" &&
+          one.actor === "USR-OWNER" && one.role === "owner";
+      }) &&
+      pgR86Audit.rows.some(function (one) {
+        return one.action === "discovery.unsave" && one.record_id === pgR86SaveId &&
+          one.record_table === "discovery_saves" && one.source === "discovery";
+      }),
+      JSON.stringify([pgR86Removed.status, pgR86Gone.body && pgR86Gone.body.count,
+        pgR86MetaGone.rows.length, pgR86Audit.rows.length]).slice(0, 200));
 
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(

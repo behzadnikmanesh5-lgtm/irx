@@ -11544,6 +11544,193 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 86: the saved discovery follow-ups — a suggestion of the
+   discovery engine saved by the owner or a manager with a note and a day,
+   unique, read back after a restart, and no contact in the list ---- */
+(async function () {
+  let stage = "the kinds";
+  try {
+    const dsv = require("../server/discoverysaves.js");
+    const dsvFs = require("fs");
+    const dsvPath = require("path");
+    const dsvRead = function (name) {
+      return dsvFs.readFileSync(dsvPath.join(__dirname, "..", name), "utf8");
+    };
+    const dsvRbac = require("../server/rbac.js");
+
+    ok("the saved discovery list knows its three kinds, the two roles that save it and its own store prefix",
+      dsv.KINDS.join(",") === "party,case,listing" &&
+      dsv.KEEPERS.join(",") === "owner,manager" &&
+      dsv.KEEP === 200 && dsv.NOTE_MAX === 300 && dsv.PREFIX === "irx:dsv:");
+
+    stage = "the suggestions";
+    const dsvSources = {
+      parties: [
+        { id: "SUP-A", kind: "supplier", company: "Anatolia Nuts", country: "IR",
+          status: "verified", products: [{ name: "Pistachio kernels", status: "verified" }] },
+        { id: "SUP-C", kind: "supplier", company: "Suspended Co", country: "IR",
+          status: "suspended", products: [{ name: "Pistachio kernels", status: "verified" }] }
+      ],
+      requests: [
+        { id: "REQ-1", status: "received", product: "Pistachio kernels", qty: "20 tons",
+          destCountry: "DE", path: "export", updatedAt: 5000 },
+        { id: "REQ-2", status: "closed", product: "Pistachio kernels", qty: "5 tons",
+          destCountry: "DE", path: "export", updatedAt: 5000 }
+      ],
+      listings: [
+        { id: "LST-1", status: "published", product: "Pistachio kernels", country: "IR",
+          path: "export", updatedAt: 4000 },
+        { id: "LST-2", status: "draft", product: "Pistachio kernels", country: "IR",
+          path: "export", updatedAt: 4000 }
+      ]
+    };
+    const dsvOwner = { role: "owner", id: "USR-OWNER" };
+    const dsvManager = { role: "manager", id: "USR-MGR" };
+    const dsvTrade = { role: "trade", id: "USR-TRD" };
+    const dsvSales = { role: "sales", id: "USR-SLS" };
+    const dsvAnon = { role: "", id: "" };
+
+    stage = "the refused saves";
+    const dsvBadKind = await dsv.create({ kind: "broker", refId: "SUP-A", note: "follow up",
+      day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvNoRef = await dsv.create({ kind: "party", note: "follow up",
+      day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvUnknown = await dsv.create({ kind: "party", refId: "SUP-NOPE", note: "follow up",
+      day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvSuspended = await dsv.create({ kind: "party", refId: "SUP-C", note: "follow up",
+      day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvClosedCase = await dsv.create({ kind: "case", refId: "REQ-2", note: "follow up",
+      day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvDraftListing = await dsv.create({ kind: "listing", refId: "LST-2",
+      note: "follow up", day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvNoNote = await dsv.create({ kind: "party", refId: "SUP-A", note: " ",
+      day: "2026-03-01" }, dsvOwner, dsvSources);
+    const dsvBadDay = await dsv.create({ kind: "party", refId: "SUP-A", note: "follow up",
+      day: "2026-02-30" }, dsvOwner, dsvSources);
+    const dsvSalesSave = await dsv.create({ kind: "party", refId: "SUP-A", note: "follow up",
+      day: "2026-03-01" }, dsvSales, dsvSources);
+    const dsvTradeSave = await dsv.create({ kind: "party", refId: "SUP-A", note: "follow up",
+      day: "2026-03-01" }, dsvTrade, dsvSources);
+    const dsvAnonSave = await dsv.create({ kind: "party", refId: "SUP-A", note: "follow up",
+      day: "2026-03-01" }, dsvAnon, dsvSources);
+    ok("a save refuses a kind outside the three, a missing or unknown suggestion, a closed case, a draft listing, an empty note and a day that is no date",
+      dsvBadKind.status === 400 && dsvNoRef.status === 400 && dsvUnknown.status === 404 &&
+      dsvSuspended.status === 404 && dsvClosedCase.status === 404 &&
+      dsvDraftListing.status === 404 && dsvNoNote.status === 400 &&
+      dsvBadDay.status === 400,
+      JSON.stringify([dsvBadKind.status, dsvNoRef.status, dsvUnknown.status,
+        dsvSuspended.status, dsvClosedCase.status, dsvDraftListing.status,
+        dsvNoNote.status, dsvBadDay.status]));
+    ok("only the owner or a manager saves a suggestion: a sales account and an anonymous caller are refused, and a trade account reads every row but saves nothing",
+      dsvSalesSave.status === 403 && dsvAnonSave.status === 403 &&
+      dsvTradeSave.status === 403 && dsvTradeSave.error.indexOf("owner or a manager") >= 0 &&
+      dsvRbac.allows("trade", "records:all") === true &&
+      dsvRbac.allows("sales", "records:all") === false,
+      JSON.stringify([dsvSalesSave.status, dsvTradeSave.status, dsvTradeSave.error]));
+
+    stage = "the save";
+    const dsvParty = await dsv.create({ kind: "party", refId: "SUP-A",
+      note: "Ask for a quote next week", day: "2026-03-01" }, dsvManager, dsvSources);
+    const dsvPartySaved = dsvParty.saved || {};
+    ok("the owner or a manager saves a company of the registry with its note and its day, and the record carries the name, the country and the product, and no contact",
+      dsvParty.ok === true && String(dsvPartySaved.id).indexOf("DSV-") === 0 &&
+      dsvPartySaved.kind === "party" && dsvPartySaved.refId === "SUP-A" &&
+      dsvPartySaved.title === "Anatolia Nuts" && dsvPartySaved.country === "IR" &&
+      dsvPartySaved.product === "Pistachio kernels" &&
+      dsvPartySaved.note === "Ask for a quote next week" &&
+      dsvPartySaved.day === "2026-03-01" && dsvPartySaved.status === "saved" &&
+      dsvPartySaved.owner === "USR-MGR" && dsvPartySaved.ownerRole === "manager" &&
+      JSON.stringify(dsvPartySaved).indexOf("contact") === -1 &&
+      JSON.stringify(dsvPartySaved).indexOf("email") === -1 &&
+      JSON.stringify(dsvPartySaved).indexOf("phone") === -1 &&
+      Object.keys(dsvPartySaved).sort().join(",") ===
+        "country,created,day,id,kind,note,owner,ownerRole,product,refId,status,title,updated" &&
+      dsvParty.audit && dsvParty.audit[0].action === "discovery.save" &&
+      dsvParty.audit[0].recordTable === "discovery_saves" &&
+      dsvParty.audit[0].actor === "USR-MGR" && dsvParty.storage === "memory",
+      JSON.stringify(dsvPartySaved).slice(0, 240));
+
+    stage = "the uniqueness";
+    const dsvTwin = await dsv.create({ kind: "party", refId: "SUP-A", note: "A second note",
+      day: "2026-04-01" }, dsvOwner, dsvSources);
+    const dsvCase = await dsv.create({ kind: "case", refId: "REQ-1",
+      note: "Watch the buyer's answer", day: "2026-03-05" }, dsvOwner, dsvSources);
+    const dsvListing = await dsv.create({ kind: "listing", refId: "LST-1",
+      note: "Ask about the listing", day: "2026-03-07" }, dsvOwner, dsvSources);
+    const dsvAll = await dsv.list({}, dsvOwner);
+    ok("a suggestion is saved once: the same company saved twice is one row, and the second save is a 409 naming the row it already is",
+      dsvTwin.ok === false && dsvTwin.duplicate === true && dsvTwin.status === 409 &&
+      dsvTwin.saved && dsvTwin.saved.id === dsvPartySaved.id &&
+      dsvAll.ok === true && dsvAll.count === 3 &&
+      dsvAll.saves.filter(function (one) { return one.kind === "party"; }).length === 1 &&
+      dsvAll.storage === "memory",
+      JSON.stringify([dsvTwin.status, dsvAll.count]).slice(0, 200));
+    ok("an open case and a published listing the engine shows are saved with their own product and country",
+      dsvCase.ok === true && dsvCase.saved.kind === "case" &&
+      dsvCase.saved.refId === "REQ-1" && dsvCase.saved.product === "Pistachio kernels" &&
+      dsvCase.saved.country === "DE" && dsvCase.saved.day === "2026-03-05" &&
+      dsvListing.ok === true && dsvListing.saved.kind === "listing" &&
+      dsvListing.saved.refId === "LST-1" && dsvListing.saved.country === "IR" &&
+      dsvListing.saved.product === "Pistachio kernels",
+      JSON.stringify([dsvCase.saved, dsvListing.saved]).slice(0, 240));
+
+    stage = "the list and the removal";
+    const dsvSalesList = await dsv.list({}, dsvSales);
+    const dsvAnonList = await dsv.list({}, dsvAnon);
+    const dsvTradeList = await dsv.list({}, dsvTrade);
+    const dsvTradeRemove = await dsv.remove({ id: dsvCase.saved.id }, dsvTrade);
+    const dsvSalesRemove = await dsv.remove({ id: dsvCase.saved.id }, dsvSales);
+    const dsvRemoved = await dsv.remove({ id: dsvCase.saved.id }, dsvManager);
+    const dsvRemovedAgain = await dsv.remove({ id: dsvCase.saved.id }, dsvOwner);
+    const dsvUnknownRemove = await dsv.remove({ id: "DSV-NOPE" }, dsvOwner);
+    const dsvAfter = await dsv.list({}, dsvOwner);
+    ok("a role that reads every row reads the list, no session reads nothing, only the owner or a manager takes a suggestion off, and a removed suggestion leaves the list",
+      dsvSalesList.status === 403 && dsvAnonList.status === 403 &&
+      dsvTradeList.ok === true && dsvTradeList.count === 3 &&
+      dsvTradeRemove.status === 403 && dsvSalesRemove.status === 403 &&
+      dsvRemoved.ok === true && dsvRemoved.id === dsvCase.saved.id &&
+      dsvRemoved.audit && dsvRemoved.audit[0].action === "discovery.unsave" &&
+      dsvRemoved.audit[0].recordTable === "discovery_saves" &&
+      dsvRemovedAgain.status === 404 && dsvUnknownRemove.status === 404 &&
+      dsvAfter.ok === true && dsvAfter.count === 2 &&
+      dsvAfter.saves.every(function (one) { return one.id !== dsvCase.saved.id; }),
+      JSON.stringify([dsvTradeList.count, dsvRemoved.status, dsvRemovedAgain.status,
+        dsvAfter.count]).slice(0, 200));
+    dsv.forget();
+
+    stage = "the route";
+    const dsvIndex = dsvRead("server/index.js");
+    const dsvStore = dsvRead("server/store.js");
+    const dsvPage = dsvRead("irx-command.html");
+    ok("the saved discovery list is a route with the right of the discovery engine, the store hands it the registry as the internal reader, and the command page reads it",
+      dsvRbac.permissionFor("GET", "/api/discovery-saves") === "records:all" &&
+      dsvRbac.permissionFor("POST", "/api/discovery-saves") === "records:all" &&
+      dsvIndex.indexOf('pathname === "/api/discovery-saves"') > 0 &&
+      dsvIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      dsvIndex.indexOf("store.discoverySaveCreate(") > 0 &&
+      dsvIndex.indexOf("store.discoverySaveRemove(") > 0 &&
+      dsvStore.indexOf("discoverySaveList: discoverySaveList") > 0 &&
+      dsvStore.indexOf("discoverySaveCreate: guarded(discoverySaveCreate)") > 0 &&
+      dsvStore.indexOf("discoverySaveRemove: guarded(discoverySaveRemove)") > 0 &&
+      dsvStore.indexOf("discoverysaves.list(") > 0 &&
+      dsvStore.indexOf("discoverysaves.create(") > 0 &&
+      dsvStore.indexOf("discoverysaves.remove(") > 0 &&
+      dsvStore.indexOf('parties.list({ role: "system" })') > 0 &&
+      dsvStore.indexOf("await discoverysaves.attach(pool)") > 0 &&
+      dsvStore.indexOf("await discoverysaves.attach(null)") > 0 &&
+      dsvPage.indexOf("/api/discovery-saves") > 0 &&
+      dsvPage.indexOf("id='dsvForm'") > 0 &&
+      dsvPage.indexOf("dsvOut()") > 0 &&
+      dsvPage.indexOf('roomLoadButton("dsv-load"') > 0 &&
+      dsvPage.indexOf("dsv-remove|") > 0 &&
+      dsvPage.indexOf("dsvNoteIn") > 0 &&
+      dsvPage.indexOf("dsvDayIn") > 0 &&
+      dsvPage.indexOf("dsvHint") > 0);
+  } catch (err) {
+    ok("the saved discovery rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

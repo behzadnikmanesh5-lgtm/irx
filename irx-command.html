@@ -1336,6 +1336,15 @@
     engNoCandidate: "No company of the registry fits this need, and the engine chooses nobody.",
     engNoOpportunity: "No open case or published listing fits this company.",
     engNoGap: "No market shows demand without a verified supply.",
+    dsvTitle: "Saved discovery follow-ups",
+    dsvHint: "A suggestion the discovery engine shows — a company that fits a need, or an open case or a published listing one company could serve — saved by the owner or a manager with a note and a day, so it stays on the command page. Each suggestion is saved once; the list keeps no contact of any company and no private field of the person who saved it.",
+    dsvLoad: "Read the saved suggestions", dsvSaved: "Saved suggestions",
+    dsvKind: "Suggestion kind", dsvKindParty: "Company", dsvKindCase: "Open case",
+    dsvKindListing: "Published listing", dsvRef: "Record id", dsvName: "Suggestion",
+    dsvCountry: "Country", dsvProduct: "Product", dsvNote: "Note",
+    dsvDay: "Follow-up day (YYYY-MM-DD)", dsvBy: "Saved by",
+    dsvSave: "Save the suggestion", dsvRemove: "Remove",
+    dsvNone: "No discovery suggestion is saved yet.",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1455,6 +1464,15 @@
     engNoCandidate: "هیچ شرکتی از رجیستری به این نیاز نمی‌خورد و موتور کسی را انتخاب نمی‌کند.",
     engNoOpportunity: "هیچ پروندهٔ باز یا فهرست منتشرشده‌ای به این شرکت نمی‌خورد.",
     engNoGap: "هیچ بازاری تقاضای بی‌تأمین تأییدشده نشان نمی‌دهد.",
+    dsvTitle: "پیگیری‌های ذخیره‌شدهٔ کشف",
+    dsvHint: "پیشنهادی که موتور کشف نشان می‌دهد — شرکتی که به یک نیاز می‌خورد، یا پروندهٔ باز یا فهرست منتشرشده‌ای که یک شرکت می‌تواند خدمت کند — مالک یا مدیر با یادداشت و روز ذخیره می‌کند تا در صفحهٔ فرمان بماند. هر پیشنهاد یک بار ذخیره می‌شود؛ فهرست هیچ تماسی از هیچ شرکتی و هیچ فیلد خصوصی از ذخیره‌کننده را نگه نمی‌دارد.",
+    dsvLoad: "خواندن پیشنهادهای ذخیره‌شده", dsvSaved: "پیشنهادهای ذخیره‌شده",
+    dsvKind: "نوع پیشنهاد", dsvKindParty: "شرکت", dsvKindCase: "پروندهٔ باز",
+    dsvKindListing: "فهرست منتشرشده", dsvRef: "شناسهٔ رکورد", dsvName: "پیشنهاد",
+    dsvCountry: "کشور", dsvProduct: "کالا", dsvNote: "یادداشت",
+    dsvDay: "روز پیگیری (YYYY-MM-DD)", dsvBy: "ذخیره‌کننده",
+    dsvSave: "ذخیرهٔ پیشنهاد", dsvRemove: "برداشتن",
+    dsvNone: "هنوز هیچ پیشنهاد کشفی ذخیره نشده است.",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7550,6 +7568,40 @@
       "<p class='mut'>" + esc(d.note || "") + "</p>";
   }
 
+  /* The saved discovery follow-ups (server/discoverysaves.js,
+     /api/discovery-saves): a suggestion the discovery engine shows — a company
+     or an open record — that the owner or a manager saves with a note and a
+     day. The page prints what the server answered and decides no rule: the
+     uniqueness, the roles and the day are the server's. */
+  function dsvKindName(value) {
+    var key = { party: "dsvKindParty", "case": "dsvKindCase",
+      listing: "dsvKindListing" }[String(value || "")];
+    return key ? t(key) : String(value || "");
+  }
+
+  function dsvOut() {
+    var d = ROOM.data.discoverySaves;
+    if (!d || !d.ok) return "";
+    var rows = (d.saves || []).map(function (one) {
+      return "<tr><td><b>" + esc(dsvKindName(one.kind)) + "</b></td><td><small>" +
+        esc(String(one.refId || "")) + "</small></td><td>" + esc(String(one.title || "—")) +
+        "</td><td>" + esc(String(one.country || "—")) + "</td><td>" +
+        esc(String(one.product || "—")) + "</td><td><small>" + esc(String(one.note || "")) +
+        "</small></td><td><small>" + esc(String(one.day || "")) + "</small></td><td><small>" +
+        esc(String(one.owner || "")) + " · " + esc(String(one.ownerRole || "")) +
+        "</small></td><td><button class='btn' type='button' data-room-act='dsv-remove|" +
+        esc(String(one.id || "")) + "'>" + esc(t("dsvRemove")) + "</button></td></tr>";
+    }).join("");
+    return "<p class='mut'><b>" + esc(t("dsvSaved")) + ":</b> " + num(d.count || 0) + "</p>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" + esc(t("dsvKind")) +
+      "</th><th>" + esc(t("dsvRef")) + "</th><th>" + esc(t("dsvName")) + "</th><th>" +
+      esc(t("dsvCountry")) + "</th><th>" + esc(t("dsvProduct")) + "</th><th>" +
+      esc(t("dsvNote")) + "</th><th>" + esc(t("dsvDay")) + "</th><th>" +
+      esc(t("dsvBy")) + "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='9'><div class='empty'>" + esc(t("dsvNone")) +
+        "</div></td></tr>") + "</tbody></table></div>";
+  }
+
   VIEWS.opportunities = function () {
     var d = ROOM.data.opportunities;
     var out = "";
@@ -7605,7 +7657,24 @@
       roomField("engPartyIn", "engParty") +
       "<div class='actions'><button class='btn gold' type='submit'>" +
       esc(t("engRun")) + "</button></div></form>" +
-      "<div id='engOut'>" + engOut() + "</div></section>";
+      "<div id='engOut'>" + engOut() + "</div></section>" +
+      /* The saved discovery follow-ups: a suggestion the engine shows is saved
+         by the owner or a manager with a note and a day, so it stays on this
+         page; the server keeps the rule, the uniqueness and the roles. */
+      "<section class='panel'><div class='head'><h2>" + esc(t("dsvTitle")) +
+      "</h2>" + roomLoadButton("dsv-load", "dsvLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("dsvHint")) + "</p>" + roomNote("discoverySaves") +
+      "<form id='dsvForm' class='calcgrid'>" +
+      "<label class='field'><span>" + esc(t("dsvKind")) + "</span><select id='dsvKindIn'>" +
+      ["party", "case", "listing"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(dsvKindName(one)) + "</option>";
+      }).join("") + "</select></label>" +
+      roomField("dsvRefIn", "dsvRef") +
+      roomField("dsvNoteIn", "dsvNote") +
+      roomField("dsvDayIn", "dsvDay", " placeholder='2026-01-15'") +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("dsvSave")) + "</button></div></form>" +
+      "<div id='dsvOut'>" + dsvOut() + "</div></section>";
   };
 
   /* The product listings and My Lists: a supplier's own list of its products
@@ -7990,6 +8059,7 @@
     if (act === "mkt-public") { roomLoad("marketPublic", "/api/market?public=1"); return; }
     if (act === "dsc-load") { roomLoad("disclosure", "/api/disclosure"); return; }
     if (act === "eng-load") { roomLoad("discovery", "/api/discovery"); return; }
+    if (act === "dsv-load") { roomLoad("discoverySaves", "/api/discovery-saves"); return; }
     if (act === "rev-load") { roomLoad("reveal", "/api/disclosure-policy"); return; }
     if (act === "dsc-read") {
       roomLoad("disclosureRead", "/api/disclosure?id=" +
@@ -7997,6 +8067,11 @@
       return;
     }
     var bits = String(act || "").split("|");
+    if (bits[0] === "dsv-remove") {
+      roomSend("discoverySaves", "/api/discovery-saves", { action: "remove",
+        id: bits[1] }, "/api/discovery-saves");
+      return;
+    }
     if (bits[0] === "neg-review") {
       var negBody = { action: "review", id: bits[1], eventId: bits[2], decision: bits[3] };
       if (bits[3] === "reject") negBody.reason = ledgerValue("negReason");
@@ -8669,6 +8744,14 @@
         title: ledgerValue("bnTitle"), placement: ledgerValue("bnPlacement"),
         starts: ledgerValue("bnStarts"), ends: ledgerValue("bnEnds"),
         note: ledgerValue("bnNote") }, "/api/banners");
+    });
+    var dsvForm = document.getElementById("dsvForm");
+    if (dsvForm) dsvForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("discoverySaves", "/api/discovery-saves", { action: "save",
+        kind: ledgerValue("dsvKindIn"), refId: ledgerValue("dsvRefIn"),
+        note: ledgerValue("dsvNoteIn"), day: ledgerValue("dsvDayIn") },
+        "/api/discovery-saves");
     });
     var heldForm = document.getElementById("heldFilterForm");
     if (heldForm) heldForm.addEventListener("submit", function (event) {

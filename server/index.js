@@ -2748,6 +2748,76 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the saved discovery follow-ups (server/discoverysaves.js): a suggestion
+     of the discovery engine — a company, an open case or a published listing —
+     the owner or a manager saves with a note and a day, so it stays on the
+     command page. Every role that reads every row reads the list; only the
+     owner or a manager saves one or takes one off, and the module keeps that
+     check itself. The list carries no contact of any company. ---- */
+  if (pathname === "/api/discovery-saves") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    const saveWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.discoverySaveList({ who: saveWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the saved discovery suggestions could not be read:", err.message);
+        sendJSON(res, 500,
+          { ok: false, error: "the saved discovery suggestions could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let saveBody = null;
+    try {
+      const rawSave = await readBody(req);
+      saveBody = rawSave ? JSON.parse(rawSave) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const saveAction = String((saveBody && saveBody.action) || "save").trim().toLowerCase();
+    if (saveAction !== "save" && saveAction !== "remove") {
+      sendJSON(res, 400, { ok: false, error: "action must be save or remove" });
+      return;
+    }
+    if (saveAction === "remove" && !(saveBody && saveBody.id)) {
+      sendJSON(res, 400, { ok: false, error: "a removal names the saved suggestion: id" });
+      return;
+    }
+    const saveShared = Object.assign({}, saveBody, { action: saveAction, who: saveWho });
+    try {
+      const made = saveAction === "remove" ? await store.discoverySaveRemove(saveShared)
+        : await store.discoverySaveCreate(saveShared);
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the saved discovery suggestion could not be changed:", err.message);
+      sendJSON(res, 500,
+        { ok: false, error: "the saved discovery suggestion could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking
