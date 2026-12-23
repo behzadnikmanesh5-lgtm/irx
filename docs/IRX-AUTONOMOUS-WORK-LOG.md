@@ -2177,3 +2177,37 @@ job `156432298987` (run `50695526504`) روی `27f4248` **success** (1m 51s): `s
 ### جدول ۳۲۱
 
 **۲۹۲ کامل (۹۱٫۰٪)، ۱۴ جزئی (۴٫۴٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۱۰۰٫۰. ردیف‌های تغییرکرده: **۱۴۴، ۲۴۲ و ۲۴۳** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۲۵ ردیف** (۵+۵+۶+۹)؛ دستهٔ ۲ از ۸ به ۵ ردیف رسید. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
+
+
+
+## ۷۴. دور ۸۳ — بنر صفحهٔ اصلی و دسته‌های خدمات حمل و هوا (ردیف‌های ۱۴۱، ۱۴۲ و ۲۴۰)
+
+### انتخاب مجموعه و دلیل آن
+
+سه ردیف: ردیف ۱۴۱ (تبلیغات و بنرهای صفحهٔ اصلی برای کالاها و خدمات) — رکورد بنر با جایگاه، روز شروع و پایان و مالک وجود نداشت؛ ردیف ۱۴۲ (تبلیغات خدمات حمل‌ونقل، هوایی و سایر خدمات مرتبط) — جایگاه‌های خدماتی و نمایش بنر در دسته‌های حمل و هوا نبود؛ ردیف ۲۴۰ (تبلیغات صفحهٔ اصلی برای معرفی کالاها و خدمات) — نمایش عمومی بنر در صفحهٔ اصلی با افشای محدود (بی‌مالک و بی‌یادداشت) و آزمون افشا وجود نداشت.
+
+### پیاده‌سازی (Code)
+
+- `server/banners.js` (جدید، ۳۰۸ سطر): `PREFIX = "irx:banner:"`، `KEEP = 200`، `PLACEMENTS = home, freight, air`؛ رکورد بنر با `id` (`BNR-`)، `title`، `placement`، `starts`، `ends`، `owner` (حساب مالک ثبت‌کننده)، `ownerRole`، `status` و `note` (خصوصی)؛ `create` فقط با مالک (نقش `owner`، وگرنه ۴۰۳ `state:read`)، عنوان ≥۳ حرف، جایگاه از سه، روز شروع و پایان واقعی `YYYY-MM-DD` و پایان نه پیش از شروع؛ `remove` فقط با مالک (ناشناس ۴۰۴ و بار دوم ۴۰۴) که رکورد و خط Audit را در یک تراکنش برمی‌دارد؛ `list` برای هر حساب واردشده با `state:read` و صافی جایگاه (بیرون سه ۴۰۰)؛ `publicRead` بی‌نشست با جایگاه الزامی و روز صریح یا امروز (UTC) — فقط بنرهای `active` همان جایگاه که `starts ≤ day ≤ ends`؛ `publicView` allow-list دقیقاً `{id, title, placement, starts, ends}` (بی `owner`، `status`، `note`)؛ Audit `banner.create`/`banner.remove` با `recordTable:"banners"` و `source:"banner"`؛ رکورد و خط Audit در `db.writeMetaAudited` و خواندن هر دو از `meta` روی PostgreSQL.
+- `server/store.js`: `banners.attach(pool)` در `init` و `attach(null)` در حالت بی‌پایگاه داده؛ `bannerList`، `bannerCreate`/`bannerRemove` (با `guarded`)، `bannerPublicRead`، `bannerDone` برای صف Audit در حالت حافظه.
+- `server/index.js`: مسیر `GET/POST /api/banners` (GET با `reads` و `state:read`؛ POST با `authorized`/`sameOrigin`/سقف نوشتن و کنش‌های `create`/`remove`، کنش دیگر ۴۰۰، حذف بی‌`id` ۴۰۰) و مسیر عمومی `GET /api/public/banners` بی‌نشست.
+- `server/rbac.js`: `["GET", "/api/banners", "state:read"]` و `["POST", "/api/banners", "state:read"]` (هیچ حق تازه‌ای نیامد).
+- `irx-command.html`: گروه تازهٔ `gMarketing` در `NAV` با نمای `banners`؛ `ICON.banners`؛ واژه‌های دوزبانه در هر دو فرهنگ؛ `VIEWS.banners` (جدول بنرها با جایگاه/روزها/وضعیت/مالک و دکمهٔ `bn-remove|`، فرم `#bannerForm` با `#bnTitle`/`#bnPlacement`/`#bnStarts`/`#bnEnds`/`#bnNote`)؛ `bn-load` و `bn-remove|` در `roomClick`؛ wire فرم در `wireRooms` برای نمای `banners`.
+- `index.html` و `app.js` و `styles.css`: بخش «Advertisements» در صفحهٔ اصلی (`#adverts` با `data-banner-placement="home"`) و دو دستهٔ خدماتی `data-banner-cat="freight"`/`"air"` در نوار خدمات با جایگاه هر کدام؛ `loadBanners()` هر جایگاه را از `/api/public/banners?placement=…` می‌خواند و فقط واژه‌های عمومی را با برچسب «Advertisement» نشان می‌دهد؛ دسته یا بخشی که بنری ندارد پنهان می‌ماند؛ خطای شبکه صفحه را نمی‌شکند.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` (بلوک تازهٔ سه بررسی همگام: جایگاه‌ها، allow-list `publicView`، مسیرها و رشته‌های ایستای صفحه/برنامه؛ و بلوک ناهمگام قواعد: ثبت فقط با مالک، ۴۰۰ جایگاه/عنوان/روز/ترتیب، نمایش عمومی با پنجرهٔ روز و جایگاه، افشا، فهرست، برداشتن و ۴۰۴؛ خروجی چاپ‌شده ۱۱۰۴).
+- `tools/http-test.js` **۱۰۲۹** (۴ بررسی تازه در `ownerListsTest`: ثبت مالک/۴۰۰/۴۰۳، نمایش عمومی با پنجرهٔ روز و allow-list و بی‌یادداشت/بی‌مالک، فهرست و Audit `banner.create`، برداشتن با ۴۰۳/۴۰۴ و Audit `banner.remove`).
+- `tools/stage-b-pg-flow-test.js` **۱۳۰** (۳ بررسی تازه: ثبت بنر صفحهٔ اصلی و هوایی پیش از Restart، بازخوانی از `meta` و نمایش عمومی پس از Restart، برداشتن و ردیف‌های `audit_event`).
+- `tools/browser-test.js` **۶۱۶** (۱۰ بررسی تازه در هر اندازه — `bannersScenario` تلفن ۴۳۰×۹۳۲ و دسکتاپ 1280×800: ساخت بنر از فرم صفحهٔ فرمان، نمایش بنر صفحهٔ اصلی در بخش خودش و بنرهای حمل و هوا در دسته‌های خودشان، نبودِ بنر تاریخ‌گذشته و بنر آینده و یادداشت خصوصی، بی‌سرریز و بی‌خطای کنسول).
+- `tools/firefox-test.js` ۹۲ (بی‌تغییر)، `tools/outbox-test.js` ۱۵ و `tools/offline-test.js` ۱۴.
+
+### CI
+
+- اجرای اول `0ccab4e` (job `158172647901`، run `51209600871`) **failure** (4m 56s): فرم بنر در نمای فرمان سیم‌کشی نشده بود (`wireRooms` نمای `banners` را صدا نمی‌زد) و مرورگر ۲۰ بررسی بنر را نیاورد؛ Stage A، PostgreSQL و pg-flow سبز بودند.
+- `426ea4a` (job `158183611359`، run `51212866332`) **success** (2m 26s): `selftest` ۱۱۰۴، `store-test` سبز، `http-test` ۱۰۲۹، `stage-a-gap` ۱۵؛ `outbox-test` ۱۵؛ `offline-test` ۱۴؛ `stage-b-pg` ۱۷۲؛ `backup-pg` ۱۵؛ `stage-b-pg-flow` ۱۳۰؛ `browser-test` ۶۱۶ (Chrome 159)؛ `firefox-test` ۹۲؛ artifact `browser-shots` ۳۶ فایل 8,499,051 بایت (ID `17611579035`، SHA256 `bb5ad7de614f63b2a5938f2bb638412ac3f8a32380acd57aa1b60812a7b9baa1`).
+
+### جدول ۳۲۱
+
+**۲۹۵ کامل (۹۱٫۹٪)، ۱۱ جزئی (۳٫۴٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. ردیف‌های تغییرکرده: **۱۴۱، ۱۴۲ و ۲۴۰** (جزئی ← کامل). نقشهٔ باقی‌مانده‌ها: **۲۲ ردیف** (۵+۲+۶+۹)؛ دستهٔ ۲ از ۵ به ۲ ردیف رسید. ردیف‌های ۸۰/۲۵۳/۲۵۴ فقط با `OWNER_MFA_SECRET`؛ هیچ بند بسته‌شده‌ای باز نشد.
