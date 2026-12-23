@@ -173,7 +173,7 @@ function gapAt(sources, country, path) {
     markets: Array.isArray(rows.markets) ? rows.markets : [],
     parties: Array.isArray(rows.parties) ? rows.parties : [],
     listings: Array.isArray(rows.listings) ? rows.listings : []
-  });
+  }, { country: country, path: path });
   const found = gaps.filter(function (one) {
     return one && upper(one.country, 60) === country && lower(one.path, 20) === path;
   })[0] || null;

@@ -12083,6 +12083,7 @@ ok("the audit trail can be read, and only read",
     };
     const wlMod = wlRead("server/watchlist.js");
     const wlRbac = require("../server/rbac.js");
+    const wlDiscovery = require("../server/discovery.js");
     wl.forget();
 
     ok("the local market watch list names its own prefix, its four paths, its bound and the engine's gap reading",
@@ -12234,6 +12235,28 @@ ok("the audit trail can be read, and only read",
       }) &&
       Boolean(wlClosedRow) && wlClosedRow.gap === null && wlClosedRow.gapNew === false,
       JSON.stringify(wlOpenRow).slice(0, 260));
+
+    stage = "the named market";
+    const wlMany = { parties: [], listings: [], markets: [], requests: [
+      { id: "REQ-M1", destCountry: "AA", path: "export", qty: 1 },
+      { id: "REQ-M2", destCountry: "AB", path: "export", qty: 1 },
+      { id: "REQ-M3", destCountry: "AC", path: "export", qty: 1 },
+      { id: "REQ-M4", destCountry: "AD", path: "export", qty: 1 },
+      { id: "REQ-M5", destCountry: "AE", path: "export", qty: 1 },
+      { id: "REQ-M6", destCountry: "AF", path: "export", qty: 1 }
+    ] };
+    const wlManyTop = wlDiscovery.gapsOf(wlMany);
+    const wlManyAF = wlDiscovery.gapsOf(wlMany, { country: "AF", path: "export" });
+    const wlManyWatch = wl.gapAt(wlMany, "AF", "export");
+    ok("a market named by the watch list reads its own gap row of the engine even beyond the five the whole reading names",
+      wlManyTop.length === 5 &&
+      wlManyTop.every(function (one) { return one.country !== "AF"; }) &&
+      wlManyAF.length === 1 && wlManyAF[0].country === "AF" &&
+      wlManyWatch && wlManyWatch.side === "buyer" &&
+      wlManyWatch.missing.indexOf("buyer") >= 0 &&
+      wl.gapAt(wlMany, "ZZ", "export") === null,
+      JSON.stringify([wlManyTop.map(function (one) { return one.country; }),
+        wlManyAF.length]).slice(0, 200));
 
     stage = "the removal";
     const wlNoReason = await wl.remove({ id: wlRow.id, reason: "" }, wlOwner);

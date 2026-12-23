@@ -37,7 +37,9 @@
      the supply it found and the side that is missing, and it ranks the gaps by
      the demand. That is where the owner looks before buying an advertisement;
    - the answer is bounded (thirty candidates, thirty opportunities, five gaps)
-     and says so. */
+     and says so. A caller that names one market — a country and a trade path
+     — reads that market's gap of the same reading, even when the registry
+     holds more gaps than the five the whole reading names. */
 
 const taxonomy = require("./taxonomy.js");
 const matching = require("./matching.js");
@@ -415,8 +417,11 @@ function opportunitiesFor(party, context) {
 /* The markets where the records show demand and no verified company on the side
    the trade path needs: the gap the acquisition work looks at before anything is
    bought. A country a case asks in with no market record at all is a gap too, and
-   the answer says the registry does not know it. */
-function gapsOf(context) {
+   the answer says the registry does not know it. A caller that names one market
+   (`wanted` — a country and a trade path) reads that market's row of the same
+   reading even beyond the five the whole reading names; nothing else is
+   computed here. */
+function gapsOf(context, wanted) {
   const rows = Array.isArray(context.requests) ? context.requests : [];
   const markets = Array.isArray(context.markets) ? context.markets : [];
   const parties = Array.isArray(context.parties) ? context.parties : [];
@@ -482,7 +487,13 @@ function gapsOf(context) {
     if (left.country !== right.country) return left.country < right.country ? -1 : 1;
     return left.path < right.path ? -1 : (left.path > right.path ? 1 : 0);
   });
-  return found.slice(0, GAPS);
+  const want = wanted && typeof wanted === "object" ? wanted : null;
+  const where = want ? upper(want.country, 60) : "";
+  const way = want ? lower(want.path, 20) : "";
+  const kept = where ? found.filter(function (one) {
+    return one.country === where && (!way || one.path === way);
+  }) : found;
+  return kept.slice(0, GAPS);
 }
 
 /* The whole reading: a need (named, or carried by a case) and the companies that
