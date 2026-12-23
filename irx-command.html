@@ -1365,6 +1365,8 @@
     wlNone: "No market is on the watch list yet.",
     wlGaps: "New gaps only",
     wlGapsNone: "No market has a new gap or a changed missing side right now.",
+    wlCountryShow: "Show this country",
+    wlCountryNone: "No market of this country is on the watch list.",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1513,6 +1515,8 @@
     wlNone: "هنوز هیچ بازاری در فهرست دیده‌بان نیست.",
     wlGaps: "فقط شکاف‌های تازه",
     wlGapsNone: "هیچ بازاری اکنون شکاف تازه یا سمت کمبودِ عوض‌شده ندارد.",
+    wlCountryShow: "نمایش این کشور",
+    wlCountryNone: "هیچ بازاری از این کشور در فهرست دیده‌بان نیست.",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7724,7 +7728,8 @@
       esc(t("wlGap")) + "</th><th>" + esc(t("wlReasons")) + "</th><th>" +
       esc(t("wlAt")) + "</th><th></th></tr></thead><tbody>" +
       (rows || "<tr><td colspan='8'><div class='empty'>" +
-        esc(d.gaps === "new" ? t("wlGapsNone") : t("wlNone")) +
+        esc(d.country ? t("wlCountryNone")
+          : (d.gaps === "new" ? t("wlGapsNone") : t("wlNone"))) +
         "</div></td></tr>") + "</tbody></table></div>" +
       "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
   }
@@ -7836,6 +7841,10 @@
       esc(t("wlGaps")) + "</button></div></form>" +
       "<label class='field'><span>" + esc(t("wlReason")) + "</span>" +
       "<input id='wlReasonIn' autocomplete='off' /></label>" +
+      "<form id='wlFilterForm' class='calcgrid'>" +
+      roomField("wlFilterCountryIn", "wlCountry", " placeholder='DE'") +
+      "<div class='actions'><button class='btn' type='submit'>" +
+      esc(t("wlCountryShow")) + "</button></div></form>" +
       "<div id='wlOut'>" + wlOut() + "</div></section>";
   };
 
@@ -8941,6 +8950,13 @@
       roomSend("watchlist", "/api/watchlist", { action: "add",
         country: ledgerValue("wlCountryIn"), path: ledgerValue("wlPathIn") },
         "/api/watchlist");
+    });
+    var wlFilterForm = document.getElementById("wlFilterForm");
+    if (wlFilterForm) wlFilterForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();
+      roomLoad("watchlist", "/api/watchlist" + (wlFilterCountry
+        ? "?country=" + encodeURIComponent(wlFilterCountry) : ""));
     });
     var heldForm = document.getElementById("heldFilterForm");
     if (heldForm) heldForm.addEventListener("submit", function (event) {

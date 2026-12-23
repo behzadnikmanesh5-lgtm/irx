@@ -1752,6 +1752,114 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "remove", id: wlGapsExportId,
         reason: "the gaps view check is done" }) });
 
+    /* ---- the country filter of the watch list over HTTP: the server's
+       country filter keeps only the markets of that two-letter country, a
+       country that is not two letters is 400, the country filter and the
+       gaps filter work together, the CSV of the view carries its rows, and
+       the answer carries no identity ---- */
+    const wlCountryBad = await askC("/api/watchlist?country=Germany", { headers: { cookie: cookie } });
+    const wlCountryShort = await askC("/api/watchlist?country=D", { headers: { cookie: cookie } });
+    ok("the country filter is two letters — another value is 400",
+      wlCountryBad.status === 400 && wlCountryShort.status === 400,
+      wlCountryBad.text.slice(0, 160));
+    const wlCountryAdd = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "FR", path: "import" }) });
+    const wlCountryAddBody = dsvBody(wlCountryAdd) || {};
+    const wlCountryFrId = String((wlCountryAddBody.watch && wlCountryAddBody.watch.id) || "");
+    const wlCountryCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: "import", destCountry: "FR" }) });
+    let wlCountryCaseId = "";
+    try { wlCountryCaseId = String(JSON.parse(wlCountryCase.text).id || ""); } catch (err) {}
+    const wlCountryDe = await askC("/api/watchlist?country=de", { headers: { cookie: cookie } });
+    const wlCountryDeBody = dsvBody(wlCountryDe) || {};
+    const wlCountryFr = await askC("/api/watchlist?country=FR", { headers: { cookie: cookie } });
+    const wlCountryFrBody = dsvBody(wlCountryFr) || {};
+    const wlCountryFrRow = (wlCountryFrBody.watches || []).filter(function (one) {
+      return one && one.country === "FR" && one.path === "import";
+    })[0] || null;
+    const wlCountryNone = await askC("/api/watchlist?country=OM", { headers: { cookie: cookie } });
+    const wlCountryNoneBody = dsvBody(wlCountryNone) || {};
+    ok("only the markets of that country are in the view, with the country in the answer and no identity",
+      wlCountryAdd.status === 200 && wlCountryFrId.indexOf("WCH-") === 0 &&
+      wlCountryCase.status === 200 &&
+      wlCountryDe.status === 200 && wlCountryDeBody.country === "DE" &&
+      wlCountryDeBody.count === 1 &&
+      (wlCountryDeBody.watches || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      }) &&
+      wlCountryFr.status === 200 && wlCountryFrBody.country === "FR" &&
+      wlCountryFrBody.count === 1 && Boolean(wlCountryFrRow) &&
+      wlCountryFrRow.gapNew === true && wlCountryFrRow.gap &&
+      wlCountryFrRow.gap.side === "supplier" &&
+      wlCountryFrRow.gap.missing.indexOf("supplier") >= 0 &&
+      wlCountryFrRow.reasons.some(function (one) {
+        return one.indexOf("a gap is open in this market and none was open") >= 0;
+      }) &&
+      wlCountryNone.status === 200 && wlCountryNoneBody.country === "OM" &&
+      wlCountryNoneBody.count === 0 &&
+      (wlCountryNoneBody.watches || []).length === 0 &&
+      wlCountryFr.text.indexOf('"partyId"') === -1 &&
+      wlCountryFr.text.indexOf('"caseId"') === -1 &&
+      wlCountryFr.text.indexOf('"company"') === -1 &&
+      wlCountryFr.text.indexOf(wlCountryCaseId) === -1,
+      wlCountryFr.text.slice(0, 240));
+    const wlCountryNewBoth = await askC("/api/watchlist?gaps=new", { headers: { cookie: cookie } });
+    const wlCountryNewBothBody = dsvBody(wlCountryNewBoth) || {};
+    const wlCountryNewDe = await askC("/api/watchlist?gaps=new&country=DE", { headers: { cookie: cookie } });
+    const wlCountryNewDeBody = dsvBody(wlCountryNewDe) || {};
+    const wlCountryNewDeRow = (wlCountryNewDeBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    const wlCountryNewFr = await askC("/api/watchlist?gaps=new&country=FR", { headers: { cookie: cookie } });
+    const wlCountryNewFrBody = dsvBody(wlCountryNewFr) || {};
+    const wlCountryNewNone = await askC("/api/watchlist?gaps=new&country=OM", { headers: { cookie: cookie } });
+    const wlCountryNewNoneBody = dsvBody(wlCountryNewNone) || {};
+    const wlCountryNewBad = await askC("/api/watchlist?gaps=old&country=DE", { headers: { cookie: cookie } });
+    ok("the country filter and the gaps filter work together — each keeps its own market and no identity is in the answer",
+      wlCountryNewBoth.status === 200 && wlCountryNewBothBody.count === 2 &&
+      wlCountryNewDe.status === 200 && wlCountryNewDeBody.gaps === "new" &&
+      wlCountryNewDeBody.country === "DE" && wlCountryNewDeBody.count === 1 &&
+      Boolean(wlCountryNewDeRow) && wlCountryNewDeRow.gapNew === true &&
+      wlCountryNewDeRow.gap.side === "supplier" &&
+      wlCountryNewDeRow.gap.missing.indexOf("listing") >= 0 &&
+      wlCountryNewDeRow.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      wlCountryNewFr.status === 200 && wlCountryNewFrBody.count === 1 &&
+      wlCountryNewFrBody.country === "FR" &&
+      (wlCountryNewFrBody.watches || []).every(function (one) {
+        return one && one.country === "FR";
+      }) &&
+      wlCountryNewNone.status === 200 && wlCountryNewNoneBody.gaps === "new" &&
+      wlCountryNewNoneBody.country === "OM" && wlCountryNewNoneBody.count === 0 &&
+      wlCountryNewBad.status === 400 &&
+      wlCountryNewDe.text.indexOf('"caseId"') === -1 &&
+      wlCountryNewDe.text.indexOf('"company"') === -1 &&
+      wlCountryNewDe.text.indexOf(wlCountryCaseId) === -1,
+      wlCountryNewDe.text.slice(0, 240));
+    const wlCountryCsv = await askC("/api/watchlist?format=csv&country=FR", { headers: { cookie: cookie } });
+    ok("the CSV of the country view is a file with only the markets of that country",
+      wlCountryCsv.status === 200 &&
+      String(wlCountryCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wlCountryCsv.headers.get("x-irx-rows") || "") === "1" &&
+      wlCountryCsv.text.indexOf("country,path") === 0 &&
+      wlCountryCsv.text.indexOf("\nFR,import") >= 0 &&
+      wlCountryCsv.text.indexOf("DE,import") === -1 &&
+      wlCountryCsv.text.indexOf(wlCountryCaseId) === -1,
+      wlCountryCsv.text.slice(0, 200));
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlCountryFrId,
+        reason: "the country filter check is done" }) });
+    const wlCountryAfter = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlCountryAfterBody = dsvBody(wlCountryAfter) || {};
+    ok("the owner takes the market of the country view off, and the list keeps its other market by country",
+      wlCountryAfter.status === 200 && wlCountryAfterBody.count === 1 &&
+      (wlCountryAfterBody.watches || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      }),
+      wlCountryAfter.text.slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

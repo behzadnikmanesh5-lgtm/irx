@@ -12978,6 +12978,128 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 95: the country filter of the watch list — the server's filter
+   keeps only the markets of that two-letter country, a country that is not
+   two letters is 400, the country filter and the gaps filter work together,
+   and the answer carries no identity; the page has the country filter form
+   and its own empty text ---- */
+(async function () {
+  let stage = "the filter";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlNoSources = { parties: [], listings: [], markets: [], requests: [] };
+    await wl.add({ country: "DE", path: "export" }, wlOwner, wlNoSources);
+    await wl.add({ country: "DE", path: "import" }, wlOwner, wlNoSources);
+    await wl.add({ country: "FR", path: "import" }, wlOwner, wlNoSources);
+
+    const wlBadName = await wl.list({ country: "Germany" }, wlOwner, wlNoSources);
+    const wlBadShort = await wl.list({ country: "D" }, wlOwner, wlNoSources);
+    ok("the country filter is two letters — another value is 400 — and the rule is kept in the server",
+      wlBadName.ok === false && wlBadName.status === 400 &&
+      wlBadShort.ok === false && wlBadShort.status === 400 &&
+      wlMod.indexOf("const country = upper(body.country, 60);") > 0 &&
+      wlMod.indexOf('error: "the country filter is two letters: IR, DE…"') > 0,
+      JSON.stringify([wlBadName.status, wlBadShort.status]).slice(0, 200));
+
+    stage = "the country";
+    const wlDe = await wl.list({ country: "de" }, wlOwner, wlNoSources);
+    const wlOm = await wl.list({ country: "OM" }, wlOwner, wlNoSources);
+    const wlDeText = JSON.stringify(wlDe);
+    ok("only the markets of the country are in the view, with the country in the answer and no identity",
+      wlDe.ok === true && wlDe.count === 2 && wlDe.country === "DE" &&
+      Array.isArray(wlDe.watches) && wlDe.watches.length === 2 &&
+      wlDe.watches.every(function (one) {
+        return one && one.country === "DE" && one.gap === null &&
+          one.gapNew === false;
+      }) &&
+      wlDe.watches.some(function (one) { return one.path === "export"; }) &&
+      wlDe.watches.some(function (one) { return one.path === "import"; }) &&
+      wlOm.ok === true && wlOm.count === 0 && wlOm.country === "OM" &&
+      Array.isArray(wlOm.watches) && wlOm.watches.length === 0 &&
+      wlDeText.indexOf('"partyId"') === -1 && wlDeText.indexOf('"caseId"') === -1 &&
+      wlDeText.indexOf('"company"') === -1,
+      JSON.stringify([wlDe.count, wlOm.count]).slice(0, 200));
+
+    stage = "both filters";
+    const wlDemand = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-C1", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-C2", status: "received", product: "Pistachio kernels", qty: 4,
+          destCountry: "FR", path: "import", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wlBoth = await wl.list({ gaps: "new" }, wlOwner, wlDemand);
+    const wlFrOnly = await wl.list({ gaps: "new", country: "FR" }, wlOwner, wlDemand);
+    const wlDeOnly = await wl.list({ gaps: "new", country: "DE" }, wlOwner, wlDemand);
+    const wlBothNone = await wl.list({ gaps: "new", country: "OM" }, wlOwner, wlDemand);
+    const wlDeAll = await wl.list({ country: "DE" }, wlOwner, wlDemand);
+    const wlFrRow = (wlFrOnly.watches || []).filter(function (one) {
+      return one && one.country === "FR" && one.path === "import";
+    })[0] || null;
+    const wlDeRow = (wlDeOnly.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const wlDeImport = (wlDeAll.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    const wlFrText = JSON.stringify(wlFrOnly);
+    ok("the country filter and the gaps filter work together — each keeps its own market and the answer carries no identity",
+      wlBoth.ok === true && wlBoth.count === 2 && wlBoth.gaps === "new" &&
+      wlBoth.country === "" &&
+      wlFrOnly.ok === true && wlFrOnly.count === 1 && wlFrOnly.gaps === "new" &&
+      wlFrOnly.country === "FR" && Boolean(wlFrRow) && wlFrRow.gapNew === true &&
+      wlFrRow.gap && wlFrRow.gap.side === "supplier" &&
+      wlDeOnly.ok === true && wlDeOnly.count === 1 && wlDeOnly.country === "DE" &&
+      Boolean(wlDeRow) && wlDeRow.gapNew === true && wlDeRow.gap &&
+      wlDeRow.gap.side === "buyer" &&
+      wlBothNone.ok === true && wlBothNone.count === 0 &&
+      wlBothNone.country === "OM" &&
+      wlDeAll.ok === true && wlDeAll.count === 2 && wlDeAll.country === "DE" &&
+      Boolean(wlDeImport) && wlDeImport.gapNew === false &&
+      wlDeImport.gap === null &&
+      wlFrText.indexOf("REQ-C1") === -1 && wlFrText.indexOf("REQ-C2") === -1 &&
+      wlFrText.indexOf('"partyId"') === -1 && wlFrText.indexOf('"caseId"') === -1,
+      JSON.stringify([wlBoth.count, wlFrOnly.count, wlDeOnly.count,
+        wlDeAll.count]).slice(0, 200));
+
+    stage = "the refused pair";
+    const wlBadPairGaps = await wl.list({ gaps: "old", country: "DE" }, wlOwner, wlDemand);
+    const wlBadPairCountry = await wl.list({ gaps: "new", country: "Germany" }, wlOwner, wlDemand);
+    ok("a bad gaps value and a bad country are both refused when the two filters are asked together",
+      wlBadPairGaps.ok === false && wlBadPairGaps.status === 400 &&
+      wlBadPairCountry.ok === false && wlBadPairCountry.status === 400,
+      JSON.stringify([wlBadPairGaps.status, wlBadPairCountry.status]).slice(0, 120));
+
+    stage = "the route and the page";
+    ok("the route passes the country filter to the store and the page asks for it with its own empty text",
+      wlIndex.indexOf('url.searchParams.get("country")') > 0 &&
+      wlIndex.indexOf('country: String(url.searchParams.get("country") || "").trim()') > 0 &&
+      wlPage.indexOf("id='wlFilterForm'") > 0 &&
+      wlPage.indexOf("wlFilterCountryIn") > 0 &&
+      wlPage.indexOf('"?country=" + encodeURIComponent(wlFilterCountry)') > 0 &&
+      wlPage.indexOf('d.country ? t("wlCountryNone")') > 0 &&
+      wlPage.indexOf("wlCountryNone:") > 0 &&
+      wlPage.indexOf("wlCountryShow:") > 0 &&
+      wlPage.indexOf("data-room-act='wl-gaps'") > 0);
+    wl.forget();
+  } catch (err) {
+    ok("the watch country filter rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

@@ -1823,6 +1823,131 @@ async function roomsScenario(page, viewport) {
     wlGapsAfter.empty === true && wlGapsAfter.width <= wlGapsAfter.inner + 1 &&
     wlGapsAfterApi && wlGapsAfterApi.status === 200 && wlGapsAfterApi.count === 0,
     JSON.stringify([wlGapsAfter, wlGapsAfterApi]));
+  /* the country filter of the watch list: the filter form of the watch
+     panel asks the server for its own country view — two markets of two
+     countries are put on the list, the view keeps only the market of the
+     chosen country, the server answers the same with the country and no
+     identity, the two filters work together, a country with no watched
+     market shows the page's own empty text, clearing the filter returns
+     every watched market, and the owner takes both markets off. Each
+     viewport watches its own countries. */
+  const wlFilterOn = viewport.name === "phone" ? "DE" : "AE";
+  const wlFilterOther = viewport.name === "phone" ? "TR" : "OM";
+  const wlFilterNone = viewport.name === "phone" ? "OM" : "TR";
+  const wlFilterReady = await page.waitFor("document.getElementById('wlFilterForm') !== null && " +
+    "document.getElementById('wlFilterCountryIn') !== null", 8000);
+  const wlFilterSeed = await page.ev("(async function(){var pairs=[" +
+    "{country:" + JSON.stringify(wlFilterOn) + ",path:'import'}," +
+    "{country:" + JSON.stringify(wlFilterOther) + ",path:'export'}];" +
+    "var out=[];for(var i=0;i<pairs.length;i++){var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'add',country:pairs[i].country,path:pairs[i].path})});" +
+    "var d=await r.json();out.push({status:r.status," +
+    "id:String((d&&d.watch&&d.watch.id)||'')});}return out;})()");
+  if (wlFilterReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: wlFilterOn });
+  const wlFilterShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');" +
+    "if(trs.length!==1)return false;var b=trs[0].querySelector('td b');" +
+    "return b && String(b.textContent||'')===" + JSON.stringify(wlFilterOn) + ";})()", 8000);
+  const wlFilterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "first:out?String((out.querySelector('table tbody tr td b')||{}).textContent||''):''," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlFilterApi = await page.ev("(async function(){var q=String.fromCharCode(34);" +
+    "var a=await fetch('/api/watchlist?country='+encodeURIComponent(" +
+    JSON.stringify(wlFilterOn) + "),{headers:{'Accept':'application/json'}});" +
+    "var da=await a.json();var ta=JSON.stringify(da);" +
+    "var b=await fetch('/api/watchlist?gaps=new&country='+encodeURIComponent(" +
+    JSON.stringify(wlFilterOn) + "),{headers:{'Accept':'application/json'}});" +
+    "var db=await b.json();var tb=JSON.stringify(db);" +
+    "return {st:a.status,count:Number((da&&da.count)||0)," +
+    "country:String((da&&da.country)||''),rows:((da&&da.watches)||[]).length," +
+    "all:((da&&da.watches)||[]).every(function(x){return x&&x.country===" +
+    JSON.stringify(wlFilterOn) + ";})," +
+    "st2:b.status,count2:Number((db&&db.count)||0),gaps2:String((db&&db.gaps)||'')," +
+    "country2:String((db&&db.country)||''),rows2:((db&&db.watches)||[]).length," +
+    "identity:ta.indexOf(q+'partyId'+q)>=0||ta.indexOf(q+'caseId'+q)>=0||" +
+    "ta.indexOf(q+'company'+q)>=0||tb.indexOf(q+'caseId'+q)>=0};})()");
+  ok(label + ": the country filter of the watch list keeps only the market of that country, the server answers the same with no identity and the two filters work together",
+    wlFilterReady && wlFilterSeed && wlFilterSeed.length === 2 &&
+    wlFilterSeed.every(function (one) {
+      return one && one.status === 200 && one.id.indexOf("WCH-") === 0;
+    }) &&
+    wlFilterShown && wlFilterShape && wlFilterShape.err === "" &&
+    wlFilterShape.rows === 1 && wlFilterShape.empty === false &&
+    wlFilterShape.first === wlFilterOn &&
+    wlFilterShape.width <= wlFilterShape.inner + 1 &&
+    wlFilterApi && wlFilterApi.st === 200 && wlFilterApi.count === 1 &&
+    wlFilterApi.country === wlFilterOn && wlFilterApi.rows === 1 &&
+    wlFilterApi.all === true &&
+    wlFilterApi.st2 === 200 && wlFilterApi.count2 === 0 &&
+    wlFilterApi.gaps2 === "new" && wlFilterApi.country2 === wlFilterOn &&
+    wlFilterApi.rows2 === 0 && wlFilterApi.identity === false,
+    JSON.stringify([wlFilterShape, wlFilterApi]).slice(0, 240));
+  if (wlFilterReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: wlFilterNone });
+  const wlFilterEmpty = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market of this country is on the watch list.') >= 0;})()", 8000);
+  const wlFilterEmptyShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "note:out?out.textContent.indexOf('No market of this country is on the watch list.')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlFilterNoneApi = await page.ev("(async function(){var r=await fetch('/api/watchlist?country='+" +
+    "encodeURIComponent(" + JSON.stringify(wlFilterNone) + ")," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,count:Number((d&&d.count)||0)," +
+    "country:String((d&&d.country)||''),rows:((d&&d.watches)||[]).length};})()");
+  if (wlFilterReady) await page.fillAndSubmit("#wlFilterForm", { wlFilterCountryIn: "" });
+  const wlFilterCleared = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');" +
+    "if(trs.length!==2)return false;" +
+    "var a=trs[0].querySelector('td b'),b=trs[1].querySelector('td b');" +
+    "var ca=a?String(a.textContent||''):'',cb=b?String(b.textContent||''):'';" +
+    "return (ca===" + JSON.stringify(wlFilterOn) + "&&cb===" + JSON.stringify(wlFilterOther) + ")||" +
+    "(ca===" + JSON.stringify(wlFilterOther) + "&&cb===" + JSON.stringify(wlFilterOn) + ");})()", 8000);
+  const wlFilterClearedShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlFilterAllApi = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,count:Number((d&&d.count)||0)};})()");
+  const wlFilterIds = (wlFilterSeed || []).map(function (one) {
+    return String((one && one.id) || "");
+  });
+  const wlFilterClean = await page.ev("(async function(){var ids=" + JSON.stringify(wlFilterIds) +
+    ";for(var i=0;i<ids.length;i++){await fetch('/api/watchlist',{method:'POST'," +
+    "headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'remove',id:ids[i],reason:'the country filter check is done'})});}" +
+    "var r=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d=await r.json();return {status:r.status,count:Number((d&&d.count)||0)};})()");
+  if (wlFilterReady) await page.click("[data-room-act='wl-load']");
+  const wlFilterEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  ok(label + ": a country with no watched market shows the page's own empty text, clearing the filter returns every watched market, and the owner takes both markets off",
+    wlFilterEmpty && wlFilterEmptyShape && wlFilterEmptyShape.err === "" &&
+    wlFilterEmptyShape.empty === true && wlFilterEmptyShape.note === true &&
+    wlFilterEmptyShape.width <= wlFilterEmptyShape.inner + 1 &&
+    wlFilterNoneApi && wlFilterNoneApi.status === 200 && wlFilterNoneApi.count === 0 &&
+    wlFilterNoneApi.country === wlFilterNone && wlFilterNoneApi.rows === 0 &&
+    wlFilterCleared && wlFilterClearedShape && wlFilterClearedShape.err === "" &&
+    wlFilterClearedShape.rows === 2 && wlFilterClearedShape.empty === false &&
+    wlFilterClearedShape.width <= wlFilterClearedShape.inner + 1 &&
+    wlFilterAllApi && wlFilterAllApi.status === 200 && wlFilterAllApi.count === 2 &&
+    wlFilterClean && wlFilterClean.status === 200 && wlFilterClean.count === 0 &&
+    wlFilterEnd,
+    JSON.stringify([wlFilterEmptyShape, wlFilterNoneApi, wlFilterClearedShape,
+      wlFilterAllApi, wlFilterClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

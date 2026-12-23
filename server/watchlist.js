@@ -507,8 +507,10 @@ async function importText(input, who, sources) {
    whose missing side changed since the previous reading (the rows `rowOf`
    marks `gapNew`), with their written reasons, the new demand and the
    missing side now; a market with no new gap is not in this view, and a
-   filter value other than `new` is 400. The filter runs here, in the
-   server, and not in a page. */
+   filter value other than `new` is 400. The country filter: `country=DE`
+   keeps only the markets of that two-letter country, a country that is not
+   two letters is 400, and the two filters work together — both run here,
+   in the server, and not in a page, and the answer carries no identity. */
 async function list(input, who, sources) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -519,6 +521,11 @@ async function list(input, who, sources) {
   const gaps = lower(body.gaps, 20);
   if (gaps && gaps !== "new") {
     return { ok: false, status: 400, error: "the gaps filter is gaps=new" };
+  }
+  const country = upper(body.country, 60);
+  if (country && !COUNTRIES.test(country)) {
+    return { ok: false, status: 400,
+      error: "the country filter is two letters: IR, DE…" };
   }
   const all = await every();
   const rows = all.slice().sort(function (left, right) {
@@ -533,8 +540,12 @@ async function list(input, who, sources) {
     kept = kept.filter(function (one) { return one.gapNew === true; });
     count = kept.length;
   }
-  return { ok: true, storage: mode(), count: count, gaps: gaps, watches: kept,
-    note: NOTE };
+  if (country) {
+    kept = kept.filter(function (one) { return one.country === country; });
+    count = kept.length;
+  }
+  return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
+    watches: kept, note: NOTE };
 }
 
 /* The owner puts one country and one trade path on the watch list: the market

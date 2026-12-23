@@ -2940,8 +2940,10 @@ async function handler(req, res) {
      or takes a market off with its reason, and the module keeps that check
      itself. The list carries no buyer, no company and no case id. The gaps
      view of the list (`?gaps=new`) keeps only the markets whose gap is new
-     or whose missing side changed — filtered in the server, never in a
-     page, and still with no identity. ---- */
+     or whose missing side changed, and the country view (`?country=DE`)
+     keeps only the markets of that two-letter country; the two filters
+     work together — filtered in the server, never in a page, and still
+     with no identity. ---- */
   if (pathname === "/api/watchlist") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -2962,7 +2964,8 @@ async function handler(req, res) {
       try {
         const listed = await store.watchList({
           who: wlWho,
-          gaps: String(url.searchParams.get("gaps") || "").trim() });
+          gaps: String(url.searchParams.get("gaps") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim() });
         if (wlFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
           return;
