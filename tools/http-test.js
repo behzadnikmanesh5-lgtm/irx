@@ -1127,8 +1127,7 @@ async function collectionLedgerTest() {
       String(drCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
       String(drCsv.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
       Number(drCsv.headers.get("x-irx-rows") || "0") >= 1 &&
-      drCsv.text.indexOf("\uFEFF") === 0 &&
-      drCsv.text.indexOf("country,product,path,needs,candidates,gaps") >= 0 &&
+      drCsv.text.indexOf("country,product,path,needs,candidates,gaps") === 0 &&
       drCsv.text.indexOf("\nDE,pistachio kernels,export,") >= 0 &&
       drCsv.text.indexOf("partyId") === -1 && drCsv.text.indexOf("caseId") === -1 &&
       drCsv.text.indexOf("Rafsanjan") === -1,
