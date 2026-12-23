@@ -12481,8 +12481,8 @@ ok("the audit trail can be read, and only read",
     const wlStore = wlRead("server/store.js");
     const wlIndex = wlRead("server/index.js");
     ok("the reading in the store queues the alert and the outbox row in one change, and nothing is sent by it",
-      wlStore.indexOf("watchlist.alertOf(") > 0 &&
-      wlStore.indexOf("watchlist.outboxOf(") > 0 &&
+      wlStore.indexOf("plan.alert") > 0 &&
+      wlStore.indexOf("plan.outbox") > 0 &&
       wlStore.indexOf("outbox.queue(draft,") > 0 &&
       wlStore.indexOf('applyAction(draft, Object.assign({ type: "alert-create" }') > 0 &&
       wlStore.indexOf('action: "watch.alert"') > 0 &&
