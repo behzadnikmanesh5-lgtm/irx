@@ -252,6 +252,13 @@ const ROUTES = [
      The same right the discovery engine asks. */
   ["GET", "/api/rep-gap-alerts", "records:all"],
   ["POST", "/api/rep-gap-alerts", "records:all"],
+  /* The local market watch list: a country and a trade path the owner puts on
+     the watch list, and, for each market, the discovery engine's gap and the
+     demand that is new since the previous reading. Every signed-in account
+     reads the list, and the module lets only the owner add, take a new
+     reading or take a market off with its reason. */
+  ["GET", "/api/watchlist", "state:read"],
+  ["POST", "/api/watchlist", "state:read"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

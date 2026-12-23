@@ -1259,6 +1259,148 @@ async function collectionLedgerTest() {
       (await askC("/api/rep-gap-alerts", { method: "POST", headers: salesHeaders,
         body: JSON.stringify({ day: rgDay }) })).status === 403);
 
+    /* ---- the local market watch list over HTTP: the owner puts a country and
+       a trade path on the watch list — DE and the export path — and reads the
+       discovery engine's gap and the demand of the DE/export case, with the
+       new demand counted against the previous reading and no identity; the
+       market is on the list once, a case opened after the reading is new, a
+       new reading replaces the previous one, and only the owner adds, reads
+       again or takes one off with its reason ---- */
+    const wlAnonList = await askC("/api/watchlist");
+    const wlSalesList = await askC("/api/watchlist", { headers: { cookie: salesCookie } });
+    const wlSalesAdd = await askC("/api/watchlist", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const wlAdd = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const wlAddBody = dsvBody(wlAdd) || {};
+    const wlAddWatch = wlAddBody.watch || {};
+    ok("the owner puts DE and the export path on the watch list with the engine's gap and the DE/export demand as its previous reading, and no contact in the answer",
+      wlAdd.status === 200 && wlAddBody.ok === true &&
+      String(wlAddWatch.id || "").indexOf("WCH-") === 0 &&
+      wlAddWatch.country === "DE" && wlAddWatch.path === "export" &&
+      wlAddWatch.previous && wlAddWatch.previous.cases >= 1 &&
+      wlAddWatch.previous.gap && wlAddWatch.previous.gap.side === "buyer" &&
+      wlAdd.text.indexOf("@") === -1 &&
+      wlAnonList.status === 401 && wlSalesList.status === 200 && wlSalesAdd.status === 403,
+      wlAdd.text.slice(0, 240));
+    const wlTwin = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const wlTwinBody = dsvBody(wlTwin) || {};
+    ok("the same country and path put on twice is one row and the second add is a conflict naming the row it already is",
+      wlTwin.status === 409 && wlTwinBody.ok === false && wlTwinBody.duplicate === true &&
+      wlTwinBody.watch && wlTwinBody.watch.id === wlAddWatch.id,
+      wlTwin.text.slice(0, 160));
+    const wlImport = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "import" }) });
+    const wlImportBody = dsvBody(wlImport) || {};
+    const wlImportWatch = wlImportBody.watch || {};
+    const wlBadCountry = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "Germany", path: "export" }) });
+    const wlBadPath = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "DE", path: "space" }) });
+    ok("the same country on another path is another watch, and a country or path outside the rule is refused",
+      wlImport.status === 200 && String(wlImportWatch.id || "").indexOf("WCH-") === 0 &&
+      wlImportWatch.id !== wlAddWatch.id && wlImportWatch.path === "import" &&
+      wlBadCountry.status === 400 && wlBadPath.status === 400,
+      JSON.stringify([wlImport.status, wlImportWatch.id, wlBadCountry.status,
+        wlBadPath.status]).slice(0, 200));
+    const wlList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlListBody = dsvBody(wlList) || {};
+    const wlRow = (wlListBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    ok("the watch list shows the engine's gap and the demand of the market, with no new case and no identity",
+      wlList.status === 200 && wlListBody.ok === true && wlListBody.count === 2 &&
+      Boolean(wlRow) && wlRow.new.cases === 0 &&
+      wlRow.demand.cases === wlAddWatch.previous.cases && wlRow.demand.cases >= 1 &&
+      wlRow.gap && wlRow.gap.side === "buyer" &&
+      Array.isArray(wlRow.gap.missing) && wlRow.gap.missing.indexOf("buyer") >= 0 &&
+      Array.isArray(wlRow.reasons) && wlRow.reasons.length >= 1 &&
+      wlRow.previous.cases === wlRow.demand.cases &&
+      wlList.text.indexOf('"partyId"') === -1 &&
+      wlList.text.indexOf('"caseId"') === -1 &&
+      wlList.text.indexOf('"company"') === -1 &&
+      wlListBody.watches.every(function (one) {
+        return one && one.country && one.path && one.demand && one.new && one.previous;
+      }),
+      wlList.text.slice(0, 240));
+    const wlNewCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 5, unit: "t",
+        path: "export", destCountry: "DE" }) });
+    let wlNewCaseId = "";
+    try { wlNewCaseId = String(JSON.parse(wlNewCase.text).id || ""); } catch (err) {}
+    const wlNewList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlNewBody = dsvBody(wlNewList) || {};
+    const wlNewRow = (wlNewBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    ok("a case opened after the reading is new demand — counted with its reason and still no identity",
+      wlNewCase.status === 200 && Boolean(wlNewRow) && wlNewRow.new.cases === 1 &&
+      wlNewRow.new.qty === 5 && wlNewRow.demand.cases === wlRow.demand.cases + 1 &&
+      wlNewRow.reasons.some(function (one) { return one.indexOf("1 new case") >= 0; }) &&
+      wlNewList.text.indexOf(caseId) === -1 &&
+      wlNewList.text.indexOf(wlNewCaseId) === -1 &&
+      wlNewList.text.indexOf('"caseId"') === -1,
+      wlNewList.text.slice(0, 240));
+    const wlRead = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlAddWatch.id }) });
+    const wlReadBody = dsvBody(wlRead) || {};
+    const wlAfterRead = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlAfterBody = dsvBody(wlAfterRead) || {};
+    const wlAfterRow = (wlAfterBody.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    ok("a new reading replaces the previous one and the new demand is zero again",
+      wlRead.status === 200 && wlReadBody.ok === true && wlReadBody.updated === 1 &&
+      Array.isArray(wlReadBody.ids) && wlReadBody.ids[0] === wlAddWatch.id &&
+      Boolean(wlAfterRow) && wlAfterRow.new.cases === 0 &&
+      wlAfterRow.previous.cases === wlNewRow.demand.cases &&
+      wlAfterRow.demand.cases === wlNewRow.demand.cases,
+      JSON.stringify([wlReadBody.updated, wlAfterRow && wlAfterRow.new,
+        wlAfterRow && wlAfterRow.demand]).slice(0, 200));
+    const wlReadUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: "WCH-NOPE" }) });
+    const wlNoReason = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlAddWatch.id, reason: "" }) });
+    const wlNoReasonKey = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlAddWatch.id }) });
+    const wlNoId = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", reason: "no market named" }) });
+    const wlBadAction = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "steal", id: wlAddWatch.id }) });
+    const wlSalesRemove = await askC("/api/watchlist", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "remove", id: wlAddWatch.id,
+        reason: "a scoped account's reason" }) });
+    ok("a new reading of an unknown market is 404, a removal without a reason or an id is refused, and so is an action nobody knows or a scoped account",
+      wlReadUnknown.status === 404 && wlNoReason.status === 400 &&
+      wlNoReasonKey.status === 400 && wlNoId.status === 400 &&
+      wlBadAction.status === 400 && wlSalesRemove.status === 403,
+      JSON.stringify([wlReadUnknown.status, wlNoReason.status, wlNoReasonKey.status,
+        wlNoId.status, wlBadAction.status, wlSalesRemove.status]).slice(0, 200));
+    const wlRemove = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlAddWatch.id,
+        reason: "the market is covered now" }) });
+    const wlRemoveBody = dsvBody(wlRemove) || {};
+    const wlRemoveAgain = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlAddWatch.id,
+        reason: "the market is covered now" }) });
+    const wlAfterRemove = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlAfterRemoveBody = dsvBody(wlAfterRemove) || {};
+    ok("the owner takes the market off with its reason, the reason is in the audit line, a second removal is 404 and the list keeps the other market",
+      wlRemove.status === 200 && wlRemoveBody.ok === true &&
+      wlRemoveBody.id === wlAddWatch.id &&
+      wlRemoveBody.reason === "the market is covered now" &&
+      Array.isArray(wlRemoveBody.audit) && wlRemoveBody.audit[0].action === "watch.remove" &&
+      wlRemoveBody.audit[0].recordTable === "watches" &&
+      wlRemoveBody.audit[0].recordId === wlAddWatch.id &&
+      wlRemoveBody.audit[0].reason === "the market is covered now" &&
+      wlRemoveAgain.status === 404 &&
+      wlAfterRemove.status === 200 && wlAfterRemoveBody.count === 1 &&
+      (wlAfterRemoveBody.watches || []).every(function (one) {
+        return one && !(one.country === "DE" && one.path === "export");
+      }),
+      wlRemove.text.slice(0, 240));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

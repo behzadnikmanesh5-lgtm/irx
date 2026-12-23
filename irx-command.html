@@ -1353,6 +1353,16 @@
     drCountry: "Country", drProduct: "Product", drPath: "Trade path",
     drNeeds: "Needs", drCandidates: "Candidates", drGaps: "Gaps",
     drNone: "No need, candidate or gap falls in this range.",
+    wlTitle: "Local market watch list",
+    wlHint: "A country and a trade path the owner puts on the watch list: for each market the server shows the discovery engine's gap and the demand that is new since the previous reading — with counts and written reasons and no buyer, no company and no case id. Each market is on the list once, and taking one off records its reason.",
+    wlLoad: "Read the watch list",
+    wlCountry: "Country (two letters, e.g. IR)", wlPath: "Trade path",
+    wlAdd: "Put the market on the watch list", wlReason: "Reason for taking it off",
+    wlRemove: "Take off", wlRead: "Read again",
+    wlCount: "Markets on the watch list", wlDemand: "Demand (cases · qty)",
+    wlNew: "New since the previous reading", wlGap: "Gap",
+    wlReasons: "Reasons", wlAt: "Previous reading",
+    wlNone: "No market is on the watch list yet.",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1489,6 +1499,16 @@
     drCountry: "کشور", drProduct: "کالا", drPath: "مسیر تجاری",
     drNeeds: "نیازها", drCandidates: "کاندیداها", drGaps: "شکاف‌ها",
     drNone: "هیچ نیاز، کاندیدا یا شکافی در این بازه نمی‌افتد.",
+    wlTitle: "فهرست دیده‌بان بازار محلی",
+    wlHint: "یک کشور و یک مسیر تجاری که مالک در فهرست دیده‌بان می‌گذارد: سرور برای هر بازار شکاف موتور کشف و تقاضایی را که از زمان خوانش پیشین تازه است نشان می‌دهد — با شمار و دلیل نوشته و بی هیچ خریدار، شرکت یا شناسهٔ پرونده. هر کشور و مسیر یک بار در فهرست است و برداشتن هر بازار دلیلش را ثبت می‌کند.",
+    wlLoad: "خواندن فهرست دیده‌بان",
+    wlCountry: "کشور (دو حرف، مثلاً IR)", wlPath: "مسیر تجاری",
+    wlAdd: "گذاشتن بازار در فهرست دیده‌بان", wlReason: "دلیل برداشتن از فهرست",
+    wlRemove: "برداشتن", wlRead: "خواندن دوباره",
+    wlCount: "بازارهای فهرست دیده‌بان", wlDemand: "تقاضا (پرونده · مقدار)",
+    wlNew: "تازه از زمان خوانش پیشین", wlGap: "شکاف",
+    wlReasons: "دلایل", wlAt: "خوانش پیشین",
+    wlNone: "هنوز هیچ بازاری در فهرست دیده‌بان نیست.",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7649,6 +7669,50 @@
       "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
   }
 
+  /* The local market watch list (server/watchlist.js, /api/watchlist): a
+     country and a trade path the owner puts on the watch list, and, for each
+     market, the discovery engine's gap and the demand that is new since the
+     previous reading — with counts and written reasons and no identity. The
+     page prints what the server answered and decides no rule: the uniqueness,
+     the owner's right and the reason of a removal are the server's. */
+  function wlDay(value) {
+    var n = Number(value) || 0;
+    if (!n) return "—";
+    try { return new Date(n).toISOString().slice(0, 10); } catch (err) { return "—"; }
+  }
+
+  function wlOut() {
+    var d = ROOM.data.watchlist;
+    if (!d || !d.ok) return "";
+    var rows = (d.watches || []).map(function (one) {
+      var gap = one.gap;
+      var gapText = gap
+        ? esc(String(gap.side || "")) + (Array.isArray(gap.missing) && gap.missing.length
+          ? " · " + esc(gap.missing.join(", ")) : "")
+        : "—";
+      return "<tr><td><b>" + esc(String(one.country || "—")) + "</b></td><td>" +
+        esc(engPathName(one.path)) + "</td><td>" + num(one.demand && one.demand.cases) +
+        " · " + num(one.demand && one.demand.qty) + "</td><td><b>" +
+        num(one.new && one.new.cases) + "</b> · " + num(one.new && one.new.qty) +
+        "</td><td><small>" + gapText + "</small></td><td><small>" +
+        esc((one.reasons || []).join(" · ")) + "</small></td><td><small>" +
+        esc(wlDay(one.at)) + "</small></td><td><button class='btn' type='button'" +
+        " data-room-act='wl-read|" + esc(String(one.id || "")) + "'>" +
+        esc(t("wlRead")) + "</button> <button class='btn' type='button'" +
+        " data-room-act='wl-remove|" + esc(String(one.id || "")) + "'>" +
+        esc(t("wlRemove")) + "</button></td></tr>";
+    }).join("");
+    return "<p class='mut'><b>" + esc(t("wlCount")) + ":</b> " + num(d.count || 0) +
+      "</p><div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("wlCountry")) + "</th><th>" + esc(t("wlPath")) + "</th><th>" +
+      esc(t("wlDemand")) + "</th><th>" + esc(t("wlNew")) + "</th><th>" +
+      esc(t("wlGap")) + "</th><th>" + esc(t("wlReasons")) + "</th><th>" +
+      esc(t("wlAt")) + "</th><th></th></tr></thead><tbody>" +
+      (rows || "<tr><td colspan='8'><div class='empty'>" + esc(t("wlNone")) +
+        "</div></td></tr>") + "</tbody></table></div>" +
+      "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
+  }
+
   VIEWS.opportunities = function () {
     var d = ROOM.data.opportunities;
     var out = "";
@@ -7735,7 +7799,26 @@
       esc(t("drLoad")) + "</button>" +
       "<button class='btn' type='button' data-drcsv='discovery'>" +
       esc(t("drCsv")) + "</button></div></form>" +
-      "<div id='drOut'>" + drOut() + "</div></section>";
+      "<div id='drOut'>" + drOut() + "</div></section>" +
+      /* The local market watch list: a country and a trade path the owner puts
+         on the watch list, and the discovery engine's gap and the demand that
+         is new since the previous reading for each market — with counts and
+         written reasons and no identity; a market is taken off only with its
+         recorded reason. */
+      "<section class='panel'><div class='head'><h2>" + esc(t("wlTitle")) +
+      "</h2>" + roomLoadButton("wl-load", "wlLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("wlHint")) + "</p>" + roomNote("watchlist") +
+      "<form id='wlForm' class='calcgrid'>" +
+      roomField("wlCountryIn", "wlCountry", " placeholder='IR'") +
+      "<label class='field'><span>" + esc(t("wlPath")) + "</span><select id='wlPathIn'>" +
+      ["domestic", "export", "import", "service"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(engPathName(one)) + "</option>";
+      }).join("") + "</select></label>" +
+      "<div class='actions'><button class='btn gold' type='submit'>" +
+      esc(t("wlAdd")) + "</button></div></form>" +
+      "<label class='field'><span>" + esc(t("wlReason")) + "</span>" +
+      "<input id='wlReasonIn' autocomplete='off' /></label>" +
+      "<div id='wlOut'>" + wlOut() + "</div></section>";
   };
 
   /* The product listings and My Lists: a supplier's own list of its products
@@ -8122,6 +8205,7 @@
     if (act === "eng-load") { roomLoad("discovery", "/api/discovery"); return; }
     if (act === "dsv-load") { roomLoad("discoverySaves", "/api/discovery-saves"); return; }
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
+    if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
     if (act === "rev-load") { roomLoad("reveal", "/api/disclosure-policy"); return; }
     if (act === "dsc-read") {
       roomLoad("disclosureRead", "/api/disclosure?id=" +
@@ -8132,6 +8216,16 @@
     if (bits[0] === "dsv-remove") {
       roomSend("discoverySaves", "/api/discovery-saves", { action: "remove",
         id: bits[1] }, "/api/discovery-saves");
+      return;
+    }
+    if (bits[0] === "wl-read") {
+      roomSend("watchlist", "/api/watchlist", { action: "read", id: bits[1] },
+        "/api/watchlist");
+      return;
+    }
+    if (bits[0] === "wl-remove") {
+      roomSend("watchlist", "/api/watchlist", { action: "remove", id: bits[1],
+        reason: ledgerValue("wlReasonIn") }, "/api/watchlist");
       return;
     }
     if (bits[0] === "neg-review") {
@@ -8821,6 +8915,13 @@
       roomLoad("discoveryReport", "/api/discovery-report?from=" +
         encodeURIComponent(ledgerValue("drFromIn")) + "&to=" +
         encodeURIComponent(ledgerValue("drToIn")));
+    });
+    var wlForm = document.getElementById("wlForm");
+    if (wlForm) wlForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      roomSend("watchlist", "/api/watchlist", { action: "add",
+        country: ledgerValue("wlCountryIn"), path: ledgerValue("wlPathIn") },
+        "/api/watchlist");
     });
     var heldForm = document.getElementById("heldFilterForm");
     if (heldForm) heldForm.addEventListener("submit", function (event) {

@@ -1,0 +1,445 @@
+/* IRX — the local market watch list: a country and a trade path the owner puts
+   on the watch list, and, for each market on it, the reading of the internal
+   discovery engine — the gap the engine finds there, and the demand that is new
+   since the previous reading, with counts and written reasons and no identity.
+
+   Where one lives: one JSON record per market under `irx:watch:<id>` in the
+   `meta` table, written whole with its audit line in one transaction. A record
+   is `{ id, country, path, by, created, updated, status, reading }`, where
+   `reading` is the previous reading taken when the market was put on the list
+   and replaced by `reading` (a new reading taken now).
+
+   What is enforced here, not in a page:
+   - a market is one country of two letters and one trade path of the four
+     (`server/request.js`, PATHS); any other country or path is refused with
+     400, never stored;
+   - a market is on the list once: the same country and the same trade path
+     put on twice is one row, and the second add is a 409 naming the row it
+     already is;
+   - only the owner puts a market on the list, takes one off or takes a new
+     reading; any signed-in account reads the list, and no session reads
+     nothing;
+   - every row reads the discovery engine (`discovery.gapsOf`, in
+     server/discovery.js) and the cases of the document — no gap is computed
+     here, and the demand is the cases that ask in that country on that path;
+   - what is new is counted against the previous reading and never below
+     zero: new cases and new quantity since the previous reading, and a gap
+     that is new or whose missing side changed — each with its written reason;
+   - the answer carries no identity: no buyer, no company, no case id and no
+     contact — only the country, the path, the counts and the reasons;
+   - taking a market off needs its reason (two letters at least), and the
+     reason is written in the audit line with the removal;
+   - nothing here calls a model, a network or a paid service, and nothing is
+     sent. */
+
+const crypto = require("crypto");
+const db = require("./db.js");
+const rbac = require("./rbac.js");
+const taxonomy = require("./taxonomy.js");
+const requestRules = require("./request.js");
+const discovery = require("./discovery.js");
+
+const PREFIX = "irx:watch:";
+const PATHS = requestRules.PATHS;
+const COUNTRIES = /^[A-Z]{2}$/;
+const KEEP = 200;
+const REASON_MIN = 2;
+const NOTE = "the local market watch list: a country and a trade path on the " +
+  "watch list, and, for each market, the discovery engine's gap and the demand " +
+  "that is new since the previous reading — with counts and written reasons and " +
+  "no buyer, no company and no case id in the answer; each market is on the " +
+  "list once, and taking one off records its reason";
+
+let pool = null;
+const watches = new Map();
+const claims = new Set();
+
+function mode() {
+  return pool ? "postgres" : "memory";
+}
+
+function nowMs() {
+  return Date.now();
+}
+
+function text(value, max) {
+  return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 160);
+}
+
+function upper(value, max) {
+  return text(value, max || 60).toUpperCase();
+}
+
+function lower(value, max) {
+  return text(value, max || 80).toLowerCase();
+}
+
+function idOf(prefix) {
+  return prefix + "-" + nowMs().toString(36).toUpperCase() + "-" +
+    crypto.randomBytes(2).toString("hex").toUpperCase();
+}
+
+/* The number a quantity begins with: "20 tons" is 20, "to be confirmed" is
+   null — the one reading of server/discovery.js. */
+function quantity(value) {
+  if (typeof value === "number" && isFinite(value)) return value;
+  const found = String(value === null || value === undefined ? "" : value)
+    .replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+  if (!found) return null;
+  const n = Number(found[0]);
+  return isFinite(n) ? n : null;
+}
+
+async function attach(connection) {
+  pool = connection || null;
+  watches.clear();
+  claims.clear();
+}
+
+/* With a database every read and every write goes to `meta`, not to the one
+   copy kept in this process: a market put on the list by another instance, or
+   before a restart, is read back the same way. */
+async function every() {
+  if (!pool) return Array.from(watches.values());
+  try {
+    const rows = await db.readMeta(pool, PREFIX);
+    const out = [];
+    rows.forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (record && record.id) { watches.set(record.id, record); out.push(record); }
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+    return out;
+  } catch (err) {
+    console.error("[irx] the market watch list could not be read:", err.message);
+    return Array.from(watches.values());
+  }
+}
+
+async function load(id) {
+  const key = text(id, 120);
+  if (!key) return null;
+  if (!pool) return watches.has(key) ? (watches.get(key) || null) : null;
+  try {
+    const rows = await db.readMeta(pool, PREFIX + key);
+    const found = rows.filter(function (row) { return row.key === PREFIX + key; })[0];
+    if (!found) return null;
+    const record = JSON.parse(found.value);
+    if (record && record.id) watches.set(key, record);
+    return record;
+  } catch (err) {
+    console.error("[irx] the watched market could not be read:", err.message);
+    return null;
+  }
+}
+
+async function persist(record, audit) {
+  watches.set(record.id, record);
+  if (pool) await db.writeMetaAudited(pool, PREFIX + record.id, JSON.stringify(record), audit);
+  return audit;
+}
+
+function entry(action, record, actor, extra) {
+  return Object.assign({ action: action, recordTable: "watches",
+    recordId: record.id, source: "watchlist", actor: text(actor && actor.id, 80) || "owner",
+    role: text(actor && actor.role, 40) || "owner" }, extra || {});
+}
+
+/* The demand of one market: the cases that ask in that country on that trade
+   path, the number of them and the quantity they ask for. */
+function demandOf(requests, country, path) {
+  const rows = Array.isArray(requests) ? requests : [];
+  const cases = rows.filter(function (one) {
+    if (!one) return false;
+    if (lower(one.path, 20) !== path) return false;
+    return taxonomy.of(one).country === country;
+  });
+  let qty = 0;
+  cases.forEach(function (one) {
+    const n = quantity(one.qty);
+    if (n !== null) qty += n;
+  });
+  return { cases: cases.length, qty: qty };
+}
+
+/* The gap the discovery engine reads in one market, and nothing else: the
+   engine's own gap row for that country and that trade path (its side, what it
+   finds missing, its score and its reasons), or null. */
+function gapAt(sources, country, path) {
+  const rows = sources && typeof sources === "object" ? sources : {};
+  const gaps = discovery.gapsOf({
+    requests: Array.isArray(rows.requests) ? rows.requests : [],
+    markets: Array.isArray(rows.markets) ? rows.markets : [],
+    parties: Array.isArray(rows.parties) ? rows.parties : [],
+    listings: Array.isArray(rows.listings) ? rows.listings : []
+  });
+  const found = gaps.filter(function (one) {
+    return one && upper(one.country, 60) === country && lower(one.path, 20) === path;
+  })[0] || null;
+  if (!found) return null;
+  return { side: text(found.side, 20),
+    missing: (Array.isArray(found.missing) ? found.missing : []).map(function (one) {
+      return text(one, 40);
+    }).filter(Boolean),
+    score: Number(found.score) || 0,
+    reasons: (Array.isArray(found.reasons) ? found.reasons : []).map(function (one) {
+      return text(one, 200);
+    }).filter(Boolean),
+    known: found.known === true, open: true };
+}
+
+/* The reading of one market now: the demand of the cases of the document and
+   the engine's gap, with the time it was taken. No identity is written. */
+function baseline(sources, country, path, at) {
+  const rows = sources && typeof sources === "object" ? sources : {};
+  const demand = demandOf(rows.requests, country, path);
+  const gap = gapAt(rows, country, path);
+  return { at: Number(at) || nowMs(), cases: demand.cases, qty: demand.qty,
+    gap: gap ? { side: gap.side, missing: gap.missing } : null };
+}
+
+/* The market as the answer reads it when it is put on the list: the country,
+   the path, the person who put it on, and the reading taken as its previous
+   reading (the baseline the next reading is counted against). */
+function view(record) {
+  if (!record) return null;
+  const reading = record.reading || {};
+  return { id: record.id, country: record.country, path: record.path,
+    by: record.by || "", created: record.created || 0, updated: record.updated || 0,
+    previous: { at: reading.at || 0, cases: reading.cases || 0, qty: reading.qty || 0,
+      gap: reading.gap ? { side: reading.gap.side || "",
+        missing: (reading.gap.missing || []).slice() } : null } };
+}
+
+/* One row of the list: the demand of the market now, what is new since the
+   previous reading, the engine's gap now and whether it is new, and the
+   written reasons — and no identity of any buyer, company or case. */
+function rowOf(record, sources) {
+  const prev = record.reading || { at: 0, cases: 0, qty: 0, gap: null };
+  const now = demandOf(sources && sources.requests, record.country, record.path);
+  const gapNow = gapAt(sources, record.country, record.path);
+  const wasCases = Number(prev.cases) || 0;
+  const wasQty = Number(prev.qty) || 0;
+  const newCases = Math.max(0, now.cases - wasCases);
+  const newQty = Math.max(0, now.qty - wasQty);
+  const wasGap = Boolean(prev.gap && prev.gap.side);
+  const beforeMissing = wasGap && Array.isArray(prev.gap.missing)
+    ? prev.gap.missing.join(",") : "";
+  const afterMissing = gapNow ? gapNow.missing.join(",") : "";
+  const gapNew = Boolean(gapNow) && (!wasGap || afterMissing !== beforeMissing);
+  const reasons = [];
+  if (newCases > 0) {
+    reasons.push(newCases + " new case" + (newCases === 1 ? "" : "s") +
+      " ask" + (newCases === 1 ? "s" : "") +
+      " in this market since the previous reading");
+  }
+  if (newQty > 0) {
+    reasons.push(newQty + " more quantity is asked in this market since the previous reading");
+  }
+  if (gapNew) {
+    reasons.push(wasGap
+      ? "the missing side of the gap changed since the previous reading (" +
+        afterMissing.split(",").join(", ") + ")"
+      : "a gap is open in this market and none was open at the previous reading");
+  }
+  if (gapNow) {
+    gapNow.reasons.forEach(function (one) { reasons.push(one); });
+  }
+  if (!reasons.length) {
+    reasons.push("no new case and no gap change since the previous reading");
+  }
+  return { id: record.id, country: record.country, path: record.path,
+    by: record.by || "", created: record.created || 0, updated: record.updated || 0,
+    at: prev.at || 0,
+    demand: { cases: now.cases, qty: now.qty },
+    new: { cases: newCases, qty: newQty },
+    gap: gapNow,
+    gapNew: gapNew,
+    reasons: reasons,
+    previous: { at: prev.at || 0, cases: wasCases, qty: wasQty,
+      gap: prev.gap ? { side: prev.gap.side || "",
+        missing: (prev.gap.missing || []).slice() } : null } };
+}
+
+/* The list every signed-in account reads: each market on the watch list with
+   the engine's gap now, the demand that is new since the previous reading,
+   the written reasons and the previous reading — newest first, and no
+   identity in the answer. */
+async function list(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  const all = await every();
+  const rows = all.slice().sort(function (left, right) {
+    if (Number(left.created) !== Number(right.created)) {
+      return Number(right.created) - Number(left.created);
+    }
+    return left.id < right.id ? 1 : (left.id > right.id ? -1 : 0);
+  });
+  const kept = rows.slice(0, KEEP).map(function (one) { return rowOf(one, sources); });
+  return { ok: true, storage: mode(), count: rows.length, watches: kept, note: NOTE };
+}
+
+/* The owner puts one country and one trade path on the watch list: the market
+   is on the list once (a second add is a 409 naming the row it already is),
+   and the reading of the day it is put on is its previous reading. */
+async function add(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner puts a market on the watch list" };
+  }
+  const country = upper(body.country, 60);
+  if (!COUNTRIES.test(country)) {
+    return { ok: false, status: 400, error: "the country is two letters: IR, DE…" };
+  }
+  const path = lower(body.path, 20);
+  if (PATHS.indexOf(path) === -1) {
+    return { ok: false, status: 400,
+      error: "the trade path is one of: " + PATHS.join(", ") };
+  }
+  const key = country + "\u0001" + path;
+  if (claims.has(key)) {
+    return { ok: false, duplicate: true, status: 409,
+      error: "this market is already being put on the watch list" };
+  }
+  claims.add(key);
+  try {
+    const all = await every();
+    const twin = all.filter(function (one) {
+      return one && one.country === country && one.path === path;
+    })[0] || null;
+    if (twin) {
+      return { ok: false, duplicate: true, status: 409,
+        error: "this market is already on the watch list (" + twin.id + ")",
+        watch: view(twin) };
+    }
+    const at = nowMs();
+    const reading = baseline(sources, country, path, at);
+    const record = { id: idOf("WCH"), country: country, path: path,
+      by: text(actor.id, 80) || "owner", created: at, updated: at,
+      status: "watching", reading: reading };
+    const audit = [entry("watch.add", record, actor, {
+      after: { country: country, path: path, at: reading.at, cases: reading.cases,
+        qty: reading.qty, gap: reading.gap ? reading.gap.side : "" },
+      note: "watch " + record.id + " added: " + country + "/" + path })];
+    await persist(record, audit);
+    return { ok: true, watch: view(record), storage: mode(), audit: audit };
+  } finally {
+    claims.delete(key);
+  }
+}
+
+/* The owner takes a market off the watch list, and the reason is required:
+   the removal and its reason go into the audit line of the store, and a
+   market that is not on the list is 404 (a second removal is 404 too). */
+async function remove(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner takes a market off the watch list" };
+  }
+  const reason = text(body.reason, 300);
+  if (reason.length < REASON_MIN) {
+    return { ok: false, status: 400,
+      error: "taking a market off the watch list needs its reason" };
+  }
+  const id = text(body.id, 120);
+  const current = await load(id);
+  if (!current) return { ok: false, status: 404, error: "unknown watch: " + id };
+  watches.delete(current.id);
+  const audit = [entry("watch.remove", current, actor, {
+    before: { country: current.country, path: current.path, by: current.by || "",
+      created: current.created || 0 },
+    reason: reason,
+    note: "watch " + current.id + " removed: " + reason })];
+  if (pool) {
+    await db.deleteMeta(pool, PREFIX + current.id);
+    await db.appendAudit(pool, audit);
+  }
+  return { ok: true, id: current.id, reason: reason, storage: mode(), audit: audit };
+}
+
+/* A new reading of the watch list, or of one market when an id is named: the
+   reading of each market now is stored as its previous reading, and the audit
+   line says whether the demand and the gap had changed since the one before.
+   An id that is not on the list is 404. */
+async function reading(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner reads the watch list again" };
+  }
+  const id = text(body.id, 120);
+  const all = await every();
+  let targets = all;
+  if (id) {
+    targets = all.filter(function (one) { return one && one.id === id; });
+    if (!targets.length) return { ok: false, status: 404, error: "unknown watch: " + id };
+  }
+  const at = nowMs();
+  const ids = [];
+  const audit = [];
+  for (const record of targets) {
+    const before = record.reading || { at: 0, cases: 0, qty: 0, gap: null };
+    const next = baseline(sources, record.country, record.path, at);
+    record.reading = next;
+    record.updated = at;
+    ids.push(record.id);
+    audit.push(entry("watch.reading", record, actor, {
+      before: { at: before.at || 0, cases: before.cases || 0, qty: before.qty || 0 },
+      after: { cases: next.cases, qty: next.qty,
+        gap: next.gap ? next.gap.side : "" },
+      note: "watch " + record.id + " read again: " + record.country + "/" + record.path }));
+    await persist(record, audit[audit.length - 1]);
+  }
+  return { ok: true, updated: ids.length, at: at, ids: ids,
+    storage: mode(), audit: audit };
+}
+
+function forget() {
+  watches.clear();
+  claims.clear();
+}
+
+module.exports = {
+  PREFIX: PREFIX,
+  PATHS: PATHS,
+  COUNTRIES: COUNTRIES,
+  KEEP: KEEP,
+  REASON_MIN: REASON_MIN,
+  NOTE: NOTE,
+  mode: mode,
+  attach: attach,
+  every: every,
+  load: load,
+  view: view,
+  demandOf: demandOf,
+  gapAt: gapAt,
+  baseline: baseline,
+  rowOf: rowOf,
+  list: list,
+  add: add,
+  remove: remove,
+  reading: reading,
+  forget: forget
+};

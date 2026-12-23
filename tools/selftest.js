@@ -12068,6 +12068,248 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 89: the local market watch list — a country and a trade path the
+   owner puts on the watch list, and, for each market, the discovery engine's
+   gap and the demand that is new since the previous reading, with counts and
+   written reasons and no identity; a removal records its reason ---- */
+(async function () {
+  let stage = "the rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlRbac = require("../server/rbac.js");
+    wl.forget();
+
+    ok("the local market watch list names its own prefix, its four paths, its bound and the engine's gap reading",
+      wl.PREFIX === "irx:watch:" && wl.PATHS.join(",") === "domestic,export,import,service" &&
+      wl.KEEP === 200 && wl.REASON_MIN === 2 && wl.COUNTRIES.test("DE") === true &&
+      wl.COUNTRIES.test("Germany") === false && wl.mode() === "memory" &&
+      wlMod.indexOf('require("./discovery.js")') > 0 &&
+      wlMod.indexOf("discovery.gapsOf(") > 0 &&
+      wlMod.indexOf('require("./taxonomy.js")') > 0 &&
+      wlMod.indexOf('require("./request.js")') > 0 &&
+      wlMod.indexOf("requestRules.PATHS") > 0,
+      wlMod.slice(0, 160));
+
+    stage = "the market and the reading";
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlSales = { role: "sales", id: "USR-SALES" };
+    const wlAnon = { role: "", id: "" };
+    const wlSources = {
+      parties: [],
+      requests: [
+        { id: "REQ-W1", status: "received", product: "Pistachio kernels", qty: "20 tons",
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-W2", status: "received", product: "Pistachio kernels", qty: 5,
+          unit: "t", destCountry: "DE", path: "export", createdAt: 6000, updatedAt: 6000 }
+      ],
+      listings: [], markets: []
+    };
+    const wlSalesAdd = await wl.add({ country: "DE", path: "export" }, wlSales, wlSources);
+    const wlAnonAdd = await wl.add({ country: "DE", path: "export" }, wlAnon, wlSources);
+    const wlBadCountry = await wl.add({ country: "Germany", path: "export" }, wlOwner, wlSources);
+    const wlBadPath = await wl.add({ country: "DE", path: "space" }, wlOwner, wlSources);
+    const wlAdd = await wl.add({ country: "DE", path: "export" }, wlOwner, wlSources);
+    const wlRow = wlAdd.watch || {};
+    ok("only the owner puts a market on the watch list, and a country or a path outside the rule is refused",
+      wlSalesAdd.status === 403 && wlAnonAdd.status === 403 &&
+      wlBadCountry.status === 400 && wlBadPath.status === 400 &&
+      wlAdd.ok === true && String(wlRow.id || "").indexOf("WCH-") === 0 &&
+      wlRow.country === "DE" && wlRow.path === "export" &&
+      wlRow.previous && wlRow.previous.cases === 2 && wlRow.previous.qty === 25 &&
+      wlRow.previous.gap && wlRow.previous.gap.side === "buyer" &&
+      wlRow.previous.gap.missing.indexOf("buyer") >= 0,
+      JSON.stringify([wlSalesAdd.status, wlBadCountry.status, wlBadPath.status,
+        wlRow.previous]).slice(0, 240));
+
+    const wlTwin = await wl.add({ country: "DE", path: "export" }, wlOwner, wlSources);
+    ok("the same country and path put on twice is one row and the second add is a conflict naming the row it already is",
+      wlTwin.ok === false && wlTwin.duplicate === true && wlTwin.status === 409 &&
+      wlTwin.watch && wlTwin.watch.id === wlRow.id,
+      JSON.stringify(wlTwin).slice(0, 200));
+    const wlImport = await wl.add({ country: "DE", path: "import" }, wlOwner, wlSources);
+    ok("the same country on another path is another watch, with its own id and no gap without demand",
+      wlImport.ok === true && String(wlImport.watch.id || "").indexOf("WCH-") === 0 &&
+      wlImport.watch.id !== wlRow.id && wlImport.watch.path === "import" &&
+      wlImport.watch.previous.cases === 0 && wlImport.watch.previous.gap === null,
+      JSON.stringify(wlImport.watch).slice(0, 200));
+
+    stage = "the list";
+    const wlSalesList = await wl.list({}, wlSales, wlSources);
+    const wlAnonList = await wl.list({}, wlAnon, wlSources);
+    ok("any signed-in account reads the watch list and no session reads nothing",
+      wlSalesList.ok === true && wlSalesList.count === 2 &&
+      wlAnonList.status === 403,
+      JSON.stringify([wlSalesList.count, wlAnonList.status]));
+    const wlList = await wl.list({}, wlOwner, wlSources);
+    const wlListRow = (wlList.watches || []).filter(function (one) {
+      return one && one.id === wlRow.id;
+    })[0] || null;
+    const wlListText = JSON.stringify(wlList);
+    ok("the list shows the engine's gap and the demand of the market, with no new case, written reasons and no identity",
+      wlList.ok === true && wlList.count === 2 && Boolean(wlListRow) &&
+      wlListRow.demand.cases === 2 && wlListRow.demand.qty === 25 &&
+      wlListRow.new.cases === 0 && wlListRow.new.qty === 0 &&
+      wlListRow.gap && wlListRow.gap.side === "buyer" &&
+      wlListRow.gap.missing.indexOf("buyer") >= 0 &&
+      wlListRow.gapNew === false &&
+      Array.isArray(wlListRow.reasons) && wlListRow.reasons.length >= 1 &&
+      wlListRow.at === wlRow.previous.at &&
+      wlListRow.previous.cases === 2 &&
+      wlListText.indexOf('"partyId"') === -1 && wlListText.indexOf('"caseId"') === -1 &&
+      wlListText.indexOf('"company"') === -1 &&
+      wlListText.indexOf("REQ-W1") === -1 && wlListText.indexOf("REQ-W2") === -1,
+      wlListText.slice(0, 260));
+
+    stage = "the new demand";
+    const wlMore = { parties: [], requests: wlSources.requests.concat([
+      { id: "REQ-W3", status: "received", product: "Pistachio kernels", qty: 7,
+        unit: "t", destCountry: "DE", path: "export" }
+    ]), listings: [], markets: [] };
+    const wlNewList = await wl.list({}, wlOwner, wlMore);
+    const wlNewRow = (wlNewList.watches || []).filter(function (one) {
+      return one && one.id === wlRow.id;
+    })[0] || null;
+    ok("a case opened after the reading is new demand — counted with its reason and still no identity",
+      Boolean(wlNewRow) && wlNewRow.new.cases === 1 && wlNewRow.new.qty === 7 &&
+      wlNewRow.demand.cases === 3 && wlNewRow.demand.qty === 32 &&
+      wlNewRow.reasons.some(function (one) { return one.indexOf("1 new case") >= 0; }) &&
+      JSON.stringify(wlNewList).indexOf("REQ-W3") === -1,
+      JSON.stringify(wlNewRow).slice(0, 260));
+
+    stage = "the new reading";
+    const wlReadOut = await wl.reading({ id: wlRow.id }, wlOwner, wlMore);
+    const wlAfterList = await wl.list({}, wlOwner, wlMore);
+    const wlAfterRow = (wlAfterList.watches || []).filter(function (one) {
+      return one && one.id === wlRow.id;
+    })[0] || null;
+    const wlReadUnknown = await wl.reading({ id: "WCH-NOPE" }, wlOwner, wlMore);
+    const wlReadSales = await wl.reading({ id: wlRow.id }, wlSales, wlMore);
+    ok("only the owner takes a new reading, the new reading replaces the previous one and the new demand is zero again",
+      wlReadOut.ok === true && wlReadOut.updated === 1 && Array.isArray(wlReadOut.ids) &&
+      wlReadOut.ids[0] === wlRow.id && wlReadOut.at > 0 &&
+      Array.isArray(wlReadOut.audit) && wlReadOut.audit[0].action === "watch.reading" &&
+      wlReadOut.audit[0].recordTable === "watches" &&
+      Boolean(wlAfterRow) && wlAfterRow.new.cases === 0 && wlAfterRow.new.qty === 0 &&
+      wlAfterRow.previous.cases === 3 && wlAfterRow.previous.qty === 32 &&
+      wlAfterRow.at === wlReadOut.at &&
+      wlReadUnknown.status === 404 && wlReadSales.status === 403,
+      JSON.stringify([wlReadOut.updated, wlAfterRow && wlAfterRow.new,
+        wlReadUnknown.status, wlReadSales.status]).slice(0, 200));
+
+    stage = "the gap change";
+    const wlCover = {
+      parties: [{ id: "SUP-FR", kind: "supplier", status: "verified", country: "FR" }],
+      requests: [{ id: "REQ-FR", status: "received", product: "Pistachio kernels", qty: 4,
+        destCountry: "FR", path: "import" }],
+      listings: [{ id: "LST-FR", status: "published", country: "FR", path: "import",
+        product: "Pistachio kernels" }],
+      markets: []
+    };
+    const wlFr = await wl.add({ country: "FR", path: "import" }, wlOwner, wlCover);
+    ok("a market with a verified supplier and a published listing is put on the watch list with no gap at the previous reading",
+      wlFr.ok === true && wlFr.watch.previous.cases === 1 &&
+      wlFr.watch.previous.gap === null,
+      JSON.stringify(wlFr.watch).slice(0, 200));
+    const wlOpen = await wl.list({}, wlOwner, Object.assign({}, wlCover, { listings: [] }));
+    const wlOpenRow = (wlOpen.watches || []).filter(function (one) {
+      return one && one.id === wlFr.watch.id;
+    })[0] || null;
+    const wlClosed = await wl.list({}, wlOwner, wlCover);
+    const wlClosedRow = (wlClosed.watches || []).filter(function (one) {
+      return one && one.id === wlFr.watch.id;
+    })[0] || null;
+    ok("the gap appears when the published listing leaves the market: it is new with its written reason and its missing side",
+      Boolean(wlOpenRow) && wlOpenRow.gap && wlOpenRow.gap.side === "supplier" &&
+      wlOpenRow.gap.missing.indexOf("listing") >= 0 && wlOpenRow.gapNew === true &&
+      wlOpenRow.reasons.some(function (one) {
+        return one.indexOf("a gap is open in this market and none was open") >= 0;
+      }) && wlOpenRow.reasons.some(function (one) {
+        return one.indexOf("no published listing") >= 0;
+      }) &&
+      Boolean(wlClosedRow) && wlClosedRow.gap === null && wlClosedRow.gapNew === false,
+      JSON.stringify(wlOpenRow).slice(0, 260));
+
+    stage = "the removal";
+    const wlNoReason = await wl.remove({ id: wlRow.id, reason: "" }, wlOwner);
+    const wlNoReasonKey = await wl.remove({ id: wlRow.id }, wlOwner);
+    const wlUnknown = await wl.remove({ id: "WCH-NOPE", reason: "no such market" }, wlOwner);
+    const wlSalesRemove = await wl.remove({ id: wlRow.id,
+      reason: "a scoped account's reason" }, wlSales);
+    const wlRemove = await wl.remove({ id: wlRow.id, reason: "the market is covered now" }, wlOwner);
+    ok("a removal needs its reason, the owner's reason is recorded in the audit line, and an unknown market or a scoped account is refused",
+      wlNoReason.status === 400 && wlNoReasonKey.status === 400 &&
+      wlUnknown.status === 404 && wlSalesRemove.status === 403 &&
+      wlRemove.ok === true && wlRemove.id === wlRow.id &&
+      wlRemove.reason === "the market is covered now" &&
+      Array.isArray(wlRemove.audit) && wlRemove.audit[0].action === "watch.remove" &&
+      wlRemove.audit[0].recordTable === "watches" &&
+      wlRemove.audit[0].recordId === wlRow.id &&
+      wlRemove.audit[0].reason === "the market is covered now" &&
+      String(wlRemove.audit[0].note || "").indexOf("the market is covered now") >= 0,
+      JSON.stringify([wlNoReason.status, wlUnknown.status, wlSalesRemove.status,
+        wlRemove.audit && wlRemove.audit[0]]).slice(0, 200));
+    const wlRemoveAgain = await wl.remove({ id: wlRow.id,
+      reason: "the market is covered now" }, wlOwner);
+    const wlGoneList = await wl.list({}, wlOwner, wlMore);
+    ok("the same market removed twice is 404 too, and the list drops it",
+      wlRemoveAgain.status === 404 && wlGoneList.ok === true &&
+      wlGoneList.count === 2 &&
+      (wlGoneList.watches || []).every(function (one) { return one.id !== wlRow.id; }),
+      JSON.stringify([wlRemoveAgain.status, wlGoneList.count,
+        (wlGoneList.watches || []).map(function (one) { return one.id; })]).slice(0, 200));
+
+    stage = "the route";
+    const wlIndex = wlRead("server/index.js");
+    const wlStore = wlRead("server/store.js");
+    const wlPage = wlRead("irx-command.html");
+    ok("the watch list is a route with the read right of a signed-in account, the store keeps the owner's acts, and the command page reads it",
+      wlRbac.permissionFor("GET", "/api/watchlist") === "state:read" &&
+      wlRbac.permissionFor("POST", "/api/watchlist") === "state:read" &&
+      wlRbac.allows("sales", "state:read") === true &&
+      wlRbac.allows("owner", "state:read") === true &&
+      wlIndex.indexOf('pathname === "/api/watchlist"') > 0 &&
+      wlIndex.indexOf('refuses(req, res, "state:read")') > 0 &&
+      wlIndex.indexOf("store.watchList(") > 0 &&
+      wlIndex.indexOf("store.watchAdd(") > 0 &&
+      wlIndex.indexOf("store.watchRemove(") > 0 &&
+      wlIndex.indexOf("store.watchReading(") > 0 &&
+      wlStore.indexOf("watchList: watchList") > 0 &&
+      wlStore.indexOf("watchAdd: guarded(watchAdd)") > 0 &&
+      wlStore.indexOf("watchRemove: guarded(watchRemove)") > 0 &&
+      wlStore.indexOf("watchReading: guarded(watchReading)") > 0 &&
+      wlStore.indexOf("watchlist.list(") > 0 &&
+      wlStore.indexOf("watchlist.add(") > 0 &&
+      wlStore.indexOf("watchlist.remove(") > 0 &&
+      wlStore.indexOf("watchlist.reading(") > 0 &&
+      wlStore.indexOf("await watchlist.attach(pool)") > 0 &&
+      wlStore.indexOf("await watchlist.attach(null)") > 0 &&
+      wlStore.indexOf('parties.list({ role: "system" })') > 0 &&
+      wlStore.indexOf("listings.everyListing()") > 0 &&
+      wlStore.indexOf("markets.every()") > 0 &&
+      wlPage.indexOf("/api/watchlist") > 0 &&
+      wlPage.indexOf("id='wlForm'") > 0 &&
+      wlPage.indexOf("wlOut()") > 0 &&
+      wlPage.indexOf('roomLoadButton("wl-load"') > 0 &&
+      wlPage.indexOf("wl-remove|") > 0 &&
+      wlPage.indexOf("wl-read|") > 0 &&
+      wlPage.indexOf("wlReasonIn") > 0 &&
+      wlPage.indexOf("wlHint") > 0 &&
+      wlPage.indexOf('wlTitle: "Local market watch list"') > 0 &&
+      wlPage.indexOf('wlTitle: "فهرست دیده‌بان بازار محلی"') > 0,
+      wlPage.slice(0, 120));
+
+    wl.forget();
+  } catch (err) {
+    ok("the watch list rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

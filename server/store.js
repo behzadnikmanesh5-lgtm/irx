@@ -39,6 +39,7 @@ const discovery = require("./discovery.js");
 const discoverysaves = require("./discoverysaves.js");
 const discoveryreport = require("./discoveryreport.js");
 const repgapalerts = require("./repgapalerts.js");
+const watchlist = require("./watchlist.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -255,6 +256,8 @@ async function init() {
       await banners.attach(pool);
       /* The saved discovery follow-ups: a suggestion saved with its note and day. */
       await discoverysaves.attach(pool);
+      /* The local market watch list: a market watched with its previous reading. */
+      await watchlist.attach(pool);
 
       if (await db.isEmpty(pool)) {
         await db.seed(pool);
@@ -347,6 +350,7 @@ async function init() {
   if (!pool) await restrictions.attach(null);
   if (!pool) await banners.attach(null);
   if (!pool) await discoverysaves.attach(null);
+  if (!pool) await watchlist.attach(null);
 
   if (!Array.isArray(doc.messages)) doc.messages = [];
 
@@ -2038,6 +2042,57 @@ async function repGapAlertsRun(input) {
   });
 }
 
+/* ---- the local market watch list (server/watchlist.js): a country and a
+   trade path the owner puts on the watch list, and, for each market, the
+   reading of the discovery engine's gap and the demand that is new since the
+   previous reading — with counts and written reasons and no identity. The
+   registry is read as the internal reader (no private contact), the cases
+   come from the document, the listings from the listings module and the
+   markets from the owner's registry; nothing is written except the list and
+   its audit line, and nothing is sent. ---- */
+async function watchSources() {
+  const snap = snapshot();
+  const registry = await parties.list({ role: "system" });
+  const listingRows = await listings.everyListing();
+  const marketRows = await markets.every();
+  return { snap: snap, parties: (registry && registry.parties) || [],
+    requests: (snap && snap.data && Array.isArray(snap.data.requests))
+      ? snap.data.requests : [],
+    listings: listingRows, markets: marketRows };
+}
+
+function watchDone(made) {
+  if (made && Array.isArray(made.audit) && !pool) {
+    remember_audit(made.audit.map(function (line) {
+      return Object.assign({ actor: "owner", role: "owner", result: "ok" }, line);
+    }));
+  }
+  return made;
+}
+
+async function watchList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const source = await watchSources();
+  return watchDone(await watchlist.list(body, body.who || body, source));
+}
+
+async function watchAdd(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const source = await watchSources();
+  return watchDone(await watchlist.add(body, body.who || body, source));
+}
+
+async function watchRemove(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return watchDone(await watchlist.remove(body, body.who || body));
+}
+
+async function watchReading(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const source = await watchSources();
+  return watchDone(await watchlist.reading(body, body.who || body, source));
+}
+
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
    The engine (server/matching.js) is rules only; this file gathers the candidates
    from the buyer/supplier registry and the request from the case. It returns a
@@ -3622,6 +3677,10 @@ module.exports = {
   discoveryReportRead: discoveryReportRead,
   repGapAlertsRead: repGapAlertsRead,
   repGapAlertsRun: guarded(repGapAlertsRun),
+  watchList: watchList,
+  watchAdd: guarded(watchAdd),
+  watchRemove: guarded(watchRemove),
+  watchReading: guarded(watchReading),
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

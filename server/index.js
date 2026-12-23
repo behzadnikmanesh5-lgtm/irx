@@ -2932,6 +2932,77 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the local market watch list (server/watchlist.js): a country and a
+     trade path the owner puts on the watch list, and, for each market, the
+     discovery engine's gap and the demand that is new since the previous
+     reading — with counts and written reasons and no identity. Any signed-in
+     account reads the list; only the owner adds a market, takes a new reading
+     or takes a market off with its reason, and the module keeps that check
+     itself. The list carries no buyer, no company and no case id. ---- */
+  if (pathname === "/api/watchlist") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const wlWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.watchList({ who: wlWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the market watch list could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the market watch list could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let wlBody = null;
+    try {
+      const rawWl = await readBody(req);
+      wlBody = rawWl ? JSON.parse(rawWl) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const wlAction = String((wlBody && wlBody.action) || "").trim().toLowerCase();
+    if (wlAction !== "add" && wlAction !== "remove" && wlAction !== "read") {
+      sendJSON(res, 400, { ok: false, error: "action must be add, remove or read" });
+      return;
+    }
+    if (wlAction === "remove" && !(wlBody && wlBody.id)) {
+      sendJSON(res, 400, { ok: false, error: "a removal names the market on the watch list: id" });
+      return;
+    }
+    const wlShared = Object.assign({}, wlBody, { action: wlAction, who: wlWho });
+    try {
+      let made = null;
+      if (wlAction === "add") made = await store.watchAdd(wlShared);
+      else if (wlAction === "remove") made = await store.watchRemove(wlShared);
+      else made = await store.watchReading(wlShared);
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the market watch list could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the market watch list could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking

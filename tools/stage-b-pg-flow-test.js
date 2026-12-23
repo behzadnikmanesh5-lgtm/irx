@@ -1430,6 +1430,24 @@ async function main() {
       JSON.stringify([pgR86Save.status, pgR86SaveId,
         pgR86Save.body && pgR86Save.body.error]).slice(0, 200));
 
+    /* The local market watch list is put on before the restart too: DE and the
+       export path of the cases of this database, with the engine's gap and
+       the demand of the cases as its previous reading, so the market is read
+       back from the database after the restart. */
+    const pgR89Add = await ask(port1, "/api/watchlist", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "add", country: "DE", path: "export" }) });
+    const pgR89WatchId = String((pgR89Add.body && pgR89Add.body.watch &&
+      pgR89Add.body.watch.id) || "");
+    ok("pg-flow: a market is put on the watch list before the restart with the engine's gap and the demand of its cases as the previous reading",
+      pgR89Add.status === 200 && pgR89WatchId.indexOf("WCH-") === 0 &&
+      pgR89Add.body.watch.country === "DE" && pgR89Add.body.watch.path === "export" &&
+      pgR89Add.body.watch.previous && pgR89Add.body.watch.previous.cases >= 2 &&
+      pgR89Add.body.watch.previous.gap &&
+      pgR89Add.body.watch.previous.gap.side === "buyer",
+      JSON.stringify([pgR89Add.status, pgR89WatchId,
+        pgR89Add.body && pgR89Add.body.watch && pgR89Add.body.watch.previous]).slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -3138,6 +3156,91 @@ async function main() {
       JSON.stringify([pgR88Case.status, pgR88Rep.status, pgR88Run.status,
         pgR88Made, pgR88OutRows.rows.length, pgR88AlertRows.rows.length,
         pgR88Again.body && pgR88Again.body.queued]).slice(0, 240));
+
+    /* ---- 12k. The local market watch list after the restart: the market put
+       on before it is read back from the database with the discovery engine's
+       gap and the demand of the DE/export cases, with no new demand and no
+       identity; a case opened now is new demand, a new reading replaces the
+       previous one, and the owner takes the market off with its reason: the
+       row leaves meta and the list, and the removal is an audit row ---- */
+    const pgR89List = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR89Row = ((pgR89List.body && pgR89List.body.watches) || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const pgR89Meta = await pool.query(
+      "select key from meta where key = $1", ["irx:watch:" + pgR89WatchId]);
+    ok("pg-flow: the market on the watch list is read back from the database after the restart with the engine's gap and no new demand, and no identity",
+      pgR89List.status === 200 && pgR89List.body.ok === true &&
+      pgR89List.body.count === 1 && Boolean(pgR89Row) &&
+      pgR89Row.id === pgR89WatchId && pgR89Row.new.cases === 0 &&
+      pgR89Row.demand.cases >= 2 &&
+      pgR89Row.previous.cases === pgR89Row.demand.cases &&
+      pgR89Row.gap && pgR89Row.gap.side === "buyer" &&
+      Array.isArray(pgR89Row.reasons) && pgR89Row.reasons.length >= 1 &&
+      pgR89List.text.indexOf('"partyId"') === -1 &&
+      pgR89List.text.indexOf('"caseId"') === -1 &&
+      pgR89List.text.indexOf('"company"') === -1 &&
+      pgR89Meta.rows.length === 1,
+      JSON.stringify([pgR89List.status, pgR89List.body && pgR89List.body.count,
+        pgR89Row && pgR89Row.demand, pgR89Row && pgR89Row.new,
+        pgR89Meta.rows.length]).slice(0, 240));
+    const pgR89NewCase = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 2, unit: "t",
+        path: "export", destCountry: "DE" }) });
+    const pgR89NewList = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR89NewRow = ((pgR89NewList.body && pgR89NewList.body.watches) || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const pgR89Read = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "read", id: pgR89WatchId }) });
+    const pgR89AfterList = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR89AfterRow = ((pgR89AfterList.body && pgR89AfterList.body.watches) || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    ok("pg-flow: a case opened after the restart is new demand on the watched market and a new reading replaces the previous one",
+      pgR89NewCase.status === 200 && Boolean(pgR89NewRow) &&
+      pgR89NewRow.new.cases === 1 && pgR89NewRow.new.qty === 2 &&
+      pgR89Read.status === 200 && pgR89Read.body.ok === true &&
+      pgR89Read.body.updated === 1 &&
+      Array.isArray(pgR89Read.body.ids) && pgR89Read.body.ids[0] === pgR89WatchId &&
+      Boolean(pgR89AfterRow) && pgR89AfterRow.new.cases === 0 &&
+      pgR89AfterRow.previous.cases === pgR89NewRow.demand.cases,
+      JSON.stringify([pgR89NewCase.status, pgR89NewRow && pgR89NewRow.new,
+        pgR89Read.body && pgR89Read.body.updated,
+        pgR89AfterRow && pgR89AfterRow.new]).slice(0, 240));
+    const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "remove", id: pgR89WatchId,
+        reason: "the market is covered now" }) });
+    const pgR89Gone = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR89MetaGone = await pool.query(
+      "select key from meta where key = $1", ["irx:watch:" + pgR89WatchId]);
+    const pgR89Audit = await pool.query(
+      "select action, record_table, actor, role, source, record_id, note from audit_event" +
+        " where action like $1", ["watch.%"]);
+    ok("pg-flow: the owner takes the market off the watch list after the restart with its reason, the row leaves meta and the list, and the removal is an audit row with the reason",
+      pgR89Removed.status === 200 && pgR89Removed.body.ok === true &&
+      pgR89Removed.body.id === pgR89WatchId &&
+      pgR89Gone.status === 200 && pgR89Gone.body.count === 0 &&
+      pgR89MetaGone.rows.length === 0 &&
+      pgR89Audit.rows.some(function (one) {
+        return one.action === "watch.add" && one.record_id === pgR89WatchId &&
+          one.record_table === "watches" && one.source === "watchlist";
+      }) &&
+      pgR89Audit.rows.some(function (one) {
+        return one.action === "watch.remove" && one.record_id === pgR89WatchId &&
+          one.record_table === "watches" && one.source === "watchlist" &&
+          one.role === "owner" &&
+          String(one.note || "").indexOf("the market is covered now") >= 0;
+      }),
+      JSON.stringify([pgR89Removed.status, pgR89Gone.body && pgR89Gone.body.count,
+        pgR89MetaGone.rows.length, pgR89Audit.rows.length]).slice(0, 240));
 
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(

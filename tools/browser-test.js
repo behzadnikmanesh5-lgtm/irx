@@ -1677,6 +1677,55 @@ async function roomsScenario(page, viewport) {
     drLogged.length >= 1 && drLogged.every(function (one) {
       return one.indexOf("400") >= 0 && one.indexOf("/api/discovery-report") >= 0;
     }), drLogged.join(" | ").slice(0, 200));
+  /* the local market watch list: the owner puts the country and the path of
+     the portal's import case on the watch list in the opportunities view —
+     DE and the import path — the row is read back from the server with the
+     engine's gap and the demand of the case, with no identity and no error,
+     and the owner takes it off with its reason: the list is empty again and
+     the page does not overflow */
+  const wlForm = await page.waitFor("document.getElementById('wlForm') !== null", 8000);
+  await page.fillAndSubmit("#wlForm", { wlCountryIn: "DE", wlPathIn: "import" });
+  const wlShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelectorAll('table tbody tr').length >= 1 && " +
+    "out.textContent.indexOf('DE') >= 0;})()", 8000);
+  const wlShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "import:out?out.textContent.toLowerCase().indexOf('import')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlApi = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var t=JSON.stringify(d);var q=String.fromCharCode(34);" +
+    "var one=(d&&d.watches||[]).filter(function(x){return x&&x.country==='DE'&&" +
+    "x.path==='import';})[0]||null;" +
+    "return {status:r.status,count:Number((d&&d.count)||0)," +
+    "demand:one?one.demand.cases:0,newCases:one?one.new.cases:-1," +
+    "gapSide:one&&one.gap?String(one.gap.side||''):''," +
+    "reasons:one&&Array.isArray(one.reasons)?one.reasons.length:0," +
+    "identity:t.indexOf(q+'partyId'+q)>=0||t.indexOf(q+'caseId'+q)>=0||" +
+    "t.indexOf(q+'company'+q)>=0};})()");
+  ok(label + ": the local market watch list saves the market with the engine's gap and new demand, read back with no identity and no error",
+    wlForm && wlShown && wlShape && wlShape.err === "" && wlShape.rows >= 1 &&
+    wlShape.import === true && wlShape.width <= wlShape.inner + 1 &&
+    wlApi && wlApi.status === 200 && wlApi.count === 1 && wlApi.demand >= 1 &&
+    wlApi.newCases === 0 && wlApi.gapSide.length > 0 && wlApi.reasons >= 1 &&
+    wlApi.identity === false, JSON.stringify([wlShape, wlApi]).slice(0, 240));
+  const wlButton = await page.waitFor(
+    "document.querySelector(\"[data-room-act^='wl-remove']\") !== null", 8000);
+  if (wlButton) await page.setValue("#wlReasonIn", "checked in the browser");
+  if (wlButton) await page.click("[data-room-act^='wl-remove']");
+  const wlGone = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null;})()", 8000);
+  const wlAfter = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v? v.querySelector('#wlOut') : null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "empty:out?out.querySelector('.empty')!==null:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the owner takes the market off the watch list with its reason, and the list is empty again",
+    wlButton && wlGone && wlAfter && wlAfter.err === "" && wlAfter.empty === true &&
+    wlAfter.width <= wlAfter.inner + 1, JSON.stringify(wlAfter));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,
