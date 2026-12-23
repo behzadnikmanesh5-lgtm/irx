@@ -1557,6 +1557,36 @@ async function roomsScenario(page, viewport) {
       shape.width <= shape.inner + 1 && shape.bodyW <= shape.inner + 1,
       JSON.stringify(shape));
   }
+  /* the internal discovery engine: a supplier is seeded with a verified product
+     and a market, the form in the opportunities view asks for that need, and
+     the candidate table the server answered is read in the real browser; a
+     scoped account is refused the engine and the page writes no error */
+  const discSeed = await page.ev("(async function(){var r=await fetch('/api/parties'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'create',kind:'supplier',company:" +
+    JSON.stringify("Browser Disc Nuts " + viewport.name) + ",country:'TR',sector:'food'})});" +
+    "var d=await r.json();var id=String((d&&d.party&&d.party.id)||'');" +
+    "if(!id)return {status:r.status,id:''};" +
+    "var p=await fetch('/api/parties',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'product',id:id," +
+    "product:'Pistachio kernels',status:'verified'})});" +
+    "return {status:p.status,id:id,product:p.status};})()");
+  await page.ev("location.hash = '#/opportunities'");
+  const discForm = await page.waitFor("document.getElementById('engForm') !== null", 8000);
+  await page.fillAndSubmit("#engForm", { engKindIn: "supplier", engCountryIn: "TR",
+    engProductIn: "Pistachio kernels", engPathIn: "export", engPartyIn: "" });
+  const discShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "return v && (v.textContent||'').indexOf(" + JSON.stringify(discSeed.id) + ")>=0;})()", 8000);
+  const discShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v.querySelector('#engOut');" +
+    "return {err:String((v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "empty:out?out.textContent.indexOf('No company of the registry')>=0:false," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the discovery engine names the seeded company with its score and no error",
+    discSeed && discSeed.id.length > 0 && discSeed.product === 200 && discForm && discShown &&
+    discShape && discShape.err === "" && discShape.rows >= 1 &&
+    discShape.width <= discShape.inner + 1, JSON.stringify(discShape));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

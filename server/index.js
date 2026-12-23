@@ -2709,6 +2709,45 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the internal discovery engine: which company of the registry fits a
+     need (a kind of party, a country, a market and a product), or which open case
+     and published listing one company could serve, and the markets where demand
+     has no verified supply (server/discovery.js). It reads the records already
+     here: no network, no model and no paid service. Only a role that reads every
+     row reaches it — the internal decision logic is not a buyer's or a supplier's
+     to call — and it ranks with a reason for every point and chooses nobody. ---- */
+  if (pathname === "/api/discovery") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    try {
+      const found = await store.discoveryRead({
+        kind: String(url.searchParams.get("kind") || "").trim(),
+        country: String(url.searchParams.get("country") || "").trim(),
+        category: String(url.searchParams.get("category") || "").trim(),
+        product: String(url.searchParams.get("product") || "").trim(),
+        activity: String(url.searchParams.get("activity") || "").trim(),
+        path: String(url.searchParams.get("path") || "").trim(),
+        qty: String(url.searchParams.get("qty") || "").trim(),
+        currency: String(url.searchParams.get("currency") || "").trim(),
+        caseId: String(url.searchParams.get("case") || "").trim(),
+        partyId: String(url.searchParams.get("party") || "").trim(),
+        who: personOf(req)
+      });
+      sendJSON(res, found.ok ? 200 : (found.status || 400), found);
+    } catch (err) {
+      console.error("[irx] the discovery engine could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the discovery engine could not be read" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking

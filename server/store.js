@@ -35,6 +35,7 @@ const contracts = require("./contracts.js");
 const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
 const reveal = require("./reveal.js");
+const discovery = require("./discovery.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -1812,6 +1813,39 @@ async function requestEdit(input) {
   });
 }
 
+/* ---- the internal discovery engine: which company of the registry fits a need
+   — a kind of party, a country, a market and a product — and which open case or
+   published listing one company could serve, read from the records already here
+   (server/discovery.js). The registry is read as the internal reader, which is
+   given no private contact; the cases and the published listings and the owner's
+   markets are handed in as they are. Nothing is written and nothing is sent: the
+   engine ranks, with a written reason for every point, and chooses nobody. ---- */
+async function discoveryRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the discovery engine is the company's own reading of its records" };
+  }
+  const snap = snapshot();
+  const registry = await parties.list({ role: "system" });
+  const listingRows = await listings.everyListing();
+  const marketRows = await markets.every();
+  const out = discovery.read({
+    kind: body.kind, country: body.country, category: body.category,
+    product: body.product, activity: body.activity, path: body.path,
+    qty: body.qty, currency: body.currency, caseId: body.caseId, partyId: body.partyId,
+    now: Date.now()
+  }, {
+    parties: (registry && registry.parties) || [],
+    requests: (snap && snap.data && Array.isArray(snap.data.requests))
+      ? snap.data.requests : [],
+    listings: listingRows, markets: marketRows
+  }, who);
+  if (!out.ok) return out;
+  return Object.assign({}, out, { storage: (snap && snap.storage) || mode });
+}
+
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
    The engine (server/matching.js) is rules only; this file gathers the candidates
    from the buyer/supplier registry and the request from the case. It returns a
@@ -3389,6 +3423,7 @@ module.exports = {
   heldList: heldList,
   heldReview: guarded(heldReview),
   matchRequest: matchRequest,
+  discoveryRead: discoveryRead,
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

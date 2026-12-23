@@ -232,6 +232,10 @@ const ROUTES = [
   ["GET", "/api/requests", "records:own"],
   ["POST", "/api/requests", "records:write"],
   ["GET", "/api/matching", "records:all"],
+  /* The internal discovery engine: the companies and the open records one need
+     fits, and the markets where demand has no verified supply. The internal
+     decision logic, so the same right the matching engine asks. */
+  ["GET", "/api/discovery", "records:all"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

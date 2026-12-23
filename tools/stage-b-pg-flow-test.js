@@ -2832,6 +2832,31 @@ async function main() {
       JSON.stringify([pgR80PublicTR.status, pgR80PublicTR.body && pgR80PublicTR.body.count,
         pgR80PublicAE.status, pgR80PublicAE.body && pgR80PublicAE.body.count,
         pgR80PublicTR.text.slice(0, 120)]).slice(0, 240));
+    /* ---- 12g. The internal discovery engine after the restart: the company
+       and the case written before it are read back from the database, the
+       company fits the need, and a scoped account is refused the engine. ---- */
+    const pgR80Need = await ask(port2, "/api/discovery?kind=supplier&country=IR&product=" +
+      encodeURIComponent("Pistachio kernels") + "&path=export",
+      { headers: { cookie: owner2.cookie } });
+    const pgR80NeedCand = ((pgR80Need.body && pgR80Need.body.candidates) || []).filter(function (one) {
+      return one && one.partyId === pgR79ToolPartyId;
+    })[0] || null;
+    const pgR80Party = await ask(port2, "/api/discovery?party=" +
+      encodeURIComponent(pgR79ToolPartyId), { headers: { cookie: owner2.cookie } });
+    const pgR80PartyOpp = ((pgR80Party.body && pgR80Party.body.opportunities) || []).filter(function (one) {
+      return one && one.id === reqId;
+    })[0] || null;
+    const pgR80Scoped = await ask(port2, "/api/discovery?kind=supplier",
+      { headers: { cookie: pgR79RepLogin.cookie } });
+    ok("pg-flow: after the restart the discovery engine reads the company and the open case back from the database",
+      pgR80Need.status === 200 && pgR80Need.body.mode === "need" &&
+      Boolean(pgR80NeedCand) && pgR80NeedCand.score >= 50 &&
+      String(pgR80NeedCand.reasons.join(" | ")).indexOf("the company carries the product asked for") >= 0 &&
+      pgR80Party.status === 200 && pgR80Party.body.mode === "party" &&
+      Boolean(pgR80PartyOpp) && pgR80PartyOpp.kind === "case" &&
+      pgR80Scoped.status === 403,
+      JSON.stringify([pgR80Need.status, pgR80Party.status, pgR80Scoped.status,
+        pgR80NeedCand && pgR80NeedCand.score, pgR80PartyOpp && pgR80PartyOpp.score]).slice(0, 200));
     const pgR80Rows = await pool.query(
       "select key from meta where key like $1 or key like $2",
       ["irx:repcampaign:%", "irx:repinvite:%"]);

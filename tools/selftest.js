@@ -11338,6 +11338,203 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 85: the internal discovery engine — a need or a company, and the
+   records already here (rows 48, 49, 50, 51, 52 and 241) ---- */
+(function () {
+  let stage = "the need";
+  try {
+    const finder = require("../server/discovery.js");
+    const finderFs = require("fs");
+    const finderPath = require("path");
+    const finderRead = function (name) {
+      return finderFs.readFileSync(finderPath.join(__dirname, "..", name), "utf8");
+    };
+    const finderRbac = require("../server/rbac.js");
+    const finderMatching = require("../server/matching.js");
+
+    stage = "the kinds";
+    ok("the discovery engine knows the four kinds of party and the side each trade path needs",
+      finder.KINDS.join(",") === "buyer,supplier,provider,forwarder" &&
+      finder.SIDE_OF.export === "buyer" && finder.SIDE_OF.import === "supplier" &&
+      finder.SIDE_OF.domestic === "supplier" && finder.SIDE_OF.service === "provider" &&
+      finder.KEEP === 30 && finder.GAPS === 5);
+    const finderBadKind = finder.needOf({ kind: "broker" }, []);
+    const finderBadPath = finder.needOf({ path: "space" }, []);
+    const finderNoCase = finder.needOf({ caseId: "REQ-NONE" }, []);
+    const finderCase = { id: "REQ-DISC-1", status: "received", product: "Pistachio kernels",
+      qty: "20 tons", destCountry: "DE", path: "export", currency: "USD",
+      incoterm: "FOB", targetPrice: "3200", category: "Nuts", activity: "Wholesale" };
+    const finderFromCase = finder.needOf({ caseId: "REQ-DISC-1" }, [finderCase]);
+    ok("a need refuses a kind or a path outside the lists and an unknown case, and a case hands it its own keys",
+      finderBadKind.status === 400 && finderBadPath.status === 400 &&
+      finderNoCase.status === 404 && finderFromCase.ok === true &&
+      finderFromCase.need.kind === "" && finderFromCase.need.product === "Pistachio kernels" &&
+      finderFromCase.need.country === "DE" && finderFromCase.need.path === "export" &&
+      finderFromCase.need.qty === "20 tons" && finderFromCase.need.caseId === "REQ-DISC-1" &&
+      finderFromCase.caseRecord === finderCase,
+      JSON.stringify([finderBadKind.status, finderBadPath.status, finderNoCase.status]));
+
+    stage = "the market";
+    const finderClosed = finder.marketOf([{ id: "MKT-IR-export", country: "ir", path: "export",
+      active: false }], "IR", "export");
+    const finderOpen = finder.marketOf([], "IR", "export");
+    ok("a market the owner closed is closed, and no market record leaves it open",
+      finderClosed.known === true && finderClosed.open === false &&
+      finderClosed.id === "MKT-IR-export" &&
+      finderOpen.known === false && finderOpen.open === true);
+
+    stage = "the candidates";
+    const finderParties = [
+      { id: "SUP-A", kind: "supplier", company: "Anatolia Nuts", country: "IR",
+        status: "verified", capacity: "500 tons", products: [
+          { name: "Pistachio kernels", status: "verified" }] },
+      { id: "SUP-B", kind: "supplier", company: "Gulf Seeds", country: "AE",
+        status: "registered", products: [{ name: "Saffron", status: "verified" }] },
+      { id: "SUP-C", kind: "supplier", company: "Suspended Co", country: "IR",
+        status: "suspended", products: [{ name: "Pistachio kernels", status: "verified" }] },
+      { id: "SUP-D", kind: "supplier", company: "Closed Market Co", country: "ZY",
+        status: "verified", products: [{ name: "Pistachio kernels", status: "verified" }] },
+      { id: "BUY-E", kind: "buyer", company: "Buyer Co", country: "IR", status: "verified",
+        products: [{ name: "Pistachio kernels", status: "verified" }] }
+    ];
+    const finderContext = {
+      parties: finderParties,
+      requests: [
+        { id: "REQ-1", status: "received", product: "Pistachio kernels", qty: "20 tons",
+          destCountry: "IR", path: "import", category: "Nuts", activity: "Wholesale",
+          updatedAt: 5000 },
+        { id: "REQ-2", status: "closed", product: "Pistachio kernels", qty: "5 tons",
+          destCountry: "AE", path: "import", updatedAt: 5000 },
+        { id: "REQ-3", status: "received", product: "Pistachio kernels", qty: "10 tons",
+          destCountry: "AE", path: "import", updatedAt: 5000,
+          suppliers: [{ id: "SUP-B" }] },
+        { id: "REQ-4", status: "received", product: "Saffron", qty: "2 tons",
+          destCountry: "ZY", path: "export", updatedAt: 5000 }
+      ],
+      listings: [
+        { id: "LST-1", status: "published", product: "Pistachio kernels", country: "IR",
+          path: "export", updatedAt: 4000, moq: "1 ton" },
+        { id: "LST-2", status: "draft", product: "Pistachio kernels", country: "IR",
+          path: "export", updatedAt: 4000 }
+      ],
+      markets: [{ id: "MKT-ZY", country: "ZY", path: "export", active: true }],
+      byCompany: { "SUP-A": [{ id: "LST-1", status: "published", product: "Pistachio kernels",
+        country: "IR", path: "export" }] },
+      now: 6000
+    };
+    const finderNeed = { kind: "supplier", country: "IR", category: "Nuts",
+      activity: "Wholesale", product: "Pistachio kernels", path: "import", qty: "10 tons" };
+    const finderFound = finder.candidates(finderNeed, finderContext);
+    const finderA = finderFound.filter(function (one) { return one.partyId === "SUP-A"; })[0] || null;
+    const finderB = finderFound.filter(function (one) { return one.partyId === "SUP-B"; })[0] || null;
+    const finderNames = finderFound.map(function (one) { return one.partyId; });
+    ok("the candidates are the kind asked for, never one suspended or in a closed market, with a score and its reasons",
+      Boolean(finderA) && !finderB && finderNames.indexOf("SUP-C") === -1 &&
+      finderNames.indexOf("SUP-D") === -1 && finderNames.indexOf("BUY-E") === -1 &&
+      finderA.score === 80 && finderA.verifiedCompany === true &&
+      finderA.reasons.join(" | ").indexOf("the company is in the country asked for (IR)") >= 0 &&
+      finderA.reasons.join(" | ").indexOf("the company carries the product asked for") >= 0 &&
+      finderA.reasons.join(" | ").indexOf("the company is verified") >= 0 &&
+      finderA.reasons.join(" | ").indexOf("a product of the company is verified") >= 0 &&
+      finderA.reasons.join(" | ").indexOf("published listing of this product") >= 0 &&
+      finderA.reasons.join(" | ").indexOf("the capacity covers the quantity asked for") >= 0 &&
+      finderA.reasons.join(" | ").indexOf("open case") >= 0 &&
+      finderA.marketOpen === true && finderA.marketKnown === false &&
+      finderA.listings.length === 1 && finderA.listings[0].id === "LST-1" &&
+      finderA.products.join(",") === "pistachio kernels" &&
+      Object.keys(finderA).sort().join(",") ===
+        "activity,category,company,country,kind,listings,marketKnown,marketOpen," +
+        "opens,partyId,products,reasons,score,status,verifiedCompany",
+      JSON.stringify(finderFound).slice(0, 240));
+    ok("a need of another kind returns no company of the kind asked for, and no answer names a contact",
+      finder.candidates({ kind: "provider", country: "IR" }, finderContext).length === 0 &&
+      JSON.stringify(finderFound).indexOf("contact") === -1 &&
+      JSON.stringify(finderFound).indexOf("email") === -1);
+
+    stage = "the opportunities";
+    const finderBuyer = finderParties.filter(function (one) { return one.kind === "buyer"; })[0];
+    const finderOpps = finder.opportunitiesFor(finderBuyer, finderContext);
+    const finderOppCase = finderOpps.filter(function (one) { return one.id === "REQ-1"; })[0] || null;
+    const finderOppListing = finderOpps.filter(function (one) { return one.id === "LST-1"; })[0] || null;
+    ok("a company is shown the open records it could serve: a published listing and an open case, never a closed one or a draft",
+      Boolean(finderOppCase) && finderOppCase.kind === "case" &&
+      finderOppCase.reasons.join(" | ").indexOf("the goods are the ones this company carries") >= 0 &&
+      Boolean(finderOppListing) && finderOppListing.kind === "listing" &&
+      finderOpps.every(function (one) {
+        return one.id !== "REQ-2" && one.id !== "LST-2";
+      }),
+      JSON.stringify(finderOpps).slice(0, 240));
+    ok("a case that already carries the company is no opportunity to it",
+      finder.opportunitiesFor(finderParties[1], finderContext).length === 0);
+
+    stage = "the gaps";
+    const finderGaps = finder.gapsOf(finderContext);
+    const finderGapZY = finderGaps.filter(function (one) {
+      return one.country === "ZY" && one.path === "export";
+    })[0] || null;
+    const finderGapIR = finderGaps.filter(function (one) {
+      return one.country === "IR" && one.path === "import";
+    })[0] || null;
+    ok("a market with demand and no verified company on the side the path needs is a gap; a country a case asks in with no market record is one too",
+      Boolean(finderGapZY) && finderGapZY.known === true && finderGapZY.open === true &&
+      finderGapZY.side === "buyer" && finderGapZY.demand.cases === 1 &&
+      finderGapZY.demand.qty === 2 &&
+      finderGapZY.missing.indexOf("buyer") >= 0 && finderGapZY.missing.indexOf("listing") >= 0 &&
+      Boolean(finderGapIR) && finderGapIR.known === false && finderGapIR.side === "supplier" &&
+      finderGapIR.demand.cases === 1 && finderGapIR.demand.qty === 20 &&
+      finderGapIR.missing.indexOf("listing") >= 0 &&
+      finderGapIR.missing.indexOf("supplier") === -1 &&
+      finderGaps.every(function (one) {
+        return one.reasons.join(" | ").indexOf("open case") >= 0;
+      }) &&
+      finder.gapsOf({ requests: [], markets: [], parties: [], listings: [] }).length === 0,
+      JSON.stringify(finderGaps).slice(0, 240));
+
+    stage = "the reading";
+    const finderEmpty = finder.read({ kind: "supplier", country: "IR",
+      product: "Pistachio kernels", path: "import" }, finderContext, { role: "owner" });
+    const finderNoParty = finder.read({ partyId: "SUP-NONE" }, finderContext, { role: "owner" });
+    const finderSuspended = finder.read({ partyId: "SUP-C" }, finderContext, { role: "owner" });
+    const finderByParty = finder.read({ partyId: "SUP-A" }, finderContext, { role: "owner" });
+    ok("the reading answers a need with the companies and a company with its opportunities, and names a suspended or unknown company",
+      finderEmpty.ok === true && finderEmpty.mode === "need" &&
+      finderEmpty.engine === "internal-rules" &&
+      finderEmpty.candidates.some(function (one) { return one.partyId === "SUP-A"; }) &&
+      finderEmpty.opportunities.length === 0 && finderEmpty.need.kind === "supplier" &&
+      finderEmpty.note.indexOf("no model, no network") >= 0 &&
+      finderNoParty.status === 404 && finderSuspended.status === 400 &&
+      finderByParty.ok === true && finderByParty.mode === "party" &&
+      finderByParty.candidates.length === 0 &&
+      finderByParty.opportunities.some(function (one) { return one.kind === "listing"; }) &&
+      finderByParty.counts.opportunities === finderByParty.opportunities.length &&
+      finderMatching.rank({ product: "Pistachio kernels", qty: "10 tons" },
+        [{ id: "SUP-A", company: "Anatolia Nuts", country: "IR", status: "verified",
+          capacity: "500 tons", products: [{ name: "Pistachio kernels", status: "verified" }] }])
+        .length === 1);
+
+    stage = "the route";
+    const finderIndex = finderRead("server/index.js");
+    const finderStore = finderRead("server/store.js");
+    const finderPage = finderRead("irx-command.html");
+    ok("the discovery engine is a route with the internal right, the store hands it the records, and the page reads it",
+      finderRbac.permissionFor("GET", "/api/discovery") === "records:all" &&
+      finderRbac.allows("supplier", "records:all") === false &&
+      finderIndex.indexOf('pathname === "/api/discovery"') > 0 &&
+      finderIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      finderStore.indexOf("discoveryRead: discoveryRead") > 0 &&
+      finderStore.indexOf("discovery.read(") > 0 &&
+      finderStore.indexOf('parties.list({ role: "system" })') > 0 &&
+      finderPage.indexOf("/api/discovery") > 0 &&
+      finderPage.indexOf('id=\'engForm\'') > 0 &&
+      finderPage.indexOf("engOut()") > 0 &&
+      finderPage.indexOf("rowLoadButton") === -1 &&
+      finderPage.indexOf('roomLoadButton("eng-load"') > 0 &&
+      finderPage.indexOf("engGaps") > 0);
+  } catch (err) {
+    ok("the discovery rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
