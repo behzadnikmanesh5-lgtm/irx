@@ -2090,6 +2090,15 @@ async function watchRemove(input) {
   return watchDone(await watchlist.remove(body, body.who || body));
 }
 
+/* The owner's short note on one watched market: kept in the same record in
+   meta, so it is read back after a restart and comes beside the market in
+   the list row and the CSV; only the owner writes it, and taking the market
+   off takes its note with it. */
+async function watchNote(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return watchDone(await watchlist.note(body, body.who || body));
+}
+
 /* The import of a text of markets: one market a line, `country,path`, each
    line with the same rules of the add; a bad line is 400 naming its line and
    imports nothing, a market already on the list is counted in `existing` and
@@ -3771,6 +3780,7 @@ module.exports = {
   watchList: watchList,
   watchAdd: guarded(watchAdd),
   watchRemove: guarded(watchRemove),
+  watchNote: guarded(watchNote),
   watchImport: guarded(watchImport),
   watchReading: guarded(watchReading),
   watchSummaryRead: watchSummaryRead,

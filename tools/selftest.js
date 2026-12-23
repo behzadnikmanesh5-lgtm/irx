@@ -12642,10 +12642,10 @@ ok("the audit trail can be read, and only read",
     const wlCsvLines = wlCsv.split("\n");
     ok("the export is a CSV of the watched markets with the header and the markets sorted, and no identity",
       wlCsv.indexOf("\uFEFF") === 0 &&
-      wlCsvLines[0] === "\uFEFFcountry,path" &&
-      wlCsvLines[1] === "DE,export" && wlCsvLines[2] === "DE,import" &&
-      wlCsvLines[3] === "IR,service" && wlCsvLines.length === 5 &&
-      wl.csv([]) === "\uFEFFcountry,path\n",
+      wlCsvLines[0] === "\uFEFFcountry,path,note" &&
+      wlCsvLines[1] === "DE,export," && wlCsvLines[2] === "DE,import," &&
+      wlCsvLines[3] === "IR,service," && wlCsvLines.length === 5 &&
+      wl.csv([]) === "\uFEFFcountry,path,note\n",
       wlCsv.slice(0, 120));
 
     stage = "the lines";
@@ -13097,6 +13097,144 @@ ok("the audit trail can be read, and only read",
     wl.forget();
   } catch (err) {
     ok("the watch country filter rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- round 96: the owner's note on each watched market — at most three
+   hundred characters, kept in the same record (read back after a restart and
+   carried beside the market in the list row and the CSV), with no email and
+   no case id in it, and taking the market off takes its note too ---- */
+(async function () {
+  let stage = "the rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlStore = wlRead("server/store.js");
+    wl.forget();
+
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlSales = { role: "sales", id: "USR-SALES" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    const wlAdd = await wl.add({ country: "NL", path: "import" }, wlOwner, wlSources);
+    const wlId = String((wlAdd.watch && wlAdd.watch.id) || "");
+    const wlLong = await wl.note({ id: wlId, note: "x".repeat(301) }, wlOwner);
+    const wlEmail = await wl.note({ id: wlId, note: "write to buyer@example.com" }, wlOwner);
+    const wlCase = await wl.note({ id: wlId, note: "follow REQ-000005 this week" }, wlOwner);
+    const wlNoId = await wl.note({ note: "no market named" }, wlOwner);
+    const wlUnknown = await wl.note({ id: "WCH-NOPE", note: "unknown market" }, wlOwner);
+    const wlDenied = await wl.note({ id: wlId, note: "a sales note" }, wlSales);
+    ok("a note is at most 300 characters, carries no email and no case id, names its market and only the owner writes it",
+      wlId.indexOf("WCH-") === 0 &&
+      wlLong.ok === false && wlLong.status === 400 &&
+      String(wlLong.error || "").indexOf("300") >= 0 &&
+      wlEmail.ok === false && wlEmail.status === 400 &&
+      wlCase.ok === false && wlCase.status === 400 &&
+      wlNoId.ok === false && wlNoId.status === 400 &&
+      wlUnknown.ok === false && wlUnknown.status === 404 &&
+      wlDenied.ok === false && wlDenied.status === 403 &&
+      wlMod.indexOf("const NOTE_MAX = 300;") > 0 &&
+      wlMod.indexOf('entry("watch.note"') > 0 &&
+      wlMod.indexOf('error: "a note is at most " + NOTE_MAX + " characters"') > 0 &&
+      wlMod.indexOf("a note carries no email address: no @") > 0 &&
+      wlMod.indexOf("a note carries no case id: no REQ-…") > 0,
+      JSON.stringify([wlLong.status, wlEmail.status, wlCase.status,
+        wlNoId.status, wlUnknown.status, wlDenied.status]).slice(0, 200));
+
+    stage = "the saved note";
+    const wlSaved = await wl.note({ id: wlId,
+      note: "Demand grows after the harvest" }, wlOwner);
+    const wlRow = await wl.load(wlId);
+    const wlList = await wl.list({}, wlOwner, wlSources);
+    const wlListRow = (wlList.watches || []).filter(function (one) {
+      return one && one.id === wlId;
+    })[0] || null;
+    const wlListText = JSON.stringify(wlList);
+    const wlCsv = wl.csv(wlList.watches);
+    const wlCsvLines = wlCsv.split("\n");
+    ok("the note is kept in the same record with the market, read back in the list row and the CSV beside that market, and carries no identity",
+      wlSaved.ok === true && wlSaved.id === wlId &&
+      wlSaved.note === "Demand grows after the harvest" &&
+      wlSaved.watch && wlSaved.watch.note === "Demand grows after the harvest" &&
+      Boolean(wlRow) && wlRow.note === "Demand grows after the harvest" &&
+      wlRow.country === "NL" && wlRow.path === "import" &&
+      Boolean(wlListRow) && wlListRow.note === "Demand grows after the harvest" &&
+      wlListRow.country === "NL" &&
+      wlListText.indexOf('"partyId"') === -1 &&
+      wlListText.indexOf('"caseId"') === -1 &&
+      wlListText.indexOf('"company"') === -1 &&
+      wlListText.indexOf("@") === -1 &&
+      wlCsvLines[0] === "\uFEFFcountry,path,note" &&
+      wlCsvLines[1] === "NL,import,Demand grows after the harvest" &&
+      wlSaved.audit && wlSaved.audit[0].action === "watch.note" &&
+      wlSaved.audit[0].recordTable === "watches" &&
+      wlSaved.audit[0].source === "watchlist" &&
+      JSON.stringify(wlSaved.audit).indexOf("@") === -1,
+      JSON.stringify([wlListRow, wlCsvLines[1]]).slice(0, 240));
+
+    stage = "the change";
+    const wlChange = await wl.note({ id: wlId,
+      note: "Check, then call the office" }, wlOwner);
+    const wlAfterChange = await wl.list({}, wlOwner, wlSources);
+    const wlChangedRow = (wlAfterChange.watches || []).filter(function (one) {
+      return one && one.id === wlId;
+    })[0] || null;
+    const wlQuotedCsv = wl.csv(wlAfterChange.watches).split("\n");
+    ok("a note is rewritten in place and its comma is quoted in the CSV",
+      wlChange.ok === true && wlChange.note === "Check, then call the office" &&
+      Boolean(wlChangedRow) && wlChangedRow.note === "Check, then call the office" &&
+      wlQuotedCsv[0] === "\uFEFFcountry,path,note" &&
+      wlQuotedCsv[1] === 'NL,import,"Check, then call the office"',
+      JSON.stringify(wlQuotedCsv.slice(0, 2)).slice(0, 200));
+
+    stage = "the reading and the removal";
+    const wlRead = await wl.reading({ id: wlId }, wlOwner, wlSources);
+    const wlAfterRead = await wl.list({}, wlOwner, wlSources);
+    const wlReadRow = (wlAfterRead.watches || []).filter(function (one) {
+      return one && one.id === wlId;
+    })[0] || null;
+    const wlCleared = await wl.note({ id: wlId, note: "" }, wlOwner);
+    const wlAfterClear = await wl.list({}, wlOwner, wlSources);
+    const wlClearRow = (wlAfterClear.watches || []).filter(function (one) {
+      return one && one.id === wlId;
+    })[0] || null;
+    const wlClearCsv = wl.csv(wlAfterClear.watches).split("\n");
+    await wl.note({ id: wlId, note: "Taken off with its note" }, wlOwner);
+    const wlRemove = await wl.remove({ id: wlId,
+      reason: "the note check is done" }, wlOwner);
+    const wlGone = await wl.every();
+    const wlAgain = await wl.add({ country: "NL", path: "import" }, wlOwner, wlSources);
+    const wlAgainList = await wl.list({}, wlOwner, wlSources);
+    const wlAgainRow = (wlAgainList.watches || []).filter(function (one) {
+      return one && one.id === wlAgain.watch.id;
+    })[0] || null;
+    ok("a new reading keeps the note, an empty note clears it, and taking the market off takes its note too",
+      wlRead.ok === true && Boolean(wlReadRow) &&
+      wlReadRow.note === "Check, then call the office" &&
+      wlCleared.ok === true && wlCleared.note === "" &&
+      Boolean(wlClearRow) && wlClearRow.note === "" &&
+      wlClearCsv[1] === "NL,import," &&
+      wlRemove.ok === true && wlGone.length === 0 &&
+      wlAgain.ok === true && wlAgain.watch.note === "" &&
+      Boolean(wlAgainRow) && wlAgainRow.note === "",
+      JSON.stringify([wlReadRow && wlReadRow.note, wlClearRow && wlClearRow.note,
+        wlClearCsv[1], wlAgainRow && wlAgainRow.note]).slice(0, 200));
+
+    stage = "the route and the store";
+    ok("the route takes the note action and the store keeps it in the watch record",
+      wlIndex.indexOf('wlAction !== "note"') > 0 &&
+      wlIndex.indexOf("store.watchNote(wlShared)") > 0 &&
+      wlIndex.indexOf("a note names the market on the watch list: id") > 0 &&
+      wlStore.indexOf("watchNote: guarded(watchNote)") > 0 &&
+      wlStore.indexOf("watchlist.note(") > 0);
+    wl.forget();
+  } catch (err) {
+    ok("the watch note rules failed at " + stage + " (" + err.message + ")", false);
   }
 })();
 

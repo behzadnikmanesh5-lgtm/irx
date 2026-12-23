@@ -41,6 +41,12 @@
      list row beside its previous reading shows the demand trend; the history
      lives in the same record, so it is read back after a restart, and taking
      the market off takes its history with it;
+   - the owner writes one short note on a watched market (at most three
+     hundred characters, with no email and no case id in it) and the note is
+     kept in the same record, so it is read back after a restart and comes
+     beside the market in the list row and the CSV; no name, email or case
+     id is added to the answer, and taking the market off takes its note with
+     it;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -58,6 +64,7 @@ const COUNTRIES = /^[A-Z]{2}$/;
 const KEEP = 200;
 const REASON_MIN = 2;
 const HISTORY = 10;
+const NOTE_MAX = 300;
 const CHANNEL = "internal";
 const LEVEL = "info";
 const KEY_PREFIX = "WATCH:";
@@ -224,6 +231,7 @@ function view(record) {
   if (!record) return null;
   const reading = record.reading || {};
   return { id: record.id, country: record.country, path: record.path,
+    note: text(record.note, NOTE_MAX),
     by: record.by || "", created: record.created || 0, updated: record.updated || 0,
     previous: { at: reading.at || 0, cases: reading.cases || 0, qty: reading.qty || 0,
       gap: reading.gap ? { side: reading.gap.side || "",
@@ -295,6 +303,7 @@ function rowOf(record, sources) {
     reasons.push("no new case and no gap change since the previous reading");
   }
   return { id: record.id, country: record.country, path: record.path,
+    note: text(record.note, NOTE_MAX),
     by: record.by || "", created: record.created || 0, updated: record.updated || 0,
     at: prev.at || 0,
     demand: { cases: now.cases, qty: now.qty },
@@ -375,22 +384,23 @@ function cell(value) {
   return out;
 }
 
-/* The CSV of the watch list: the header `country,path` and one line for each
-   market on the list, sorted by the country and the trade path — the same
-   lines the import reads back. */
+/* The CSV of the watch list: the header `country,path,note` and one line for
+   each market on the list, sorted by the country and the trade path — the
+   owner's note beside its market, and the same markets the import reads back
+   as `country,path`. */
 function csv(watches) {
   const rows = (Array.isArray(watches) ? watches : []).filter(function (one) {
     return one && one.country && one.path;
   }).map(function (one) {
     return { country: upper(one.country, 60), path: lower(one.path, 20),
-      id: text(one.id, 120) };
+      note: text(one.note, NOTE_MAX), id: text(one.id, 120) };
   }).sort(function (left, right) {
     if (left.country !== right.country) return left.country < right.country ? -1 : 1;
     if (left.path !== right.path) return left.path < right.path ? -1 : (left.path > right.path ? 1 : 0);
     return left.id < right.id ? -1 : (left.id > right.id ? 1 : 0);
   });
-  const out = [["country", "path"]];
-  rows.forEach(function (one) { out.push([one.country, one.path]); });
+  const out = [["country", "path", "note"]];
+  rows.forEach(function (one) { out.push([one.country, one.path, one.note]); });
   return "\uFEFF" + out.map(function (row) {
     return row.map(cell).join(",");
   }).join("\n") + "\n";
@@ -638,6 +648,49 @@ async function remove(input, who) {
   return { ok: true, id: current.id, reason: reason, storage: mode(), audit: audit };
 }
 
+/* The owner writes a short note on one watched market: at most three hundred
+   characters, kept in the same record — so it is read back from the database
+   after a restart and comes beside the market in the list row and the CSV —
+   with no email (no @) and no case id (no REQ-…) in it, since the answer
+   carries no identity; an empty note clears it, an unknown market is 404, a
+   missing id is 400 and only the owner writes it. */
+async function note(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner writes a note on a watched market" };
+  }
+  const id = text(body.id, 120);
+  if (!id) return { ok: false, status: 400, error: "a note names the watched market: id" };
+  const raw = String(body.note === null || body.note === undefined ? "" : body.note).trim();
+  if (raw.length > NOTE_MAX) {
+    return { ok: false, status: 400,
+      error: "a note is at most " + NOTE_MAX + " characters" };
+  }
+  if (raw.indexOf("@") !== -1) {
+    return { ok: false, status: 400, error: "a note carries no email address: no @" };
+  }
+  if (/(^|[^A-Za-z0-9])REQ-[A-Za-z0-9]/i.test(raw)) {
+    return { ok: false, status: 400, error: "a note carries no case id: no REQ-…" };
+  }
+  const current = await load(id);
+  if (!current) return { ok: false, status: 404, error: "unknown watch: " + id };
+  const before = text(current.note, NOTE_MAX);
+  current.note = raw;
+  current.updated = nowMs();
+  const audit = [entry("watch.note", current, actor, {
+    before: { note: before }, after: { note: raw },
+    note: "watch " + current.id + " note saved: " + current.country + "/" + current.path })];
+  await persist(current, audit);
+  return { ok: true, id: current.id, note: raw, watch: view(current),
+    storage: mode(), audit: audit };
+}
+
 /* A new reading of the watch list, or of one market when an id is named: the
    reading of each market now is stored as its previous reading, and the audit
    line says whether the demand and the gap had changed since the one before.
@@ -715,6 +768,7 @@ module.exports = {
   KEEP: KEEP,
   REASON_MIN: REASON_MIN,
   HISTORY: HISTORY,
+  NOTE_MAX: NOTE_MAX,
   CHANNEL: CHANNEL,
   LEVEL: LEVEL,
   KEY_PREFIX: KEY_PREFIX,
@@ -744,6 +798,7 @@ module.exports = {
   list: list,
   add: add,
   remove: remove,
+  note: note,
   reading: reading,
   forget: forget
 };

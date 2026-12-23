@@ -1448,6 +1448,14 @@ async function main() {
       JSON.stringify([pgR89Add.status, pgR89WatchId,
         pgR89Add.body && pgR89Add.body.watch && pgR89Add.body.watch.previous]).slice(0, 240));
 
+    /* The owner's note on the watched market is written before the restart
+       too: it is kept in the same record in meta and read back after the
+       restart beside the market in the list row and the CSV. */
+    const pgR96Note = await ask(port1, "/api/watchlist", { method: "POST",
+      headers: headers(owner.cookie),
+      body: JSON.stringify({ action: "note", id: pgR89WatchId,
+        note: "Demand grows after the harvest" }) });
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -3424,6 +3432,40 @@ async function main() {
       pgR93List.text.indexOf('"company"') === -1 &&
       pgR93List.text.indexOf(reqId) === -1,
       JSON.stringify([pgR93Hist.length, pgR93Hist[0], pgR93Hist[2]]).slice(0, 240));
+
+    /* ---- 12k6. The owner's note on the watched market after the restart:
+       a short note written before the restart is kept in the market's own
+       record in meta, survives a new reading, and is read back beside the
+       market in the list row and the CSV; no name, email or case id is in
+       the answer ---- */
+    const pgR96Csv = await ask(port2, "/api/watchlist?format=csv",
+      { headers: { cookie: owner2.cookie } });
+    const pgR96Audit = await pool.query(
+      "select action, record_table, source, record_id, role from audit_event" +
+        " where action = $1 and record_id = $2", ["watch.note", pgR89WatchId]);
+    ok("pg-flow: the owner's note on the watched market is kept in the record in the database, read back after the restart beside the market in the list row and the CSV, and carries no identity",
+      pgR96Note.status === 200 && pgR96Note.body && pgR96Note.body.ok === true &&
+      pgR96Note.body.note === "Demand grows after the harvest" &&
+      pgR93Record && pgR93Record.note === "Demand grows after the harvest" &&
+      pgR93Row && pgR93Row.note === "Demand grows after the harvest" &&
+      pgR93Row.country === "DE" && pgR93Row.path === "export" &&
+      pgR93List.text.indexOf('"partyId"') === -1 &&
+      pgR93List.text.indexOf('"caseId"') === -1 &&
+      pgR93List.text.indexOf('"company"') === -1 &&
+      pgR93List.text.indexOf("@") === -1 &&
+      pgR96Csv.status === 200 &&
+      String(pgR96Csv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(pgR96Csv.headers.get("x-irx-rows") || "") === "1" &&
+      pgR96Csv.text.indexOf("country,path,note") === 0 &&
+      pgR96Csv.text.indexOf("\nDE,export,Demand grows after the harvest") >= 0 &&
+      pgR96Csv.text.indexOf("@") === -1 &&
+      pgR96Csv.text.indexOf(reqId) === -1 &&
+      pgR96Audit.rows.length === 1 &&
+      pgR96Audit.rows[0].record_table === "watches" &&
+      pgR96Audit.rows[0].source === "watchlist" &&
+      pgR96Audit.rows[0].role === "owner",
+      JSON.stringify([pgR96Note.status, pgR93Row && pgR93Row.note,
+        pgR96Csv.text.slice(0, 120), pgR96Audit.rows.length]).slice(0, 240));
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,

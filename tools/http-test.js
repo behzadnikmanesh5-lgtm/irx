@@ -1860,6 +1860,128 @@ async function collectionLedgerTest() {
       }),
       wlCountryAfter.text.slice(0, 200));
 
+    /* ---- the owner's note on a watched market over HTTP: at most three
+       hundred characters, kept in the same record (so it is read back beside
+       the market in the list row and the CSV), with no email and no case id
+       in it, rewritten in place, kept through a new reading, cleared by an
+       empty note, and taken off with the market ---- */
+    const wlNoteAdd = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "NL", path: "import" }) });
+    const wlNoteAddBody = dsvBody(wlNoteAdd) || {};
+    const wlNoteId = String((wlNoteAddBody.watch && wlNoteAddBody.watch.id) || "");
+    const wlNoteLong = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId, note: "x".repeat(301) }) });
+    const wlNoteEmail = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId,
+        note: "write to buyer@example.com" }) });
+    const wlNoteCase = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId,
+        note: "follow REQ-000005 this week" }) });
+    const wlNoteNoId = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", note: "no market named" }) });
+    const wlNoteUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: "WCH-NOPE", note: "unknown market" }) });
+    const wlNoteSales = await askC("/api/watchlist", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "note", id: wlNoteId, note: "a sales note" }) });
+    ok("a note is at most 300 characters, carries no email and no case id, names its market and only the owner writes it",
+      wlNoteAdd.status === 200 && wlNoteId.indexOf("WCH-") === 0 &&
+      wlNoteLong.status === 400 && wlNoteEmail.status === 400 &&
+      wlNoteCase.status === 400 && wlNoteNoId.status === 400 &&
+      wlNoteUnknown.status === 404 && wlNoteSales.status === 403,
+      JSON.stringify([wlNoteLong.status, wlNoteEmail.status, wlNoteCase.status,
+        wlNoteNoId.status, wlNoteUnknown.status, wlNoteSales.status]).slice(0, 200));
+    const wlNoteSave = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId,
+        note: "Demand grows after the harvest" }) });
+    const wlNoteSaveBody = dsvBody(wlNoteSave) || {};
+    const wlNoteList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlNoteListBody = dsvBody(wlNoteList) || {};
+    const wlNoteRow = (wlNoteListBody.watches || []).filter(function (one) {
+      return one && one.id === wlNoteId;
+    })[0] || null;
+    ok("the note is kept in the same record with the market and read back in the list row beside that market, with no identity",
+      wlNoteSave.status === 200 && wlNoteSaveBody.ok === true &&
+      wlNoteSaveBody.id === wlNoteId &&
+      wlNoteSaveBody.note === "Demand grows after the harvest" &&
+      Array.isArray(wlNoteSaveBody.audit) &&
+      wlNoteSaveBody.audit[0].action === "watch.note" &&
+      wlNoteSaveBody.audit[0].recordTable === "watches" &&
+      wlNoteSaveBody.audit[0].source === "watchlist" &&
+      wlNoteList.status === 200 && Boolean(wlNoteRow) &&
+      wlNoteRow.note === "Demand grows after the harvest" &&
+      wlNoteRow.country === "NL" && wlNoteRow.path === "import" &&
+      wlNoteList.text.indexOf('"partyId"') === -1 &&
+      wlNoteList.text.indexOf('"caseId"') === -1 &&
+      wlNoteList.text.indexOf('"company"') === -1 &&
+      wlNoteList.text.indexOf("@") === -1 &&
+      wlNoteList.text.indexOf(caseId) === -1,
+      wlNoteList.text.slice(0, 240));
+    const wlNoteCsv = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    const wlNoteChange = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId,
+        note: "Check, then call the office" }) });
+    const wlNoteCsvAfter = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    ok("the CSV of the watch list carries the note beside its market and quotes its comma",
+      wlNoteCsv.status === 200 &&
+      String(wlNoteCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      wlNoteCsv.text.indexOf("country,path,note") === 0 &&
+      wlNoteCsv.text.indexOf("\nNL,import,Demand grows after the harvest") >= 0 &&
+      wlNoteCsv.text.indexOf("@") === -1 && wlNoteCsv.text.indexOf(caseId) === -1 &&
+      wlNoteCsv.text.indexOf("WCH-") === -1 &&
+      wlNoteChange.status === 200 &&
+      wlNoteCsvAfter.text.indexOf("\nNL,import,\"Check, then call the office\"") >= 0,
+      wlNoteCsvAfter.text.slice(0, 240));
+    const wlNoteRead = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "read", id: wlNoteId }) });
+    const wlNoteAfterRead = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlNoteAfterReadBody = dsvBody(wlNoteAfterRead) || {};
+    const wlNoteReadRow = (wlNoteAfterReadBody.watches || []).filter(function (one) {
+      return one && one.id === wlNoteId;
+    })[0] || null;
+    const wlNoteClear = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId, note: "" }) });
+    const wlNoteClearList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlNoteClearBody = dsvBody(wlNoteClearList) || {};
+    const wlNoteClearRow = (wlNoteClearBody.watches || []).filter(function (one) {
+      return one && one.id === wlNoteId;
+    })[0] || null;
+    const wlNoteClearCsv = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    ok("a new reading keeps the note and an empty note clears it in the row and the CSV",
+      wlNoteRead.status === 200 && Boolean(wlNoteReadRow) &&
+      wlNoteReadRow.note === "Check, then call the office" &&
+      wlNoteClear.status === 200 && Boolean(wlNoteClearRow) &&
+      wlNoteClearRow.note === "" &&
+      wlNoteClearCsv.text.indexOf("\nNL,import,\n") >= 0,
+      wlNoteClearCsv.text.slice(0, 200));
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "note", id: wlNoteId,
+        note: "Taken off with its note" }) });
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlNoteId,
+        reason: "the note check is done" }) });
+    const wlNoteAfterRemove = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlNoteAfterRemoveBody = dsvBody(wlNoteAfterRemove) || {};
+    const wlNoteCsvAfterRemove = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    const wlNoteAgain = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "add", country: "NL", path: "import" }) });
+    const wlNoteAgainBody = dsvBody(wlNoteAgain) || {};
+    const wlNoteAgainId = String((wlNoteAgainBody.watch && wlNoteAgainBody.watch.id) || "");
+    ok("taking the market off takes its note too, and the market put on again starts with no note",
+      wlNoteAfterRemove.status === 200 && wlNoteAfterRemoveBody.count === 1 &&
+      (wlNoteAfterRemoveBody.watches || []).length === 1 &&
+      (wlNoteAfterRemoveBody.watches || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      }) &&
+      wlNoteCsvAfterRemove.text.indexOf("NL,import") === -1 &&
+      wlNoteCsvAfterRemove.text.indexOf("Taken off with its note") === -1 &&
+      wlNoteAgain.status === 200 &&
+      wlNoteAgainBody.watch && wlNoteAgainBody.watch.note === "" &&
+      wlNoteAgainId !== wlNoteId,
+      wlNoteAfterRemove.text.slice(0, 200));
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: wlNoteAgainId,
+        reason: "the note check is done" }) });
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

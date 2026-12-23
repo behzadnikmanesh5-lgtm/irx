@@ -2943,7 +2943,10 @@ async function handler(req, res) {
      or whose missing side changed, and the country view (`?country=DE`)
      keeps only the markets of that two-letter country; the two filters
      work together — filtered in the server, never in a page, and still
-     with no identity. ---- */
+     with no identity. The owner also writes one short note on a watched
+     market (action `note`, at most 300 characters, no email and no case id
+     in it); the note stays in the same record and comes beside the market
+     in the list row and the CSV. ---- */
   if (pathname === "/api/watchlist") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3008,12 +3011,16 @@ async function handler(req, res) {
     }
     const wlAction = String((wlBody && wlBody.action) || "").trim().toLowerCase();
     if (wlAction !== "add" && wlAction !== "remove" && wlAction !== "read" &&
-      wlAction !== "import") {
-      sendJSON(res, 400, { ok: false, error: "action must be add, remove, read or import" });
+      wlAction !== "import" && wlAction !== "note") {
+      sendJSON(res, 400, { ok: false, error: "action must be add, remove, read, import or note" });
       return;
     }
     if (wlAction === "remove" && !(wlBody && wlBody.id)) {
       sendJSON(res, 400, { ok: false, error: "a removal names the market on the watch list: id" });
+      return;
+    }
+    if (wlAction === "note" && !(wlBody && wlBody.id)) {
+      sendJSON(res, 400, { ok: false, error: "a note names the market on the watch list: id" });
       return;
     }
     if (wlAction === "import" && !(wlBody && wlBody.text)) {
@@ -3026,6 +3033,7 @@ async function handler(req, res) {
       if (wlAction === "add") made = await store.watchAdd(wlShared);
       else if (wlAction === "remove") made = await store.watchRemove(wlShared);
       else if (wlAction === "import") made = await store.watchImport(wlShared);
+      else if (wlAction === "note") made = await store.watchNote(wlShared);
       else made = await store.watchReading(wlShared);
       sendJSON(res, made.ok ? 200 : (made.status || 400), made);
     } catch (err) {
