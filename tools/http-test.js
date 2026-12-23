@@ -981,17 +981,20 @@ async function collectionLedgerTest() {
         email: "dina.followup@example.com", role: "manager" }) });
     let dsvToken = "";
     try { dsvToken = String(JSON.parse(dsvInvited.text).token || ""); } catch (err) {}
+    const dsvHead = { "content-type": "application/json",
+      "x-forwarded-for": "203.0.113.62" };
     const dsvStep = await askC("/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: dsvHead,
       body: JSON.stringify({ token: dsvToken, password: "followup-ledger-9" }) });
     let dsvSecret = "";
     try { dsvSecret = String(JSON.parse(dsvStep.text).secret || ""); } catch (err) {}
     const dsvActivated = await askC("/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: dsvHead,
       body: JSON.stringify({ token: dsvToken, password: "followup-ledger-9",
         mfaSecret: dsvSecret, code: mfa.code(dsvSecret, Date.now()) }) });
     const dsvLogin = await askC("/api/auth/login", { method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        "x-forwarded-for": "203.0.113.62" },
       body: JSON.stringify({ email: "dina.followup@example.com",
         password: "followup-ledger-9", code: mfa.code(dsvSecret, Date.now()) }) });
     const dsvCookie = String(dsvLogin.headers.get("set-cookie") || "").split(";")[0];

@@ -9891,6 +9891,11 @@
       .then(function (res) { return res.json(); })
       .then(function (data) {
         state.server = data || null;
+        /* The views that show a role's own form (the banners, the market and
+           the policy) read the role from here: the page draws the view again
+           the moment the server has answered, so a page opened on such a view
+           is never left without its form. */
+        render();
         if (!data || !data.configured || data.signedIn) return;
         ["gateTitle", "gateLabel", "gateHint", "gateButton"].forEach(function (id) {
           var node = document.getElementById(id);
