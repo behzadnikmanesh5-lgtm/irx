@@ -40,6 +40,7 @@ const discoverysaves = require("./discoverysaves.js");
 const discoveryreport = require("./discoveryreport.js");
 const repgapalerts = require("./repgapalerts.js");
 const watchlist = require("./watchlist.js");
+const watchsummary = require("./watchsummary.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -2144,6 +2145,30 @@ async function watchReading(input) {
   });
 }
 
+/* ---- the periodic watch summary (server/watchsummary.js): a reading of every
+   market on the watch list for a range of days — the cases of the range that
+   ask there, the quantity they ask for, the discovery engine's gap now and
+   its written reasons — with totals, as numbers and as a CSV file. The
+   registry is read as the internal reader (no private contact), the cases
+   come from the document, the listings from the listings module and the
+   markets from the owner's registry; the watch list is the watched markets
+   themselves, and nothing is written or sent. ---- */
+async function watchSummaryRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the watch summary" };
+  }
+  const source = await watchSources();
+  const out = watchsummary.read({ from: body.from, to: body.to }, {
+    parties: source.parties, requests: source.requests, listings: source.listings,
+    markets: source.markets, watches: await watchlist.every()
+  }, who);
+  if (!out.ok) return out;
+  return Object.assign({}, out, { storage: (source.snap && source.snap.storage) || mode });
+}
+
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
    The engine (server/matching.js) is rules only; this file gathers the candidates
    from the buyer/supplier registry and the request from the case. It returns a
@@ -3732,6 +3757,7 @@ module.exports = {
   watchAdd: guarded(watchAdd),
   watchRemove: guarded(watchRemove),
   watchReading: guarded(watchReading),
+  watchSummaryRead: watchSummaryRead,
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

@@ -1422,6 +1422,67 @@ async function collectionLedgerTest() {
       Array.isArray(wlQuietBody.alerts) && wlQuietBody.alerts.length === 0,
       JSON.stringify([wlSameBody.alerts && wlSameBody.alerts.length,
         wlOutboxSame.length, wlQuietBody.alerts && wlQuietBody.alerts.length]).slice(0, 200));
+    /* ---- the periodic watch summary over HTTP: every market on the watch
+       list for a range of days — the cases of the range that ask there, their
+       quantity, the engine's gap now with the written reasons, the totals and
+       a CSV file; an invalid range is 400, only a signed-in role with
+       state:read reads it, and no buyer or case id is in the answer ---- */
+    const wsDay = new Date().toISOString().slice(0, 10);
+    const wsAnon = await askC("/api/watch-summary?from=" + wsDay + "&to=" + wsDay);
+    const wsSales = await askC("/api/watch-summary?from=" + wsDay + "&to=" + wsDay,
+      { headers: { cookie: salesCookie } });
+    const wsRead = await askC("/api/watch-summary?from=" + wsDay + "&to=" + wsDay,
+      { headers: { cookie: cookie } });
+    const wsBody = dsvBody(wsRead) || {};
+    const wsRowDE = (wsBody.rows || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const wsRowImport = (wsBody.rows || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    ok("the periodic watch summary reads every market on the watch list — the new cases of the range, their quantity, the gap now and the written reasons, with totals and no identity",
+      wsRead.status === 200 && wsBody.ok === true && wsBody.report === "watch-period" &&
+      wsBody.from === wsDay && wsBody.to === wsDay && wsBody.days === 1 &&
+      wsBody.rows.length === 2 &&
+      Boolean(wsRowDE) && wsRowDE.newCases === 3 && wsRowDE.newQty === 28 &&
+      wsRowDE.gap && wsRowDE.gap.side === "buyer" &&
+      wsRowDE.gap.missing.indexOf("buyer") >= 0 &&
+      Array.isArray(wsRowDE.reasons) &&
+      wsRowDE.reasons.some(function (one) { return one.indexOf("3 new cases") >= 0; }) &&
+      Boolean(wsRowImport) && wsRowImport.newCases === 0 && wsRowImport.newQty === 0 &&
+      wsRowImport.gap === null &&
+      wsRowImport.reasons.some(function (one) { return one.indexOf("no gap is open") >= 0; }) &&
+      wsBody.totals.newCases === 3 && wsBody.totals.newQty === 28 &&
+      wsBody.totals.gaps === 1 && wsBody.totals.rows === 2 &&
+      wsRead.text.indexOf('"partyId"') === -1 &&
+      wsRead.text.indexOf('"caseId"') === -1 &&
+      wsRead.text.indexOf('"company"') === -1 &&
+      wsRead.text.indexOf(caseId) === -1 &&
+      wsRead.text.indexOf(wlNewCaseId) === -1 &&
+      wsAnon.status === 401 && wsSales.status === 200,
+      wsRead.text.slice(0, 240));
+    const wsCsv = await askC("/api/watch-summary?format=csv&from=" + wsDay +
+      "&to=" + wsDay, { headers: { cookie: cookie } });
+    ok("the watch summary CSV is a file with the header and one line per market, the gap and the missing sides, and no identity",
+      wsCsv.status === 200 &&
+      String(wsCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wsCsv.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(wsCsv.headers.get("x-irx-rows") || "") === "2" &&
+      wsCsv.text.indexOf("country,path,newCases,newQty,gap,missing") === 0 &&
+      wsCsv.text.indexOf("\nDE,export,3,28,buyer,buyer listing") >= 0 &&
+      wsCsv.text.indexOf("\nDE,import,0,0,,") >= 0 &&
+      wsCsv.text.indexOf(caseId) === -1 && wsCsv.text.indexOf('"') === -1,
+      wsCsv.text.slice(0, 240));
+    ok("the watch summary refuses a range that is no two real days, an end before the start, a format it does not know and an anonymous caller",
+      (await askC("/api/watch-summary?from=2026-02-30&to=" + wsDay,
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/watch-summary?from=" + wsDay + "&to=2026-01-01",
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/watch-summary?from=" + wsDay,
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/watch-summary?format=xml&from=" + wsDay + "&to=" + wsDay,
+        { headers: { cookie: cookie } })).status === 400 &&
+      (await askC("/api/watch-summary?from=" + wsDay + "&to=" + wsDay)).status === 401);
     const wlReadUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "read", id: "WCH-NOPE" }) });
     const wlNoReason = await askC("/api/watchlist", { method: "POST", headers: owner,

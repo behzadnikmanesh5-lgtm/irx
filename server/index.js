@@ -3003,6 +3003,56 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the periodic watch summary (server/watchsummary.js): a reading of
+     every market on the local market watch list for a range of days — the
+     cases of the range that ask there, the quantity they ask for, the
+     discovery engine's gap now and its written reasons — with totals, as
+     the numbers and as a CSV file. A range that is not two real days, or
+     whose end is before its start, is 400; any signed-in account with
+     `state:read` reads it, and nothing is written or sent. ---- */
+  if (pathname === "/api/watch-summary") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const wsFormat = url.searchParams.get("format") || "json";
+    if (wsFormat !== "json" && wsFormat !== "csv") {
+      sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+      return;
+    }
+    try {
+      const wsRead = await store.watchSummaryRead({
+        from: String(url.searchParams.get("from") || "").trim(),
+        to: String(url.searchParams.get("to") || "").trim(),
+        who: personOf(req)
+      });
+      if (wsFormat === "json" || !wsRead.ok) {
+        sendJSON(res, wsRead.ok ? 200 : (wsRead.status || 400), wsRead);
+        return;
+      }
+      const wsRules = require("./watchsummary.js");
+      const wsText = wsRules.csv(wsRead);
+      res.writeHead(200, {
+        "content-type": "text/csv; charset=utf-8",
+        "cache-control": "no-store",
+        "content-disposition": "attachment; filename=irx-watch-summary-" +
+          wsRead.from + "-" + wsRead.to + ".csv",
+        "x-irx-rows": String(wsRead.rows.length),
+        "content-length": Buffer.byteLength(wsText)
+      });
+      res.end(wsText);
+    } catch (err) {
+      console.error("[irx] the watch summary could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the watch summary could not be read" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking

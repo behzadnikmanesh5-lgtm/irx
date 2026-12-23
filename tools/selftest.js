@@ -12496,6 +12496,125 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 91: the periodic watch summary — a reading of every market on
+   the watch list for a range of days, with the cases of the range, their
+   quantity, the engine's gap now and the written reasons, with totals and a
+   CSV, and no identity ---- */
+(function () {
+  let stage = "the rules";
+  try {
+    const ws = require("../server/watchsummary.js");
+    const wsFs = require("fs");
+    const wsPath = require("path");
+    const wsRead = function (name) {
+      return wsFs.readFileSync(wsPath.join(__dirname, "..", name), "utf8");
+    };
+    const wsMod = wsRead("server/watchsummary.js");
+    const wsRbac = require("../server/rbac.js");
+
+    ok("the watch summary names its own report, its two keys, its header and its bound",
+      ws.REPORT === "watch-period" && ws.GROUP.join(",") === "country,path" &&
+      ws.CSV_HEAD.join(",") === "country,path,newCases,newQty,gap,missing" &&
+      ws.KEEP === 200 &&
+      ws.dayOf("2026-04-10") === "2026-04-10" && ws.dayOf("2026-02-30") === "" &&
+      wsMod.indexOf('require("./watchlist.js")') > 0 &&
+      wsMod.indexOf("watchlist.gapAt(") > 0 &&
+      wsMod.indexOf('require("./taxonomy.js")') > 0);
+
+    stage = "the range and the right";
+    const wsOwner = { role: "owner", id: "USR-OWNER" };
+    const wsNobody = { role: "nobody", id: "USR-NONE" };
+    const wsAt = Date.parse("2026-04-10T10:00:00.000Z");
+    const wsOld = Date.parse("2026-03-01T10:00:00.000Z");
+    const wsSources = {
+      parties: [], listings: [], markets: [],
+      watches: [
+        { id: "WCH-1", country: "DE", path: "export" },
+        { id: "WCH-2", country: "FR", path: "import" }
+      ],
+      requests: [
+        { id: "REQ-R1", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: wsAt, updatedAt: wsAt },
+        { id: "REQ-R2", status: "received", product: "Pistachio kernels", qty: "10 tons",
+          destCountry: "DE", path: "export", createdAt: wsOld, updatedAt: wsOld },
+        { id: "REQ-R3", status: "received", product: "Pistachio kernels", qty: 2,
+          destCountry: "DE", path: "export", createdAt: wsAt, updatedAt: wsAt },
+        { id: "REQ-R4", status: "received", product: "Pistachio kernels", qty: 7,
+          destCountry: "IR", path: "export", createdAt: wsAt, updatedAt: wsAt }
+      ]
+    };
+    const wsMissing = ws.read({ from: "2026-04-11" }, wsSources, wsOwner);
+    const wsBadDay = ws.read({ from: "2026-04-10", to: "2026-02-30" }, wsSources, wsOwner);
+    const wsBack = ws.read({ from: "2026-04-11", to: "2026-04-10" }, wsSources, wsOwner);
+    const wsDenied = ws.read({ from: "2026-04-10", to: "2026-04-10" }, wsSources, wsNobody);
+    ok("a range that is not two real days, or whose end is before its start, is 400, and a role without state:read is 403",
+      wsMissing.status === 400 && wsBadDay.status === 400 && wsBack.status === 400 &&
+      wsDenied.status === 403 && wsDenied.permission === "state:read",
+      JSON.stringify([wsMissing.status, wsBadDay.status, wsBack.status, wsDenied.status]));
+
+    const wsOut = ws.read({ from: "2026-04-10", to: "2026-04-10" }, wsSources, wsOwner);
+    const wsRowDE = (wsOut.rows || []).filter(function (one) {
+      return one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const wsRowFR = (wsOut.rows || []).filter(function (one) {
+      return one.country === "FR" && one.path === "import";
+    })[0] || null;
+    const wsText = JSON.stringify(wsOut);
+    ok("for every watched market the summary counts the cases of the range, the quantity, the gap now and the written reasons, with totals and no identity",
+      wsOut.ok === true && wsOut.report === "watch-period" &&
+      wsOut.from === "2026-04-10" && wsOut.to === "2026-04-10" && wsOut.days === 1 &&
+      wsOut.rows.length === 2 &&
+      Boolean(wsRowDE) && wsRowDE.newCases === 2 && wsRowDE.newQty === 7 &&
+      wsRowDE.gap && wsRowDE.gap.side === "buyer" &&
+      wsRowDE.gap.missing.indexOf("buyer") >= 0 &&
+      Array.isArray(wsRowDE.reasons) &&
+      wsRowDE.reasons.some(function (one) { return one.indexOf("2 new cases") >= 0; }) &&
+      wsRowDE.reasons.some(function (one) { return one.indexOf("no verified buyer") >= 0; }) &&
+      Boolean(wsRowFR) && wsRowFR.newCases === 0 && wsRowFR.newQty === 0 &&
+      wsRowFR.gap === null &&
+      wsRowFR.reasons.some(function (one) { return one.indexOf("no gap is open") >= 0; }) &&
+      wsOut.totals.newCases === 2 && wsOut.totals.newQty === 7 &&
+      wsOut.totals.gaps === 1 && wsOut.totals.rows === 2 &&
+      wsText.indexOf('"partyId"') === -1 && wsText.indexOf('"caseId"') === -1 &&
+      wsText.indexOf('"company"') === -1 && wsText.indexOf("REQ-R1") === -1 &&
+      wsText.indexOf("REQ-R4") === -1 && wsText.indexOf("WCH-1") === -1,
+      JSON.stringify([wsOut.totals, wsRowDE && wsRowDE.newCases,
+        wsRowDE && wsRowDE.newQty]).slice(0, 240));
+
+    stage = "the CSV";
+    const wsCsv = ws.csv(wsOut);
+    const wsLines = wsCsv.split("\n");
+    ok("the CSV is the same rows with the header and one line per market, the gap and the missing sides, and no identity",
+      wsCsv.indexOf("\uFEFF") === 0 &&
+      wsLines[0] === "\uFEFFcountry,path,newCases,newQty,gap,missing" &&
+      wsLines[1] === "DE,export,2,7,buyer,buyer listing" &&
+      wsLines[2] === "FR,import,0,0,," &&
+      wsLines.length === 4 &&
+      wsCsv.indexOf("REQ-R1") === -1 && wsCsv.indexOf("WCH-1") === -1,
+      wsCsv.slice(0, 200));
+
+    stage = "the route";
+    const wsIndex = wsRead("server/index.js");
+    const wsStore = wsRead("server/store.js");
+    ok("the watch summary is a route with the right of the watch list, the store hands it the watched markets and the document, and nothing is sent by it",
+      wsRbac.permissionFor("GET", "/api/watch-summary") === "state:read" &&
+      wsRbac.allows("sales", "state:read") === true &&
+      wsRbac.allows("supplier", "state:read") === true &&
+      wsIndex.indexOf('pathname === "/api/watch-summary"') > 0 &&
+      wsIndex.indexOf('refuses(req, res, "state:read")') > 0 &&
+      wsIndex.indexOf("store.watchSummaryRead(") > 0 &&
+      wsIndex.indexOf('require("./watchsummary.js")') > 0 &&
+      wsIndex.indexOf("wsRules.csv(") > 0 &&
+      wsStore.indexOf("watchSummaryRead: watchSummaryRead") > 0 &&
+      wsStore.indexOf("watchsummary.read(") > 0 &&
+      wsStore.indexOf("await watchlist.every()") > 0 &&
+      wsStore.indexOf("parties: source.parties, requests: source.requests") > 0 &&
+      wsStore.indexOf('parties.list({ role: "system" })') > 0);
+  } catch (err) {
+    ok("the watch summary rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

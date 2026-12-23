@@ -520,6 +520,7 @@ module.exports = {
   every: every,
   load: load,
   view: view,
+  quantity: quantity,
   demandOf: demandOf,
   gapAt: gapAt,
   baseline: baseline,

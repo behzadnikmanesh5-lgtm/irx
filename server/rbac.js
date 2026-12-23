@@ -259,6 +259,10 @@ const ROUTES = [
      reading or take a market off with its reason. */
   ["GET", "/api/watchlist", "state:read"],
   ["POST", "/api/watchlist", "state:read"],
+  /* The periodic watch summary: a reading of every market on the watch list
+     for a range of days, as numbers and as a CSV file. Any signed-in account
+     with `state:read` reads it, and nothing is written or sent. */
+  ["GET", "/api/watch-summary", "state:read"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

@@ -3280,6 +3280,52 @@ async function main() {
       JSON.stringify([pgR90Case.status, pgR90Read.body && pgR90Read.body.alerts &&
         pgR90Read.body.alerts.length, pgR90OutAgain.rows[0].n,
         pgR90AlertAgain.rows[0].n]).slice(0, 240));
+
+    /* ---- 12k3. The periodic watch summary after the restart: every market
+       on the watch list for the day — the cases of the range that ask there,
+       the quantity, the engine's gap now, the written reasons and the totals,
+       as the numbers and as a CSV file; no buyer or case id is in the answer
+       and an invalid range is 400 ---- */
+    const pgR91Day = new Date().toISOString().slice(0, 10);
+    const pgR91Read = await ask(port2, "/api/watch-summary?from=" + pgR91Day +
+      "&to=" + pgR91Day, { headers: { cookie: owner2.cookie } });
+    const pgR91Row = ((pgR91Read.body && pgR91Read.body.rows) || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "export";
+    })[0] || null;
+    const pgR91Totals = (pgR91Read.body && pgR91Read.body.totals) || {};
+    const pgR91Csv = await ask(port2, "/api/watch-summary?format=csv&from=" + pgR91Day +
+      "&to=" + pgR91Day, { headers: { cookie: owner2.cookie } });
+    const pgR91Bad = await ask(port2, "/api/watch-summary?from=" + pgR91Day +
+      "&to=2026-01-01", { headers: { cookie: owner2.cookie } });
+    const pgR91Anon = await ask(port2, "/api/watch-summary?from=" + pgR91Day +
+      "&to=" + pgR91Day);
+    ok("pg-flow: the periodic watch summary reads every watched market after the restart with the cases of the range, the quantity, the gap now, the reasons, the totals and a CSV file, and no identity",
+      pgR91Read.status === 200 && pgR91Read.body.ok === true &&
+      pgR91Read.body.report === "watch-period" &&
+      pgR91Read.body.from === pgR91Day && pgR91Read.body.days === 1 &&
+      pgR91Read.body.rows.length === 1 && Boolean(pgR91Row) &&
+      pgR91Row.newCases === 4 && pgR91Row.newQty === 26 &&
+      pgR91Row.gap && pgR91Row.gap.side === "buyer" &&
+      Array.isArray(pgR91Row.gap.missing) && pgR91Row.gap.missing.indexOf("listing") >= 0 &&
+      Array.isArray(pgR91Row.reasons) &&
+      pgR91Row.reasons.some(function (one) { return one.indexOf("4 new cases") >= 0; }) &&
+      pgR91Totals.newCases === 4 && pgR91Totals.newQty === 26 &&
+      pgR91Totals.gaps === 1 && pgR91Totals.rows === 1 &&
+      pgR91Read.text.indexOf('"partyId"') === -1 &&
+      pgR91Read.text.indexOf('"caseId"') === -1 &&
+      pgR91Read.text.indexOf('"company"') === -1 &&
+      pgR91Read.text.indexOf(reqId) === -1 &&
+      pgR91Csv.status === 200 &&
+      String(pgR91Csv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(pgR91Csv.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(pgR91Csv.headers.get("x-irx-rows") || "") === "1" &&
+      pgR91Csv.text.indexOf("country,path,newCases,newQty,gap,missing") === 0 &&
+      pgR91Csv.text.indexOf("\nDE,export,4,26,buyer,listing") >= 0 &&
+      pgR91Csv.text.indexOf(reqId) === -1 &&
+      pgR91Bad.status === 400 && pgR91Anon.status === 401,
+      JSON.stringify([pgR91Read.status, pgR91Row && pgR91Row.newCases,
+        pgR91Row && pgR91Row.newQty, pgR91Totals, pgR91Csv.status,
+        pgR91Bad.status, pgR91Anon.status]).slice(0, 240));
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,
