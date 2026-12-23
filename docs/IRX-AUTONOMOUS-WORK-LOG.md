@@ -2359,3 +2359,37 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 ### آنچه انجام نشد
 
 Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. گزارش هیچ چیزی نمی‌نویسد و هیچ تماسی ندارد؛ همهٔ شمارها از خوانش موتور کشف می‌آید.
+
+
+## ۷۹. دور ۸۸ — اعلان شکاف بازار برای نمایندهٔ محلی (ویژگی تازهٔ فرارودی جدول ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+رجیستری نمایندگان (دور ۸۱) کشور و حساب هر نماینده را می‌شناسد و موتور کشف داخلی (دور ۸۵) شکاف‌های بازار را می‌خواند، ولی این دو به هم وصل نبودند: شکافی که در کشور یک نمایندهٔ فعال پیدا می‌شد به خود او خبر داده نمی‌شد. بند نقشهٔ کار: اگر شکاف تازه‌ای در کشور خود نماینده پیدا شود، یک اعلان داخلی و ردیف صندوق خروجی روی کانال مجاز همان حساب نماینده در صف می‌نشیند؛ هر شکاف در هر روز یک‌بار، بی‌تماس و تنها از خوانش شکاف موتور کشف.
+
+### پیاده‌سازی (Code)
+
+- `server/repgapalerts.js` (جدید، ۱۹۰ سطر): `CHANNEL = "internal"` (از `outbox.CHANNELS`)، `LEVEL = "info"`، `KEY_PREFIX = "GAP:"`، `KEEP = 200`، `PATH_FA`؛ `dayOf`/`today` و `keyOf(day, accountId, country, path)`؛ `read` (فقط `records:all`، دیگر ۴۰۳؛ روز نامعتبر ۴۰۰؛ شکاف‌ها تنها از `discovery.gapsOf` موتور؛ فقط نمایندهٔ فعال کشور شکاف با حساب فعال دارای `repId`؛ یک‌بار برای هر حساب در هر روز با کلید `idempotencyKey` صندوق خروجی؛ `counts`); `wordsFor` دوزبانهٔ بی‌تماس؛ `alertOf` (اعلان داخلی، `ref:"gap:<country>:<path>:<day>"`، `ownerId` حساب)؛ `outboxOf` (کانال داخلی، `to` شناسهٔ حساب، متن بی‌تماس).
+- `server/store.js`: `repGapSources` (`parties.list({ role: "system" })`، `snapshot().data.requests`، `listings.everyListing()`، `markets.every()`، `reps.all({ role: "owner" })`، `accounts.list()`)، `repGapAlertsRead`، `repGapAlertsRun` (یک `changeWith`: `alert-create` + `outbox.queue` + Audit `gap.alert`؛ اجرای دوم همان روز بی‌نوشتن).
+- `server/index.js`: مسیر `GET/POST /api/rep-gap-alerts` پیش از `/api/matching`.
+- `server/rbac.js`: `["GET", "/api/rep-gap-alerts", "records:all"]` و `["POST", "/api/rep-gap-alerts", "records:all"]` (هیچ حق تازه‌ای نیامد).
+- صفحهٔ فرمان تغییر نکرد: اعلان در فهرست اعلان‌های حساب و ردیف در صف صندوق خروجی دیده می‌شود.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` **۱۱۵۱** (۱۰ بررسی تازه در بلوک دور ۸۸).
+- `tools/http-test.js` **۱۰۵۵** (۸ بررسی تازه در `collectionLedgerTest`).
+- `tools/stage-b-pg-flow-test.js` **۱۳۶** (۱ بررسی تازه پس از Restart واقعی).
+- `tools/browser-test.js` **۶۲۸** (بی‌تغییر)، `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- **`2221a52` (job `158597640854`، run `51336794582`) success (2m 23s) در اجرای نخست:** `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۳۶، `browser-test` ۶۲۸، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` ۳۶ فایل 8,499,075 بایت (ID `17665000482`، SHA256 `a02c2a486590942f0c426c75a10d5ed390b60810ef04b00463ca30fc6b3fba3e`).
+
+### جدول ۳۲۱
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور ویژگی تازه‌ای فرارودی جدول ۳۲۱ بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف است؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. اعلان هیچ تماسی ندارد و ردیف در صندوق خروجی برای Relay می‌ماند؛ صفحهٔ فرمان تغییری نخواست.
