@@ -1564,9 +1564,9 @@ async function roomsScenario(page, viewport) {
   const discSeed = await page.ev("(async function(){var r=await fetch('/api/parties'," +
     "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
     "body:JSON.stringify({action:'create',kind:'supplier',company:" +
-    JSON.stringify("Browser Disc Nuts " + viewport.name) + ",country:'TR',sector:'food'})});" +
+    JSON.stringify("Browser Disc Nuts " + viewport.name) + ",country:'TR'})});" +
     "var d=await r.json();var id=String((d&&d.party&&d.party.id)||'');" +
-    "if(!id)return {status:r.status,id:''};" +
+    "if(!id)return {status:r.status,id:'',why:String((d&&d.error)||'')};" +
     "var p=await fetch('/api/parties',{method:'POST',headers:{'content-type':'application/json'," +
     "'x-irx-csrf':'1'},body:JSON.stringify({action:'product',id:id," +
     "product:'Pistachio kernels',status:'verified'})});" +

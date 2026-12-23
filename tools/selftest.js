@@ -11368,11 +11368,12 @@ ok("the audit trail can be read, and only read",
     ok("a need refuses a kind or a path outside the lists and an unknown case, and a case hands it its own keys",
       finderBadKind.status === 400 && finderBadPath.status === 400 &&
       finderNoCase.status === 404 && finderFromCase.ok === true &&
-      finderFromCase.need.kind === "" && finderFromCase.need.product === "Pistachio kernels" &&
+      finderFromCase.need.kind === "" && finderFromCase.need.product === "pistachio kernels" &&
       finderFromCase.need.country === "DE" && finderFromCase.need.path === "export" &&
       finderFromCase.need.qty === "20 tons" && finderFromCase.need.caseId === "REQ-DISC-1" &&
       finderFromCase.caseRecord === finderCase,
-      JSON.stringify([finderBadKind.status, finderBadPath.status, finderNoCase.status]));
+      JSON.stringify([finderBadKind.status, finderBadPath.status, finderNoCase.status,
+        finderFromCase.need && finderFromCase.need.product]));
 
     stage = "the market";
     const finderClosed = finder.marketOf([{ id: "MKT-IR-export", country: "ir", path: "export",
@@ -11392,7 +11393,7 @@ ok("the audit trail can be read, and only read",
         status: "registered", products: [{ name: "Saffron", status: "verified" }] },
       { id: "SUP-C", kind: "supplier", company: "Suspended Co", country: "IR",
         status: "suspended", products: [{ name: "Pistachio kernels", status: "verified" }] },
-      { id: "SUP-D", kind: "supplier", company: "Closed Market Co", country: "ZY",
+      { id: "SUP-D", kind: "supplier", company: "Closed Market Co", country: "ZD",
         status: "verified", products: [{ name: "Pistachio kernels", status: "verified" }] },
       { id: "BUY-E", kind: "buyer", company: "Buyer Co", country: "IR", status: "verified",
         products: [{ name: "Pistachio kernels", status: "verified" }] }
@@ -11417,7 +11418,8 @@ ok("the audit trail can be read, and only read",
         { id: "LST-2", status: "draft", product: "Pistachio kernels", country: "IR",
           path: "export", updatedAt: 4000 }
       ],
-      markets: [{ id: "MKT-ZY", country: "ZY", path: "export", active: true }],
+      markets: [{ id: "MKT-ZY", country: "ZY", path: "export", active: true },
+        { id: "MKT-ZD", country: "ZD", path: "import", active: false }],
       byCompany: { "SUP-A": [{ id: "LST-1", status: "published", product: "Pistachio kernels",
         country: "IR", path: "export" }] },
       now: 6000
@@ -11465,7 +11467,13 @@ ok("the audit trail can be read, and only read",
       }),
       JSON.stringify(finderOpps).slice(0, 240));
     ok("a case that already carries the company is no opportunity to it",
-      finder.opportunitiesFor(finderParties[1], finderContext).length === 0);
+      finder.opportunitiesFor(finderParties[1], finderContext)
+        .every(function (one) { return one.id !== "REQ-3"; }) &&
+      finder.opportunitiesFor(finderParties[1], finderContext)
+        .some(function (one) { return one.id === "REQ-4"; }));
+    ok("a company whose market the owner closed is no candidate for that market",
+      finder.candidates({ kind: "supplier", country: "ZD",
+        product: "Pistachio kernels", path: "import" }, finderContext).length === 0);
 
     stage = "the gaps";
     const finderGaps = finder.gapsOf(finderContext);

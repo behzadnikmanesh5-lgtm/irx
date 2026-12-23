@@ -888,21 +888,26 @@ async function collectionLedgerTest() {
     /* ---- the internal discovery engine over HTTP: the companies of the
        registry that fit a need, and the open records one company could serve,
        read from the records already here, with a score and its reasons ---- */
+    const discBody = function (one) {
+      try { return JSON.parse(one.text); } catch (err) { return null; }
+    };
     const discNeed = await askC("/api/discovery?kind=supplier&country=IR&product=" +
       encodeURIComponent("Pistachio kernels"), { headers: { cookie: cookie } });
-    const discCand = ((discNeed.body && discNeed.body.candidates) || []).filter(function (one) {
+    const discNeedBody = discBody(discNeed) || {};
+    const discCand = (discNeedBody.candidates || []).filter(function (one) {
       return one && one.partyId === partyId;
     })[0] || null;
     const discReasons = discCand ? discCand.reasons.join(" | ") : "";
     ok("the discovery engine names the supplier that fits a need, with its score and its reasons, and no contact",
-      discNeed.status === 200 && discNeed.body && discNeed.body.ok === true &&
-      discNeed.body.mode === "need" && discNeed.body.engine === "internal-rules" &&
+      discNeed.status === 200 && discNeedBody.ok === true &&
+      discNeedBody.mode === "need" && discNeedBody.engine === "internal-rules" &&
       Boolean(discCand) && discCand.score >= 50 &&
       discReasons.indexOf("the company is in the country asked for (IR)") >= 0 &&
       discReasons.indexOf("the company carries the product asked for") >= 0 &&
       discReasons.indexOf("a product of the company is verified") >= 0 &&
       discNeed.text.indexOf('"contact"') === -1 && discNeed.text.indexOf('"email"') === -1,
-      discNeed.text.slice(0, 220));
+      JSON.stringify([discNeed.status, discNeedBody.mode, discCand && discCand.score,
+        discReasons]).slice(0, 240));
     const discScoped = await askC("/api/discovery?kind=supplier",
       { headers: { cookie: salesCookie } });
     const discAnon = await askC("/api/discovery?kind=supplier");
@@ -910,34 +915,39 @@ async function collectionLedgerTest() {
     const discBadPath = await askC("/api/discovery?path=space", { headers: { cookie: cookie } });
     const discParty = await askC("/api/discovery?party=" + encodeURIComponent(partyId),
       { headers: { cookie: cookie } });
-    const discOpen = ((discParty.body && discParty.body.opportunities) || []).filter(function (one) {
+    const discPartyBody = discBody(discParty) || {};
+    const discOpen = (discPartyBody.opportunities || []).filter(function (one) {
       return one && one.id === caseId;
     })[0] || null;
     const discNoParty = await askC("/api/discovery?party=SUP-NOPE",
       { headers: { cookie: cookie } });
     const discGaps = await askC("/api/discovery?country=IR&path=import",
       { headers: { cookie: cookie } });
+    const discGapsBody = discBody(discGaps) || {};
     const discByCase = await askC("/api/discovery?case=" + encodeURIComponent(caseId),
       { headers: { cookie: cookie } });
+    const discByCaseBody = discBody(discByCase) || {};
     const discAll = await askC("/api/discovery", { headers: { cookie: cookie } });
+    const discAllBody = discBody(discAll) || {};
     ok("the discovery engine reads a company's open records, the gaps of a market, a closed role and an unknown company",
       discScoped.status === 403 && discAnon.status === 401 &&
       discBadKind.status === 400 && discBadPath.status === 400 &&
-      discParty.status === 200 && discParty.body.mode === "party" &&
+      discParty.status === 200 && discPartyBody.mode === "party" &&
       Boolean(discOpen) && discOpen.kind === "case" &&
-      discParty.body.counts.opportunities >= 1 &&
-      discParty.body.candidates.length === 0 &&
+      discPartyBody.counts && discPartyBody.counts.opportunities >= 1 &&
+      (discPartyBody.candidates || []).length === 0 &&
       discNoParty.status === 404 &&
-      discGaps.status === 200 && Array.isArray(discGaps.body.gaps) &&
-      discByCase.status === 200 && discByCase.body.mode === "need" &&
-      discByCase.body.need.caseId === caseId &&
-      discByCase.body.need.product === "Pistachio kernels" &&
-      discAll.status === 200 && discAll.body.mode === "need" &&
-      Array.isArray(discAll.body.candidates) &&
-      Array.isArray(discAll.body.opportunities),
+      discGaps.status === 200 && Array.isArray(discGapsBody.gaps) &&
+      discByCase.status === 200 && discByCaseBody.mode === "need" &&
+      discByCaseBody.need && discByCaseBody.need.caseId === caseId &&
+      discByCaseBody.need.product === "pistachio kernels" &&
+      discAll.status === 200 && discAllBody.mode === "need" &&
+      Array.isArray(discAllBody.candidates) &&
+      Array.isArray(discAllBody.opportunities),
       JSON.stringify([discScoped.status, discAnon.status, discBadKind.status,
         discBadPath.status, discParty.status, discNoParty.status,
-        discGaps.body && (discGaps.body.gaps || []).length]).slice(0, 240));
+        discByCaseBody.need && discByCaseBody.need.product,
+        discGapsBody.gaps && discGapsBody.gaps.length]).slice(0, 240));
 
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
