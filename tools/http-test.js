@@ -1558,10 +1558,10 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "import", text: "FR,import" }) });
     const wlNoText = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "import", text: "" }) });
-    const wlImport = await askC("/api/watchlist", { method: "POST", headers: owner,
+    const wlImportRun = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "import",
         text: "country,path\nDE,import\nFR,import\nDE,import\nIR,service\n" }) });
-    const wlImportBody = dsvBody(wlImport) || {};
+    const wlImportRunBody = dsvBody(wlImportRun) || {};
     const wlAfterImport = await askC("/api/watchlist", { headers: { cookie: cookie } });
     const wlAfterImportBody = dsvBody(wlAfterImport) || {};
     const wlFrRow = (wlAfterImportBody.watches || []).filter(function (one) {
@@ -1569,14 +1569,14 @@ async function collectionLedgerTest() {
     })[0] || null;
     ok("the owner imports a text of markets: the new markets are saved with their previous reading, the existing market is counted and not put on again",
       wlSalesImport.status === 403 && wlNoText.status === 400 &&
-      wlImport.status === 200 && wlImportBody.ok === true &&
-      wlImportBody.added === 2 && wlImportBody.existing === 2 &&
-      Array.isArray(wlImportBody.ids) && wlImportBody.ids.length === 2 &&
+      wlImportRun.status === 200 && wlImportRunBody.ok === true &&
+      wlImportRunBody.added === 2 && wlImportRunBody.existing === 2 &&
+      Array.isArray(wlImportRunBody.ids) && wlImportRunBody.ids.length === 2 &&
       wlAfterImport.status === 200 && wlAfterImportBody.count === 3 &&
       Boolean(wlFrRow) && wlFrRow.previous && wlFrRow.previous.cases === 0 &&
       wlFrRow.previous.gap === null,
-      JSON.stringify([wlSalesImport.status, wlNoText.status, wlImportBody.added,
-        wlImportBody.existing, wlAfterImportBody.count]).slice(0, 200));
+      JSON.stringify([wlSalesImport.status, wlNoText.status, wlImportRunBody.added,
+        wlImportRunBody.existing, wlAfterImportBody.count]).slice(0, 200));
     const wlCsvAfter = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
     ok("the export after the import carries every watched market as one line each",
       wlCsvAfter.status === 200 &&
@@ -1587,10 +1587,10 @@ async function collectionLedgerTest() {
       wlCsvAfter.text.indexOf("\nIR,service") >= 0,
       wlCsvAfter.text.slice(0, 200));
     await askC("/api/watchlist", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "remove", id: String((wlImportBody.ids || [])[0] || ""),
+      body: JSON.stringify({ action: "remove", id: String((wlImportRunBody.ids || [])[0] || ""),
         reason: "the import check is done" }) });
     await askC("/api/watchlist", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "remove", id: String((wlImportBody.ids || [])[1] || ""),
+      body: JSON.stringify({ action: "remove", id: String((wlImportRunBody.ids || [])[1] || ""),
         reason: "the import check is done" }) });
 
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
