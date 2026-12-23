@@ -323,6 +323,146 @@ function outboxOf(row, at) {
     key: text(row && row.key, 64), at: Number(at) || nowMs() };
 }
 
+/* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
+   cell that starts with a tab or a carriage return can hide one. Such a value
+   is prefixed with a quote, so the file stays a list of words. */
+function defuse(value) {
+  const out = String(value === null || value === undefined ? "" : value);
+  if (/^[=+\-@\t\r]/.test(out)) return "'" + out;
+  return out;
+}
+
+/* A cell that holds a comma or a quote is quoted, so a spreadsheet reads one
+   value per column and not two. */
+function cell(value) {
+  const out = defuse(value);
+  if (/[",\n]/.test(out)) return '"' + out.replace(/"/g, '""') + '"';
+  return out;
+}
+
+/* The CSV of the watch list: the header `country,path` and one line for each
+   market on the list, sorted by the country and the trade path — the same
+   lines the import reads back. */
+function csv(watches) {
+  const rows = (Array.isArray(watches) ? watches : []).filter(function (one) {
+    return one && one.country && one.path;
+  }).map(function (one) {
+    return { country: upper(one.country, 60), path: lower(one.path, 20),
+      id: text(one.id, 120) };
+  }).sort(function (left, right) {
+    if (left.country !== right.country) return left.country < right.country ? -1 : 1;
+    if (left.path !== right.path) return left.path < right.path ? -1 : (left.path > right.path ? 1 : 0);
+    return left.id < right.id ? -1 : (left.id > right.id ? 1 : 0);
+  });
+  const out = [["country", "path"]];
+  rows.forEach(function (one) { out.push([one.country, one.path]); });
+  return "\uFEFF" + out.map(function (row) {
+    return row.map(cell).join(",");
+  }).join("\n") + "\n";
+}
+
+/* The lines of an import text: one market a line, `country,path`, with the
+   header `country,path` skipped when it opens the file; a blank line is
+   skipped. A line that is not a two-letter country and one of the four trade
+   paths is a 400 that names the line it is on. Every line is checked before
+   anything is written, so a bad line imports nothing. */
+function linesOf(value) {
+  const raw = String(value === null || value === undefined ? "" : value)
+    .replace(/^\uFEFF/, "");
+  const lines = raw.split(/\r?\n/);
+  const out = [];
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at].trim();
+    const number = at + 1;
+    if (!line) continue;
+    if (!out.length && line.replace(/\s+/g, "").toLowerCase() === "country,path") continue;
+    const bits = line.split(",");
+    const country = upper(bits[0], 60);
+    const path = lower(bits.length > 1 ? bits[1] : "", 20);
+    if (bits.length !== 2) {
+      return { ok: false, status: 400, line: number,
+        error: "line " + number + " is not a market: a line is country,path" };
+    }
+    if (!COUNTRIES.test(country)) {
+      return { ok: false, status: 400, line: number,
+        error: "line " + number + " is not a market: the country is two letters: IR, DE…" };
+    }
+    if (PATHS.indexOf(path) === -1) {
+      return { ok: false, status: 400, line: number,
+        error: "line " + number + " is not a market: the trade path is one of: " +
+          PATHS.join(", ") };
+    }
+    out.push({ country: country, path: path, line: number });
+  }
+  return { ok: true, lines: out };
+}
+
+/* The owner imports a text of markets, one a line: every line follows the
+   rules of a market — two letters and one of the four trade paths — a bad
+   line is 400 naming its line and imports nothing, a market already on the
+   list is not put on again and is counted in `existing`, and a new market is
+   saved with its previous reading like any other add. */
+async function importText(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner imports the watch list" };
+  }
+  const raw = String(body.text === null || body.text === undefined ? "" : body.text).trim();
+  if (!raw) {
+    return { ok: false, status: 400,
+      error: "an import carries its lines of markets: text" };
+  }
+  const parsed = linesOf(raw);
+  if (!parsed.ok) return parsed;
+  if (!parsed.lines.length) {
+    return { ok: false, status: 400, error: "the import carries no market" };
+  }
+  const all = await every();
+  const known = {};
+  all.forEach(function (one) {
+    if (one && one.country && one.path) known[one.country + "\u0001" + one.path] = one;
+  });
+  let added = 0;
+  let existing = 0;
+  const ids = [];
+  const markets = [];
+  const audit = [];
+  for (const line of parsed.lines) {
+    const key = line.country + "\u0001" + line.path;
+    if (known[key]) {
+      existing += 1;
+      markets.push({ country: line.country, path: line.path, status: "existing" });
+      continue;
+    }
+    const at = nowMs();
+    const reading = baseline(sources, line.country, line.path, at);
+    const record = { id: idOf("WCH"), country: line.country, path: line.path,
+      by: text(actor.id, 80) || "owner", created: at, updated: at,
+      status: "watching", reading: reading };
+    const lineAudit = entry("watch.import", record, actor, {
+      after: { country: record.country, path: record.path, at: reading.at,
+        cases: reading.cases, qty: reading.qty,
+        gap: reading.gap ? reading.gap.side : "" },
+      note: "watch " + record.id + " imported: " + record.country + "/" +
+        record.path + " (line " + line.line + ")" });
+    await persist(record, [lineAudit]);
+    known[key] = record;
+    added += 1;
+    ids.push(record.id);
+    markets.push({ country: line.country, path: line.path, status: "added",
+      id: record.id });
+    audit.push(lineAudit);
+  }
+  return { ok: true, added: added, existing: existing, ids: ids, markets: markets,
+    storage: mode(), audit: audit };
+}
+
 /* The list every signed-in account reads: each market on the watch list with
    the engine's gap now, the demand that is new since the previous reading,
    the written reasons and the previous reading — newest first, and no
@@ -531,6 +671,9 @@ module.exports = {
   wordsFor: wordsFor,
   alertOf: alertOf,
   outboxOf: outboxOf,
+  csv: csv,
+  linesOf: linesOf,
+  importText: importText,
   list: list,
   add: add,
   remove: remove,

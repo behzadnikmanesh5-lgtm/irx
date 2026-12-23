@@ -1526,6 +1526,73 @@ async function collectionLedgerTest() {
       }),
       wlRemove.text.slice(0, 240));
 
+    /* ---- the export and the import of the watch list over HTTP: the owner
+       exports the watched markets as a CSV file and imports a text of
+       markets, one a line — the same rules of country and path, a bad line
+       400 naming its line and nothing imported, an existing market counted
+       and not put on again, and a new market saved with its previous
+       reading ---- */
+    const wlCsvOut = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    ok("the export is a CSV file of the watched markets with the header, the market and no identity",
+      wlCsvOut.status === 200 &&
+      String(wlCsvOut.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wlCsvOut.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(wlCsvOut.headers.get("x-irx-rows") || "") === "1" &&
+      wlCsvOut.text.indexOf("country,path") === 0 &&
+      wlCsvOut.text.indexOf("\nDE,import") >= 0 &&
+      wlCsvOut.text.indexOf("WCH-") === -1,
+      wlCsvOut.text.slice(0, 200));
+    const wlBadFormat = await askC("/api/watchlist?format=xml", { headers: { cookie: cookie } });
+    const wlImportBad = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "import", text: "country,path\nFR,import\nGermany,export" }) });
+    const wlImportBadBody = dsvBody(wlImportBad) || {};
+    const wlImportList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlImportListBody = dsvBody(wlImportList) || {};
+    ok("an import with a bad line is 400 naming its line and imports nothing, and a format it does not know is refused",
+      wlBadFormat.status === 400 &&
+      wlImportBad.status === 400 && wlImportBadBody.line === 3 &&
+      String(wlImportBadBody.error || "").indexOf("line 3") >= 0 &&
+      wlImportList.status === 200 && wlImportListBody.count === 1,
+      wlImportList.text.slice(0, 200));
+    const wlSalesImport = await askC("/api/watchlist", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ action: "import", text: "FR,import" }) });
+    const wlNoText = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "import", text: "" }) });
+    const wlImport = await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "import",
+        text: "country,path\nDE,import\nFR,import\nDE,import\nIR,service\n" }) });
+    const wlImportBody = dsvBody(wlImport) || {};
+    const wlAfterImport = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlAfterImportBody = dsvBody(wlAfterImport) || {};
+    const wlFrRow = (wlAfterImportBody.watches || []).filter(function (one) {
+      return one && one.country === "FR" && one.path === "import";
+    })[0] || null;
+    ok("the owner imports a text of markets: the new markets are saved with their previous reading, the existing market is counted and not put on again",
+      wlSalesImport.status === 403 && wlNoText.status === 400 &&
+      wlImport.status === 200 && wlImportBody.ok === true &&
+      wlImportBody.added === 2 && wlImportBody.existing === 2 &&
+      Array.isArray(wlImportBody.ids) && wlImportBody.ids.length === 2 &&
+      wlAfterImport.status === 200 && wlAfterImportBody.count === 3 &&
+      Boolean(wlFrRow) && wlFrRow.previous && wlFrRow.previous.cases === 0 &&
+      wlFrRow.previous.gap === null,
+      JSON.stringify([wlSalesImport.status, wlNoText.status, wlImportBody.added,
+        wlImportBody.existing, wlAfterImportBody.count]).slice(0, 200));
+    const wlCsvAfter = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    ok("the export after the import carries every watched market as one line each",
+      wlCsvAfter.status === 200 &&
+      String(wlCsvAfter.headers.get("x-irx-rows") || "") === "3" &&
+      wlCsvAfter.text.indexOf("country,path") === 0 &&
+      wlCsvAfter.text.indexOf("\nDE,import") >= 0 &&
+      wlCsvAfter.text.indexOf("\nFR,import") >= 0 &&
+      wlCsvAfter.text.indexOf("\nIR,service") >= 0,
+      wlCsvAfter.text.slice(0, 200));
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: String((wlImportBody.ids || [])[0] || ""),
+        reason: "the import check is done" }) });
+    await askC("/api/watchlist", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "remove", id: String((wlImportBody.ids || [])[1] || ""),
+        reason: "the import check is done" }) });
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

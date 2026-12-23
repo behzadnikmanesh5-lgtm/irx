@@ -12615,6 +12615,113 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 92: the export and the import of the watch list — the owner
+   exports the watched markets as a CSV file and imports a text of markets,
+   one a line, with the same rules of two-letter country and four paths; a
+   bad line is 400 naming its line and imports nothing, an existing market
+   is not put on again and is counted, and a new market is saved with its
+   previous reading ---- */
+(async function () {
+  let stage = "the export";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlIndex = wlRead("server/index.js");
+    const wlStore = wlRead("server/store.js");
+    wl.forget();
+
+    const wlCsv = wl.csv([
+      { id: "WCH-2", country: "DE", path: "import" },
+      { id: "WCH-1", country: "DE", path: "export" },
+      { id: "WCH-3", country: "IR", path: "service" }
+    ]);
+    const wlCsvLines = wlCsv.split("\n");
+    ok("the export is a CSV of the watched markets with the header and the markets sorted, and no identity",
+      wlCsv.indexOf("\uFEFF") === 0 &&
+      wlCsvLines[0] === "\uFEFFcountry,path" &&
+      wlCsvLines[1] === "DE,export" && wlCsvLines[2] === "DE,import" &&
+      wlCsvLines[3] === "IR,service" && wlCsvLines.length === 5 &&
+      wl.csv([]) === "\uFEFFcountry,path\n",
+      wlCsv.slice(0, 120));
+
+    stage = "the lines";
+    const wlHead = wl.linesOf("\uFEFFcountry,path\nDE,export\n\nFR,import\n");
+    const wlBadCountry = wl.linesOf("country,path\nDE,export\nGermany,import\nIR,export\n");
+    const wlBadPath = wl.linesOf("DE,space\n");
+    const wlBadCols = wl.linesOf("DE,export\nDE\n");
+    ok("each line is a two-letter country and one of the four trade paths, the header is skipped, and a bad line is 400 naming its line",
+      wlHead.ok === true && wlHead.lines.length === 2 &&
+      wlHead.lines[0].country === "DE" && wlHead.lines[0].path === "export" &&
+      wlHead.lines[0].line === 2 && wlHead.lines[1].line === 4 &&
+      wlBadCountry.ok === false && wlBadCountry.status === 400 &&
+      wlBadCountry.line === 3 && wlBadCountry.error.indexOf("line 3") >= 0 &&
+      wlBadPath.ok === false && wlBadPath.status === 400 &&
+      wlBadPath.line === 1 && wlBadPath.error.indexOf("line 1") >= 0 &&
+      wlBadCols.ok === false && wlBadCols.status === 400 &&
+      wlBadCols.line === 2 && wlBadCols.error.indexOf("line 2") >= 0,
+      JSON.stringify([wlHead.lines, wlBadCountry, wlBadPath, wlBadCols]).slice(0, 240));
+
+    stage = "the import";
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlSales = { role: "sales", id: "USR-SALES" };
+    const wlSources = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-I1", status: "received", product: "Pistachio kernels", qty: 4,
+          destCountry: "FR", path: "import", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    await wl.add({ country: "DE", path: "export" }, wlOwner, wlSources);
+    const wlDenied = await wl.importText({ text: "FR,import" }, wlSales, wlSources);
+    const wlEmpty = await wl.importText({ text: "  " }, wlOwner, wlSources);
+    const wlBad = await wl.importText(
+      { text: "country,path\nFR,import\nGermany,export" }, wlOwner, wlSources);
+    const wlBefore = await wl.every();
+    const wlImported = await wl.importText(
+      { text: "country,path\nDE,export\nFR,import\nDE,export\n\nIR,service\n" },
+      wlOwner, wlSources);
+    const wlAfter = await wl.every();
+    const wlNewFR = (wlAfter || []).filter(function (one) {
+      return one && one.country === "FR" && one.path === "import";
+    })[0] || null;
+    ok("the import adds the new markets with their previous reading, counts the existing markets without a second row, and a bad line is 400 with nothing imported",
+      wlDenied.status === 403 && wlEmpty.status === 400 &&
+      wlBad.ok === false && wlBad.status === 400 && wlBad.line === 3 &&
+      String(wlBad.error || "").indexOf("line 3") >= 0 &&
+      wlBefore.length === 1 &&
+      wlImported.ok === true && wlImported.added === 2 &&
+      wlImported.existing === 2 && wlImported.ids.length === 2 &&
+      wlAfter.length === 3 && Boolean(wlNewFR) &&
+      wlNewFR.reading && wlNewFR.reading.cases === 1 && wlNewFR.reading.qty === 4 &&
+      Array.isArray(wlImported.audit) && wlImported.audit.length === 2 &&
+      wlImported.audit[0].action === "watch.import" &&
+      wlImported.audit[0].recordTable === "watches" &&
+      wlImported.markets.some(function (one) {
+        return one && one.country === "DE" && one.status === "existing";
+      }),
+      JSON.stringify([wlDenied.status, wlBad.line, wlImported.added,
+        wlImported.existing, wlAfter.length]).slice(0, 200));
+
+    stage = "the route";
+    ok("the export and the import are the watch list route: a CSV file with state:read, an owner import, and the store keeps the imported rows",
+      wlIndex.indexOf('wlFormat !== "json" && wlFormat !== "csv"') > 0 &&
+      wlIndex.indexOf("wlRules.csv(") > 0 &&
+      wlIndex.indexOf("irx-watch-list.csv") > 0 &&
+      wlIndex.indexOf('wlAction !== "import"') > 0 &&
+      wlIndex.indexOf("store.watchImport(wlShared)") > 0 &&
+      wlIndex.indexOf('refuses(req, res, "state:read")') > 0 &&
+      wlStore.indexOf("watchImport: guarded(watchImport)") > 0 &&
+      wlStore.indexOf("watchlist.importText(") > 0);
+    wl.forget();
+  } catch (err) {
+    ok("the watch export and import rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

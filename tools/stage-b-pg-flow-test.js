@@ -3326,6 +3326,61 @@ async function main() {
       JSON.stringify([pgR91Read.status, pgR91Row && pgR91Row.newCases,
         pgR91Row && pgR91Row.newQty, pgR91Totals, pgR91Csv.status,
         pgR91Bad.status, pgR91Anon.status]).slice(0, 240));
+
+    /* ---- 12k4. The export and the import of the watch list after the
+       restart: the watched markets are a CSV file, and a text of markets —
+       one a line — adds the new market with its previous reading, counts
+       the existing one and leaves it on the list once; a bad line is 400
+       naming its line and imports nothing ---- */
+    const pgR92Csv = await ask(port2, "/api/watchlist?format=csv",
+      { headers: { cookie: owner2.cookie } });
+    const pgR92Bad = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "import", text: "DE,export\nGermany,export" }) });
+    const pgR92Import = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "import",
+        text: "country,path\nDE,export\nOM,export\nDE,export\n" }) });
+    const pgR92ImportId = String(((pgR92Import.body && pgR92Import.body.ids) || [])[0] || "");
+    const pgR92Meta = await pool.query(
+      "select value from meta where key = $1", ["irx:watch:" + pgR92ImportId]);
+    const pgR92List = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR92Row = ((pgR92List.body && pgR92List.body.watches) || []).filter(function (one) {
+      return one && one.country === "OM" && one.path === "export";
+    })[0] || null;
+    const pgR92CsvAfter = await ask(port2, "/api/watchlist?format=csv",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the watch list exports as a CSV file after the restart, and an import adds the new market with its previous reading, counts the existing one, and a bad line is 400 naming its line",
+      pgR92Csv.status === 200 &&
+      String(pgR92Csv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(pgR92Csv.headers.get("x-irx-rows") || "") === "1" &&
+      pgR92Csv.text.indexOf("country,path") === 0 &&
+      pgR92Csv.text.indexOf("\nDE,export") >= 0 &&
+      pgR92Bad.status === 400 && pgR92Bad.body.line === 2 &&
+      String(pgR92Bad.body.error || "").indexOf("line 2") >= 0 &&
+      pgR92Import.status === 200 && pgR92Import.body.ok === true &&
+      pgR92Import.body.added === 1 && pgR92Import.body.existing === 2 &&
+      pgR92ImportId.indexOf("WCH-") === 0 &&
+      pgR92Meta.rows.length === 1 &&
+      String(pgR92Meta.rows[0].value).indexOf('"cases":3') >= 0 &&
+      String(pgR92Meta.rows[0].value).indexOf('"side":"buyer"') >= 0 &&
+      pgR92List.status === 200 && pgR92List.body.count === 2 &&
+      Boolean(pgR92Row) && pgR92Row.previous &&
+      pgR92Row.previous.cases === 3 && pgR92Row.previous.qty === 6 &&
+      pgR92CsvAfter.status === 200 &&
+      String(pgR92CsvAfter.headers.get("x-irx-rows") || "") === "2" &&
+      pgR92CsvAfter.text.indexOf("\nDE,export") >= 0 &&
+      pgR92CsvAfter.text.indexOf("\nOM,export") >= 0,
+      JSON.stringify([pgR92Csv.status, pgR92Bad.status,
+        pgR92Import.body && pgR92Import.body.added,
+        pgR92Import.body && pgR92Import.body.existing,
+        pgR92List.body && pgR92List.body.count,
+        pgR92Row && pgR92Row.previous && pgR92Row.previous.cases]).slice(0, 240));
+    await ask(port2, "/api/watchlist", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "remove", id: pgR92ImportId,
+        reason: "the import check is done" }) });
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,

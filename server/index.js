@@ -2951,9 +2951,27 @@ async function handler(req, res) {
     if (refuses(req, res, "state:read")) return;
     const wlWho = personOf(req);
     if (req.method === "GET") {
+      const wlFormat = url.searchParams.get("format") || "json";
+      if (wlFormat !== "json" && wlFormat !== "csv") {
+        sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+        return;
+      }
       try {
         const listed = await store.watchList({ who: wlWho });
-        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+        if (wlFormat === "json" || !listed.ok) {
+          sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+          return;
+        }
+        const wlRules = require("./watchlist.js");
+        const wlText = wlRules.csv(listed.watches);
+        res.writeHead(200, {
+          "content-type": "text/csv; charset=utf-8",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=irx-watch-list.csv",
+          "x-irx-rows": String(Array.isArray(listed.watches) ? listed.watches.length : 0),
+          "content-length": Buffer.byteLength(wlText)
+        });
+        res.end(wlText);
       } catch (err) {
         console.error("[irx] the market watch list could not be read:", err.message);
         sendJSON(res, 500, { ok: false, error: "the market watch list could not be read" });
@@ -2981,12 +2999,17 @@ async function handler(req, res) {
       return;
     }
     const wlAction = String((wlBody && wlBody.action) || "").trim().toLowerCase();
-    if (wlAction !== "add" && wlAction !== "remove" && wlAction !== "read") {
-      sendJSON(res, 400, { ok: false, error: "action must be add, remove or read" });
+    if (wlAction !== "add" && wlAction !== "remove" && wlAction !== "read" &&
+      wlAction !== "import") {
+      sendJSON(res, 400, { ok: false, error: "action must be add, remove, read or import" });
       return;
     }
     if (wlAction === "remove" && !(wlBody && wlBody.id)) {
       sendJSON(res, 400, { ok: false, error: "a removal names the market on the watch list: id" });
+      return;
+    }
+    if (wlAction === "import" && !(wlBody && wlBody.text)) {
+      sendJSON(res, 400, { ok: false, error: "an import carries its lines of markets: text" });
       return;
     }
     const wlShared = Object.assign({}, wlBody, { action: wlAction, who: wlWho });
@@ -2994,6 +3017,7 @@ async function handler(req, res) {
       let made = null;
       if (wlAction === "add") made = await store.watchAdd(wlShared);
       else if (wlAction === "remove") made = await store.watchRemove(wlShared);
+      else if (wlAction === "import") made = await store.watchImport(wlShared);
       else made = await store.watchReading(wlShared);
       sendJSON(res, made.ok ? 200 : (made.status || 400), made);
     } catch (err) {

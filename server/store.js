@@ -2090,6 +2090,21 @@ async function watchRemove(input) {
   return watchDone(await watchlist.remove(body, body.who || body));
 }
 
+/* The import of a text of markets: one market a line, `country,path`, each
+   line with the same rules of the add; a bad line is 400 naming its line and
+   imports nothing, a market already on the list is counted in `existing` and
+   not put on again, and a new market is saved with its previous reading.
+   The registry is read as the internal reader, the cases come from the
+   document and the listings and the markets as in the list. */
+async function watchImport(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    const source = await watchSources();
+    return watchDone(await watchlist.importText(body, who, source));
+  });
+}
+
 /* The reading of the watch list and the alert it queues: when the reading
    finds new demand or a new gap in a watched market, an internal alert and an
    outbox row are queued for the owner's account in one change, once for each
@@ -3756,6 +3771,7 @@ module.exports = {
   watchList: watchList,
   watchAdd: guarded(watchAdd),
   watchRemove: guarded(watchRemove),
+  watchImport: guarded(watchImport),
   watchReading: guarded(watchReading),
   watchSummaryRead: watchSummaryRead,
   caseToolOpen: caseToolOpen,
