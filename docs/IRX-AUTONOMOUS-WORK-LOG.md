@@ -3338,3 +3338,43 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 - `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
 - تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
 - دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
+
+
+## ۱۰۴. دور ۱۱۳ — بازگردانی گروهی بازارهای بایگانی یک حساب (ویژگی تازهٔ نقشهٔ کار؛ نه ردیفی از ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+بازگردانی یک ردیف از بایگانی آماده بود، ولی برگرداندن همهٔ بازارهای یک حساب یکی‌یکی بود. بند تازهٔ نقشهٔ کار: در `POST /api/watch-archive` کنش `restore-account` با شناسهٔ حساب (`account`) اضافه شود؛ ردیف‌های بایگانی همان حساب از تازه‌ترین به قدیم‌ترین برگردانده شوند تا وقتی که بازار روی فهرست نیست و سقف آن حساب جا دارد؛ بازار موجود با دلیل `existing` و بازارهای پس از پر شدن سقف با دلیل `cap` در `skipped` بیایند؛ هر بازار برگشته مثل `restore` تک بازار با یادداشت و حساب همان ردیف، خوانش پیشین تازه و Audit `watch.restore` بنشیند؛ پاسخ `restored` و `skipped` و `ids` و `audit` را بدهد؛ فقط مالک؛ در پنل بایگانی کنار صافی حساب دکمهٔ «بازگردانی همهٔ همین حساب» باشد؛ آزمون قواعد، HTTP/PG و مرورگر.
+
+### پیاده‌سازی (Code)
+
+- `server/watchlist.js` (۱۵۵۴ → ۱۶۲۹ سطر): سرصفحهٔ بایگانی کنش `restore-account` را توضیح می‌دهد؛ `restoredOf(row, account, sources, actor)` ساخت رکورد تازهٔ `WCH-…` با یادداشت و حساب همان ردیف و خوانش پیشین تازه (`baseline`) و Audit `watch.restore` با `after.fromRemovedAt`/`account` را یک‌جا می‌کند و `restore` تک‌ردیفی هم از آن استفاده می‌کند؛ `restoreAccount(input, who, sources)` فقط با نقش owner و حق `state:read` (۴۰۳)، حساب trim‌شده تا ۸۰ نویسه (نبودن ۴۰۰ «a restore-account names the account to restore»)، خواندن بایگانی و صافی ردیف‌های همان حساب و مرتب‌سازی نزولی با `removedAt`، سپس برای هر ردیف تازه‌ترین‌اول: بازار موجود (شامل برگشته‌های همان کنش) در `skipped` با دلیل `existing`، سقف پر (`countOf` همان حساب) در `skipped` با دلیل `cap`، وگرنه ساخت و `persist` و افزودن شناسه به `ids` و Audit به `audit`؛ ردیف‌های بایگانی دست‌نخورده؛ پاسخ `{ok, account, restored: ids.length, skipped, ids, storage, audit}`؛ صادرات `restoreAccount`.
+- `server/store.js` (۴۱۴۱ → ۴۱۵۵ سطر): `watchArchiveRestoreAccount(input)` با `who = body.who || body` در `serializeWrite` منابع `watchSources` را می‌خواند و `watchlist.restoreAccount(body, who, source)` را از `watchDone` می‌گذراند؛ صادرات `watchArchiveRestoreAccount: guarded(watchArchiveRestoreAccount)`؛ توضیح سرصفحه به هر دو کنش اشاره دارد.
+- `server/index.js` (۵۷۱۳ → ۵۷۱۸ سطر): در `POST /api/watch-archive` کنش‌های `restore` و `restore-account` پذیرفته می‌شوند و کنش دیگر ۴۰۰ «action must be restore or restore-account» می‌گیرد؛ برای `restore-account` تابع `store.watchArchiveRestoreAccount` با `action` و `who: personOf(req)` صدا زده می‌شود؛ `GET` و CSV بی‌تغییر.
+- `irx-command.html` (۱۰۵۴۳ → ۱۰۵۷۲ سطر): واژهٔ دوزبانهٔ `wlArchiveRestoreAccount` («Restore all for this account» / «بازگردانی همهٔ همین حساب») در هر دو فرهنگ؛ در فرم `#wlArchiveForm` بلافاصله پس از ورودی صافی حساب دکمهٔ `data-room-act='wl-restore-account'` آمد؛ شاخهٔ `wl-restore-account` در `roomClick` حساب را از `wlArchiveAccountIn` می‌خواند و با POST و سرصفحهٔ CSRF کنش `restore-account` را می‌فرستد، خطا را در `ROOM.error.watchArchive` با `IRX_ERROR.text` می‌گذارد و در موفقیت فهرست و بایگانی را دوباره می‌خواند.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` ۱۱۹۸ چاپی (شمارشی ۱۲۲۶؛ ۳ بررسی ناهمگام تازه): بررسی ایستای ماژول/store/مسیر/دکمه/هر دو فرهنگ؛ ۴۰۳ مدیر و فروش و بی‌نشانی و ۴۰۰ نبود حساب؛ مرتب‌سازی تازه‌ترین‌اول و برگشت دو بازار از پنج ردیف همان حساب با یادداشت و حساب هر ردیف و خوانش پیشین تازه و `skipped` با دلیل `existing` و ماندن بایگانی و Audit و اجرای دوم `restored: 0` و حساب بی‌ردیف؛ سقف ۴۹+یک با برگشت فقط تازه‌ترین و دو `skipped` با دلیل `cap` و Audit.
+- `tools/http-test.js` **۱۱۴۴** (۱۱۴۲ + ۲): ۴۰۱ بی‌نشانی، ۴۰۳ حساب scoped و ۴۰۰ نبود حساب؛ بازگردانی گروهی روی حساب آزمون با محاسبهٔ همان الگو از ردیف‌های بایگانی پیش از کنش: ترتیب، `restored`/`ids`/`audit` به تعداد برگشته‌ها، Audit با `recordId`/`after.account`/`after.fromRemovedAt`، `skipped` با دلیل‌های درست، حضور بازارها در فهرست با یادداشت/حساب/خوانش تازه، ماندن شمار بایگانی، اجرای دوم `restored: 0` و پاک‌کردن حساب.
+- `tools/stage-b-pg-flow-test.js` **۱۶۳** (۱۶۲ + ۱ روی PostgreSQL و Restart): سه ردیف آزمایشی `USR-PGBULK` در meta `irx:watcharchive` (یکی موجود `YA/domestic` و دو تازه)؛ بازگردانی گروهی با دو `ids` و دو Audit و یک `skipped` با دلیل `existing`؛ ردیف‌های meta `irx:watch:<id>` با یادداشت و `by` و خوانش تازه، دو خط Audit `watch.restore` با `actor: USR-OWNER` در `audit_event`، ماندن ردیف‌های بایگانی، اجرای دوم `restored: 0` با سه `existing`، ۴۰۰ نبود حساب، حضور در GET فهرست و پاک‌کردن حساب.
+- `tools/browser-test.js` **۶۸۰** (۶۷۸ + ۱ در هر اندازه: دکمه در فرم بایگانی و پس از ورودی حساب؛ افزودن/یادداشت/برداشتن بازار هر اندازه؛ پر کردن حساب و روزها و زدن دکمه؛ برگشت بازار با یادداشت و حساب در GET فهرست و جدول پنل، ماندن در بایگانی و خواندن دوبارهٔ پنل بی‌خطا و بی‌سرریز؛ پاک‌کردن حساب).
+- `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- `0559988` (job `159686520080`، run `51659969710`) **success** (2m 55s) در اجرای نخست: Stage A هر چهار سوئیت با کد خروج ۰ (`selftest` ۱۱۹۸ چاپی، `http-test` ۱۱۴۴، `stage-a-gap` ۱۵، `store-test` سبز)؛ `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۶۳، `browser-test` ۶۸۰ (Chrome/159.0.8154.58، تلفن 430×932 و دسکتاپ 1280×800)، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` 8,499,570 بایت (ID `17798097289`، SHA256 `a6f66829849affaf6c2e68fb3f448c8bd25a284616b27494d11457c8f483aeb2`).
+
+### جدول ۳۲۱ و نقشهٔ کار
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور ویژگی تازه‌ای از نقشهٔ کار بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر. نقشهٔ کار **۴۸ از ۵۱** و سه بند تازهٔ پیاده‌نشده باز است: برون‌بری CSV خلاصهٔ روزانهٔ دیده‌بان، صافی کشور و مسیر روی بایگانی دیده‌بان، دکمهٔ دریافت CSV فهرست دیده‌بان.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف و پرداخت/اشتراک خاموش است و MFA/محرمانگی/عملیات حساس دست‌نخورده‌اند؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. بازگردانی گروهی فقط ردیف‌های یک حساب را در همان درخواست برمی‌گرداند، ردیف‌های بایگانی را حذف نمی‌کند، بازار موجود را پیش از سقف با دلیل `existing` می‌گذارد و فقط مالک می‌تواند؛ چیزی ارسال نمی‌شود؛ Safari/WebKit و Android در این محیط در دسترس نیست؛ Firefox سناریوی چیدمان را اجرا نمی‌کند (۹۲ بررسی بی‌تغییر).
+
+### کارهای مالک (کمینه)
+
+- `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
+- تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
+- دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
