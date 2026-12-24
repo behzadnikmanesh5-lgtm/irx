@@ -13456,6 +13456,110 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 98: the cap of watched markets for each account — an account
+   keeps at most fifty watched markets; adding one more is 409 with a written
+   error, an import obeys the same cap and imports nothing over it, taking a
+   market off frees a place, and another account has its own count ---- */
+(async function () {
+  let stage = "the cap of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlEmpty = { parties: [], listings: [], markets: [], requests: [] };
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlOther = { role: "owner", id: "USR-OTHER" };
+    const wlPaths = ["domestic", "export", "import", "service"];
+    const wlMarket = function (at) {
+      return { country: String.fromCharCode(65 + Math.floor(at / 4)) +
+        String.fromCharCode(65 + (at % 4)), path: wlPaths[at % 4] };
+    };
+    wl.forget();
+    ok("the cap of watched markets is fifty for each account and the rule is kept in the server",
+      wl.ACCOUNT_CAP === 50 &&
+      wlMod.indexOf("const ACCOUNT_CAP = 50;") > 0 &&
+      wlMod.indexOf("function countOf(") > 0 &&
+      wlMod.indexOf("function capError(") > 0 &&
+      wlMod.indexOf('"this account keeps at most " + ACCOUNT_CAP + " watched markets: "') > 0 &&
+      wlMod.indexOf("countOf(all, actor.id) >= ACCOUNT_CAP") > 0 &&
+      wlMod.indexOf("countOf(all, actor.id) + Object.keys(pending).length > ACCOUNT_CAP") > 0,
+      JSON.stringify([wl.ACCOUNT_CAP, wlMod.indexOf("function countOf(")]).slice(0, 200));
+
+    stage = "the cap of the add";
+    let wlAdded = 0;
+    for (let wlI = 0; wlI < 50; wlI += 1) {
+      const wlMade = await wl.add(wlMarket(wlI), wlOwner, wlEmpty);
+      if (wlMade.ok === true) wlAdded += 1;
+    }
+    const wlOver = await wl.add({ country: "ZZ", path: "service" }, wlOwner, wlEmpty);
+    const wlAtCap = await wl.list({}, wlOwner, wlEmpty);
+    const wlOtherOne = await wl.add({ country: "ZZ", path: "service" }, wlOther, wlEmpty);
+    ok("an account keeps at most fifty watched markets — adding one more is 409 with a written error — and another account has its own count",
+      wlAdded === 50 && wlAtCap.ok === true && wlAtCap.count === 50 &&
+      wlOver.ok === false && wlOver.status === 409 && wlOver.cap === true &&
+      String(wlOver.error || "").indexOf("50") >= 0 &&
+      String(wlOver.error || "").indexOf("take one off to add another") >= 0 &&
+      wlOtherOne.ok === true && wlOtherOne.watch.country === "ZZ" &&
+      wlOtherOne.watch.by === "USR-OTHER" &&
+      (await wl.every()).length === 51,
+      JSON.stringify([wlAdded, wlOver.status, wlOver.error]).slice(0, 200));
+
+    stage = "the place freed";
+    const wlFirst = wlMarket(0);
+    const wlFirstRow = (await wl.every()).filter(function (one) {
+      return one && one.country === wlFirst.country && one.path === wlFirst.path;
+    })[0] || null;
+    const wlRemoved = await wl.remove({ id: wlFirstRow && wlFirstRow.id,
+      reason: "the cap check is done" }, wlOwner);
+    const wlFreed = await wl.add({ country: "ZY", path: "service" }, wlOwner, wlEmpty);
+    const wlAgain = await wl.add({ country: "ZZ", path: "import" }, wlOwner, wlEmpty);
+    ok("taking a market off frees a place on the cap for that account",
+      wlRemoved.ok === true && wlFreed.ok === true &&
+      wlFreed.watch.country === "ZY" && wlFreed.watch.path === "service" &&
+      wlFreed.watch.by === "USR-OWNER" &&
+      wlAgain.ok === false && wlAgain.status === 409 && wlAgain.cap === true,
+      JSON.stringify([wlRemoved.ok, wlFreed.ok, wlAgain.status]).slice(0, 200));
+
+    stage = "the cap of the import";
+    wl.forget();
+    let wlImportAdded = 0;
+    for (let wlJ = 0; wlJ < 49; wlJ += 1) {
+      const wlTwo = await wl.add(wlMarket(wlJ), wlOwner, wlEmpty);
+      if (wlTwo.ok === true) wlImportAdded += 1;
+    }
+    const wlImpOver = await wl.importText(
+      { text: "country,path\nZZ,service\nZY,service\n" }, wlOwner, wlEmpty);
+    const wlImpStill = await wl.list({}, wlOwner, wlEmpty);
+    const wlImpNew = await wl.importText(
+      { text: "country,path\nAA,domestic\nZZ,service\n" }, wlOwner, wlEmpty);
+    const wlImpFull = await wl.list({}, wlOwner, wlEmpty);
+    const wlImpMore = await wl.importText(
+      { text: "ZY,service" }, wlOwner, wlEmpty);
+    const wlImpExisting = await wl.importText(
+      { text: "AA,domestic\n" }, wlOwner, wlEmpty);
+    ok("an import obeys the same cap of fifty: over the cap it is 409 and imports nothing, a line that fits is added and an existing market is only counted",
+      wlImportAdded === 49 &&
+      wlImpOver.ok === false && wlImpOver.status === 409 && wlImpOver.cap === true &&
+      String(wlImpOver.error || "").indexOf("50") >= 0 &&
+      String(wlImpOver.error || "").indexOf("take one off or import fewer") >= 0 &&
+      wlImpStill.ok === true && wlImpStill.count === 49 &&
+      wlImpNew.ok === true && wlImpNew.added === 1 && wlImpNew.existing === 1 &&
+      wlImpFull.ok === true && wlImpFull.count === 50 &&
+      wlImpMore.ok === false && wlImpMore.status === 409 && wlImpMore.cap === true &&
+      wlImpExisting.ok === true && wlImpExisting.added === 0 &&
+      wlImpExisting.existing === 1,
+      JSON.stringify([wlImpOver.status, wlImpOver.error, wlImpNew.added,
+        wlImpFull.count]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch cap rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

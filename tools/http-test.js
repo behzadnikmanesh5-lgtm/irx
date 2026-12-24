@@ -2080,6 +2080,88 @@ async function collectionLedgerTest() {
       wdNextBody.week !== wdWeek,
       wdNext.text.slice(0, 160));
 
+    /* ---- the cap of watched markets for each account over HTTP: an account
+       keeps at most fifty watched markets; adding one more is 409 with a
+       written error and nothing is added, an import obeys the same cap and
+       imports nothing over it, and taking a market off frees a place ---- */
+    const capPaths = ["domestic", "export", "import", "service"];
+    const capHeaders = Object.assign({}, owner, { "x-forwarded-for": "198.51.100.97" });
+    const capMade = [];
+    for (let capI = 0; capI < 49; capI += 1) {
+      const capAdd = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+        body: JSON.stringify({ action: "add",
+          country: String.fromCharCode(65 + Math.floor(capI / 4)) +
+            String.fromCharCode(65 + (capI % 4)),
+          path: capPaths[capI % 4] }) });
+      const capAddBody = dsvBody(capAdd) || {};
+      if (capAdd.status === 200 && capAddBody.watch && capAddBody.watch.id) {
+        capMade.push(String(capAddBody.watch.id));
+      }
+    }
+    const capCsvFull = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    const capOver = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+      body: JSON.stringify({ action: "add", country: "ZZ", path: "service" }) });
+    const capOverBody = dsvBody(capOver) || {};
+    const capAfterOver = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    ok("an account keeps at most fifty watched markets: adding one more is 409 with a written error and nothing is added",
+      capMade.length === 49 &&
+      String(capCsvFull.headers.get("x-irx-rows") || "") === "50" &&
+      capOver.status === 409 && capOverBody.ok === false &&
+      capOverBody.cap === true &&
+      String(capOverBody.error || "").indexOf("50") >= 0 &&
+      String(capOverBody.error || "").indexOf("take one off") >= 0 &&
+      String(capAfterOver.headers.get("x-irx-rows") || "") === "50",
+      capOver.text.slice(0, 240));
+    const capImportOver = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+      body: JSON.stringify({ action: "import",
+        text: "country,path\nZZ,service\nZY,service\n" }) });
+    const capImportOverBody = dsvBody(capImportOver) || {};
+    const capImportStill = await askC("/api/watchlist?format=csv", { headers: { cookie: cookie } });
+    const capImportExist = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+      body: JSON.stringify({ action: "import", text: "AA,domestic\n" }) });
+    const capImportExistBody = dsvBody(capImportExist) || {};
+    ok("an import obeys the same cap of fifty: over the cap it is 409 and imports nothing, an existing market is only counted",
+      capImportOver.status === 409 && capImportOverBody.ok === false &&
+      capImportOverBody.cap === true &&
+      String(capImportOverBody.error || "").indexOf("50") >= 0 &&
+      String(capImportOverBody.error || "").indexOf("import fewer") >= 0 &&
+      String(capImportStill.headers.get("x-irx-rows") || "") === "50" &&
+      capImportExist.status === 200 && capImportExistBody.ok === true &&
+      capImportExistBody.added === 0 && capImportExistBody.existing === 1,
+      capImportOver.text.slice(0, 240));
+    const capRemove = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+      body: JSON.stringify({ action: "remove", id: capMade[0],
+        reason: "the cap check frees a place" }) });
+    const capFreed = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path\nZZ,service\n" }) });
+    const capFreedBody = dsvBody(capFreed) || {};
+    const capFreedId = String(((capFreedBody.markets || []).filter(function (one) {
+      return one && one.country === "ZZ" && one.path === "service";
+    })[0] || {}).id || "");
+    const capAgain = await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+      body: JSON.stringify({ action: "add", country: "ZY", path: "service" }) });
+    const capAgainBody = dsvBody(capAgain) || {};
+    ok("taking a market off frees a place on the cap: the next import fits and the one after it is 409 again",
+      capRemove.status === 200 && capFreed.status === 200 &&
+      capFreedBody.ok === true && capFreedBody.added === 1 &&
+      capFreedId.indexOf("WCH-") === 0 &&
+      capAgain.status === 409 && capAgainBody.ok === false &&
+      capAgainBody.cap === true,
+      JSON.stringify([capRemove.status, capFreed.status, capAgain.status]).slice(0, 160));
+    for (const capOne of capMade.slice(1).concat([capFreedId])) {
+      await askC("/api/watchlist", { method: "POST", headers: capHeaders,
+        body: JSON.stringify({ action: "remove", id: capOne,
+          reason: "the cap check is done" }) });
+    }
+    const capAfter = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const capAfterBody = dsvBody(capAfter) || {};
+    ok("after the cap check the watch list keeps its first market",
+      capAfter.status === 200 && capAfterBody.count === 1 &&
+      (capAfterBody.watches || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      }),
+      capAfter.text.slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

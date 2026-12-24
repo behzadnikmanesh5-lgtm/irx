@@ -3523,6 +3523,80 @@ async function main() {
         pgR97Out.rows[0] && pgR97Out.rows[0].idempotency_key,
         pgR97Again.body && pgR97Again.body.queued,
         pgR97Audit.rows.length]).slice(0, 240));
+
+    /* ---- 12k8. The cap of watched markets for each account on PostgreSQL:
+       an account keeps at most fifty watched markets; adding one more is 409
+       with a written error, an import obeys the same cap and imports nothing
+       over it, and taking a market off frees a place ---- */
+    const pgR98Paths = ["domestic", "export", "import", "service"];
+    const pgR98Headers = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.98" });
+    const pgR98Made = [];
+    for (let pgR98I = 0; pgR98I < 49; pgR98I += 1) {
+      const pgR98Add = await ask(port2, "/api/watchlist", { method: "POST",
+        headers: pgR98Headers,
+        body: JSON.stringify({ action: "add",
+          country: String.fromCharCode(65 + Math.floor(pgR98I / 4)) +
+            String.fromCharCode(65 + (pgR98I % 4)),
+          path: pgR98Paths[pgR98I % 4] }) });
+      if (pgR98Add.status === 200 && pgR98Add.body && pgR98Add.body.watch &&
+        pgR98Add.body.watch.id) {
+        pgR98Made.push(String(pgR98Add.body.watch.id));
+      }
+    }
+    const pgR98Over = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR98Headers,
+      body: JSON.stringify({ action: "add", country: "ZZ", path: "service" }) });
+    const pgR98ImportOver = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR98Headers,
+      body: JSON.stringify({ action: "import",
+        text: "country,path\nZZ,service\nZY,service\n" }) });
+    const pgR98Remove = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR98Headers,
+      body: JSON.stringify({ action: "remove", id: pgR98Made[0],
+        reason: "the cap check frees a place" }) });
+    const pgR98Freed = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR98Headers,
+      body: JSON.stringify({ action: "import", text: "country,path\nZZ,service\n" }) });
+    const pgR98FreedId = String((((pgR98Freed.body && pgR98Freed.body.markets) || [])
+      .filter(function (one) {
+        return one && one.country === "ZZ" && one.path === "service";
+      })[0] || {}).id || "");
+    const pgR98Again = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR98Headers,
+      body: JSON.stringify({ action: "add", country: "ZY", path: "service" }) });
+    const pgR98Meta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR98List = await ask(port2, "/api/watchlist?format=csv",
+      { headers: { cookie: owner2.cookie } });
+    for (const pgR98One of pgR98Made.slice(1).concat([pgR98FreedId])) {
+      await ask(port2, "/api/watchlist", { method: "POST",
+        headers: pgR98Headers,
+        body: JSON.stringify({ action: "remove", id: pgR98One,
+          reason: "the cap check is done" }) });
+    }
+    const pgR98Left = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: an account keeps at most fifty watched markets on PostgreSQL — adding one more is 409 with a written error, an import obeys the same cap and imports nothing over it, and taking a market off frees a place",
+      pgR98Made.length === 49 &&
+      pgR98Over.status === 409 && pgR98Over.body && pgR98Over.body.ok === false &&
+      pgR98Over.body.cap === true &&
+      String(pgR98Over.body.error || "").indexOf("50") >= 0 &&
+      pgR98ImportOver.status === 409 && pgR98ImportOver.body &&
+      pgR98ImportOver.body.cap === true &&
+      String(pgR98ImportOver.body.error || "").indexOf("50") >= 0 &&
+      pgR98Remove.status === 200 && pgR98Freed.status === 200 &&
+      pgR98Freed.body && pgR98Freed.body.ok === true &&
+      pgR98Freed.body.added === 1 && pgR98FreedId.indexOf("WCH-") === 0 &&
+      pgR98Again.status === 409 && pgR98Again.body && pgR98Again.body.ok === false &&
+      pgR98Again.body.cap === true &&
+      pgR98Meta.rows[0].n === 50 &&
+      String(pgR98List.headers.get("x-irx-rows") || "") === "50" &&
+      pgR98Left.status === 200 && pgR98Left.body && pgR98Left.body.count === 1,
+      JSON.stringify([pgR98Made.length, pgR98Over.status,
+        pgR98ImportOver.status, pgR98Freed.status, pgR98Again.status,
+        pgR98Meta.rows[0].n,
+        pgR98Left.body && pgR98Left.body.count]).slice(0, 240));
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,

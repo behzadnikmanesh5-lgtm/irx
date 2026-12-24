@@ -47,6 +47,9 @@
      beside the market in the list row and the CSV; no name, email or case
      id is added to the answer, and taking the market off takes its note with
      it;
+   - an account keeps at most fifty watched markets: adding one more is 409
+     with a written error, an import that would go over the cap imports
+     nothing, and taking a market off frees a place;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -62,6 +65,7 @@ const PREFIX = "irx:watch:";
 const PATHS = requestRules.PATHS;
 const COUNTRIES = /^[A-Z]{2}$/;
 const KEEP = 200;
+const ACCOUNT_CAP = 50;
 const REASON_MIN = 2;
 const HISTORY = 10;
 const NOTE_MAX = 300;
@@ -473,6 +477,14 @@ async function importText(input, who, sources) {
   all.forEach(function (one) {
     if (one && one.country && one.path) known[one.country + "\u0001" + one.path] = one;
   });
+  const pending = {};
+  parsed.lines.forEach(function (line) {
+    const key = line.country + "\u0001" + line.path;
+    if (!known[key]) pending[key] = true;
+  });
+  if (countOf(all, actor.id) + Object.keys(pending).length > ACCOUNT_CAP) {
+    return capError("import");
+  }
   let added = 0;
   let existing = 0;
   const ids = [];
@@ -558,9 +570,27 @@ async function list(input, who, sources) {
     watches: kept, note: NOTE };
 }
 
+/* The watched markets one account holds: the markets that account put on the
+   list (`by`), counted for the cap of fifty. */
+function countOf(all, accountId) {
+  const who = text(accountId, 80) || "owner";
+  return (Array.isArray(all) ? all : []).filter(function (one) {
+    return one && (text(one.by, 80) || "owner") === who;
+  }).length;
+}
+
+/* The refusal of the cap: an account keeps at most fifty watched markets on
+   the list, and the answer says so and that taking one off frees a place. */
+function capError(how) {
+  return { ok: false, cap: true, status: 409,
+    error: "this account keeps at most " + ACCOUNT_CAP + " watched markets: " +
+      (how === "import" ? "take one off or import fewer" : "take one off to add another") };
+}
+
 /* The owner puts one country and one trade path on the watch list: the market
    is on the list once (a second add is a 409 naming the row it already is),
-   and the reading of the day it is put on is its previous reading. */
+   the reading of the day it is put on is its previous reading, and an
+   account keeps at most fifty markets on the list. */
 async function add(input, who, sources) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -597,6 +627,7 @@ async function add(input, who, sources) {
         error: "this market is already on the watch list (" + twin.id + ")",
         watch: view(twin) };
     }
+    if (countOf(all, actor.id) >= ACCOUNT_CAP) return capError("add");
     const at = nowMs();
     const reading = baseline(sources, country, path, at);
     const record = { id: idOf("WCH"), country: country, path: path,
@@ -766,6 +797,7 @@ module.exports = {
   PATHS: PATHS,
   COUNTRIES: COUNTRIES,
   KEEP: KEEP,
+  ACCOUNT_CAP: ACCOUNT_CAP,
   REASON_MIN: REASON_MIN,
   HISTORY: HISTORY,
   NOTE_MAX: NOTE_MAX,
