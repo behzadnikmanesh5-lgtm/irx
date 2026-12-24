@@ -2120,6 +2120,30 @@ async function collectionLedgerTest() {
       JSON.stringify([wdQueuedList.length, wdQueuedFirst,
         wdQueuedMarket]).slice(0, 240));
 
+    const wdBadFormat = await askC("/api/watch-digest?format=xml&day=" + wdDay,
+      { headers: { cookie: cookie } });
+    const wdCsvGet = await askC("/api/watch-digest?format=csv&day=" + wdDay,
+      { headers: { cookie: cookie } });
+    const wdCsvLines = wdCsvGet.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wdCsvBadDay = await askC("/api/watch-digest?format=csv&day=2026-02-30",
+      { headers: { cookie: cookie } });
+    ok("the weekly digest CSV is a file with the header week,account,country,path,reasons,queuedAt and one line per queued market with no contact or case id, and an unknown format is 400",
+      wdBadFormat.status === 400 && wdCsvBadDay.status === 400 &&
+      wdCsvGet.status === 200 &&
+      String(wdCsvGet.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wdCsvGet.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(wdCsvGet.headers.get("x-irx-rows") || "") === String(wdCsvLines.length - 1) &&
+      wdCsvGet.text.indexOf("week,account,country,path,reasons,queuedAt") === 0 &&
+      wdCsvGet.text.indexOf(wdWeek + "," + wlHistImport.by + ",DE,import,") >= 0 &&
+      wdCsvGet.text.indexOf("missing side of the gap changed") >= 0 &&
+      wdCsvGet.text.indexOf(wdRules.weekOf(wdNextWeekDay) + "," + wlHistImport.by + ",DE,import,") >= 0 &&
+      wdCsvGet.text.indexOf("@") === -1 &&
+      wdCsvGet.text.indexOf("REQ-") === -1 &&
+      wdCsvGet.text.indexOf(caseId) === -1,
+      wdCsvGet.text.slice(0, 240));
+
     /* ---- the near-cap alert of the watch list over HTTP: when an import
        brings an account's watched markets to forty (eighty percent of the cap
        of fifty), one internal alert and one outbox row on the internal channel

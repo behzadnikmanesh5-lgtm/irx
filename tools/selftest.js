@@ -15049,6 +15049,77 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 110: the weekly digest CSV — GET /api/watch-digest with
+   format=csv returns the queued WATCHWEEK rows as a file with the header
+   week,account,country,path,reasons,queuedAt, one line per market and no
+   contact or case id; the watch panel has a CSV button beside the weekly
+   digest list that asks the server for that file; an unknown format is 400 ---- */
+(function () {
+  let stage = "the digest csv";
+  try {
+    const dc = require("../server/watchdigest.js");
+    const dcFs = require("fs");
+    const dcPath = require("path");
+    const dcRead = function (name) {
+      return dcFs.readFileSync(dcPath.join(__dirname, "..", name), "utf8");
+    };
+    const dcMod = dcRead("server/watchdigest.js");
+    const dcIndex = dcRead("server/index.js");
+    const dcPage = dcRead("irx-command.html");
+    const dcReport = {
+      queuedDigests: [
+        { week: "2026-W16", accountId: "USR-B", queuedAt: 7000,
+          markets: [{ country: "OM", path: "export",
+            reasons: ["1 new case asks in this market since the previous reading"] }] },
+        { week: "2026-W15", accountId: "USR-A", queuedAt: 5000,
+          markets: [
+            { country: "DE", path: "export",
+              reasons: [
+                "1 new case asks in this market since the previous reading",
+                "the missing side of the gap changed since the previous reading (buyer, listing)"
+              ] },
+            { country: "DE", path: "import",
+              reasons: ["4 more quantity is asked in this market since the previous reading"] }
+          ] },
+        { week: "2026-W14", accountId: "USR-C", queuedAt: 3000, markets: [] }
+      ]
+    };
+    const dcRows = dc.rows(dcReport);
+    const dcCsv = dc.csv(dcReport);
+    const dcLines = dcCsv.split("\n").filter(function (one) { return one.length > 0; });
+    ok("the weekly digest CSV carries the header week,account,country,path,reasons,queuedAt and one line per market of each queued digest, defused and quoted, with no contact or case id",
+      dc.CSV_HEAD.join(",") === "week,account,country,path,reasons,queuedAt" &&
+      dcRows.length === 5 && dcRows[0].join(",") === "week,account,country,path,reasons,queuedAt" &&
+      dcLines.length === 5 &&
+      dcCsv.charCodeAt(0) === 0xFEFF &&
+      dcCsv.indexOf("\uFEFFweek,account,country,path,reasons,queuedAt") === 0 &&
+      dcLines[1] === "2026-W16,USR-B,OM,export,1 new case asks in this market since the previous reading,7000" &&
+      dcCsv.indexOf('2026-W15,USR-A,DE,export,"1 new case asks in this market since the previous reading; the missing side of the gap changed since the previous reading (buyer, listing)",5000') >= 0 &&
+      dcCsv.indexOf("2026-W15,USR-A,DE,import,4 more quantity is asked in this market since the previous reading,5000") >= 0 &&
+      dcCsv.indexOf("2026-W14,USR-C,,,,3000") >= 0 &&
+      dcCsv.indexOf("@") === -1 && dcCsv.indexOf("REQ-") === -1 &&
+      dcCsv.indexOf('"email"') === -1 && dcCsv.indexOf('"phone"') === -1 &&
+      dcMod.indexOf("function csv(") > 0 &&
+      dcMod.indexOf('const CSV_HEAD = ["week", "account", "country", "path", "reasons", "queuedAt"];') > 0,
+      JSON.stringify(dcLines.slice(0, 3)).slice(0, 240));
+
+    stage = "the digest csv route and button";
+    ok("the weekly digest route answers format=csv with the queued WATCHWEEK rows as a file, an unknown format is 400, and the watch panel has the CSV button beside the weekly digest list",
+      dcIndex.indexOf('const wdFormat = url.searchParams.get("format") || "json";') > 0 &&
+      dcIndex.indexOf("wdRules.csv(listed)") > 0 &&
+      dcIndex.indexOf("filename=irx-watch-digest.csv") > 0 &&
+      dcIndex.indexOf("store.watchDigestRead(") > 0 &&
+      dcPage.indexOf("data-wdcsv='1'") > 0 &&
+      dcPage.indexOf('fetch("/api/watch-digest?format=csv"') > 0 &&
+      dcPage.indexOf('download("irx-watch-digest.csv"') > 0 &&
+      (dcPage.match(/wlDigestCsv:/g) || []).length === 2,
+      JSON.stringify([dcPage.indexOf("data-wdcsv='1'"),
+        dcIndex.indexOf("filename=irx-watch-digest.csv")]).slice(0, 200));
+  } catch (err) {
+    ok("the weekly digest CSV rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

@@ -2749,6 +2749,38 @@ async function roomsScenario(page, viewport) {
     "reason:t.indexOf('new case')>=0," +
     "queued:t.indexOf(" + JSON.stringify(wlDigestQueuedText) + ")>=0," +
     "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlDigestCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wdcsv]\");if(!b)return false;" +
+    "window.__wdOrigFetch=window.fetch;" +
+    "window.__wdOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wdReqs=[];window.__wdDownloads=[];" +
+    "window.fetch=function(u,o){return window.__wdOrigFetch(u,o).then(function(r){" +
+    "window.__wdReqs.push({url:String(u),status:r.status});return r;});};" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wdDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlDigestCsvWait = await page.waitFor("window.__wdReqs && window.__wdReqs.length >= 1 && " +
+    "window.__wdDownloads && window.__wdDownloads.length >= 1", 8000);
+  const wlDigestCsvButton = await page.ev("(function(){" +
+    "var req=(window.__wdReqs||[])[0]||{};" +
+    "var out={url:String(req.url||''),status:Number(req.status||0)," +
+    "download:String((window.__wdDownloads||[])[0]||'')};" +
+    "if(window.__wdOrigFetch)window.fetch=window.__wdOrigFetch;" +
+    "if(window.__wdOrigClick)HTMLAnchorElement.prototype.click=window.__wdOrigClick;" +
+    "return out;})()");
+  const wlDigestCsvFile = await page.ev("(async function(){var r=await fetch('/api/watch-digest?format=csv&day='+" +
+    "encodeURIComponent(" + JSON.stringify(wlDigestDay) + ")," +
+    "{headers:{'Accept':'application/json'}});var t=await r.text();" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "disp:String(r.headers.get('content-disposition')||'')," +
+    "head:t.indexOf('week,account,country,path,reasons,queuedAt')===0," +
+    "week:t.indexOf(" + JSON.stringify(wlDigestWeek) + ")>=0," +
+    "account:t.indexOf(" + JSON.stringify(wlDigestAccount) + ")>=0," +
+    "country:t.indexOf(" + JSON.stringify(wlDigestCountry + ",import,") + ")>=0," +
+    "reason:t.indexOf('new case')>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "hasCase:" + JSON.stringify(String((wlDigestSetup && wlDigestSetup.caseId) || "")) + ".length>0&&t.indexOf(" +
+    JSON.stringify(String((wlDigestSetup && wlDigestSetup.caseId) || "")) + ")>=0};})()");
   const wlDigestClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
     "{headers:{'Accept':'application/json'}});var d=await r.json();" +
     "var rows=(d&&d.watches)||[];var out={status:r.status,count:Number((d&&d.count)||0)};" +
@@ -2787,6 +2819,21 @@ async function roomsScenario(page, viewport) {
     wlDigestShape.width <= wlDigestShape.inner + 1 &&
     wlDigestClean && wlDigestClean.status === 200 && wlDigestClean.count === 0,
     JSON.stringify([wlDigestSetup, wlDigestShape, wlDigestClean]).slice(0, 240));
+  ok(label + ": the watch panel's weekly digest CSV button asks the server for format=csv and downloads the file, and the file carries the queued WATCHWEEK rows with the header and no contact or case id",
+    wlDigestReady && wlDigestCsvClick === true && wlDigestCsvWait === true &&
+    wlDigestCsvButton && wlDigestCsvButton.url === "/api/watch-digest?format=csv" &&
+    wlDigestCsvButton.status === 200 &&
+    wlDigestCsvButton.download === "irx-watch-digest.csv" &&
+    wlDigestCsvFile && wlDigestCsvFile.status === 200 &&
+    wlDigestCsvFile.type.indexOf("text/csv") === 0 &&
+    wlDigestCsvFile.disp.indexOf("attachment") === 0 &&
+    Number(wlDigestCsvFile.rows) >= 1 &&
+    wlDigestCsvFile.head === true && wlDigestCsvFile.week === true &&
+    wlDigestCsvFile.account === true && wlDigestCsvFile.country === true &&
+    wlDigestCsvFile.reason === true &&
+    wlDigestCsvFile.hasAt === false && wlDigestCsvFile.hasReq === false &&
+    wlDigestCsvFile.hasCase === false,
+    JSON.stringify([wlDigestCsvButton, wlDigestCsvFile]).slice(0, 240));
   /* the removed markets archive on the watch panel: the setup adds a watched
      market with a note and takes it off with a reason; the panel's form reads
      GET /api/watch-archive with the account and the two days and shows the

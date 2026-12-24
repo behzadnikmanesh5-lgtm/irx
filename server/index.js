@@ -3174,9 +3174,11 @@ async function handler(req, res) {
      reading, one outbox row on the internal channel for that account, once in
      each ISO week, with the list of that week's markets and the reason of
      each and no contact or case id in the words. GET reads what the week
-     would queue and what is already queued; POST queues the new rows; only a
-     role that reads every row reaches it, and nothing is sent: the row waits
-     in the outbox for the relay. ---- */
+     would queue and what is already queued (or, with format=csv, the queued
+     WATCHWEEK rows as a CSV file with the header week,account,country,path,
+     reasons,queuedAt); POST queues the new rows; only a role that reads every
+     row reaches it, and nothing is sent: the row waits in the outbox for the
+     relay. ---- */
   if (pathname === "/api/watch-digest") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3189,11 +3191,30 @@ async function handler(req, res) {
     if (refuses(req, res, "records:all")) return;
     const wdWho = personOf(req);
     if (req.method === "GET") {
+      const wdFormat = url.searchParams.get("format") || "json";
+      if (wdFormat !== "json" && wdFormat !== "csv") {
+        sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+        return;
+      }
       try {
         const listed = await store.watchDigestRead({
           day: String(url.searchParams.get("day") || "").trim(),
           who: wdWho });
-        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+        if (wdFormat === "json" || !listed.ok) {
+          sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+          return;
+        }
+        const wdRules = require("./watchdigest.js");
+        const wdLines = wdRules.rows(listed);
+        const wdText = wdRules.csv(listed);
+        res.writeHead(200, {
+          "content-type": "text/csv; charset=utf-8",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=irx-watch-digest.csv",
+          "x-irx-rows": String(Math.max(0, wdLines.length - 1)),
+          "content-length": Buffer.byteLength(wdText)
+        });
+        res.end(wdText);
       } catch (err) {
         console.error("[irx] the weekly watch digest could not be read:", err.message);
         sendJSON(res, 500, { ok: false, error: "the weekly watch digest could not be read" });
