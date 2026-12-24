@@ -4907,10 +4907,10 @@ async function collectionLedgerTest() {
     const wnOneRan = dsvBody(wnOneRun) || {};
     const wnOneNotes = Array.isArray(wnOneRan.notifications) ? wnOneRan.notifications : [];
     const wnOneMade = wnOneNotes[0] || null;
-    const wnOneOutbox = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOneOutbox = await askC("/api/outbox?limit=200", { headers: { cookie: cookie } });
     const wnOneOutboxBody = dsvBody(wnOneOutbox) || {};
     const wnOneDayRows = (wnOneOutboxBody.rows || []).filter(function (one) {
-      return one && String(one.idempotencyKey || "").indexOf("WATCHDAY:" + wnOneDay + ":") === 0;
+      return one && String(one.body || "").indexOf("for the day " + wnOneDay) >= 0;
     });
     const wnOneAudit = await askC("/api/audit?limit=200", { headers: { cookie: cookie } });
     const wnOneTrail = (dsvBody(wnOneAudit) || {}).trail || [];
@@ -4946,7 +4946,7 @@ async function collectionLedgerTest() {
       wnOneRun.text.indexOf("REQ-") === -1 &&
       wnOneRun.text.indexOf(wnOneCaseId) === -1 &&
       wnOneDayRows.length === 1 && wnOneDayRows[0].to === ownerTwoId &&
-      wnOneDayRows[0].idempotencyKey === wnOneMade.key &&
+      wnOneDayRows[0].id === wnOneMade.outboxId &&
       wnOneDayRows[0].channel === "internal" &&
       Boolean(wnOneAuditRow) && wnOneAuditRow.table === "outbox" &&
       wnOneAuditRow.source === "watchlist" &&
@@ -4959,20 +4959,20 @@ async function collectionLedgerTest() {
     const wnOneNobody = await askC("/api/watch-daily", { method: "POST", headers: owner,
       body: JSON.stringify({ day: wnOneDay, account: "  USR-NOBODY  " }) });
     const wnOneNobodyBody = dsvBody(wnOneNobody) || {};
-    const wnOneOutboxStill = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOneOutboxStill = await askC("/api/outbox?limit=200", { headers: { cookie: cookie } });
     const wnOneOutboxStillBody = dsvBody(wnOneOutboxStill) || {};
     const wnOneStillRows = (wnOneOutboxStillBody.rows || []).filter(function (one) {
-      return one && String(one.idempotencyKey || "").indexOf("WATCHDAY:" + wnOneDay + ":") === 0;
+      return one && String(one.body || "").indexOf("for the day " + wnOneDay) >= 0;
     });
     const wnOneOtherRun = await askC("/api/watch-daily", { method: "POST", headers: owner,
       body: JSON.stringify({ day: wnOneDay, account: wnOneOtherAccount }) });
     const wnOneOtherRan = dsvBody(wnOneOtherRun) || {};
     const wnOneOtherNotes = Array.isArray(wnOneOtherRan.notifications)
       ? wnOneOtherRan.notifications : [];
-    const wnOneOutboxBoth = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOneOutboxBoth = await askC("/api/outbox?limit=200", { headers: { cookie: cookie } });
     const wnOneOutboxBothBody = dsvBody(wnOneOutboxBoth) || {};
     const wnOneBothRows = (wnOneOutboxBothBody.rows || []).filter(function (one) {
-      return one && String(one.idempotencyKey || "").indexOf("WATCHDAY:" + wnOneDay + ":") === 0;
+      return one && String(one.body || "").indexOf("for the day " + wnOneDay) >= 0;
     });
     ok("the daily digest POST for an unknown account answers 200 with queued 0 and queues nobody, and a later pass for the other account queues only that account's own row",
       wnOneNobody.status === 200 && wnOneNobodyBody.ok === true &&
@@ -4997,9 +4997,12 @@ async function collectionLedgerTest() {
       wnOneBothRows.length === 2 &&
       wnOneBothRows.some(function (one) { return one.to === ownerTwoId; }) &&
       wnOneBothRows.some(function (one) { return one.to === wnOneOtherAccount; }) &&
-      wnOneBothRows.map(function (one) { return one.idempotencyKey; }).sort().join("|") ===
-        ["WATCHDAY:" + wnOneDay + ":" + ownerTwoId,
-          "WATCHDAY:" + wnOneDay + ":" + wnOneOtherAccount].sort().join("|"),
+      wnOneBothRows.filter(function (one) {
+        return one.to === ownerTwoId;
+      }).length === 1 &&
+      wnOneBothRows.filter(function (one) {
+        return one.to === wnOneOtherAccount;
+      }).length === 1,
       JSON.stringify([wnOneNobody.status, wnOneNobodyBody.queued,
         wnOneOtherRun.status, wnOneOtherRan.queued,
         wnOneBothRows.length]).slice(0, 240));

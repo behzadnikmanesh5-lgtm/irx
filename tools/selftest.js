@@ -16445,7 +16445,8 @@ ok("the audit trail can be read, and only read",
       daPage.indexOf("function wnAccountQuery(first)") > 0 &&
       daPage.indexOf("function wnDailyUrl()") > 0 &&
       daPage.indexOf('roomLoad("watchDaily", wnDailyUrl())') > 0 &&
-      daPage.indexOf('roomSend("watchDaily", "/api/watch-daily", {}, wnDailyUrl())') > 0 &&
+      daPage.indexOf('roomSend("watchDaily", "/api/watch-daily"') > 0 &&
+      daPage.indexOf('{ account: ledgerValue("wnAccountIn") }, wnDailyUrl())') > 0 &&
       daPage.indexOf('/api/watch-daily?format=csv" + wnAccountQuery("&")') > 0 &&
       (daPage.match(/wlDailyAccountFilter:/g) || []).length === 2 &&
       daPage.indexOf("صافی حساب (USR-…)") > 0,
