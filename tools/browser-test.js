@@ -3310,6 +3310,147 @@ async function roomsScenario(page, viewport) {
     wlDailyCsvFile.hasAt === false && wlDailyCsvFile.hasReq === false &&
     wlDailyCsvFile.hasCase === false,
     JSON.stringify([wlDailyCsvShape, wlDailyCsvButton, wlDailyCsvFile]).slice(0, 240));
+  /* the daily digest account filter on the panel: the daily section has an
+     account input beside its read, queue and CSV buttons; typing the account
+     and reading asks GET /api/watch-daily?account=... and shows the row of
+     that account; an account with no row shows the empty list; the CSV button
+     asks the same filter with format=csv and the file carries only that
+     account; no error and no overflow. */
+  const wlDailyFilterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wnFilterForm');" +
+    "var a=document.getElementById('wnAccountIn');" +
+    "var load=document.querySelector(\"[data-room-act='wn-load']\");" +
+    "var queue=document.querySelector(\"[data-room-act='wn-queue']\");" +
+    "var csv=document.querySelector(\"[data-wndcsv]\");" +
+    "return {input:Boolean(a&&form&&form.contains(a))," +
+    "load:Boolean(load&&form&&form.contains(load))," +
+    "queue:Boolean(queue&&form&&form.contains(queue))," +
+    "csv:Boolean(csv&&form&&form.contains(csv))," +
+    "after:Boolean(a&&load&&(a.compareDocumentPosition(load)&4)!==0)," +
+    "label:Boolean(a&&a.parentNode&&String(a.parentNode.textContent||'').indexOf('Account filter')>=0)," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlDailyFilterHook = await page.ev("(function(){if(!window.fetch)return false;" +
+    "window.__wnfOrigFetch=window.fetch;window.__wnfUrls=[];" +
+    "window.fetch=function(u,o){var s=String(u);" +
+    "if(s.indexOf('/api/watch-daily')===0){window.__wnfUrls.push(s);}" +
+    "return window.__wnfOrigFetch(u,o);};return true;})()");
+  if (wlDailyFilterHook && wlDailyAccount.length > 0) {
+    await page.setValue("#wnAccountIn", wlDailyAccount);
+    await page.click("[data-room-act='wn-load']");
+  }
+  const wlDailyFilterFound = await page.waitFor("(function(){var out=document.getElementById('wlDailyOut');" +
+    "if(!out)return false;var t=String(out.textContent||'');" +
+    "return out.querySelectorAll('table tbody tr').length>=1 && " +
+    "t.indexOf(" + JSON.stringify(wlDailyAccount) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlDailyDay) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlDailyFilterRead = await page.ev("(function(){var urls=(window.__wnfUrls||[]).slice();" +
+    "var v=document.getElementById('view');var out=document.getElementById('wlDailyOut');" +
+    "return {urls:urls,err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlDailyFilterHook) {
+    await page.setValue("#wnAccountIn", "USR-NOBODY");
+    await page.click("[data-room-act='wn-load']");
+  }
+  const wlDailyFilterEmpty = await page.waitFor("(function(){var out=document.getElementById('wlDailyOut');" +
+    "var v=document.getElementById('view');return v!==null && out!==null && " +
+    "out.querySelector('.empty')!==null && v.querySelector('.err')===null;})()", 8000);
+  await wait(150);
+  if (wlDailyFilterHook && wlDailyAccount.length > 0) {
+    await page.setValue("#wnAccountIn", wlDailyAccount);
+  }
+  const wlDailyFilterCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wndcsv]\");if(!b)return false;" +
+    "window.__wnfCsvOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wnfDownloads=[];" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wnfDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlDailyFilterCsvWait = await page.waitFor("(function(){var u=(window.__wnfUrls||[]).filter(function(x){return String(x).indexOf('/api/watch-daily?format=csv')===0;});" +
+    "return u.length>=1 && window.__wnfDownloads && window.__wnfDownloads.length>=1;})()", 8000);
+  const wlDailyFilterCsv = await page.ev("(function(){var urls=(window.__wnfUrls||[]).slice();" +
+    "var csv=urls.filter(function(x){return String(x).indexOf('/api/watch-daily?format=csv')===0;})[0]||'';" +
+    "var out={urls:urls,csv:String(csv),download:String((window.__wnfDownloads||[])[0]||'')};" +
+    "if(window.__wnfOrigFetch)window.fetch=window.__wnfOrigFetch;" +
+    "if(window.__wnfCsvOrigClick)HTMLAnchorElement.prototype.click=window.__wnfCsvOrigClick;" +
+    "return out;})()");
+  const wlDailyFilterFile = await page.ev("(async function(){var u=" +
+    JSON.stringify(wlDailyFilterCsv && wlDailyFilterCsv.csv) + ";" +
+    "if(!u)return {status:0};var r=await fetch(u,{headers:{'Accept':'application/json'}});" +
+    "var t=await r.text();var lines=t.split('\\n').filter(function(x){return x.length>0;});" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "head:t.indexOf('day,account,country,path,reasons,queuedAt')===0," +
+    "lines:lines.length," +
+    "acct:lines.slice(1).every(function(x){return x.indexOf(','+" +
+    JSON.stringify(wlDailyAccount) + "+',')>=0;})," +
+    "day:t.indexOf(" + JSON.stringify(wlDailyDay) + ")>=0," +
+    "country:t.indexOf(" + JSON.stringify(wlDailyCountry) + ")>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "hasCase:" + JSON.stringify(wlDailyCase) + ".length>0&&t.indexOf(" +
+    JSON.stringify(wlDailyCase) + ")>=0};})()");
+  const wlDailyFilterApi = await page.ev("(async function(){var day=" + JSON.stringify(wlDailyDay) +
+    ";var by=" + JSON.stringify(wlDailyAccount) +
+    ";var caseId=" + JSON.stringify(wlDailyCase) + ";" +
+    "var g=await fetch('/api/watch-daily?day='+encodeURIComponent(day)+'&account='+encodeURIComponent(by)," +
+    "{headers:{'Accept':'application/json'}});var gd=await g.json();var text=JSON.stringify(gd);" +
+    "var e=await fetch('/api/watch-daily?day='+encodeURIComponent(day)+'&account=USR-NOBODY'," +
+    "{headers:{'Accept':'application/json'}});var ed=await e.json();" +
+    "return {status:g.status,ok:Boolean(gd&&gd.ok),account:String((gd&&gd.account)||'')," +
+    "day:String((gd&&gd.day)||'')," +
+    "planOk:Array.isArray(gd&&gd.rows)&&(gd.rows||[]).every(function(x){return x&&x.accountId===by;})," +
+    "queuedOk:Array.isArray(gd&&gd.queuedDigests)&&(gd.queuedDigests||[]).length>=1&&" +
+    "(gd.queuedDigests||[]).every(function(x){return x&&x.accountId===by;})," +
+    "queued:((gd&&gd.queuedDigests)||[]).length," +
+    "empty:Boolean(ed&&ed.ok)&&String((ed&&ed.account)||'')==='USR-NOBODY'&&" +
+    "Array.isArray(ed&&ed.rows)&&(ed.rows||[]).length===0&&" +
+    "Array.isArray(ed&&ed.queuedDigests)&&(ed.queuedDigests||[]).length===0&&" +
+    "ed.accounts===0&&ed.markets===0," +
+    "hasAt:text.indexOf('@')>=0,hasReq:text.indexOf('REQ-')>=0," +
+    "hasCase:caseId.length>0&&text.indexOf(caseId)>=0};})()");
+  if (wlDailyFilterHook) await page.setValue("#wnAccountIn", "");
+  ok(label + ": the watch panel's daily digest account field sits beside the read, queue and CSV buttons, the read and CSV ask the server with account and show only that account's rows, an unknown account shows the empty list, and the CSV file carries only that account with no contact or case id",
+    wlDailyFilterShape && wlDailyFilterShape.input === true &&
+    wlDailyFilterShape.load === true && wlDailyFilterShape.queue === true &&
+    wlDailyFilterShape.csv === true && wlDailyFilterShape.after === true &&
+    wlDailyFilterShape.label === true && wlDailyFilterShape.err === "" &&
+    wlDailyFilterShape.width <= wlDailyFilterShape.inner + 1 &&
+    wlDailyFilterHook === true && wlDailyFilterFound === true &&
+    wlDailyFilterRead && wlDailyFilterRead.err === "" &&
+    wlDailyFilterRead.rows >= 1 &&
+    wlDailyFilterRead.width <= wlDailyFilterRead.inner + 1 &&
+    wlDailyFilterRead.urls.some(function (one) {
+      return one === "/api/watch-daily?account=" + encodeURIComponent(wlDailyAccount);
+    }) &&
+    wlDailyFilterEmpty === true &&
+    wlDailyFilterCsvClick === true && wlDailyFilterCsvWait === true &&
+    wlDailyFilterCsv &&
+    wlDailyFilterCsv.csv === "/api/watch-daily?format=csv&account=" +
+      encodeURIComponent(wlDailyAccount) &&
+    wlDailyFilterCsv.download === "irx-watch-daily.csv" &&
+    wlDailyFilterCsv.urls.some(function (one) {
+      return String(one).indexOf("account=USR-NOBODY") >= 0;
+    }) &&
+    wlDailyFilterFile && wlDailyFilterFile.status === 200 &&
+    wlDailyFilterFile.type.indexOf("text/csv") === 0 &&
+    wlDailyFilterFile.head === true &&
+    Number(wlDailyFilterFile.rows) === wlDailyFilterFile.lines - 1 &&
+    Number(wlDailyFilterFile.rows) >= 1 &&
+    wlDailyFilterFile.acct === true && wlDailyFilterFile.day === true &&
+    wlDailyFilterFile.country === true &&
+    wlDailyFilterFile.hasAt === false && wlDailyFilterFile.hasReq === false &&
+    wlDailyFilterFile.hasCase === false &&
+    wlDailyFilterApi && wlDailyFilterApi.status === 200 &&
+    wlDailyFilterApi.ok === true &&
+    wlDailyFilterApi.account === wlDailyAccount &&
+    wlDailyFilterApi.day === wlDailyDay &&
+    wlDailyFilterApi.planOk === true && wlDailyFilterApi.queuedOk === true &&
+    wlDailyFilterApi.queued >= 1 && wlDailyFilterApi.empty === true &&
+    wlDailyFilterApi.hasAt === false && wlDailyFilterApi.hasReq === false &&
+    wlDailyFilterApi.hasCase === false,
+    JSON.stringify([wlDailyFilterShape, wlDailyFilterRead && wlDailyFilterRead.urls,
+      wlDailyFilterCsv, wlDailyFilterFile, wlDailyFilterApi]).slice(0, 240));
   /* the removed markets archive on the watch panel: the setup adds a watched
      market with a note and takes it off with a reason; the panel's form reads
      GET /api/watch-archive with the account and the two days and shows the

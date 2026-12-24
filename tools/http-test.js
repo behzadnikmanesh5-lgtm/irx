@@ -2308,6 +2308,68 @@ async function collectionLedgerTest() {
       wnCsvGet.text.indexOf(caseId) === -1,
       wnCsvGet.text.slice(0, 240));
 
+    const wnFilterAccount = String(wlHistImport.by || "");
+    const wnAccGet = await askC("/api/watch-daily?day=" + wnDay + "&account=" +
+      encodeURIComponent("  " + wnFilterAccount + "  "),
+      { headers: { cookie: cookie } });
+    const wnAccBody = dsvBody(wnAccGet) || {};
+    const wnAccEmpty = await askC("/api/watch-daily?day=" + wnDay +
+      "&account=USR-NOBODY", { headers: { cookie: cookie } });
+    const wnAccEmptyBody = dsvBody(wnAccEmpty) || {};
+    const wnAccCsv = await askC("/api/watch-daily?format=csv&day=" + wnDay +
+      "&account=" + encodeURIComponent(wnFilterAccount),
+      { headers: { cookie: cookie } });
+    const wnAccCsvLines = wnAccCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wnAccCsvEmpty = await askC("/api/watch-daily?format=csv&day=" + wnDay +
+      "&account=USR-NOBODY", { headers: { cookie: cookie } });
+    const wnAccCsvEmptyLines = wnAccCsvEmpty.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    ok("the daily digest GET filters the plan rows and queued digests by account, trims the account, answers an unknown account with an empty 200 and applies the same filter to the CSV",
+      wnFilterAccount.length > 0 &&
+      wnAccGet.status === 200 && wnAccBody.ok === true &&
+      wnAccBody.account === wnFilterAccount && wnAccBody.day === wnDay &&
+      Array.isArray(wnAccBody.rows) && wnAccBody.rows.length >= 1 &&
+      wnAccBody.rows.every(function (one) {
+        return one && one.accountId === wnFilterAccount;
+      }) &&
+      Array.isArray(wnAccBody.queuedDigests) && wnAccBody.queuedDigests.length >= 1 &&
+      wnAccBody.queuedDigests.every(function (one) {
+        return one && one.accountId === wnFilterAccount;
+      }) &&
+      wnAccBody.counts && wnAccBody.counts.accounts === wnAccBody.rows.length &&
+      wnAccGet.text.indexOf("@") === -1 && wnAccGet.text.indexOf("REQ-") === -1 &&
+      wnAccGet.text.indexOf(caseId) === -1 &&
+      wnAccEmpty.status === 200 && wnAccEmptyBody.ok === true &&
+      wnAccEmptyBody.account === "USR-NOBODY" &&
+      Array.isArray(wnAccEmptyBody.rows) && wnAccEmptyBody.rows.length === 0 &&
+      Array.isArray(wnAccEmptyBody.queuedDigests) &&
+      wnAccEmptyBody.queuedDigests.length === 0 &&
+      wnAccEmptyBody.accounts === 0 && wnAccEmptyBody.markets === 0 &&
+      wnAccEmptyBody.counts && wnAccEmptyBody.counts.accounts === 0 &&
+      wnAccEmptyBody.counts.markets === 0 && wnAccEmptyBody.counts.queued === 0 &&
+      wnAccEmptyBody.counts.fresh === 0 &&
+      wnAccCsv.status === 200 &&
+      String(wnAccCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wnAccCsv.headers.get("content-disposition") || "").indexOf("irx-watch-daily.csv") >= 0 &&
+      String(wnAccCsv.headers.get("x-irx-rows") || "") === String(wnAccCsvLines.length - 1) &&
+      wnAccCsvLines.length >= 2 &&
+      wnAccCsv.text.indexOf("day,account,country,path,reasons,queuedAt") === 0 &&
+      wnAccCsvLines.slice(1).every(function (line) {
+        return line.indexOf("," + wnFilterAccount + ",") > 0;
+      }) &&
+      wnAccCsv.text.indexOf("@") === -1 && wnAccCsv.text.indexOf("REQ-") === -1 &&
+      wnAccCsv.text.indexOf(caseId) === -1 &&
+      wnAccCsvEmpty.status === 200 &&
+      String(wnAccCsvEmpty.headers.get("x-irx-rows") || "") === "0" &&
+      wnAccCsvEmptyLines.length === 1 &&
+      wnAccCsvEmpty.text.indexOf("day,account,country,path,reasons,queuedAt") === 0,
+      JSON.stringify([wnAccBody.account, wnAccBody.rows && wnAccBody.rows.length,
+        wnAccBody.queuedDigests && wnAccBody.queuedDigests.length,
+        wnAccEmptyBody.counts, wnAccCsv.headers.get("x-irx-rows")]).slice(0, 240));
+
     /* ---- the near-cap alert of the watch list over HTTP: when an import
        brings an account's watched markets to forty (eighty percent of the cap
        of fifty), one internal alert and one outbox row on the internal channel

@@ -2434,7 +2434,8 @@ async function watchDigestRun(input) {
    watched market that has a new gap or new demand since its previous
    reading, one outbox row on the internal channel for that account with the
    list of that day's markets and the reason of each, once for each account in
-   each day; the rows wait in the outbox for the relay and nothing is sent. ---- */
+   each day; the rows wait in the outbox for the relay and nothing is sent.
+   The reading takes the day and an optional account filter. ---- */
 async function watchDailyRead(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
@@ -2443,7 +2444,7 @@ async function watchDailyRead(input) {
       error: "the daily watch digest is the company's own reading of its records" };
   }
   const source = await watchDigestSources();
-  const out = watchdaily.read({ day: body.day }, {
+  const out = watchdaily.read({ day: body.day, account: body.account }, {
     watches: source.watches, parties: source.parties, requests: source.requests,
     listings: source.listings, markets: source.markets, outbox: outboxRows()
   }, who);

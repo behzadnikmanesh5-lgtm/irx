@@ -25,7 +25,12 @@
      queued, with no contact and no case id. The CSV is the same queued rows,
      one line per market, with the header day,account,country,path,reasons,
      queuedAt, defused so a spreadsheet reads words and numbers and never a
-     program. */
+     program.
+   - the reading takes an optional `account` filter (the account id trimmed to
+     at most eighty characters): only that account's plan rows and queued
+     digest rows are returned, in the reading and in the CSV alike; an
+     account with no row answers an empty 200, and the answer still carries no
+     contact and no case id. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");
@@ -200,10 +205,13 @@ function queuedDigestOf(row) {
 
 /* The digest rows already queued in the outbox, newest first and at most
    KEEP, with the day, the account, the markets of that day with their reasons
-   and the time queued. */
-function queuedDigestsOf(outboxRows) {
+   and the time queued; when an account is named, only that account's rows. */
+function queuedDigestsOf(outboxRows, account) {
+  const wanted = text(account, 80);
   return (Array.isArray(outboxRows) ? outboxRows : []).map(queuedDigestOf)
-    .filter(Boolean).sort(function (left, right) {
+    .filter(function (one) {
+      return one && (!wanted || one.accountId === wanted);
+    }).sort(function (left, right) {
       return Number(right.queuedAt) - Number(left.queuedAt);
     }).slice(0, KEEP);
 }
@@ -224,6 +232,7 @@ function read(input, sources, who) {
   if (!day) {
     return { ok: false, status: 400, error: "the day is a real date, YYYY-MM-DD" };
   }
+  const account = text(body.account, 80);
   const rows = sources && typeof sources === "object" ? sources : {};
   const watches = Array.isArray(rows.watches) ? rows.watches : [];
   const queuedRows = Array.isArray(rows.outbox) ? rows.outbox : [];
@@ -261,13 +270,16 @@ function read(input, sources, who) {
       count: list.length, markets: list,
       queued: Boolean(twin), outboxId: twin ? text(twin.id, 80) : "" });
   });
-  const kept = out.slice(0, KEEP);
+  const matched = account ? out.filter(function (one) {
+    return one.accountId === account;
+  }) : out;
+  const kept = matched.slice(0, KEEP);
   let markets = 0;
   kept.forEach(function (one) { markets += one.count; });
   const already = kept.filter(function (one) { return one.queued; }).length;
   return { ok: true, engine: "internal-rules", channel: CHANNEL, day: day,
-    accounts: kept.length, markets: markets, rows: kept,
-    queuedDigests: queuedDigestsOf(queuedRows),
+    account: account, accounts: kept.length, markets: markets, rows: kept,
+    queuedDigests: queuedDigestsOf(queuedRows, account),
     counts: { accounts: kept.length, markets: markets, queued: already,
       fresh: kept.length - already }, note: NOTE };
 }

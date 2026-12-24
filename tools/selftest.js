@@ -16416,6 +16416,127 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 120: the account filter of the daily watch digest — GET
+   /api/watch-daily with ?account= (trimmed to eighty characters) returns only
+   that account's plan rows and queued digest rows, with the same filter in the
+   CSV; an unknown account answers an empty 200 with no contact and no case
+   id; the daily section of the watch panel has an account field beside its
+   read, queue and CSV buttons and the read and CSV send it ---- */
+(async function () {
+  let stage = "the daily digest account filter";
+  try {
+    const wd = require("../server/watchdaily.js");
+    const daFs = require("fs");
+    const daPath = require("path");
+    const daReadFile = function (name) {
+      return daFs.readFileSync(daPath.join(__dirname, "..", name), "utf8");
+    };
+    const daMod = daReadFile("server/watchdaily.js");
+    const daStore = daReadFile("server/store.js");
+    const daIndex = daReadFile("server/index.js");
+    const daPage = daReadFile("irx-command.html");
+    ok("the daily digest account filter is kept by the module, the store and the route, and the watch panel has the account field beside the daily buttons in both cultures",
+      daMod.indexOf("const account = text(body.account, 80);") > 0 &&
+      daMod.indexOf("queuedDigestsOf(queuedRows, account)") > 0 &&
+      daMod.indexOf("const matched = account ? out.filter(function (one) {") > 0 &&
+      daStore.indexOf("watchdaily.read({ day: body.day, account: body.account }") > 0 &&
+      daIndex.indexOf('account: String(url.searchParams.get("account") || "").trim(),') > 0 &&
+      daPage.indexOf('roomField("wnAccountIn", "wlDailyAccountFilter"') > 0 &&
+      daPage.indexOf("function wnAccountQuery(first)") > 0 &&
+      daPage.indexOf("function wnDailyUrl()") > 0 &&
+      daPage.indexOf('roomLoad("watchDaily", wnDailyUrl())') > 0 &&
+      daPage.indexOf('roomSend("watchDaily", "/api/watch-daily", {}, wnDailyUrl())') > 0 &&
+      daPage.indexOf('/api/watch-daily?format=csv" + wnAccountQuery("&")') > 0 &&
+      (daPage.match(/wlDailyAccountFilter:/g) || []).length === 2 &&
+      daPage.indexOf("صافی حساب (USR-…)") > 0,
+      JSON.stringify([daMod.indexOf("text(body.account, 80)"),
+        daStore.indexOf("account: body.account"),
+        daIndex.indexOf('searchParams.get("account")')]).slice(0, 200));
+
+    const daOwner = { role: "owner", id: "USR-OWNER" };
+    const daRequests = [
+      { id: "REQ-DA1", status: "received", product: "Pistachio kernels", qty: 5,
+        destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-DA2", status: "received", product: "Pistachio kernels", qty: 2,
+        destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+    ];
+    const daWatches = [
+      { id: "WCH-DA1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-DA2", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const daBase = { watches: daWatches, parties: [], requests: daRequests,
+      listings: [], markets: [], outbox: [] };
+    const daPlan = wd.read({ day: "2026-04-12" }, daBase, daOwner);
+    const daRowA = (daPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const daRowB = (daPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const daOutbox = [
+      { id: "OUT-DA1", at: 6000, channel: "internal", to: "USR-A",
+        status: "queued", idempotencyKey: "WATCHDAY:2026-04-12:USR-A",
+        body: wd.wordsFor(daRowA).en },
+      { id: "OUT-DA2", at: 7000, channel: "internal", to: "USR-B",
+        status: "queued", idempotencyKey: "WATCHDAY:2026-04-12:USR-B",
+        body: wd.wordsFor(daRowB).en }
+    ];
+    const daSources = Object.assign({}, daBase, { outbox: daOutbox });
+    const daAll = wd.read({ day: "2026-04-12" }, daSources, daOwner);
+    const daFiltered = wd.read({ day: "2026-04-12", account: "  USR-A  " },
+      daSources, daOwner);
+    const daOther = wd.read({ day: "2026-04-12", account: "USR-B" },
+      daSources, daOwner);
+    const daNone = wd.read({ day: "2026-04-12", account: "USR-NOBODY" },
+      daSources, daOwner);
+    const daLong = wd.read({ day: "2026-04-12", account: "x".repeat(90) },
+      daSources, daOwner);
+    const daCsv = wd.csv(daFiltered);
+    const daCsvLines = daCsv.split("\n").filter(function (one) { return one.length > 0; });
+    const daText = JSON.stringify(daFiltered);
+    ok("the reading returns only the plan rows and queued digests of the named account, trims the account to eighty characters, answers an unknown account with an empty 200 and keeps the same filter in the CSV with no contact or case id",
+      daAll.ok === true && daAll.accounts === 2 && daAll.rows.length === 2 &&
+      daAll.queuedDigests.length === 2 &&
+      daFiltered.ok === true && daFiltered.account === "USR-A" &&
+      daFiltered.day === "2026-04-12" && daFiltered.accounts === 1 &&
+      daFiltered.markets === 1 && daFiltered.rows.length === 1 &&
+      daFiltered.rows[0].accountId === "USR-A" &&
+      daFiltered.rows[0].key === "WATCHDAY:2026-04-12:USR-A" &&
+      daFiltered.rows[0].count === 1 &&
+      daFiltered.rows[0].markets[0].country === "DE" &&
+      daFiltered.rows[0].markets[0].path === "export" &&
+      daFiltered.counts.accounts === 1 && daFiltered.counts.markets === 1 &&
+      daFiltered.queuedDigests.length === 1 &&
+      daFiltered.queuedDigests[0].accountId === "USR-A" &&
+      daFiltered.queuedDigests[0].queuedAt === 6000 &&
+      daOther.ok === true && daOther.account === "USR-B" &&
+      daOther.rows.length === 1 && daOther.rows[0].accountId === "USR-B" &&
+      daOther.rows[0].markets[0].country === "OM" &&
+      daOther.queuedDigests.length === 1 &&
+      daOther.queuedDigests[0].accountId === "USR-B" &&
+      daNone.ok === true && daNone.account === "USR-NOBODY" &&
+      daNone.accounts === 0 && daNone.markets === 0 &&
+      daNone.rows.length === 0 && daNone.queuedDigests.length === 0 &&
+      daNone.counts.accounts === 0 && daNone.counts.markets === 0 &&
+      daNone.counts.queued === 0 && daNone.counts.fresh === 0 &&
+      daLong.ok === true && daLong.account.length === 80 &&
+      daCsv.charCodeAt(0) === 0xFEFF &&
+      daCsv.indexOf("\uFEFFday,account,country,path,reasons,queuedAt") === 0 &&
+      daCsvLines.length === 2 &&
+      daCsvLines[1].indexOf("2026-04-12,USR-A,DE,export,") === 0 &&
+      daCsv.indexOf("USR-B") === -1 &&
+      daText.indexOf("@") === -1 && daText.indexOf("REQ-") === -1 &&
+      daText.indexOf("REQ-DA1") === -1 && daCsv.indexOf("@") === -1 &&
+      daCsv.indexOf("REQ-") === -1,
+      JSON.stringify([daFiltered, daNone.counts, daLong.account.length]).slice(0, 240));
+  } catch (err) {
+    ok("the daily digest account filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

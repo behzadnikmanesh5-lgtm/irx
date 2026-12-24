@@ -1397,6 +1397,7 @@
     wlDailyMarkets: "Markets and reasons", wlDailyQueued: "Queued at",
     wlDailyNone: "No daily digest is queued yet.",
     wlDailyCsv: "Download the daily CSV",
+    wlDailyAccountFilter: "Account filter (USR-…)",
     wlArchiveTitle: "Removed market archive",
     wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account; only the owner restores a row to the watch list. Narrow by account, country, trade path, search text or by from and to days; the CSV is the same filter.",
     wlArchiveAccount: "Account filter (USR-…)",
@@ -1594,6 +1595,7 @@
     wlDailyMarkets: "بازارها و دلیل هر کدام", wlDailyQueued: "زمان صف‌شدن",
     wlDailyNone: "هنوز هیچ خلاصهٔ روزانه‌ای در صف نیست.",
     wlDailyCsv: "دریافت CSV روزانه",
+    wlDailyAccountFilter: "صافی حساب (USR-…)",
     wlArchiveTitle: "بایگانی بازارهای برداشته‌شده",
     wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب؛ مالک می‌تواند ردیفی را به فهرست برگرداند. با حساب، کشور، مسیر تجاری، متن جست‌وجو یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
     wlArchiveAccount: "صافی حساب (USR-…)",
@@ -7906,6 +7908,20 @@
       "</tbody></table></div>";
   }
 
+  /* The daily digest as the panel asks for it: GET /api/watch-daily with the
+     account the field holds (only when one is typed) and the same filter on
+     the CSV file. The server decides the account and the day; the page shows
+     the rows it answered. */
+  function wnAccountQuery(first) {
+    var account = ledgerValue("wnAccountIn");
+    if (!account) return "";
+    return (first || "?") + "account=" + encodeURIComponent(account);
+  }
+
+  function wnDailyUrl() {
+    return "/api/watch-daily" + wnAccountQuery("?");
+  }
+
   /* The daily digests queued in the outbox: day, account, that day's markets
      with the reason of each and the time queued — what GET /api/watch-daily
      answered; the page prints it and decides no rule. */
@@ -8121,13 +8137,15 @@
       "<p class='mut'>" + esc(t("wlDigestHint")) + "</p>" +
       roomNote("watchDigest") +
       "<div id='wlDigestOut'>" + wlDigestOut() + "</div>" +
-      "<div class='head'><h2>" + esc(t("wlDailyTitle")) +
-      "</h2>" + roomLoadButton("wn-load", "wlDailyLoad") +
+      "<div class='head'><h2>" + esc(t("wlDailyTitle")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("wlDailyHint")) + "</p>" +
+      "<form id='wnFilterForm' class='calcgrid'>" +
+      roomField("wnAccountIn", "wlDailyAccountFilter", " placeholder='USR-…'") +
+      "<div class='actions'>" + roomLoadButton("wn-load", "wlDailyLoad") +
       "<button class='btn' type='button' data-room-act='wn-queue'>" +
       esc(t("wlDailyQueue")) + "</button>" +
       "<button class='btn' type='button' data-wndcsv='1'>" +
-      esc(t("wlDailyCsv")) + "</button></div>" +
-      "<p class='mut'>" + esc(t("wlDailyHint")) + "</p>" +
+      esc(t("wlDailyCsv")) + "</button></div></form>" +
       roomNote("watchDaily") +
       "<div id='wlDailyOut'>" + wlDailyOut() + "</div>" +
       "<div class='head'><h2>" + esc(t("wlArchiveTitle")) + "</h2></div>" +
@@ -8537,9 +8555,9 @@
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
     if (act === "wd-load") { roomLoad("watchDigest", "/api/watch-digest"); return; }
-    if (act === "wn-load") { roomLoad("watchDaily", "/api/watch-daily"); return; }
+    if (act === "wn-load") { roomLoad("watchDaily", wnDailyUrl()); return; }
     if (act === "wn-queue") {
-      roomSend("watchDaily", "/api/watch-daily", {}, "/api/watch-daily");
+      roomSend("watchDaily", "/api/watch-daily", {}, wnDailyUrl());
       return;
     }
     if (act === "wl-gaps") { roomLoad("watchlist", "/api/watchlist?gaps=new"); return; }
@@ -10189,7 +10207,7 @@
       /* The daily digest CSV is the queued WATCHDAY rows from the same
          reading, read from the server with format=csv; the server keeps the
          rule. */
-      fetch("/api/watch-daily?format=csv", { headers: { "x-irx-csrf": "1" } })
+      fetch("/api/watch-daily?format=csv" + wnAccountQuery("&"), { headers: { "x-irx-csrf": "1" } })
         .then(function (res) {
           if (!res.ok) return res.json().then(function (data) {
             throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
