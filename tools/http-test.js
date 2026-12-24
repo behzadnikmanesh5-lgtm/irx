@@ -3548,6 +3548,68 @@ async function collectionLedgerTest() {
         waFilterComboBody.count, waFilterBadCountry.status,
         waFilterBadPath.status]).slice(0, 240));
 
+    const waQHay = function (one) {
+      return one ? (String(one.note || "") + " " + one.country + " " +
+        one.path).toLowerCase() : "";
+    };
+    const waQExpected = waRows.filter(function (one) {
+      return one && waFilterDay(one.removedAt) === waToday &&
+        waQHay(one).indexOf("note") >= 0;
+    });
+    const waQGet = await askC("/api/watch-archive?q=%20NOTE%20&from=" +
+      waToday + "&to=" + waToday, { headers: { cookie: cookie } });
+    const waQBody = dsvBody(waQGet) || {};
+    const waQComboExpected = waRows.filter(function (one) {
+      return one && one.account === waAccount && one.country === "DE" &&
+        one.path === "import" && waFilterDay(one.removedAt) === waToday &&
+        waQHay(one).indexOf("archive") >= 0;
+    });
+    const waQCombo = await askC("/api/watch-archive?q=archive&account=" +
+      encodeURIComponent(waAccount) + "&country=DE&path=import&from=" +
+      waToday + "&to=" + waToday, { headers: { cookie: cookie } });
+    const waQComboBody = dsvBody(waQCombo) || {};
+    const waQCsv = await askC("/api/watch-archive?format=csv&q=archive" +
+      "&account=" + encodeURIComponent(waAccount) +
+      "&country=DE&path=import&from=" + waToday + "&to=" + waToday,
+      { headers: { cookie: cookie } });
+    const waQCsvLines = waQCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const waQBad = await askC("/api/watch-archive?q=" + "x".repeat(61),
+      { headers: { cookie: cookie } });
+    const waQBadBody = dsvBody(waQBad) || {};
+    ok("the watch archive search matches the note, country and path without case over HTTP, works with account, country, path and days and the CSV, trims the text and refuses more than sixty characters with 400",
+      waQGet.status === 200 && waQBody.ok === true && waQBody.q === "note" &&
+      waQBody.from === waToday && waQBody.to === waToday &&
+      waQExpected.length >= 1 && waQBody.count === waQExpected.length &&
+      (waQBody.rows || []).length === waQExpected.length &&
+      (waQBody.rows || []).every(function (one) {
+        return one && waQHay(one).indexOf("note") >= 0;
+      }) &&
+      waQCombo.status === 200 && waQComboBody.ok === true &&
+      waQComboBody.q === "archive" && waQComboBody.account === waAccount &&
+      waQComboBody.country === "DE" && waQComboBody.path === "import" &&
+      waQComboExpected.length >= 1 &&
+      waQComboBody.count === waQComboExpected.length &&
+      (waQComboBody.rows || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import" &&
+          waQHay(one).indexOf("archive") >= 0;
+      }) &&
+      waQCsv.status === 200 &&
+      String(waQCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(waQCsv.headers.get("x-irx-rows") || "") ===
+        String(waQComboExpected.length) &&
+      waQCsv.text.indexOf("country,path,note,removedAt,reason,account") === 0 &&
+      waQCsvLines.length === waQComboExpected.length + 1 &&
+      waQCsvLines.slice(1).every(function (line) {
+        return line.indexOf("DE,import,") === 0 &&
+          line.indexOf("archive note, one") >= 0;
+      }) &&
+      waQBad.status === 400 && waQBadBody.ok === false &&
+      String(waQBadBody.error || "").indexOf("60") >= 0,
+      JSON.stringify([waQBody.count, waQExpected.length,
+        waQComboBody.count, waQBad.status]).slice(0, 240));
+
     /* ---- restoring one archived watched market over HTTP: the owner names
        the archive row by its removal time, country and path; the market comes
        back with the note and account of that row and a fresh previous reading,

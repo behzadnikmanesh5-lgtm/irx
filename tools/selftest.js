@@ -16117,6 +16117,95 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 118: the search text of the watch archive — GET
+   /api/watch-archive accepts q (trimmed to sixty characters, a longer one is
+   400) matched without case in the note, country and path, works with
+   account, country, path, from/to and the CSV of the archive, and the archive
+   panel has the search input beside the other filters ---- */
+(async function () {
+  let stage = "the watch archive search rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const aqFs = require("fs");
+    const aqPathLib = require("path");
+    const aqRead = function (name) {
+      return aqFs.readFileSync(aqPathLib.join(__dirname, "..", name), "utf8");
+    };
+    const aqMod = aqRead("server/watchlist.js");
+    const aqIndex = aqRead("server/index.js");
+    const aqPage = aqRead("irx-command.html");
+    ok("the archive search is validated in the module and passed by the route, with its input in the archive form and both cultures",
+      aqMod.indexOf("the search of the watch archive is at most 60 characters") > 0 &&
+      aqMod.indexOf("text(one.note, NOTE_MAX) + \" \" + one.country + \" \" + one.path") > 0 &&
+      aqIndex.indexOf('q: String(url.searchParams.get("q") || "").trim(),') > 0 &&
+      aqPage.indexOf('roomField("wlArchiveSearchIn"') > 0 &&
+      aqPage.indexOf('var q = ledgerValue("wlArchiveSearchIn");') > 0 &&
+      aqPage.indexOf('parts.push("q=" + encodeURIComponent(q))') > 0 &&
+      (aqPage.match(/wlArchiveSearch:/g) || []).length === 2,
+      JSON.stringify([aqMod.indexOf("the search of the watch archive"),
+        aqPage.indexOf("wlArchiveSearchIn")]).slice(0, 200));
+
+    wl.forget();
+    const aqOwner = { role: "owner", id: "USR-OWNER" };
+    const aqDay = wl.dayOf(Date.now());
+    const aqNow = Date.now();
+    await wl.archivePush([
+      { country: "DE", path: "import", note: "Searchable Note One",
+        by: "USR-OWNER", removedAt: aqNow, reason: "q r1" },
+      { country: "FR", path: "export", note: "another record",
+        by: "USR-OWNER", removedAt: aqNow, reason: "q r2" },
+      { country: "AE", path: "service", note: "searchable note two",
+        by: "USR-OTHER", removedAt: aqNow, reason: "q r3" }
+    ]);
+    const aqNote = await wl.archiveRead({ q: "searchable note" }, aqOwner);
+    const aqImport = await wl.archiveRead({ q: "IMPORT" }, aqOwner);
+    const aqAe = await wl.archiveRead({ q: " AE " }, aqOwner);
+    const aqTrim = await wl.archiveRead({ q: "  NOTE  " }, aqOwner);
+    const aqCombo = await wl.archiveRead({ q: "searchable",
+      account: "USR-OTHER", country: "AE", path: "service",
+      from: aqDay, to: aqDay }, aqOwner);
+    const aqCsv = wl.archiveCsv(aqCombo);
+    const aqCsvLines = aqCsv.split("\n").filter(function (one) {
+      return one.length > 0;
+    });
+    const aqBad = await wl.archiveRead({ q: "x".repeat(61) }, aqOwner);
+    const aqSixty = await wl.archiveRead({ q: "x".repeat(60) }, aqOwner);
+    ok("the archive search matches the note, country and path without case, works with account, country, path and days and the CSV, trims the text and refuses more than sixty characters with 400",
+      aqNote.ok === true && aqNote.q === "searchable note" &&
+      aqNote.count === 2 && aqNote.rows.length === 2 &&
+      aqNote.rows.every(function (one) {
+        return one && ((one.note + " " + one.country + " " + one.path)
+          .toLowerCase().indexOf("searchable note") >= 0);
+      }) &&
+      aqImport.ok === true && aqImport.count === 1 &&
+      aqImport.rows[0] && aqImport.rows[0].country === "DE" &&
+      aqImport.rows[0].path === "import" &&
+      aqAe.ok === true && aqAe.q === "ae" && aqAe.count === 1 &&
+      aqAe.rows[0] && aqAe.rows[0].country === "AE" &&
+      aqTrim.ok === true && aqTrim.q === "note" && aqTrim.count === 2 &&
+      aqCombo.ok === true && aqCombo.q === "searchable" &&
+      aqCombo.account === "USR-OTHER" && aqCombo.country === "AE" &&
+      aqCombo.path === "service" && aqCombo.from === aqDay &&
+      aqCombo.to === aqDay && aqCombo.count === 1 &&
+      aqCombo.rows[0] && aqCombo.rows[0].note === "searchable note two" &&
+      aqCsv.charCodeAt(0) === 0xFEFF &&
+      aqCsv.indexOf("\uFEFFcountry,path,note,removedAt,reason,account") === 0 &&
+      aqCsvLines.length === 2 &&
+      aqCsvLines[1].indexOf("AE,service,searchable note two,") === 0 &&
+      aqCsv.indexOf("Searchable Note One") === -1 &&
+      aqCsv.indexOf("another record") === -1 &&
+      aqBad.ok === false && aqBad.status === 400 &&
+      String(aqBad.error || "").indexOf("60") >= 0 &&
+      aqSixty.ok === true && aqSixty.q.length === 60 && aqSixty.count === 0,
+      JSON.stringify([aqNote.count, aqImport.count, aqAe.count,
+        aqCombo.count, aqBad.status]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch archive search rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

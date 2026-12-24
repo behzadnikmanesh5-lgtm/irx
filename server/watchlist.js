@@ -88,9 +88,9 @@
      removal and the reason; the newest two hundred snapshots are kept under
      `irx:watcharchive` in the `meta` table and read back after a restart;
      only the owner reads the archive, with filters by account, country, trade
-     path and a range of days, as rows or as a CSV with the header
-     `country,path,note,removedAt,reason,account`, an invalid range, country
-     or path is 400, and a scoped account is 403;
+     path, text search and a range of days, as rows or as a CSV with the header
+     `country,path,note,removedAt,reason,account`, an invalid range, country,
+     path or search is 400, and a scoped account is 403;
    - the owner brings one archived market back with the `restore` action:
      the row is named by its removal time, country and path; a row that is
      not in the archive is 404, a market already on the list is 409 and an
@@ -606,9 +606,11 @@ async function archivePush(snapshots) {
 }
 
 /* The archive as the owner reads it: only the owner, optionally narrowed to
-   one account, one country of two letters, one trade path, and a span of
-   removal days (each a real day, YYYY-MM-DD, and the end not before the start;
-   any invalid value is 400), newest first and with no contact in the rows. */
+   one account, one country of two letters, one trade path, a search text of
+   at most sixty characters matched without case in the note, country and path,
+   and a span of removal days (each a real day, YYYY-MM-DD, and the end not
+   before the start; any invalid value is 400), newest first and with no
+   contact in the rows. */
 async function archiveRead(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -630,6 +632,11 @@ async function archiveRead(input, who) {
   if (path && PATHS.indexOf(path) === -1) {
     return { ok: false, status: 400,
       error: "the path filter is one of: " + PATHS.join(", ") };
+  }
+  const q = lower(body.q, 61);
+  if (q.length > 60) {
+    return { ok: false, status: 400,
+      error: "the search of the watch archive is at most 60 characters" };
   }
   const fromRaw = text(body.from, 10);
   const from = fromRaw ? realDay(fromRaw) : "";
@@ -654,10 +661,12 @@ async function archiveRead(input, who) {
     const day = dayOf(one.removedAt);
     if (from && day < from) return;
     if (to && day > to) return;
+    if (q && (text(one.note, NOTE_MAX) + " " + one.country + " " + one.path)
+      .toLowerCase().indexOf(q) === -1) return;
     kept.push(archiveView(one));
   });
   return { ok: true, storage: mode(), account: account, country: country,
-    path: path, from: from, to: to, count: kept.length, rows: kept,
+    path: path, q: q, from: from, to: to, count: kept.length, rows: kept,
     note: ARCHIVE_NOTE };
 }
 
