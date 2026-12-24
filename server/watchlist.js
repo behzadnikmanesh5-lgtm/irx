@@ -74,6 +74,14 @@
      fresh one takes its place with its previous reading and a `watch.add`
      audit, in one chain: the place of the cap is freed by the removal, so
      at the cap the replacement fits, and both answer one ok;
+   - every market taken off — by `remove`, `clear` or `replace` — is kept as
+     a snapshot in the archive: its country, path, note, by, the time of the
+     removal and the reason; the newest two hundred snapshots are kept under
+     `irx:watcharchive` in the `meta` table and read back after a restart;
+     only the owner reads the archive, with filters by account and a range
+     of days, as rows or as a CSV with the header
+     `country,path,note,removedAt,reason,account`, an invalid range is 400,
+     and a scoped account is 403;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -110,6 +118,14 @@ const KEEP = 200;
 const ACCOUNT_CAP = 50;
 const CAP_NEAR = 40;
 const CAP_KEY_PREFIX = "WATCHCAP:";
+const ARCHIVE_KEY = "irx:watcharchive";
+const ARCHIVE_KEEP = 200;
+const ARCHIVE_CSV_HEAD = ["country", "path", "note", "removedAt", "reason", "account"];
+const ARCHIVE_NOTE = "the archive of removed watched markets: each market taken off " +
+  "the watch list — by remove, clear or replace — is kept as a snapshot with its " +
+  "country, path, note, account, the time of the removal and the reason; the " +
+  "newest two hundred snapshots are kept and read back from meta after a restart, " +
+  "and only the owner reads the archive";
 const REASON_MIN = 2;
 const HISTORY = 10;
 const NOTE_MAX = 300;
@@ -126,6 +142,7 @@ const NOTE = "the local market watch list: a country and a trade path on the " +
 let pool = null;
 const watches = new Map();
 const claims = new Set();
+let archiveCache = [];
 
 function mode() {
   return pool ? "postgres" : "memory";
@@ -167,6 +184,7 @@ async function attach(connection) {
   pool = connection || null;
   watches.clear();
   claims.clear();
+  archiveCache = [];
 }
 
 /* With a database every read and every write goes to `meta`, not to the one
@@ -482,6 +500,139 @@ function capPlanFor(all, accountId, at, queuedRows) {
     used: cap.used, left: cap.left };
   return { key: key, day: day, accountId: who, used: cap.used, left: cap.left,
     alert: capAlertOf(piece), outbox: capOutboxOf(piece, stamp) };
+}
+
+/* A day is a real calendar day written YYYY-MM-DD, compared on the UTC clock
+   in every mode. */
+function realDay(value) {
+  const day = text(value, 10);
+  if (!day) return "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return "";
+  const made = new Date(day + "T00:00:00.000Z");
+  if (isNaN(made.getTime()) || made.toISOString().slice(0, 10) !== day) return "";
+  return day;
+}
+
+/* One snapshot of a removed market: its country, path, note, the account that
+   put it on the list (by), the time of the removal and its reason. */
+function archiveSnap(record, reason, at) {
+  return { country: upper(record && record.country, 60),
+    path: lower(record && record.path, 20),
+    note: text(record && record.note, NOTE_MAX),
+    by: text(record && record.by, 80) || "owner",
+    removedAt: Number(at) || nowMs(), reason: text(reason, 300) };
+}
+
+/* One row of the archive as it is kept in meta, read back after a restart:
+   a value this file did not write, or one with no market or time, is left
+   alone. */
+function archiveRowOf(one) {
+  if (!one || typeof one !== "object") return null;
+  const country = upper(one.country, 60);
+  const path = lower(one.path, 20);
+  const removedAt = Number(one.removedAt) || 0;
+  if (!country || !path || !removedAt) return null;
+  return { country: country, path: path, note: text(one.note, NOTE_MAX),
+    by: text(one.by !== undefined ? one.by : one.account, 80) || "owner",
+    removedAt: removedAt, reason: text(one.reason, 300) };
+}
+
+/* One row of the archive as the owner reads it: the country, the path, the
+   note, the time of the removal, the reason and the account. */
+function archiveView(one) {
+  return { country: one.country, path: one.path, note: one.note,
+    removedAt: one.removedAt, reason: one.reason, account: one.by || "owner" };
+}
+
+/* The archive is one JSON list under `irx:watcharchive` in the meta table, so
+   it is read back from the same place after a restart. In memory mode the
+   list is kept in this process, and forget() clears it. */
+async function archiveLoad() {
+  if (!pool) return archiveCache.slice();
+  try {
+    const rows = await db.readMeta(pool, ARCHIVE_KEY);
+    const found = rows.filter(function (row) { return row.key === ARCHIVE_KEY; })[0];
+    if (!found) { archiveCache = []; return []; }
+    let parsed = null;
+    try { parsed = JSON.parse(String(found.value || "")); } catch (err) { parsed = null; }
+    const list = (Array.isArray(parsed) ? parsed : []).map(archiveRowOf)
+      .filter(Boolean).slice(0, ARCHIVE_KEEP);
+    archiveCache = list;
+    return list.slice();
+  } catch (err) {
+    console.error("[irx] the watch archive could not be read:", err.message);
+    return archiveCache.slice();
+  }
+}
+
+/* Adds snapshots in front of the archive (newest first) and keeps the newest
+   two hundred; on PostgreSQL the whole list is written to meta. */
+async function archivePush(snapshots) {
+  const fresh = (Array.isArray(snapshots) ? snapshots : []).map(archiveRowOf)
+    .filter(Boolean);
+  if (!fresh.length) return [];
+  const current = await archiveLoad();
+  const next = fresh.concat(current).slice(0, ARCHIVE_KEEP);
+  if (pool) await db.writeMeta(pool, ARCHIVE_KEY, JSON.stringify(next));
+  archiveCache = next.slice();
+  return next;
+}
+
+/* The archive as the owner reads it: only the owner, optionally narrowed to
+   one account and a span of removal days (each a real day, YYYY-MM-DD, and
+   the end not before the start; a day that is not one is 400), newest first
+   and with no contact in the rows. */
+async function archiveRead(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the watch archive" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner reads the watch archive" };
+  }
+  const account = text(body.account, 80);
+  const fromRaw = text(body.from, 10);
+  const from = fromRaw ? realDay(fromRaw) : "";
+  if (fromRaw && !from) {
+    return { ok: false, status: 400, error: "from is a real day, YYYY-MM-DD" };
+  }
+  const toRaw = text(body.to, 10);
+  const to = toRaw ? realDay(toRaw) : "";
+  if (toRaw && !to) {
+    return { ok: false, status: 400, error: "to is a real day, YYYY-MM-DD" };
+  }
+  if (from && to && from > to) {
+    return { ok: false, status: 400,
+      error: "the period starts before it ends: from is after to" };
+  }
+  const all = await archiveLoad();
+  const kept = [];
+  all.forEach(function (one) {
+    if (account && one.by !== account) return;
+    const day = dayOf(one.removedAt);
+    if (from && day < from) return;
+    if (to && day > to) return;
+    kept.push(archiveView(one));
+  });
+  return { ok: true, storage: mode(), account: account, from: from, to: to,
+    count: kept.length, rows: kept, note: ARCHIVE_NOTE };
+}
+
+/* The archive as a CSV: the header `country,path,note,removedAt,reason,account`
+   and one line per snapshot, defused so a spreadsheet reads it as words and
+   numbers and never as a program. */
+function archiveCsv(report) {
+  const out = [ARCHIVE_CSV_HEAD.slice()];
+  (report && Array.isArray(report.rows) ? report.rows : []).forEach(function (one) {
+    out.push([one.country || "", one.path || "", one.note || "",
+      String(Number(one.removedAt) || 0), one.reason || "", one.account || ""]);
+  });
+  return "\uFEFF" + out.map(function (row) {
+    return row.map(cell).join(",");
+  }).join("\n") + "\n";
 }
 
 /* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
@@ -875,6 +1026,8 @@ async function remove(input, who) {
   const id = text(body.id, 120);
   const current = await load(id);
   if (!current) return { ok: false, status: 404, error: "unknown watch: " + id };
+  const at = nowMs();
+  const snapshot = archiveSnap(current, reason, at);
   watches.delete(current.id);
   const audit = [entry("watch.remove", current, actor, {
     before: { country: current.country, path: current.path, by: current.by || "",
@@ -885,6 +1038,7 @@ async function remove(input, who) {
     await db.deleteMeta(pool, PREFIX + current.id);
     await db.appendAudit(pool, audit);
   }
+  await archivePush([snapshot]);
   return { ok: true, id: current.id, reason: reason, storage: mode(), audit: audit };
 }
 
@@ -946,6 +1100,7 @@ async function replace(input, who, sources) {
   });
   if (countOf(remaining, actor.id) >= ACCOUNT_CAP) return capError("add");
   const at = nowMs();
+  const snapshot = archiveSnap(current, reason, at);
   const reading = baseline(sources, country, path, at);
   const record = { id: idOf("WCH"), country: country, path: path,
     by: text(actor.id, 80) || "owner", created: at, updated: at,
@@ -967,6 +1122,7 @@ async function replace(input, who, sources) {
     await db.swapMetaAudited(pool, PREFIX + current.id, PREFIX + record.id,
       JSON.stringify(record), audit);
   }
+  await archivePush([snapshot]);
   const capPlan = capPlanFor(remaining.concat([record]), record.by, at,
     sources && sources.outbox);
   const out = { ok: true, removed: view(current), watch: view(record),
@@ -1012,9 +1168,12 @@ async function clear(input, who) {
   }
   const ids = [];
   const audit = [];
+  const at = nowMs();
+  const snapshots = [];
   for (const current of targets) {
     watches.delete(current.id);
     ids.push(current.id);
+    snapshots.push(archiveSnap(current, reason, at));
     audit.push(entry("watch.remove", current, actor, {
       before: { country: current.country, path: current.path, by: current.by || "",
         created: current.created || 0 },
@@ -1027,6 +1186,7 @@ async function clear(input, who) {
     }
     await db.appendAudit(pool, audit);
   }
+  await archivePush(snapshots);
   return { ok: true, accountId: accountId, removed: ids.length, ids: ids,
     reason: reason, storage: mode(), audit: audit };
 }
@@ -1142,6 +1302,7 @@ async function reading(input, who, sources) {
 function forget() {
   watches.clear();
   claims.clear();
+  archiveCache = [];
 }
 
 module.exports = {
@@ -1153,6 +1314,9 @@ module.exports = {
   ACCOUNT_CAP: ACCOUNT_CAP,
   CAP_NEAR: CAP_NEAR,
   CAP_KEY_PREFIX: CAP_KEY_PREFIX,
+  ARCHIVE_KEY: ARCHIVE_KEY,
+  ARCHIVE_KEEP: ARCHIVE_KEEP,
+  ARCHIVE_CSV_HEAD: ARCHIVE_CSV_HEAD,
   capOf: capOf,
   capKeyOf: capKeyOf,
   capRefOf: capRefOf,
@@ -1181,6 +1345,14 @@ module.exports = {
   historyOf: historyOf,
   pushHistory: pushHistory,
   dayOf: dayOf,
+  realDay: realDay,
+  archiveSnap: archiveSnap,
+  archiveRowOf: archiveRowOf,
+  archiveView: archiveView,
+  archiveLoad: archiveLoad,
+  archivePush: archivePush,
+  archiveRead: archiveRead,
+  archiveCsv: archiveCsv,
   keyOf: keyOf,
   refOf: refOf,
   wordsFor: wordsFor,

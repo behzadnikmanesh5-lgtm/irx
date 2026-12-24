@@ -2056,7 +2056,10 @@ async function repGapAlertsRun(input) {
    replacement that brings an account's watched markets to forty or more
    queues one internal alert and one outbox row for that account with the
    count used and the places left, once for each account on each day; nothing
-   is sent, and the rows wait in the outbox for the relay. ---- */
+   is sent, and the rows wait in the outbox for the relay. Every market taken
+   off by remove, clear or replace leaves a snapshot in the archive kept in
+   meta, read back after a restart; only the owner reads it, filtered by the
+   account and a range of days, as rows or a CSV. ---- */
 async function watchSources() {
   const snap = snapshot();
   const registry = await parties.list({ role: "system" });
@@ -2147,7 +2150,10 @@ async function watchAdd(input) {
 
 async function watchRemove(input) {
   const body = input && typeof input === "object" ? input : {};
-  return watchDone(await watchlist.remove(body, body.who || body));
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    return watchDone(await watchlist.remove(body, who));
+  });
 }
 
 /* The owner takes every market one account put on the watch list off at
@@ -2155,7 +2161,10 @@ async function watchRemove(input) {
    with its watch.remove audit line, and the account's cap places freed. */
 async function watchClear(input) {
   const body = input && typeof input === "object" ? input : {};
-  return watchDone(await watchlist.clear(body, body.who || body));
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    return watchDone(await watchlist.clear(body, who));
+  });
 }
 
 /* The owner replaces one watched market with a fresh one in a single action:
@@ -2252,6 +2261,14 @@ async function watchReading(input) {
       alerts: (change.result && change.result.alerts) || [],
       audit: (read.audit || []).concat((change.result && change.result.audit) || []) });
   });
+}
+
+/* ---- the archive of removed watched markets: the snapshots kept by
+   server/watchlist.js under `irx:watcharchive` in meta, read back after a
+   restart; only the owner reads it, filtered by account and days. ---- */
+async function watchArchiveRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return watchlist.archiveRead(body, body.who || body);
 }
 
 /* ---- the periodic watch summary (server/watchsummary.js): a reading of every
@@ -3964,6 +3981,7 @@ module.exports = {
   watchNote: guarded(watchNote),
   watchImport: guarded(watchImport),
   watchReading: guarded(watchReading),
+  watchArchiveRead: watchArchiveRead,
   watchSummaryRead: watchSummaryRead,
   watchDigestRead: watchDigestRead,
   watchDigestRun: guarded(watchDigestRun),

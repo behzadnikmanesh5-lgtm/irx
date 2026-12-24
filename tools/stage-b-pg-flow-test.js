@@ -1456,6 +1456,47 @@ async function main() {
       body: JSON.stringify({ action: "note", id: pgR89WatchId,
         note: "Demand grows after the harvest" }) });
 
+    /* The archive of a removed market is written before the restart too: a
+       market put on, noted and taken off leaves its snapshot in the meta row
+       `irx:watcharchive`, which is read back from the database after the
+       restart. */
+    const pgR106PreHeaders = Object.assign({}, headers(owner.cookie),
+      { "x-forwarded-for": "198.51.100.82" });
+    const pgR106Add = await ask(port1, "/api/watchlist", { method: "POST",
+      headers: pgR106PreHeaders,
+      body: JSON.stringify({ action: "add", country: "XW", path: "domestic" }) });
+    const pgR106Id = String((pgR106Add.body && pgR106Add.body.watch &&
+      pgR106Add.body.watch.id) || "");
+    const pgR106Note = await ask(port1, "/api/watchlist", { method: "POST",
+      headers: pgR106PreHeaders,
+      body: JSON.stringify({ action: "note", id: pgR106Id,
+        note: "kept in the archive across the restart" }) });
+    const pgR106Remove = await ask(port1, "/api/watchlist", { method: "POST",
+      headers: pgR106PreHeaders,
+      body: JSON.stringify({ action: "remove", id: pgR106Id,
+        reason: "the archive before the restart" }) });
+    const pgR106MetaBefore = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgR106SnapsBefore = [];
+    try {
+      const parsedBefore = JSON.parse(String((pgR106MetaBefore.rows[0] || {}).value || ""));
+      if (Array.isArray(parsedBefore)) pgR106SnapsBefore = parsedBefore;
+    } catch (err) { pgR106SnapsBefore = []; }
+    const pgR106Before = pgR106SnapsBefore.filter(function (one) {
+      return one && one.country === "XW" && one.path === "domestic";
+    })[0] || null;
+    ok("pg-flow: a market removed before the restart leaves its snapshot with its note and reason in the archive meta row",
+      pgR106Add.status === 200 && pgR106Id.indexOf("WCH-") === 0 &&
+      pgR106Note.status === 200 && pgR106Remove.status === 200 &&
+      pgR106Remove.body && pgR106Remove.body.ok === true &&
+      Boolean(pgR106Before) &&
+      pgR106Before.note === "kept in the archive across the restart" &&
+      pgR106Before.by === "USR-OWNER" &&
+      pgR106Before.reason === "the archive before the restart" &&
+      Number(pgR106Before.removedAt) > 0,
+      JSON.stringify([pgR106Add.status, pgR106Remove.status,
+        pgR106Before]).slice(0, 240));
+
     /* ---- 11. A real restart: the process ends and starts again on the same database ---- */
     await stopServer(server1);
     server1 = null;
@@ -4085,6 +4126,188 @@ async function main() {
       JSON.stringify([pgR105Clean.body && pgR105Clean.body.removed,
         pgR105EmptyMeta.rows[0].n,
         pgR105OutAfter.rows[0].n]).slice(0, 200));
+
+    /* ---- 12k12. The archive of removed watched markets after the restart:
+       each market taken off — remove, clear or replace — is a snapshot in the
+       meta row `irx:watcharchive`, read back from the database after the
+       restart; only the owner reads it, filtered by account and a range of
+       days, as rows or a CSV, with an invalid range 400 and a scoped account
+       403 ---- */
+    const pgR106Day = new Date().toISOString().slice(0, 10);
+    const pgR106Base = await ask(port2, "/api/watch-archive",
+      { headers: { cookie: owner2.cookie } });
+    const pgR106BaseBody = pgR106Base.body || {};
+    const pgR106Reborn = (pgR106BaseBody.rows || []).filter(function (one) {
+      return one && one.country === "XW" && one.path === "domestic" &&
+        one.reason === "the archive before the restart";
+    })[0] || null;
+    const pgR106Headers = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.83" });
+    const pgR106AddA = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "add", country: "YA", path: "domestic" }) });
+    const pgR106IdA = String((pgR106AddA.body && pgR106AddA.body.watch &&
+      pgR106AddA.body.watch.id) || "");
+    const pgR106NoteA = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "note", id: pgR106IdA,
+        note: "the archive clear note" }) });
+    const pgR106AddB = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "add", country: "YB", path: "export" }) });
+    const pgR106Clear = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-OWNER",
+        reason: "the archive clear after the restart" }) });
+    const pgR106AddC = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "add", country: "YC", path: "import" }) });
+    const pgR106IdC = String((pgR106AddC.body && pgR106AddC.body.watch &&
+      pgR106AddC.body.watch.id) || "");
+    const pgR106NoteC = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "note", id: pgR106IdC,
+        note: "the archive replace note" }) });
+    const pgR106Replace = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "replace", id: pgR106IdC, country: "YD",
+        path: "service", reason: "the archive replace after the restart" }) });
+    const pgR106ReplaceId = String((pgR106Replace.body && pgR106Replace.body.watch &&
+      pgR106Replace.body.watch.id) || "");
+    const pgR106Clean = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR106Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-OWNER",
+        reason: "the archive check on PostgreSQL is done" }) });
+    const pgR106Meta = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgR106Snaps = [];
+    try {
+      const parsed = JSON.parse(String((pgR106Meta.rows[0] || {}).value || ""));
+      if (Array.isArray(parsed)) pgR106Snaps = parsed;
+    } catch (err) { pgR106Snaps = []; }
+    const pgR106Find = function (reason) {
+      return pgR106Snaps.filter(function (one) {
+        return one && one.reason === reason;
+      });
+    };
+    const pgR106ClearSnaps = pgR106Find("the archive clear after the restart");
+    const pgR106ReplaceSnap =
+      pgR106Find("the archive replace after the restart")[0] || null;
+    const pgR106CleanSnaps = pgR106Find("the archive check on PostgreSQL is done");
+    const pgR106After = await ask(port2, "/api/watch-archive",
+      { headers: { cookie: owner2.cookie } });
+    const pgR106AfterBody = pgR106After.body || {};
+    const pgR106RebornAfter = (pgR106AfterBody.rows || []).filter(function (one) {
+      return one && one.country === "XW" && one.path === "domestic" &&
+        one.reason === "the archive before the restart";
+    })[0] || null;
+    const pgR106ReplaceOut = (pgR106AfterBody.rows || []).filter(function (one) {
+      return one && one.reason === "the archive replace after the restart";
+    })[0] || null;
+    const pgR106ClearOut = (pgR106AfterBody.rows || []).filter(function (one) {
+      return one && one.reason === "the archive clear after the restart";
+    });
+    const pgR106CleanOut = (pgR106AfterBody.rows || []).filter(function (one) {
+      return one && one.reason === "the archive check on PostgreSQL is done";
+    });
+    ok("pg-flow: after the restart the archive reads back from its meta row with the pre-restart snapshot and one for clear and replace, newest first and with no contact",
+      pgR106Base.status === 200 && pgR106BaseBody.ok === true &&
+      Boolean(pgR106Reborn) &&
+      pgR106Reborn.note === "kept in the archive across the restart" &&
+      pgR106Reborn.account === "USR-OWNER" &&
+      pgR106Reborn.reason === "the archive before the restart" &&
+      Number(pgR106Reborn.removedAt) > 0 &&
+      pgR106AddA.status === 200 && pgR106NoteA.status === 200 &&
+      pgR106AddB.status === 200 && pgR106Clear.status === 200 &&
+      pgR106Clear.body && pgR106Clear.body.removed === 2 &&
+      pgR106AddC.status === 200 && pgR106NoteC.status === 200 &&
+      pgR106Replace.status === 200 && pgR106ReplaceId.indexOf("WCH-") === 0 &&
+      pgR106Clean.status === 200 && pgR106Clean.body &&
+      pgR106Clean.body.removed === 1 &&
+      pgR106Meta.rows.length === 1 && Array.isArray(pgR106Snaps) &&
+      pgR106Snaps.length <= 200 &&
+      pgR106ClearSnaps.length === 2 &&
+      pgR106ClearSnaps.some(function (one) {
+        return one.country === "YA" && one.path === "domestic" &&
+          one.note === "the archive clear note" && one.by === "USR-OWNER";
+      }) &&
+      pgR106ClearSnaps.some(function (one) {
+        return one.country === "YB" && one.path === "export" &&
+          one.by === "USR-OWNER";
+      }) &&
+      Boolean(pgR106ReplaceSnap) && pgR106ReplaceSnap.country === "YC" &&
+      pgR106ReplaceSnap.path === "import" &&
+      pgR106ReplaceSnap.note === "the archive replace note" &&
+      pgR106ReplaceSnap.by === "USR-OWNER" &&
+      pgR106CleanSnaps.length === 1 &&
+      pgR106CleanSnaps[0].country === "YD" &&
+      pgR106CleanSnaps[0].path === "service" &&
+      pgR106After.status === 200 && pgR106AfterBody.ok === true &&
+      Boolean(pgR106RebornAfter) &&
+      pgR106RebornAfter.note === "kept in the archive across the restart" &&
+      Boolean(pgR106ReplaceOut) && pgR106ReplaceOut.country === "YC" &&
+      pgR106ReplaceOut.account === "USR-OWNER" &&
+      pgR106ClearOut.length === 2 && pgR106CleanOut.length === 1 &&
+      pgR106AfterBody.rows[0].reason === "the archive check on PostgreSQL is done" &&
+      (pgR106AfterBody.rows || []).every(function (one) {
+        return one && one.country && one.path && typeof one.note === "string" &&
+          typeof one.removedAt === "number" && typeof one.reason === "string" &&
+          one.account;
+      }) &&
+      JSON.stringify(pgR106AfterBody).indexOf("@") === -1,
+      JSON.stringify([pgR106Base.status, pgR106Clear.status,
+        pgR106Replace.status, pgR106Snaps.length,
+        pgR106After.status]).slice(0, 240));
+
+    const pgR106Account = await ask(port2, "/api/watch-archive?account=USR-NOBODY",
+      { headers: { cookie: owner2.cookie } });
+    const pgR106Range = await ask(port2, "/api/watch-archive?from=" + pgR106Day +
+      "&to=" + pgR106Day, { headers: { cookie: owner2.cookie } });
+    const pgR106Tomorrow =
+      new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const pgR106Yesterday =
+      new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const pgR106Future = await ask(port2, "/api/watch-archive?from=" + pgR106Tomorrow,
+      { headers: { cookie: owner2.cookie } });
+    const pgR106BadFrom = await ask(port2, "/api/watch-archive?from=2026-02-30&to=" +
+      pgR106Day, { headers: { cookie: owner2.cookie } });
+    const pgR106BadOrder = await ask(port2, "/api/watch-archive?from=" + pgR106Day +
+      "&to=" + pgR106Yesterday, { headers: { cookie: owner2.cookie } });
+    const pgR106Xml = await ask(port2, "/api/watch-archive?format=xml&from=" +
+      pgR106Day + "&to=" + pgR106Day, { headers: { cookie: owner2.cookie } });
+    const pgR106Anon = await ask(port2, "/api/watch-archive?from=" + pgR106Day +
+      "&to=" + pgR106Day);
+    const pgR106Sales = await ask(port2, "/api/watch-archive?from=" + pgR106Day +
+      "&to=" + pgR106Day,
+      { headers: { cookie: pgR88Account.cookie || "" } });
+    const pgR106Post = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: headers(owner2.cookie), body: JSON.stringify({}) });
+    const pgR106Csv = await ask(port2, "/api/watch-archive?format=csv&from=" +
+      pgR106Day + "&to=" + pgR106Day, { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the watch archive over HTTP filters by account and range, refuses an invalid range, a format it does not know, a scoped account or anonymous caller and another method, and its CSV is the same rows with the header",
+      pgR106Account.status === 200 && pgR106Account.body &&
+      pgR106Account.body.ok === true && pgR106Account.body.count === 0 &&
+      (pgR106Account.body.rows || []).length === 0 &&
+      pgR106Range.status === 200 && pgR106Range.body &&
+      pgR106Range.body.ok === true &&
+      pgR106Range.body.count === pgR106AfterBody.count &&
+      pgR106Range.body.from === pgR106Day && pgR106Range.body.to === pgR106Day &&
+      pgR106Future.status === 200 && pgR106Future.body &&
+      pgR106Future.body.count === 0 &&
+      pgR106BadFrom.status === 400 && pgR106BadOrder.status === 400 &&
+      pgR106Xml.status === 400 && pgR106Anon.status === 401 &&
+      pgR106Sales.status === 403 && pgR106Post.status === 405 &&
+      pgR106Csv.status === 200 &&
+      String(pgR106Csv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(pgR106Csv.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(pgR106Csv.headers.get("x-irx-rows") || "") ===
+        String(pgR106AfterBody.count) &&
+      pgR106Csv.text.indexOf("country,path,note,removedAt,reason,account") === 0 &&
+      pgR106Csv.text.indexOf("the archive clear after the restart") >= 0 &&
+      pgR106Csv.text.indexOf("the archive clear note") >= 0 &&
+      pgR106Csv.text.indexOf("@") === -1,
+      JSON.stringify([pgR106Account.status, pgR106Range.status,
+        pgR106BadFrom.status, pgR106Sales.status, pgR106Csv.status]).slice(0, 240));
 
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(

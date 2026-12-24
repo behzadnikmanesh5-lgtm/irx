@@ -3068,6 +3068,57 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the archive of removed watched markets (server/watchlist.js): every
+     market taken off the watch list — by remove, clear or replace — is a
+     snapshot kept in meta with its country, path, note, account, removal
+     time and reason; the newest two hundred are kept and read back after a
+     restart. Only the owner reads the archive; `account` narrows to one
+     account and `from`/`to` to a range of real days (an invalid range is
+     400, a scoped account 403), as JSON or a CSV with the header
+     country,path,note,removedAt,reason,account. ---- */
+  if (pathname === "/api/watch-archive") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const waFormat = url.searchParams.get("format") || "json";
+    if (waFormat !== "json" && waFormat !== "csv") {
+      sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+      return;
+    }
+    try {
+      const waRead = await store.watchArchiveRead({
+        account: String(url.searchParams.get("account") || "").trim(),
+        from: String(url.searchParams.get("from") || "").trim(),
+        to: String(url.searchParams.get("to") || "").trim(),
+        who: personOf(req)
+      });
+      if (waFormat === "json" || !waRead.ok) {
+        sendJSON(res, waRead.ok ? 200 : (waRead.status || 400), waRead);
+        return;
+      }
+      const waRules = require("./watchlist.js");
+      const waText = waRules.archiveCsv(waRead);
+      res.writeHead(200, {
+        "content-type": "text/csv; charset=utf-8",
+        "cache-control": "no-store",
+        "content-disposition": "attachment; filename=irx-watch-archive.csv",
+        "x-irx-rows": String(Array.isArray(waRead.rows) ? waRead.rows.length : 0),
+        "content-length": Buffer.byteLength(waText)
+      });
+      res.end(waText);
+    } catch (err) {
+      console.error("[irx] the watch archive could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the watch archive could not be read" });
+    }
+    return;
+  }
+
   /* ---- the periodic watch summary (server/watchsummary.js): a reading of
      every market on the local market watch list for a range of days — the
      cases of the range that ask there, the quantity they ask for, the

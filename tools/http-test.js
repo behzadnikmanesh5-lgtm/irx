@@ -2975,6 +2975,170 @@ async function collectionLedgerTest() {
       JSON.stringify([acctStateClean.status, acctStateCleanBody.removed,
         acctStateEmptyBody.count]).slice(0, 160));
 
+    /* ---- the archive of removed watched markets over HTTP: every market
+       taken off — by remove, clear or replace — is a snapshot with its
+       country, path, note, account, removal time and reason, kept in meta and
+       read back after a restart; only the owner reads it, filtered by account
+       and a range of real days, as JSON or a CSV with the header
+       country,path,note,removedAt,reason,account; an invalid range is 400 and
+       a scoped account 403 ---- */
+    const waHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.84" });
+    const waToday = new Date().toISOString().slice(0, 10);
+    const waTomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const waYesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const waStart = await askC("/api/watch-archive", { headers: { cookie: cookie } });
+    const waStartBody = dsvBody(waStart) || {};
+    const waBaseCount = Number(waStartBody.count) || 0;
+    const waAdd1 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "add", country: "DE", path: "import" }) });
+    const waAdd1Body = dsvBody(waAdd1) || {};
+    const waAdd1Id = String((waAdd1Body.watch && waAdd1Body.watch.id) || "");
+    const waAccount = String((waAdd1Body.watch && waAdd1Body.watch.by) || "");
+    const waNote1 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "note", id: waAdd1Id,
+        note: "archive note, one" }) });
+    const waRemove1 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "remove", id: waAdd1Id,
+        reason: "the first archive reason" }) });
+    const waAdd2 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "add", country: "FR", path: "export" }) });
+    const waAdd3 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "add", country: "AE", path: "service" }) });
+    const waClear1 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "clear", accountId: waAccount,
+        reason: "the clear archive reason" }) });
+    const waClear1Body = dsvBody(waClear1) || {};
+    const waAdd4 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "add", country: "IT", path: "service" }) });
+    const waAdd4Body = dsvBody(waAdd4) || {};
+    const waAdd4Id = String((waAdd4Body.watch && waAdd4Body.watch.id) || "");
+    const waNote4 = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "note", id: waAdd4Id,
+        note: "the replaced note" }) });
+    const waReplace = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "replace", id: waAdd4Id, country: "ES",
+        path: "import", reason: "the replace archive reason" }) });
+    const waReplaceBody = dsvBody(waReplace) || {};
+    const waClean = await askC("/api/watchlist", { method: "POST", headers: waHeaders,
+      body: JSON.stringify({ action: "clear", accountId: waAccount,
+        reason: "the archive check is done" }) });
+    const waCleanBody = dsvBody(waClean) || {};
+    const waListAfter = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const waListAfterBody = dsvBody(waListAfter) || {};
+    const waAfter = await askC("/api/watch-archive", { headers: { cookie: cookie } });
+    const waAfterBody = dsvBody(waAfter) || {};
+    const waRows = Array.isArray(waAfterBody.rows) ? waAfterBody.rows : [];
+    const waFind = function (reason) {
+      return waRows.filter(function (one) { return one && one.reason === reason; });
+    };
+    const waFirstRow = waFind("the first archive reason")[0] || null;
+    const waClearRows = waFind("the clear archive reason");
+    const waReplaceRow = waFind("the replace archive reason")[0] || null;
+    const waCleanRow = waFind("the archive check is done")[0] || null;
+    ok("remove, clear and replace over HTTP keep a snapshot of every market taken off, with its country, path, note, account, removal time and reason, and the fresh market of a replace is not in the archive",
+      waStart.status === 200 && waStartBody.ok === true &&
+      waAdd1.status === 200 && waNote1.status === 200 && waRemove1.status === 200 &&
+      waAdd2.status === 200 && waAdd3.status === 200 &&
+      waClear1.status === 200 && waClear1Body.removed === 2 &&
+      waAdd4.status === 200 && waNote4.status === 200 &&
+      waReplace.status === 200 && waReplaceBody.ok === true &&
+      waClean.status === 200 && waCleanBody.removed === 1 &&
+      waListAfter.status === 200 && waListAfterBody.count === 0 &&
+      waAfter.status === 200 && waAfterBody.ok === true &&
+      waAfterBody.count === waBaseCount + 5 && waRows.length === waAfterBody.count &&
+      waAccount.length > 0 &&
+      Boolean(waFirstRow) && waFirstRow.country === "DE" &&
+      waFirstRow.path === "import" && waFirstRow.note === "archive note, one" &&
+      typeof waFirstRow.removedAt === "number" && waFirstRow.removedAt > 0 &&
+      waFirstRow.account === waAccount &&
+      waClearRows.length === 2 &&
+      waClearRows.some(function (one) {
+        return one.country === "FR" && one.path === "export";
+      }) &&
+      waClearRows.some(function (one) {
+        return one.country === "AE" && one.path === "service";
+      }) &&
+      Boolean(waReplaceRow) && waReplaceRow.country === "IT" &&
+      waReplaceRow.path === "service" && waReplaceRow.note === "the replaced note" &&
+      Boolean(waCleanRow) && waCleanRow.country === "ES" &&
+      waCleanRow.path === "import" &&
+      waRows[0] && waRows[0].reason === "the archive check is done" &&
+      waRows.every(function (one) {
+        return one && one.country && one.path &&
+          typeof one.note === "string" && typeof one.removedAt === "number" &&
+          typeof one.reason === "string" && one.account;
+      }),
+      JSON.stringify([waBaseCount, waAfterBody.count, waFirstRow, waReplaceRow,
+        waCleanRow]).slice(0, 240));
+
+    const waAccountOther = await askC("/api/watch-archive?account=USR-NOBODY",
+      { headers: { cookie: cookie } });
+    const waAccountOtherBody = dsvBody(waAccountOther) || {};
+    const waAccountTrim = await askC("/api/watch-archive?account=" +
+      encodeURIComponent("  " + waAccount + "  "), { headers: { cookie: cookie } });
+    const waAccountTrimBody = dsvBody(waAccountTrim) || {};
+    const waRange = await askC("/api/watch-archive?from=" + waToday +
+      "&to=" + waToday, { headers: { cookie: cookie } });
+    const waRangeBody = dsvBody(waRange) || {};
+    const waFromTomorrow = await askC("/api/watch-archive?from=" + waTomorrow,
+      { headers: { cookie: cookie } });
+    const waFromTomorrowBody = dsvBody(waFromTomorrow) || {};
+    const waToYesterday = await askC("/api/watch-archive?to=" + waYesterday,
+      { headers: { cookie: cookie } });
+    const waToYesterdayBody = dsvBody(waToYesterday) || {};
+    const waBadFrom = await askC("/api/watch-archive?from=2026-02-30&to=" + waToday,
+      { headers: { cookie: cookie } });
+    const waBadOrder = await askC("/api/watch-archive?from=" + waToday +
+      "&to=" + waYesterday, { headers: { cookie: cookie } });
+    const waBadFormat = await askC("/api/watch-archive?format=xml&from=" + waToday +
+      "&to=" + waToday, { headers: { cookie: cookie } });
+    const waAnon = await askC("/api/watch-archive?from=" + waToday + "&to=" + waToday);
+    const waSales = await askC("/api/watch-archive?from=" + waToday + "&to=" + waToday,
+      { headers: { cookie: salesCookie } });
+    const waPost = await askC("/api/watch-archive", { method: "POST", headers: owner,
+      body: JSON.stringify({}) });
+    ok("the watch archive filters by account and a range of real days over HTTP, an invalid range or format is 400, an anonymous caller 401, a scoped account 403 and another method 405",
+      waAccountOther.status === 200 && waAccountOtherBody.ok === true &&
+      waAccountOtherBody.account === "USR-NOBODY" &&
+      waAccountOtherBody.count === 0 &&
+      (waAccountOtherBody.rows || []).length === 0 &&
+      waAccountTrim.status === 200 && waAccountTrimBody.ok === true &&
+      waAccountTrimBody.account === waAccount &&
+      waAccountTrimBody.count === waAfterBody.count &&
+      (waAccountTrimBody.rows || []).every(function (one) {
+        return one && one.account === waAccount;
+      }) &&
+      waRange.status === 200 && waRangeBody.ok === true &&
+      waRangeBody.from === waToday && waRangeBody.to === waToday &&
+      waRangeBody.count === waAfterBody.count &&
+      waFromTomorrow.status === 200 && waFromTomorrowBody.count === 0 &&
+      waToYesterday.status === 200 && waToYesterdayBody.count === 0 &&
+      waBadFrom.status === 400 && waBadOrder.status === 400 &&
+      waBadFormat.status === 400 && waAnon.status === 401 &&
+      waSales.status === 403 && waPost.status === 405,
+      JSON.stringify([waAccountOtherBody.count, waAccountTrimBody.count,
+        waRangeBody.count, waBadFrom.status, waSales.status, waPost.status]).slice(0, 240));
+
+    const waCsv = await askC("/api/watch-archive?format=csv&from=" + waToday +
+      "&to=" + waToday, { headers: { cookie: cookie } });
+    const waCsvNone = await askC("/api/watch-archive?format=csv&account=USR-NOBODY",
+      { headers: { cookie: cookie } });
+    ok("the watch archive CSV is a file with the header country,path,note,removedAt,reason,account and one line per snapshot, quoted where the note has a comma",
+      waCsv.status === 200 &&
+      String(waCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(waCsv.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(waCsv.headers.get("x-irx-rows") || "") === String(waAfterBody.count) &&
+      waCsv.text.indexOf("country,path,note,removedAt,reason,account") === 0 &&
+      waCsv.text.indexOf('DE,import,"archive note, one",') >= 0 &&
+      waCsv.text.indexOf(",the first archive reason," + waAccount) >= 0 &&
+      waCsv.text.indexOf("the clear archive reason") >= 0 &&
+      waCsv.text.indexOf("the replace archive reason") >= 0 &&
+      waCsvNone.status === 200 &&
+      String(waCsvNone.headers.get("x-irx-rows") || "") === "0" &&
+      waCsvNone.text.indexOf("country,path,note,removedAt,reason,account") === 0,
+      waCsv.text.slice(0, 240));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

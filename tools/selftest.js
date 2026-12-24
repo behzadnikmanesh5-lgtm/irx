@@ -14563,6 +14563,172 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 106: the archive of removed watched markets — every market
+   taken off by remove, clear or replace is a snapshot with its country,
+   path, note, by, removal time and reason; the archive keeps the two hundred
+   newest in meta and is read back after a restart; only the owner reads it,
+   filtered by account and a range of days, as rows or a CSV ---- */
+(async function () {
+  let stage = "the watch archive rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const waFs = require("fs");
+    const waPath = require("path");
+    const waRead = function (name) {
+      return waFs.readFileSync(waPath.join(__dirname, "..", name), "utf8");
+    };
+    const waMod = waRead("server/watchlist.js");
+    const waStore = waRead("server/store.js");
+    const waIndex = waRead("server/index.js");
+    ok("the watch archive keeps its key, its cap of two hundred and its CSV header in the server — only the owner reads it at /api/watch-archive",
+      wl.ARCHIVE_KEY === "irx:watcharchive" && wl.ARCHIVE_KEEP === 200 &&
+      wl.ARCHIVE_CSV_HEAD.join(",") === "country,path,note,removedAt,reason,account" &&
+      waMod.indexOf('const ARCHIVE_KEY = "irx:watcharchive";') > 0 &&
+      waMod.indexOf("function archiveRead(") > 0 &&
+      waMod.indexOf("function archiveCsv(") > 0 &&
+      waStore.indexOf("watchArchiveRead") > 0 &&
+      waIndex.indexOf('pathname === "/api/watch-archive"') > 0 &&
+      waIndex.indexOf("format must be json or csv") > 0,
+      JSON.stringify([wl.ARCHIVE_KEY, wl.ARCHIVE_KEEP,
+        wl.ARCHIVE_CSV_HEAD.join(",")]).slice(0, 200));
+    wl.forget();
+    const waOwner = { role: "owner", id: "USR-OWNER" };
+    const waOther = { role: "owner", id: "USR-OTHER" };
+    const waSources = { parties: [], listings: [], markets: [], requests: [] };
+    const waToday = wl.dayOf(Date.now());
+    const waTomorrow = wl.dayOf(Date.now() + 86400000);
+    const waYesterday = wl.dayOf(Date.now() - 86400000);
+
+    stage = "the remove snapshot";
+    const waAdded = await wl.add({ country: "DE", path: "import" }, waOwner, waSources);
+    const waId = String((waAdded.watch && waAdded.watch.id) || "");
+    const waNoted = await wl.note({ id: waId, note: "archive note, one" }, waOwner);
+    const waRemoved = await wl.remove({ id: waId,
+      reason: "the first archive reason" }, waOwner);
+    const waStored = await wl.archiveLoad();
+    const waStoredRow = waStored[0] || null;
+    const waFirst = await wl.archiveRead({}, waOwner);
+    const waFirstRow = (waFirst.rows || [])[0] || null;
+    const waCsvText = wl.archiveCsv(waFirst).replace(/^\uFEFF/, "");
+    ok("a removed market leaves a snapshot with its country, path, note, by, removal time and reason, shown as its account, and the CSV has the header and the quoted note",
+      waNoted.ok === true && waRemoved.ok === true && waRemoved.id === waId &&
+      Boolean(waStoredRow) && waStoredRow.by === "USR-OWNER" &&
+      waStoredRow.note === "archive note, one" &&
+      waStoredRow.reason === "the first archive reason" &&
+      waFirst.ok === true && waFirst.count === 1 && Boolean(waFirstRow) &&
+      waFirstRow.country === "DE" && waFirstRow.path === "import" &&
+      waFirstRow.note === "archive note, one" &&
+      typeof waFirstRow.removedAt === "number" && waFirstRow.removedAt > 0 &&
+      waFirstRow.reason === "the first archive reason" &&
+      waFirstRow.account === "USR-OWNER" &&
+      waCsvText.indexOf("country,path,note,removedAt,reason,account") === 0 &&
+      waCsvText.indexOf('DE,import,"archive note, one",') >= 0 &&
+      waCsvText.indexOf(",the first archive reason,USR-OWNER") >= 0,
+      JSON.stringify([waFirstRow, waCsvText.slice(0, 80)]).slice(0, 240));
+
+    stage = "the clear snapshots";
+    await wl.add({ country: "FR", path: "export" }, waOther, waSources);
+    await wl.add({ country: "AE", path: "service" }, waOther, waSources);
+    const waCleared = await wl.clear({ accountId: "USR-OTHER",
+      reason: "the clear archive reason" }, waOwner);
+    const waAfterClear = await wl.archiveRead({}, waOwner);
+    const waOtherRows = (waAfterClear.rows || []).filter(function (one) {
+      return one && one.account === "USR-OTHER";
+    });
+    ok("clearing an account keeps a snapshot for each market taken off with the same reason and account",
+      waCleared.ok === true && waCleared.removed === 2 &&
+      waAfterClear.ok === true && waAfterClear.count === 3 &&
+      waOtherRows.length === 2 &&
+      waOtherRows.some(function (one) { return one.country === "FR" && one.path === "export"; }) &&
+      waOtherRows.some(function (one) { return one.country === "AE" && one.path === "service"; }) &&
+      waOtherRows.every(function (one) {
+        return one.reason === "the clear archive reason" && one.note === "" &&
+          one.removedAt > 0;
+      }),
+      JSON.stringify([waCleared.removed, waAfterClear.count,
+        waOtherRows]).slice(0, 240));
+
+    stage = "the replace snapshot";
+    const waRepAdd = await wl.add({ country: "ES", path: "import" }, waOwner, waSources);
+    const waRepId = String((waRepAdd.watch && waRepAdd.watch.id) || "");
+    await wl.note({ id: waRepId, note: "the replaced note" }, waOwner);
+    const waReplaced = await wl.replace({ id: waRepId, country: "IT",
+      path: "service", reason: "the replace archive reason" }, waOwner, waSources);
+    const waAfterReplace = await wl.archiveRead({}, waOwner);
+    const waReplaceRow = (waAfterReplace.rows || []).filter(function (one) {
+      return one && one.reason === "the replace archive reason";
+    })[0] || null;
+    ok("a replacement keeps a snapshot of the market taken off with its note and reason, and the fresh market is not in the archive",
+      waReplaced.ok === true && waAfterReplace.ok === true &&
+      waAfterReplace.count === 4 && Boolean(waReplaceRow) &&
+      waReplaceRow.country === "ES" && waReplaceRow.path === "import" &&
+      waReplaceRow.note === "the replaced note" &&
+      waReplaceRow.account === "USR-OWNER" &&
+      !(waAfterReplace.rows || []).some(function (one) {
+        return one && one.country === "IT" && one.path === "service";
+      }),
+      JSON.stringify([waAfterReplace.count, waReplaceRow]).slice(0, 240));
+
+    stage = "the filters and the role";
+    const waByOther = await wl.archiveRead({ account: "  USR-OTHER  " }, waOwner);
+    const waNobody = await wl.archiveRead({ account: "USR-NOBODY" }, waOwner);
+    const waLong = await wl.archiveRead({ account: "USR-" + "x".repeat(100) }, waOwner);
+    const waTodayRange = await wl.archiveRead({ from: waToday, to: waToday }, waOwner);
+    const waTomorrowOnly = await wl.archiveRead({ from: waTomorrow }, waOwner);
+    const waYesterdayOnly = await wl.archiveRead({ to: waYesterday }, waOwner);
+    const waFromToday = await wl.archiveRead({ from: waToday }, waOwner);
+    const waSales = await wl.archiveRead({}, { role: "sales", id: "USR-SALES" });
+    const waManager = await wl.archiveRead({}, { role: "manager", id: "USR-MANAGER" });
+    const waSupplier = await wl.archiveRead({}, { role: "supplier", id: "USR-SUP" });
+    const waAuditor = await wl.archiveRead({}, { role: "auditor", id: "USR-AUD" });
+    const waAnon = await wl.archiveRead({}, {});
+    const waBadFrom = await wl.archiveRead({ from: "2026-02-30", to: waToday }, waOwner);
+    const waBadTo = await wl.archiveRead({ to: "not-a-day" }, waOwner);
+    const waBadOrder = await wl.archiveRead({ from: waTomorrow, to: waToday }, waOwner);
+    ok("the archive filters by account and a range of real days, an invalid range is 400 and only the owner reads it — another role is 403",
+      waByOther.ok === true && waByOther.account === "USR-OTHER" &&
+      waByOther.count === 2 &&
+      (waByOther.rows || []).every(function (one) {
+        return one && one.account === "USR-OTHER";
+      }) &&
+      waNobody.ok === true && waNobody.count === 0 &&
+      (waNobody.rows || []).length === 0 &&
+      waLong.ok === true && String(waLong.account || "").length === 80 &&
+      waLong.count === 0 &&
+      waTodayRange.ok === true && waTodayRange.count === 4 &&
+      waFromToday.ok === true && waFromToday.count === 4 &&
+      waTomorrowOnly.ok === true && waTomorrowOnly.count === 0 &&
+      waYesterdayOnly.ok === true && waYesterdayOnly.count === 0 &&
+      waSales.status === 403 && waManager.status === 403 &&
+      waSupplier.status === 403 && waAuditor.status === 403 &&
+      waAnon.status === 403 &&
+      waBadFrom.status === 400 && waBadTo.status === 400 &&
+      waBadOrder.status === 400,
+      JSON.stringify([waByOther.count, waNobody.count, waTodayRange.count,
+        waSales.status, waManager.status, waBadFrom.status]).slice(0, 220));
+
+    stage = "the cap of two hundred";
+    wl.forget();
+    const waSnaps = [];
+    for (let waI = 200; waI >= 0; waI -= 1) {
+      waSnaps.push(wl.archiveSnap({ country: "AA", path: "domestic", note: "",
+        by: "USR-CAP" }, "r" + waI, Date.now() + waI));
+    }
+    await wl.archivePush(waSnaps);
+    const waCapped = await wl.archiveRead({}, waOwner);
+    const waReasons = (waCapped.rows || []).map(function (one) { return one.reason; });
+    ok("the archive keeps only the two hundred newest snapshots and drops the oldest",
+      waCapped.ok === true && waCapped.count === 200 &&
+      waReasons.length === 200 && waReasons[0] === "r200" &&
+      waReasons[199] === "r1" && waReasons.indexOf("r0") === -1,
+      JSON.stringify([waCapped.count, waReasons[0], waReasons[199],
+        waReasons.indexOf("r0")]).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the watch archive rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
