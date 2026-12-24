@@ -3901,11 +3901,33 @@ async function main() {
        no contact in the words; below forty nothing is queued, a later add on
        the same day queues no second row, and the check cleans up ---- */
     const pgR105Day = new Date().toISOString().slice(0, 10);
-    const pgR105Owner = await inviteAndSignIn(port2, owner2.cookie,
-      "PG Flow Cap Owner", "pgflow.capowner@irx.test", "owner", null,
-      "198.51.100.85");
-    const pgR105AccountId = String((pgR105Owner.invited && pgR105Owner.invited.body &&
-      pgR105Owner.invited.body.account && pgR105Owner.invited.body.account.id) || "");
+    const pgR105Mfa = require("../server/mfa.js");
+    const pgR105Email = "pgflow.capowner@irx.test";
+    const pgR105Pass = "pg-flow-cap-owner-pass-55";
+    const pgR105Invited = await ask(port2, "/api/accounts", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ action: "invite", name: "PG Flow Cap Owner",
+        email: pgR105Email, role: "owner" }) });
+    const pgR105Token = String((pgR105Invited.body && pgR105Invited.body.token) || "");
+    const pgR105AcceptHead = { "content-type": "application/json",
+      "x-forwarded-for": "198.51.100.85" };
+    const pgR105First = await ask(port2, "/api/accounts/accept", { method: "POST",
+      headers: pgR105AcceptHead,
+      body: JSON.stringify({ token: pgR105Token, password: pgR105Pass }) });
+    const pgR105Secret = String((pgR105First.body && pgR105First.body.secret) || "");
+    const pgR105Code = pgR105Mfa.code(pgR105Secret, Date.now());
+    const pgR105Done = await ask(port2, "/api/accounts/accept", { method: "POST",
+      headers: pgR105AcceptHead,
+      body: JSON.stringify({ token: pgR105Token, password: pgR105Pass,
+        mfaSecret: pgR105Secret, code: pgR105Code }) });
+    const pgR105Signed = await ask(port2, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: pgR105Email, password: pgR105Pass,
+        code: pgR105Code }) });
+    const pgR105AccountId = String((pgR105Invited.body && pgR105Invited.body.account &&
+      pgR105Invited.body.account.id) || "");
+    const pgR105Cookie = String(pgR105Signed.headers.get("set-cookie") || "")
+      .split(";")[0];
     const pgR105Key = "WATCHCAP:" + pgR105Day + ":" + pgR105AccountId;
     const pgR105KeyBefore = await pool.query(
       "select count(*)::int as n from outbox where idempotency_key = $1", [pgR105Key]);
@@ -3917,7 +3939,7 @@ async function main() {
       ["WATCHCAP:%"]);
     const pgR105BaseAlerts = await pool.query(
       "select count(*)::int as n from alerts where ref like $1", ["watchcap:%"]);
-    const pgR105Headers = Object.assign({}, headers(pgR105Owner.cookie),
+    const pgR105Headers = Object.assign({}, headers(pgR105Cookie),
       { "x-forwarded-for": "198.51.100.86" });
     const pgR105Paths = ["domestic", "export", "import", "service"];
     const pgR105Market = function (i) {
@@ -3942,7 +3964,8 @@ async function main() {
     const pgR105At39Alerts = await pool.query(
       "select count(*)::int as n from alerts where ref like $1", ["watchcap:%"]);
     ok("pg-flow: below forty watched markets on PostgreSQL no near-cap alert is queued — thirty-nine adds leave the outbox and alerts as they were",
-      pgR105Owner.invited && pgR105Owner.invited.status === 200 &&
+      pgR105Invited.status === 200 && pgR105First.status === 428 &&
+      pgR105Done.status === 200 && pgR105Signed.status === 200 &&
       pgR105AccountId.indexOf("USR-") === 0 && pgR105SeedOk &&
       pgR105KeyBefore.rows[0].n === 0 && pgR105AlertBefore.rows[0].n === 0 &&
       pgR105At39Meta.rows[0].n === 39 &&
@@ -3972,7 +3995,7 @@ async function main() {
         " where action = $1 and record_id = $2",
       ["watch.cap", String((pgR105Cap && pgR105Cap.alertId) || "")]);
     const pgR105State = await ask(port2, "/api/state",
-      { headers: { cookie: pgR105Owner.cookie } });
+      { headers: { cookie: pgR105Cookie } });
     const pgR105Alerts = (pgR105State.body && pgR105State.body.data &&
       pgR105State.body.data.alerts) || [];
     const pgR105StateAlert = pgR105Alerts.filter(function (one) {
