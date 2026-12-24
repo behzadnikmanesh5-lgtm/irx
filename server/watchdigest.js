@@ -84,7 +84,7 @@ function reasonOf(plan) {
   const newQty = Number(plan && plan.new && plan.new.qty) || 0;
   if (newCases > 0) {
     reasons.push(newCases + " new case" + (newCases === 1 ? "" : "s") +
-      " ask" + (newCases === 1 ? "" : "s") + " in this market since the previous reading");
+      " ask" + (newCases === 1 ? "s" : "") + " in this market since the previous reading");
   }
   if (newQty > 0) {
     reasons.push(newQty + " more quantity is asked in this market since the previous reading");
