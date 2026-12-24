@@ -91,6 +91,13 @@
      of days, as rows or as a CSV with the header
      `country,path,note,removedAt,reason,account`, an invalid range is 400,
      and a scoped account is 403;
+   - the owner brings one archived market back with the `restore` action:
+     the row is named by its removal time, country and path; a row that is
+     not in the archive is 404, a market already on the list is 409 and an
+     account whose list is full is 409 with its written message; the restored
+     market keeps the note and the account of the archive row and takes a
+     fresh previous reading now, and the restore is written as `watch.restore`
+     in the audit; only the owner restores it;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -644,6 +651,70 @@ function archiveCsv(report) {
   }).join("\n") + "\n";
 }
 
+/* The owner brings one archived market back to the watch list: the row is
+   named by the time it was removed, its country and its path; a row that is
+   not in the archive is 404, a market already on the list is 409, and an
+   account whose list is full is 409 with its written error. The returned
+   market keeps the note and the account of that archive row and takes a
+   fresh previous reading now; the archive snapshot stays as the history of
+   the removal and the restore is written as `watch.restore` in the audit. */
+async function restore(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner restores a market from the watch archive" };
+  }
+  const removedAt = Number(body.removedAt) || 0;
+  const country = upper(body.country, 60);
+  const path = lower(body.path, 20);
+  if (!removedAt || !COUNTRIES.test(country) || PATHS.indexOf(path) === -1) {
+    return { ok: false, status: 400,
+      error: "a restore names the archived row by removedAt, country and path" };
+  }
+  const archive = await archiveLoad();
+  const row = archive.filter(function (one) {
+    return one && one.removedAt === removedAt && one.country === country &&
+      one.path === path;
+  })[0] || null;
+  if (!row) {
+    return { ok: false, status: 404,
+      error: "no archived market with that removal time, country and path" };
+  }
+  const all = await every();
+  const twin = all.filter(function (one) {
+    return one && one.country === country && one.path === path;
+  })[0] || null;
+  if (twin) {
+    return { ok: false, duplicate: true, status: 409,
+      error: "this market is already on the watch list (" + twin.id + ")",
+      watch: view(twin) };
+  }
+  const account = text(row.by, 80) || "owner";
+  if (countOf(all, account) >= ACCOUNT_CAP) return capError("restore");
+  const at = nowMs();
+  const reading = baseline(sources, country, path, at);
+  const note = text(row.note, NOTE_MAX);
+  const record = { id: idOf("WCH"), country: country, path: path,
+    note: note, by: account, created: at, updated: at,
+    status: "watching", reading: reading };
+  const audit = [entry("watch.restore", record, actor, {
+    after: { country: country, path: path, at: reading.at, cases: reading.cases,
+      qty: reading.qty, gap: reading.gap ? reading.gap.side : "",
+      fromRemovedAt: row.removedAt, account: account },
+    note: "watch " + record.id + " restored: " + country + "/" + path +
+      " from archive " + row.removedAt })];
+  await persist(record, audit);
+  return { ok: true, watch: view(record), restored: {
+    country: country, path: path, removedAt: row.removedAt,
+    reason: row.reason, account: account, note: note },
+    storage: mode(), audit: audit };
+}
+
 /* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
    cell that starts with a tab or a carriage return can hide one. Such a value
    is prefixed with a quote, so the file stays a list of words. */
@@ -1054,7 +1125,9 @@ function capOf(all, accountId) {
 function capError(how) {
   return { ok: false, cap: true, status: 409,
     error: "this account keeps at most " + ACCOUNT_CAP + " watched markets: " +
-      (how === "import" ? "take one off or import fewer" : "take one off to add another") };
+      (how === "import" ? "take one off or import fewer"
+        : (how === "restore" ? "take one off to restore another"
+          : "take one off to add another")) };
 }
 
 /* The owner puts one country and one trade path on the watch list: the market
@@ -1459,6 +1532,7 @@ module.exports = {
   archivePush: archivePush,
   archiveRead: archiveRead,
   archiveCsv: archiveCsv,
+  restore: restore,
   keyOf: keyOf,
   refOf: refOf,
   wordsFor: wordsFor,

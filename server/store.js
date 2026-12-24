@@ -2266,10 +2266,23 @@ async function watchReading(input) {
 
 /* ---- the archive of removed watched markets: the snapshots kept by
    server/watchlist.js under `irx:watcharchive` in meta, read back after a
-   restart; only the owner reads it, filtered by account and days. ---- */
+   restart; only the owner reads it, filtered by account and days, and brings
+   one archived row back with the restore action. ---- */
 async function watchArchiveRead(input) {
   const body = input && typeof input === "object" ? input : {};
   return watchlist.archiveRead(body, body.who || body);
+}
+
+/* The owner restores one archived market to the watch list: the row is named
+   by its removal time, country and path; it keeps the note and account of the
+   row and takes a fresh previous reading, in one serialized write. */
+async function watchArchiveRestore(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    const source = await watchSources();
+    return watchDone(await watchlist.restore(body, who, source));
+  });
 }
 
 /* ---- the periodic watch summary (server/watchsummary.js): a reading of every
@@ -4069,6 +4082,7 @@ module.exports = {
   watchImport: guarded(watchImport),
   watchReading: guarded(watchReading),
   watchArchiveRead: watchArchiveRead,
+  watchArchiveRestore: guarded(watchArchiveRestore),
   watchSummaryRead: watchSummaryRead,
   watchDigestRead: watchDigestRead,
   watchDigestRun: guarded(watchDigestRun),

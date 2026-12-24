@@ -15382,6 +15382,159 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 112: restoring a removed market from the watch archive — POST
+   /api/watch-archive with action restore names an archived row by its removal
+   time, country and path; only the owner does it; the market comes back with
+   the note and account of that row and a fresh previous reading, and the
+   audit is watch.restore; an unknown row is 404, an existing market 409 and a
+   full account 409 with its written message; every archive row has the
+   restore button in the watch panel ---- */
+(async function () {
+  let stage = "the archive restore rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const rsFs = require("fs");
+    const rsPath = require("path");
+    const rsRead = function (name) {
+      return rsFs.readFileSync(rsPath.join(__dirname, "..", name), "utf8");
+    };
+    const rsMod = rsRead("server/watchlist.js");
+    const rsStore = rsRead("server/store.js");
+    const rsIndex = rsRead("server/index.js");
+    const rsPage = rsRead("irx-command.html");
+    ok("the archive restore is a POST action on /api/watch-archive, kept by the module and store, with a restore button on every archive row",
+      rsMod.indexOf("async function restore(") > 0 &&
+      rsMod.indexOf('entry("watch.restore"') > 0 &&
+      rsMod.indexOf("take one off to restore another") > 0 &&
+      rsMod.indexOf("restore: restore") > 0 &&
+      rsStore.indexOf("async function watchArchiveRestore(") > 0 &&
+      rsStore.indexOf("watchArchiveRestore: guarded(watchArchiveRestore)") > 0 &&
+      rsStore.indexOf("watchlist.restore(body, who, source)") > 0 &&
+      rsIndex.indexOf('action must be restore') > 0 &&
+      rsIndex.indexOf("store.watchArchiveRestore(") > 0 &&
+      rsPage.indexOf("data-room-act='wl-restore|") > 0 &&
+      rsPage.indexOf('if (bits[0] === "wl-restore")') > 0 &&
+      rsPage.indexOf('fetch("/api/watch-archive", { method: "POST"') > 0 &&
+      (rsPage.match(/wlArchiveRestore:/g) || []).length === 2,
+      JSON.stringify([rsMod.indexOf("async function restore("),
+        rsIndex.indexOf("action must be restore"),
+        rsPage.indexOf("wl-restore|")]).slice(0, 200));
+
+    wl.forget();
+    const rsOwner = { role: "owner", id: "USR-OWNER" };
+    const rsOther = { role: "owner", id: "USR-OTHER" };
+    const rsEmpty = { parties: [], listings: [], markets: [], requests: [] };
+    const rsAdded = await wl.add({ country: "DE", path: "import" }, rsOther, rsEmpty);
+    const rsOldId = String((rsAdded.watch && rsAdded.watch.id) || "");
+    const rsNoted = await wl.note({ id: rsOldId, note: "restored note, one" }, rsOther);
+    const rsRemoved = await wl.remove({ id: rsOldId,
+      reason: "restore archive reason" }, rsOwner);
+    const rsRow = (await wl.archiveLoad())[0] || null;
+    const rsManager = await wl.restore({ removedAt: rsRow && rsRow.removedAt,
+      country: "DE", path: "import" }, { role: "manager", id: "USR-MGR" }, rsEmpty);
+    const rsSales = await wl.restore({ removedAt: rsRow && rsRow.removedAt,
+      country: "DE", path: "import" }, { role: "sales", id: "USR-SALES" }, rsEmpty);
+    const rsAnon = await wl.restore({ removedAt: rsRow && rsRow.removedAt,
+      country: "DE", path: "import" }, {}, rsEmpty);
+    const rsUnknown = await wl.restore({ removedAt: 1, country: "DE",
+      path: "import" }, rsOwner, rsEmpty);
+    const rsWrongCountry = await wl.restore({ removedAt: rsRow && rsRow.removedAt,
+      country: "FR", path: "import" }, rsOwner, rsEmpty);
+    const rsBad = await wl.restore({ removedAt: 0, country: "DE",
+      path: "import" }, rsOwner, rsEmpty);
+    const rsSources = { parties: [], listings: [], markets: [], requests: [
+      { id: "REQ-RS1", status: "received", product: "Pistachio kernels", qty: 7,
+        destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 }
+    ] };
+    const rsBefore = Date.now();
+    const rsBack = await wl.restore({ removedAt: rsRow && rsRow.removedAt,
+      country: "DE", path: "import" }, rsOwner, rsSources);
+    const rsWatch = (rsBack && rsBack.watch) || null;
+    const rsId = String((rsWatch && rsWatch.id) || "");
+    const rsAudit = (rsBack && rsBack.audit && rsBack.audit[0]) || {};
+    const rsList = await wl.every();
+    const rsArchiveAfter = await wl.archiveLoad();
+    const rsAgain = await wl.restore({ removedAt: rsRow && rsRow.removedAt,
+      country: "DE", path: "import" }, rsOwner, rsSources);
+    ok("the owner restores one archived market with the note and account of its row and a fresh previous reading, writing watch.restore, and only the owner restores while an unknown row is 404 and an existing market 409",
+      rsNoted.ok === true && rsRemoved.ok === true && Boolean(rsRow) &&
+      rsManager.status === 403 && rsSales.status === 403 && rsAnon.status === 403 &&
+      rsUnknown.status === 404 && rsWrongCountry.status === 404 &&
+      rsBad.status === 400 && rsOldId.indexOf("WCH-") === 0 &&
+      rsBack.ok === true && Boolean(rsWatch) &&
+      rsWatch.country === "DE" && rsWatch.path === "import" &&
+      rsWatch.note === "restored note, one" &&
+      rsWatch.by === "USR-OTHER" && rsId.indexOf("WCH-") === 0 &&
+      rsId !== rsOldId && rsWatch.previous &&
+      rsWatch.previous.cases === 1 && rsWatch.previous.qty === 7 &&
+      rsWatch.previous.at >= rsBefore &&
+      rsAudit.action === "watch.restore" && rsAudit.recordTable === "watches" &&
+      rsAudit.recordId === rsId && rsAudit.source === "watchlist" &&
+      rsAudit.actor === "USR-OWNER" && rsAudit.role === "owner" &&
+      rsAudit.after && rsAudit.after.fromRemovedAt === rsRow.removedAt &&
+      rsAudit.after.account === "USR-OTHER" &&
+      rsBack.restored && rsBack.restored.removedAt === rsRow.removedAt &&
+      rsBack.restored.account === "USR-OTHER" &&
+      rsBack.restored.note === "restored note, one" &&
+      rsBack.storage === "memory" &&
+      rsList.some(function (one) { return one && one.id === rsId; }) &&
+      rsArchiveAfter.some(function (one) {
+        return one && one.removedAt === rsRow.removedAt &&
+          one.country === "DE" && one.path === "import";
+      }) &&
+      rsAgain.ok === false && rsAgain.status === 409 && rsAgain.duplicate === true &&
+      String(rsAgain.error || "").indexOf("already on the watch list") >= 0 &&
+      rsAgain.watch && rsAgain.watch.id === rsId,
+      JSON.stringify([rsWatch, rsAudit, rsAgain]).slice(0, 240));
+
+    stage = "the cap of the restored account";
+    wl.forget();
+    const rsCapAt = Date.now();
+    await wl.archivePush([wl.archiveSnap({ country: "ZZ", path: "service",
+      note: "cap restore note", by: "USR-CAP" }, "the cap archive reason", rsCapAt)]);
+    const rsCapActor = { role: "owner", id: "USR-CAP" };
+    const rsPaths = ["domestic", "export", "import", "service"];
+    for (let rsI = 0; rsI < 50; rsI += 1) {
+      const rsC = String.fromCharCode(65 + Math.floor(rsI / 4)) +
+        String.fromCharCode(65 + (rsI % 4));
+      await wl.add({ country: rsC, path: rsPaths[rsI % 4] }, rsCapActor, rsEmpty);
+    }
+    const rsCapRow = (await wl.archiveLoad()).filter(function (one) {
+      return one && one.country === "ZZ" && one.path === "service";
+    })[0] || null;
+    const rsCapFull = await wl.restore({ removedAt: rsCapRow && rsCapRow.removedAt,
+      country: "ZZ", path: "service" }, rsOwner, rsEmpty);
+    const rsCapBefore = await wl.every();
+    const rsCapTarget = rsCapBefore.filter(function (one) {
+      return one && one.by === "USR-CAP";
+    })[0] || null;
+    const rsCapFree = await wl.remove({ id: rsCapTarget && rsCapTarget.id,
+      reason: "frees a cap place" }, rsOwner);
+    const rsCapBack = await wl.restore({ removedAt: rsCapRow && rsCapRow.removedAt,
+      country: "ZZ", path: "service" }, rsOwner, rsEmpty);
+    ok("a restore into a full account is 409 with its written message and nothing added, and taking one market off opens the place for the restored market with the account of its archive row",
+      Boolean(rsCapRow) && rsCapFull.ok === false &&
+      rsCapFull.status === 409 && rsCapFull.cap === true &&
+      String(rsCapFull.error || "").indexOf("50") >= 0 &&
+      String(rsCapFull.error || "").indexOf("take one off to restore another") >= 0 &&
+      rsCapBefore.length === 50 && Boolean(rsCapTarget) &&
+      rsCapFree.ok === true && rsCapBack.ok === true && rsCapBack.watch &&
+      rsCapBack.watch.country === "ZZ" && rsCapBack.watch.path === "service" &&
+      rsCapBack.watch.note === "cap restore note" &&
+      rsCapBack.watch.by === "USR-CAP" &&
+      rsCapBack.watch.previous && rsCapBack.watch.previous.at > 0 &&
+      (rsCapBack.audit || [])[0] &&
+      (rsCapBack.audit || [])[0].action === "watch.restore" &&
+      (rsCapBack.audit || [])[0].actor === "USR-OWNER" &&
+      (rsCapBack.audit || [])[0].after &&
+      (rsCapBack.audit || [])[0].after.account === "USR-CAP",
+      JSON.stringify([rsCapFull, rsCapBack && rsCapBack.watch]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch archive restore rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

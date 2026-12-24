@@ -3075,9 +3075,11 @@ async function handler(req, res) {
      restart. Only the owner reads the archive; `account` narrows to one
      account and `from`/`to` to a range of real days (an invalid range is
      400, a scoped account 403), as JSON or a CSV with the header
-     country,path,note,removedAt,reason,account. ---- */
+     country,path,note,removedAt,reason,account. The owner also restores one
+     archived row with POST action restore, named by its removedAt, country
+     and path, which writes watch.restore. ---- */
   if (pathname === "/api/watch-archive") {
-    if (req.method !== "GET") {
+    if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
@@ -3086,6 +3088,42 @@ async function handler(req, res) {
       return;
     }
     if (refuses(req, res, "state:read")) return;
+    if (req.method === "POST") {
+      if (!authorized(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+        return;
+      }
+      if (!auth.sameOrigin(req)) {
+        sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+        return;
+      }
+      if (tooManyRoomWrites(clientAddress(req))) {
+        sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+        return;
+      }
+      let waBody = null;
+      try {
+        const rawWa = await readBody(req);
+        waBody = rawWa ? JSON.parse(rawWa) : null;
+      } catch (err) {
+        sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+        return;
+      }
+      const waAction = String((waBody && waBody.action) || "").trim().toLowerCase();
+      if (waAction !== "restore") {
+        sendJSON(res, 400, { ok: false, error: "action must be restore" });
+        return;
+      }
+      try {
+        const made = await store.watchArchiveRestore(Object.assign({}, waBody, {
+          action: waAction, who: personOf(req) }));
+        sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+      } catch (err) {
+        console.error("[irx] the watch archive could not be restored:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the watch archive could not be restored" });
+      }
+      return;
+    }
     const waFormat = url.searchParams.get("format") || "json";
     if (waFormat !== "json" && waFormat !== "csv") {
       sendJSON(res, 400, { ok: false, error: "format must be json or csv" });

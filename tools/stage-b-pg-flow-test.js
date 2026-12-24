@@ -4362,7 +4362,7 @@ async function main() {
     const pgR106Sales = await ask(port2, "/api/watch-archive?from=" + pgR106Day +
       "&to=" + pgR106Day,
       { headers: { cookie: pgR88Account.cookie || "" } });
-    const pgR106Post = await ask(port2, "/api/watch-archive", { method: "POST",
+    const pgR106Post = await ask(port2, "/api/watch-archive", { method: "PUT",
       headers: headers(owner2.cookie), body: JSON.stringify({}) });
     const pgR106Csv = await ask(port2, "/api/watch-archive?format=csv&from=" +
       pgR106Day + "&to=" + pgR106Day, { headers: { cookie: owner2.cookie } });
@@ -4390,6 +4390,74 @@ async function main() {
       pgR106Csv.text.indexOf("@") === -1,
       JSON.stringify([pgR106Account.status, pgR106Range.status,
         pgR106BadFrom.status, pgR106Sales.status, pgR106Csv.status]).slice(0, 240));
+
+    /* ---- 12k13. Restoring one archived market on PostgreSQL: the owner
+       names the archive row by removedAt, country and path; the market comes
+       back with the note and account of its row and a fresh previous reading,
+       its own meta row and its watch.restore audit row are in the database,
+       a second restore of the same market is 409 and an unknown row is 404 ---- */
+    const pgR106RestoreRow = (pgR106AfterBody.rows || []).filter(function (one) {
+      return one && one.country === "YA" && one.path === "domestic" &&
+        one.note === "the archive clear note" &&
+        one.reason === "the archive clear after the restart";
+    })[0] || null;
+    const pgR106RestoreHeaders = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.81" });
+    const pgR106RestoreStart = Date.now();
+    const pgR106Restore = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgR106RestoreHeaders,
+      body: JSON.stringify({ action: "restore",
+        removedAt: pgR106RestoreRow && pgR106RestoreRow.removedAt,
+        country: "YA", path: "domestic" }) });
+    const pgR106RestoreWatch = String((pgR106Restore.body && pgR106Restore.body.watch &&
+      pgR106Restore.body.watch.id) || "");
+    const pgR106RestoreMeta = await pool.query(
+      "select value from meta where key = $1", ["irx:watch:" + pgR106RestoreWatch]);
+    const pgR106RestoreAudit = await pool.query(
+      "select action, record_table, source, record_id, role from audit_event" +
+        " where action = $1 and record_id = $2",
+      ["watch.restore", pgR106RestoreWatch]);
+    const pgR106RestoreAgain = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgR106RestoreHeaders,
+      body: JSON.stringify({ action: "restore",
+        removedAt: pgR106RestoreRow && pgR106RestoreRow.removedAt,
+        country: "YA", path: "domestic" }) });
+    const pgR106RestoreUnknown = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgR106RestoreHeaders,
+      body: JSON.stringify({ action: "restore", removedAt: 1, country: "ZZ",
+        path: "service" }) });
+    const pgR106RestoreList = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the owner restores one archived market on PostgreSQL with the note and account of its row, a fresh previous reading and its watch.restore audit row in the database, while a second restore is 409 and an unknown row 404",
+      pgR106RestoreRow && pgR106Restore.status === 200 &&
+      pgR106Restore.body && pgR106Restore.body.ok === true &&
+      pgR106Restore.body.watch && pgR106Restore.body.watch.country === "YA" &&
+      pgR106Restore.body.watch.path === "domestic" &&
+      pgR106Restore.body.watch.note === "the archive clear note" &&
+      pgR106Restore.body.watch.by === "USR-OWNER" &&
+      pgR106Restore.body.watch.previous &&
+      pgR106Restore.body.watch.previous.at >= pgR106RestoreStart &&
+      pgR106RestoreWatch.indexOf("WCH-") === 0 &&
+      pgR106RestoreMeta.rows.length === 1 &&
+      String(pgR106RestoreMeta.rows[0].value || "").indexOf("the archive clear note") >= 0 &&
+      pgR106RestoreAudit.rows.length === 1 &&
+      pgR106RestoreAudit.rows[0].action === "watch.restore" &&
+      pgR106RestoreAudit.rows[0].record_table === "watches" &&
+      pgR106RestoreAudit.rows[0].source === "watchlist" &&
+      pgR106RestoreAudit.rows[0].role === "owner" &&
+      pgR106RestoreAgain.status === 409 &&
+      pgR106RestoreAgain.body && pgR106RestoreAgain.body.ok === false &&
+      pgR106RestoreAgain.body.duplicate === true &&
+      pgR106RestoreUnknown.status === 404 &&
+      pgR106RestoreList.status === 200 && pgR106RestoreList.body &&
+      pgR106RestoreList.body.watches &&
+      pgR106RestoreList.body.watches.some(function (one) {
+        return one && one.id === pgR106RestoreWatch && one.country === "YA" &&
+          one.path === "domestic" && one.note === "the archive clear note";
+      }),
+      JSON.stringify([pgR106Restore.status, pgR106RestoreWatch,
+        pgR106RestoreAgain.status, pgR106RestoreUnknown.status,
+        pgR106RestoreAudit.rows.length]).slice(0, 240));
 
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(

@@ -3299,7 +3299,7 @@ async function collectionLedgerTest() {
     const waAnon = await askC("/api/watch-archive?from=" + waToday + "&to=" + waToday);
     const waSales = await askC("/api/watch-archive?from=" + waToday + "&to=" + waToday,
       { headers: { cookie: salesCookie } });
-    const waPost = await askC("/api/watch-archive", { method: "POST", headers: owner,
+    const waPost = await askC("/api/watch-archive", { method: "PUT", headers: owner,
       body: JSON.stringify({}) });
     ok("the watch archive filters by account and a range of real days over HTTP, an invalid range or format is 400, an anonymous caller 401, a scoped account 403 and another method 405",
       waAccountOther.status === 200 && waAccountOtherBody.ok === true &&
@@ -3369,6 +3369,92 @@ async function collectionLedgerTest() {
       }) &&
       waComboCsv.text.indexOf("the archive check is done") >= 0,
       JSON.stringify([waComboBody.count, waComboCsv.headers.get("x-irx-rows")]).slice(0, 160));
+
+    /* ---- restoring one archived watched market over HTTP: the owner names
+       the archive row by its removal time, country and path; the market comes
+       back with the note and account of that row and a fresh previous reading,
+       the audit is watch.restore and the archive row stays; an unknown row is
+       404, a market already on the list 409, an unknown action 400, and a
+       scoped account or anonymous caller is refused ---- */
+    const waRestoreHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.85" });
+    const waRestoreAnon = await askC("/api/watch-archive", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ action: "restore", removedAt: waFirstRow.removedAt,
+        country: waFirstRow.country, path: waFirstRow.path }) });
+    const waRestoreSales = await askC("/api/watch-archive", { method: "POST",
+      headers: Object.assign({}, salesHeaders, { "x-forwarded-for": "198.51.100.86" }),
+      body: JSON.stringify({ action: "restore", removedAt: waFirstRow.removedAt,
+        country: waFirstRow.country, path: waFirstRow.path }) });
+    const waRestoreAction = await askC("/api/watch-archive", { method: "POST",
+      headers: waRestoreHeaders, body: JSON.stringify({ action: "remove" }) });
+    const waRestoreUnknown = await askC("/api/watch-archive", { method: "POST",
+      headers: waRestoreHeaders, body: JSON.stringify({ action: "restore",
+        removedAt: 1, country: "ZZ", path: "service" }) });
+    const waRestoreBad = await askC("/api/watch-archive", { method: "POST",
+      headers: waRestoreHeaders, body: JSON.stringify({ action: "restore",
+        removedAt: 0, country: "DE", path: "import" }) });
+    ok("restoring a market from the watch archive needs the owner, the restore action, and a row named by removal time, country and path — otherwise 401/403/400/404",
+      waRestoreAnon.status === 401 && waRestoreSales.status === 403 &&
+      waRestoreAction.status === 400 && waRestoreUnknown.status === 404 &&
+      waRestoreBad.status === 400,
+      JSON.stringify([waRestoreAnon.status, waRestoreSales.status,
+        waRestoreAction.status, waRestoreUnknown.status,
+        waRestoreBad.status]).slice(0, 200));
+    const waRestoreStart = Date.now();
+    const waRestore = await askC("/api/watch-archive", { method: "POST",
+      headers: waRestoreHeaders, body: JSON.stringify({ action: "restore",
+        removedAt: waFirstRow.removedAt, country: waFirstRow.country,
+        path: waFirstRow.path }) });
+    const waRestoreBody = dsvBody(waRestore) || {};
+    const waRestoredWatch = waRestoreBody.watch || null;
+    const waRestoredId = String((waRestoredWatch && waRestoredWatch.id) || "");
+    const waRestoreAudit = (waRestoreBody.audit || [])[0] || {};
+    const waRestoredList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const waRestoredListBody = dsvBody(waRestoredList) || {};
+    const waRestoredRow = (waRestoredListBody.watches || []).filter(function (one) {
+      return one && one.id === waRestoredId;
+    })[0] || null;
+    const waRestoreAgain = await askC("/api/watch-archive", { method: "POST",
+      headers: waRestoreHeaders, body: JSON.stringify({ action: "restore",
+        removedAt: waFirstRow.removedAt, country: waFirstRow.country,
+        path: waFirstRow.path }) });
+    const waRestoreAgainBody = dsvBody(waRestoreAgain) || {};
+    const waArchiveAfterRestore = await askC("/api/watch-archive",
+      { headers: { cookie: cookie } });
+    const waArchiveAfterBody = dsvBody(waArchiveAfterRestore) || {};
+    const waStillArchived = (waArchiveAfterBody.rows || []).some(function (one) {
+      return one && one.removedAt === waFirstRow.removedAt &&
+        one.country === waFirstRow.country && one.path === waFirstRow.path &&
+        one.note === waFirstRow.note;
+    });
+    ok("the owner restores one archived market to the watch list with the note and account of its row and a fresh previous reading, writing watch.restore, and a second restore of the same market is 409 while the archive row stays",
+      waRestore.status === 200 && waRestoreBody.ok === true &&
+      waRestoredWatch && waRestoredWatch.country === waFirstRow.country &&
+      waRestoredWatch.path === waFirstRow.path &&
+      waRestoredWatch.note === "archive note, one" &&
+      waRestoredWatch.by === waAccount &&
+      waRestoredWatch.previous && waRestoredWatch.previous.at >= waRestoreStart &&
+      waRestoreAudit.action === "watch.restore" &&
+      waRestoreAudit.recordTable === "watches" &&
+      waRestoreAudit.recordId === waRestoredId &&
+      waRestoreAudit.source === "watchlist" &&
+      waRestoreAudit.role === "owner" &&
+      waRestoreAudit.after && waRestoreAudit.after.fromRemovedAt === waFirstRow.removedAt &&
+      waRestoreAudit.after.account === waAccount &&
+      waRestoredList.status === 200 && waRestoredListBody.count >= 1 &&
+      waRestoredRow && waRestoredRow.id === waRestoredId &&
+      waRestoredRow.note === "archive note, one" &&
+      waRestoredRow.by === waAccount &&
+      waRestoreAgain.status === 409 && waRestoreAgainBody.ok === false &&
+      waRestoreAgainBody.duplicate === true &&
+      String(waRestoreAgainBody.error || "").indexOf("already on the watch list") >= 0 &&
+      waStillArchived,
+      JSON.stringify([waRestore.status, waRestoredWatch,
+        waRestoreAgain.status]).slice(0, 240));
+    await askC("/api/watchlist", { method: "POST", headers: waRestoreHeaders,
+      body: JSON.stringify({ action: "remove", id: waRestoredId,
+        reason: "the restore check is done" }) });
 
     /* ---- importing the watch list with the optional note column over HTTP:
        a line is country,path or country,path,note; a note follows the owner's

@@ -1394,12 +1394,13 @@
     wlDailyMarkets: "Markets and reasons", wlDailyQueued: "Queued at",
     wlDailyNone: "No daily digest is queued yet.",
     wlArchiveTitle: "Removed market archive",
-    wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account, read-only for the owner. Narrow by account or by from and to days; the CSV is the same filter.",
+    wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account; only the owner restores a row to the watch list. Narrow by account or by from and to days; the CSV is the same filter.",
     wlArchiveAccount: "Account filter (USR-…)",
     wlArchiveFrom: "From day (YYYY-MM-DD)",
     wlArchiveTo: "To day (YYYY-MM-DD)",
     wlArchiveLoad: "Read the archive",
     wlArchiveCsv: "Download the CSV",
+    wlArchiveRestore: "Restore",
     wlArchiveCountry: "Country", wlArchivePath: "Trade path",
     wlArchiveNote: "Note", wlArchiveRemoved: "Removed at",
     wlArchiveReason: "Reason", wlArchiveAccountCol: "Account",
@@ -1581,12 +1582,13 @@
     wlDailyMarkets: "بازارها و دلیل هر کدام", wlDailyQueued: "زمان صف‌شدن",
     wlDailyNone: "هنوز هیچ خلاصهٔ روزانه‌ای در صف نیست.",
     wlArchiveTitle: "بایگانی بازارهای برداشته‌شده",
-    wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب — فقط‌خواندنی برای مالک. با حساب یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
+    wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب؛ مالک می‌تواند ردیفی را به فهرست برگرداند. با حساب یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
     wlArchiveAccount: "صافی حساب (USR-…)",
     wlArchiveFrom: "از روز (YYYY-MM-DD)",
     wlArchiveTo: "تا روز (YYYY-MM-DD)",
     wlArchiveLoad: "خواندن بایگانی",
     wlArchiveCsv: "دریافت CSV",
+    wlArchiveRestore: "بازگردانی",
     wlArchiveCountry: "کشور", wlArchivePath: "مسیر تجاری",
     wlArchiveNote: "یادداشت", wlArchiveRemoved: "زمان برداشتن",
     wlArchiveReason: "دلیل", wlArchiveAccountCol: "حساب",
@@ -7905,15 +7907,18 @@
         esc(engPathName(one.path)) + "</td><td>" + esc(String(one.note || "—")) +
         "</td><td><small>" + esc(wlQueuedAt(one.removedAt)) + "</small></td><td>" +
         esc(String(one.reason || "—")) + "</td><td>" +
-        esc(String(one.account || "—")) + "</td></tr>";
+        esc(String(one.account || "—")) + "</td><td><button class='btn' type='button'" +
+        " data-room-act='wl-restore|" + esc(String(one.removedAt || "")) + "|" +
+        esc(String(one.country || "")) + "|" + esc(String(one.path || "")) + "'>" +
+        esc(t("wlArchiveRestore")) + "</button></td></tr>";
     }).join("");
     return "<p class='mut'><b>" + esc(t("wlArchiveTitle")) + ":</b> " +
       num(rows.length) + "</p><div class='scroll'><table class='table'><thead><tr><th>" +
       esc(t("wlArchiveCountry")) + "</th><th>" + esc(t("wlArchivePath")) + "</th><th>" +
       esc(t("wlArchiveNote")) + "</th><th>" + esc(t("wlArchiveRemoved")) + "</th><th>" +
       esc(t("wlArchiveReason")) + "</th><th>" + esc(t("wlArchiveAccountCol")) +
-      "</th></tr></thead><tbody>" +
-      (body || "<tr><td colspan='6'><div class='empty'>" +
+      "</th><th></th></tr></thead><tbody>" +
+      (body || "<tr><td colspan='7'><div class='empty'>" +
         esc(t("wlArchiveNone")) + "</div></td></tr>") +
       "</tbody></table></div>";
   }
@@ -8494,6 +8499,30 @@
     if (bits[0] === "wl-remove") {
       roomSend("watchlist", "/api/watchlist", { action: "remove", id: bits[1],
         reason: ledgerValue("wlReasonIn") }, "/api/watchlist");
+      return;
+    }
+    if (bits[0] === "wl-restore") {
+      ROOM.busy.watchArchive = true;
+      ROOM.error.watchArchive = "";
+      fetch("/api/watch-archive", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "restore",
+          removedAt: Number(bits[1]) || 0, country: bits[2], path: bits[3] }) })
+        .then(readJSON).then(function (data) {
+          ROOM.busy.watchArchive = false;
+          if (data && data.ok) {
+            ROOM.error.watchArchive = "";
+            roomLoad("watchlist", "/api/watchlist");
+            roomLoad("watchArchive", wlArchiveUrl("json"));
+            return;
+          }
+          ROOM.error.watchArchive = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
+          render();
+        }).catch(function () {
+          ROOM.busy.watchArchive = false;
+          ROOM.error.watchArchive = t("notReachable");
+          render();
+        });
       return;
     }
     if (bits[0] === "neg-review") {
