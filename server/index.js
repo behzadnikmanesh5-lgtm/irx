@@ -3073,8 +3073,9 @@ async function handler(req, res) {
      snapshot kept in meta with its country, path, note, account, removal
      time and reason; the newest two hundred are kept and read back after a
      restart. Only the owner reads the archive; `account` narrows to one
-     account and `from`/`to` to a range of real days (an invalid range is
-     400, a scoped account 403), as JSON or a CSV with the header
+     account, `country` to one country of two letters, `path` to one trade
+     path, and `from`/`to` to a range of real days (an invalid value or range
+     is 400, a scoped account 403), as JSON or a CSV with the header
      country,path,note,removedAt,reason,account. The owner also restores one
      archived row with POST action restore, named by its removedAt, country
      and path, or every row of one account with POST action restore-account;
@@ -3137,6 +3138,8 @@ async function handler(req, res) {
     try {
       const waRead = await store.watchArchiveRead({
         account: String(url.searchParams.get("account") || "").trim(),
+        country: String(url.searchParams.get("country") || "").trim(),
+        path: String(url.searchParams.get("path") || "").trim(),
         from: String(url.searchParams.get("from") || "").trim(),
         to: String(url.searchParams.get("to") || "").trim(),
         who: personOf(req)

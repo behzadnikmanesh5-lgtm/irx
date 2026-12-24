@@ -1395,8 +1395,10 @@
     wlDailyNone: "No daily digest is queued yet.",
     wlDailyCsv: "Download the daily CSV",
     wlArchiveTitle: "Removed market archive",
-    wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account; only the owner restores a row to the watch list. Narrow by account or by from and to days; the CSV is the same filter.",
+    wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account; only the owner restores a row to the watch list. Narrow by account, country, trade path or by from and to days; the CSV is the same filter.",
     wlArchiveAccount: "Account filter (USR-…)",
+    wlArchiveCountryFilter: "Country filter (DE)",
+    wlArchivePathFilter: "Trade path filter",
     wlArchiveFrom: "From day (YYYY-MM-DD)",
     wlArchiveTo: "To day (YYYY-MM-DD)",
     wlArchiveLoad: "Read the archive",
@@ -1585,8 +1587,10 @@
     wlDailyNone: "هنوز هیچ خلاصهٔ روزانه‌ای در صف نیست.",
     wlDailyCsv: "دریافت CSV روزانه",
     wlArchiveTitle: "بایگانی بازارهای برداشته‌شده",
-    wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب؛ مالک می‌تواند ردیفی را به فهرست برگرداند. با حساب یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
+    wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب؛ مالک می‌تواند ردیفی را به فهرست برگرداند. با حساب، کشور، مسیر تجاری یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
     wlArchiveAccount: "صافی حساب (USR-…)",
+    wlArchiveCountryFilter: "صافی کشور (DE)",
+    wlArchivePathFilter: "صافی مسیر تجاری",
     wlArchiveFrom: "از روز (YYYY-MM-DD)",
     wlArchiveTo: "تا روز (YYYY-MM-DD)",
     wlArchiveLoad: "خواندن بایگانی",
@@ -7887,15 +7891,20 @@
   }
 
   /* The removed market archive as the panel asks for it: GET
-     /api/watch-archive with the account and the two days the form holds (only
-     what was typed), and the same filter as a CSV file. The server decides the
-     owner rule and the real-day range; the page shows the rows it answered. */
+     /api/watch-archive with the account, country, path and the two days the
+     form holds (only what was typed), and the same filter as a CSV file. The
+     server decides the owner rule, the country and path and the real-day
+     range; the page shows the rows it answered. */
   function wlArchiveUrl(format) {
     var parts = [];
     var account = ledgerValue("wlArchiveAccountIn");
+    var country = ledgerValue("wlArchiveCountryIn");
+    var path = ledgerValue("wlArchivePathIn");
     var from = ledgerValue("wlArchiveFromIn");
     var to = ledgerValue("wlArchiveToIn");
     if (account) parts.push("account=" + encodeURIComponent(account));
+    if (country) parts.push("country=" + encodeURIComponent(country));
+    if (path) parts.push("path=" + encodeURIComponent(path));
     if (from) parts.push("from=" + encodeURIComponent(from));
     if (to) parts.push("to=" + encodeURIComponent(to));
     if (format === "csv") parts.push("format=csv");
@@ -8074,6 +8083,8 @@
       roomField("wlArchiveAccountIn", "wlArchiveAccount", " placeholder='USR-…'") +
       "<div class='actions'><button class='btn' type='button' data-room-act='wl-restore-account'>" +
       esc(t("wlArchiveRestoreAccount")) + "</button></div>" +
+      roomField("wlArchiveCountryIn", "wlArchiveCountryFilter", " placeholder='DE'") +
+      roomField("wlArchivePathIn", "wlArchivePathFilter", " placeholder='import'") +
       roomField("wlArchiveFromIn", "wlArchiveFrom", " placeholder='2026-01-01'") +
       roomField("wlArchiveToIn", "wlArchiveTo", " placeholder='2026-01-31'") +
       "<div class='actions'><button class='btn gold' type='submit'>" +

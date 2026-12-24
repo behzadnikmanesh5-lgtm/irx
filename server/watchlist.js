@@ -87,10 +87,10 @@
      a snapshot in the archive: its country, path, note, by, the time of the
      removal and the reason; the newest two hundred snapshots are kept under
      `irx:watcharchive` in the `meta` table and read back after a restart;
-     only the owner reads the archive, with filters by account and a range
-     of days, as rows or as a CSV with the header
-     `country,path,note,removedAt,reason,account`, an invalid range is 400,
-     and a scoped account is 403;
+     only the owner reads the archive, with filters by account, country, trade
+     path and a range of days, as rows or as a CSV with the header
+     `country,path,note,removedAt,reason,account`, an invalid range, country
+     or path is 400, and a scoped account is 403;
    - the owner brings one archived market back with the `restore` action:
      the row is named by its removal time, country and path; a row that is
      not in the archive is 404, a market already on the list is 409 and an
@@ -602,9 +602,9 @@ async function archivePush(snapshots) {
 }
 
 /* The archive as the owner reads it: only the owner, optionally narrowed to
-   one account and a span of removal days (each a real day, YYYY-MM-DD, and
-   the end not before the start; a day that is not one is 400), newest first
-   and with no contact in the rows. */
+   one account, one country of two letters, one trade path, and a span of
+   removal days (each a real day, YYYY-MM-DD, and the end not before the start;
+   any invalid value is 400), newest first and with no contact in the rows. */
 async function archiveRead(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -617,6 +617,16 @@ async function archiveRead(input, who) {
       error: "only the owner reads the watch archive" };
   }
   const account = text(body.account, 80);
+  const country = upper(body.country, 60);
+  if (country && !COUNTRIES.test(country)) {
+    return { ok: false, status: 400,
+      error: "the country filter is two letters: IR, DE…" };
+  }
+  const path = lower(body.path, 20);
+  if (path && PATHS.indexOf(path) === -1) {
+    return { ok: false, status: 400,
+      error: "the path filter is one of: " + PATHS.join(", ") };
+  }
   const fromRaw = text(body.from, 10);
   const from = fromRaw ? realDay(fromRaw) : "";
   if (fromRaw && !from) {
@@ -635,13 +645,16 @@ async function archiveRead(input, who) {
   const kept = [];
   all.forEach(function (one) {
     if (account && one.by !== account) return;
+    if (country && one.country !== country) return;
+    if (path && one.path !== path) return;
     const day = dayOf(one.removedAt);
     if (from && day < from) return;
     if (to && day > to) return;
     kept.push(archiveView(one));
   });
-  return { ok: true, storage: mode(), account: account, from: from, to: to,
-    count: kept.length, rows: kept, note: ARCHIVE_NOTE };
+  return { ok: true, storage: mode(), account: account, country: country,
+    path: path, from: from, to: to, count: kept.length, rows: kept,
+    note: ARCHIVE_NOTE };
 }
 
 /* The archive as a CSV: the header `country,path,note,removedAt,reason,account`

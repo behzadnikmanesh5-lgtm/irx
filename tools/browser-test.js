@@ -3192,6 +3192,135 @@ async function roomsScenario(page, viewport) {
     wlArchiveCleared === true,
     JSON.stringify([wlArchiveSetup, wlArchiveShape, wlArchiveCsvUrl,
       wlArchiveErrShape]).slice(0, 240));
+  /* the archive panel's country and path filters beside the account and days:
+     a removed market of this viewport is archived; the form reads with its
+     country and path and shows the row and the request URL holds both; a
+     different path shows the empty state; the CSV button asks the same filters
+     with format=csv and the file carries the matching row; the two fields are
+     cleared afterwards. Each viewport uses its own country. */
+  const wlArchiveFilterReady = await page.waitFor(
+    "document.getElementById('wlArchiveCountryIn') !== null && " +
+    "document.getElementById('wlArchivePathIn') !== null && " +
+    "document.getElementById('wlArchiveAccountIn') !== null && " +
+    "document.getElementById('wlArchiveFromIn') !== null && " +
+    "document.getElementById('wlArchiveToIn') !== null", 8000);
+  const wlArchiveFilterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var f=document.getElementById('wlArchiveForm');" +
+    "var c=document.getElementById('wlArchiveCountryIn');" +
+    "var p=document.getElementById('wlArchivePathIn');" +
+    "var a=document.getElementById('wlArchiveAccountIn');" +
+    "var fr=document.getElementById('wlArchiveFromIn');" +
+    "var to=document.getElementById('wlArchiveToIn');" +
+    "return {ready:Boolean(f&&c&&p&&a&&fr&&to&&f.contains(c)&&f.contains(p))," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlArchiveFilterHook = await page.ev("(function(){var f=document.getElementById('wlArchiveForm');" +
+    "if(!f)return false;window.__wafOrigFetch=window.fetch;window.__wafUrls=[];" +
+    "window.fetch=function(u,o){window.__wafUrls.push(String(u));" +
+    "return window.__wafOrigFetch(u,o);};return true;})()");
+  if (wlArchiveFilterReady && wlArchiveFilterHook) {
+    await page.fillAndSubmit("#wlArchiveForm", {
+      wlArchiveAccountIn: wlArchiveBy, wlArchiveCountryIn: wlArchiveCountry,
+      wlArchivePathIn: "service", wlArchiveFromIn: wlArchiveDay,
+      wlArchiveToIn: wlArchiveDay });
+  }
+  const wlArchiveFilterShown = await page.waitFor("(function(){var out=document.getElementById('wlArchiveOut');" +
+    "if(!out)return false;var country=" + JSON.stringify(wlArchiveCountry) + ";" +
+    "var rows=out.querySelectorAll('table tbody tr');if(rows.length<1)return false;" +
+    "for(var i=0;i<rows.length;i++){var tds=rows[i].querySelectorAll('td');" +
+    "if(!(tds[0]&&String(tds[0].textContent||'')===country && " +
+    "tds[1]&&String(tds[1].textContent||'').indexOf('Service')>=0))return false;}" +
+    "return String(out.textContent||'').indexOf(" +
+    JSON.stringify(wlArchiveNote) + ")>=0;})()", 8000);
+  const wlArchiveFilterRead = await page.ev("(function(){" +
+    "var urls=(window.__wafUrls||[]).filter(function(u){return String(u).indexOf('/api/watch-archive?')===0;});" +
+    "var url=String(urls[0]||'');" +
+    "if(window.__wafOrigFetch)window.fetch=window.__wafOrigFetch;" +
+    "var v=document.getElementById('view');var out=document.getElementById('wlArchiveOut');" +
+    "return {url:url,err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlArchiveFilterReady) {
+    await page.fillAndSubmit("#wlArchiveForm", {
+      wlArchiveAccountIn: wlArchiveBy, wlArchiveCountryIn: wlArchiveCountry,
+      wlArchivePathIn: "domestic", wlArchiveFromIn: wlArchiveDay,
+      wlArchiveToIn: wlArchiveDay });
+  }
+  const wlArchiveFilterEmpty = await page.waitFor("(function(){var out=document.getElementById('wlArchiveOut');" +
+    "var v=document.getElementById('view');return v!==null && " +
+    "v.querySelector('.err')===null && out!==null && " +
+    "out.querySelector('.empty')!==null;})()", 8000);
+  if (wlArchiveFilterReady) {
+    await page.setValue("#wlArchiveAccountIn", wlArchiveBy);
+    await page.setValue("#wlArchiveCountryIn", wlArchiveCountry);
+    await page.setValue("#wlArchivePathIn", "service");
+    await page.setValue("#wlArchiveFromIn", wlArchiveDay);
+    await page.setValue("#wlArchiveToIn", wlArchiveDay);
+  }
+  const wlArchiveFilterCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wacsv]\");if(!b)return false;" +
+    "window.__wafCsvOrigFetch=window.fetch;" +
+    "window.__wafCsvOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wafCsvUrls=[];window.__wafCsvDownloads=[];" +
+    "window.fetch=function(u,o){return window.__wafCsvOrigFetch(u,o).then(function(r){" +
+    "window.__wafCsvUrls.push(String(u));return r;});};" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wafCsvDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlArchiveFilterCsvWait = await page.waitFor("window.__wafCsvUrls && window.__wafCsvUrls.length >= 1 && " +
+    "window.__wafCsvDownloads && window.__wafCsvDownloads.length >= 1", 8000);
+  const wlArchiveFilterCsvUrl = await page.ev("(function(){" +
+    "var out={url:String((window.__wafCsvUrls||[])[0]||'')," +
+    "download:String((window.__wafCsvDownloads||[])[0]||'')};" +
+    "if(window.__wafCsvOrigFetch)window.fetch=window.__wafCsvOrigFetch;" +
+    "if(window.__wafCsvOrigClick)HTMLAnchorElement.prototype.click=window.__wafCsvOrigClick;" +
+    "return out;})()");
+  const wlArchiveFilterFile = await page.ev("(async function(){var url='/api/watch-archive?format=csv&account='+" +
+    "encodeURIComponent(" + JSON.stringify(wlArchiveBy) + ")+'&country='+" +
+    "encodeURIComponent(" + JSON.stringify(wlArchiveCountry) + ")+'&path=service&from='+" +
+    "encodeURIComponent(" + JSON.stringify(wlArchiveDay) + ")+'&to='+" +
+    "encodeURIComponent(" + JSON.stringify(wlArchiveDay) + ");" +
+    "var r=await fetch(url,{headers:{'Accept':'application/json'}});var t=await r.text();" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "head:t.indexOf('country,path,note,removedAt,reason,account')===0," +
+    "row:t.indexOf(" + JSON.stringify(wlArchiveCountry) + "+',service,')>=0," +
+    "note:t.indexOf(" + JSON.stringify(wlArchiveNote) + ")>=0," +
+    "reason:t.indexOf(" + JSON.stringify(wlArchiveReason) + ")>=0};})()");
+  if (wlArchiveFilterReady) {
+    await page.setValue("#wlArchiveCountryIn", "");
+    await page.setValue("#wlArchivePathIn", "");
+  }
+  ok(label + ": the archive panel's country and path filters sit with the account and days, the read and CSV requests carry both and the CSV file carries only the matching rows, another path shows the empty state, and the fields are cleared afterwards",
+    wlArchiveFilterReady === true && wlArchiveFilterShape &&
+    wlArchiveFilterShape.ready === true && wlArchiveFilterShape.err === "" &&
+    wlArchiveFilterShape.width <= wlArchiveFilterShape.inner + 1 &&
+    wlArchiveFilterHook === true && wlArchiveFilterShown === true &&
+    wlArchiveFilterRead && wlArchiveFilterRead.err === "" &&
+    wlArchiveFilterRead.rows >= 1 &&
+    wlArchiveFilterRead.width <= wlArchiveFilterRead.inner + 1 &&
+    wlArchiveFilterRead.url.indexOf("/api/watch-archive?") === 0 &&
+    wlArchiveFilterRead.url.indexOf("account=" + encodeURIComponent(wlArchiveBy)) >= 0 &&
+    wlArchiveFilterRead.url.indexOf("country=" + encodeURIComponent(wlArchiveCountry)) >= 0 &&
+    wlArchiveFilterRead.url.indexOf("path=service") >= 0 &&
+    wlArchiveFilterRead.url.indexOf("from=" + wlArchiveDay) >= 0 &&
+    wlArchiveFilterRead.url.indexOf("to=" + wlArchiveDay) >= 0 &&
+    wlArchiveFilterEmpty === true &&
+    wlArchiveFilterCsvClick === true && wlArchiveFilterCsvWait === true &&
+    wlArchiveFilterCsvUrl &&
+    wlArchiveFilterCsvUrl.url.indexOf("/api/watch-archive?") === 0 &&
+    wlArchiveFilterCsvUrl.url.indexOf("format=csv") >= 0 &&
+    wlArchiveFilterCsvUrl.url.indexOf("country=" + encodeURIComponent(wlArchiveCountry)) >= 0 &&
+    wlArchiveFilterCsvUrl.url.indexOf("path=service") >= 0 &&
+    wlArchiveFilterCsvUrl.url.indexOf("account=" + encodeURIComponent(wlArchiveBy)) >= 0 &&
+    wlArchiveFilterCsvUrl.download === "irx-watch-archive.csv" &&
+    wlArchiveFilterFile && wlArchiveFilterFile.status === 200 &&
+    wlArchiveFilterFile.type.indexOf("text/csv") === 0 &&
+    wlArchiveFilterFile.head === true &&
+    Number(wlArchiveFilterFile.rows) >= 1 &&
+    wlArchiveFilterFile.row === true && wlArchiveFilterFile.note === true &&
+    wlArchiveFilterFile.reason === true,
+    JSON.stringify([wlArchiveFilterShape, wlArchiveFilterRead,
+      wlArchiveFilterCsvUrl, wlArchiveFilterFile]).slice(0, 240));
   /* the archive panel's restore-all button beside the account filter: a
      removed market of this viewport is archived, the account filter is set to
      its account and the button posts restore-account; the server brings the

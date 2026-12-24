@@ -15811,6 +15811,112 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 115: the country and path filters of the watch archive —
+   GET /api/watch-archive accepts country (two letters) and path (one of the
+   four trade paths) beside account and from/to, applies the same filters to
+   the CSV, refuses an invalid value with 400, and the archive panel has the
+   two inputs beside the account and days ---- */
+(async function () {
+  let stage = "the archive country and path filters";
+  try {
+    const wl = require("../server/watchlist.js");
+    const apFs = require("fs");
+    const apPath = require("path");
+    const apRead = function (name) {
+      return apFs.readFileSync(apPath.join(__dirname, "..", name), "utf8");
+    };
+    const apMod = apRead("server/watchlist.js");
+    const apIndex = apRead("server/index.js");
+    const apPage = apRead("irx-command.html");
+    ok("the archive route and panel carry the country and path filters beside account and days, in the module and in both cultures",
+      apMod.indexOf("the country filter is two letters") > 0 &&
+      apMod.indexOf("the path filter is one of:") > 0 &&
+      apIndex.indexOf('country: String(url.searchParams.get("country") || "").trim(),') > 0 &&
+      apIndex.indexOf('path: String(url.searchParams.get("path") || "").trim(),') > 0 &&
+      apPage.indexOf('roomField("wlArchiveCountryIn"') > 0 &&
+      apPage.indexOf('roomField("wlArchivePathIn"') > 0 &&
+      apPage.indexOf('var country = ledgerValue("wlArchiveCountryIn");') > 0 &&
+      apPage.indexOf('var path = ledgerValue("wlArchivePathIn");') > 0 &&
+      apPage.indexOf('parts.push("country=" + encodeURIComponent(country))') > 0 &&
+      apPage.indexOf('parts.push("path=" + encodeURIComponent(path))') > 0 &&
+      (apPage.match(/wlArchiveCountryFilter:/g) || []).length === 2 &&
+      (apPage.match(/wlArchivePathFilter:/g) || []).length === 2,
+      JSON.stringify([apMod.indexOf("the country filter is two letters"),
+        apIndex.indexOf('url.searchParams.get("country")'),
+        apPage.indexOf("wlArchiveCountryIn")]).slice(0, 200));
+
+    wl.forget();
+    const apOwner = { role: "owner", id: "USR-OWNER" };
+    const apOther = { role: "owner", id: "USR-OTHER" };
+    const apDay = wl.dayOf(Date.now());
+    const apYesterday = wl.dayOf(Date.now() - 86400000);
+    const apNow = Date.now();
+    await wl.archivePush([
+      { country: "DE", path: "import", note: "de import today", by: "USR-OWNER",
+        removedAt: apNow, reason: "filter r1" },
+      { country: "DE", path: "export", note: "de export today", by: "USR-OWNER",
+        removedAt: apNow, reason: "filter r2" },
+      { country: "FR", path: "import", note: "fr import today", by: "USR-OTHER",
+        removedAt: apNow, reason: "filter r3" },
+      { country: "FR", path: "service", note: "fr service today",
+        by: "USR-OWNER", removedAt: apNow, reason: "filter r4" },
+      { country: "DE", path: "import", note: "de import yesterday",
+        by: "USR-OWNER", removedAt: apNow - 86400000, reason: "filter r5" }
+    ]);
+    const apCountry = await wl.archiveRead({ country: " de " }, apOwner);
+    const apPathOnly = await wl.archiveRead({ path: "IMPORT" }, apOwner);
+    const apCombo = await wl.archiveRead({ account: "USR-OWNER", country: "de",
+      path: "import", from: apDay, to: apDay }, apOwner);
+    const apOtherCombo = await wl.archiveRead({ account: "USR-OTHER",
+      country: "fr", path: "import" }, apOwner);
+    const apBadCountry = await wl.archiveRead({ country: "DEU" }, apOwner);
+    const apBadCountryShort = await wl.archiveRead({ country: "D" }, apOwner);
+    const apBadPath = await wl.archiveRead({ path: "air" }, apOwner);
+    const apCsvReport = await wl.archiveRead({ country: "DE", path: "import",
+      from: apDay, to: apDay }, apOwner);
+    const apCsv = wl.archiveCsv(apCsvReport);
+    const apCsvLines = apCsv.split("\n").filter(function (one) {
+      return one.length > 0;
+    });
+    ok("the archive filters by country and by path, alone and beside account and days, refuses an invalid country or path with 400, and the CSV carries only the rows of the same filters",
+      apCountry.ok === true && apCountry.country === "DE" &&
+      apCountry.path === "" && apCountry.account === "" &&
+      apCountry.count === 3 &&
+      apCountry.rows.every(function (one) { return one && one.country === "DE"; }) &&
+      apPathOnly.ok === true && apPathOnly.path === "import" &&
+      apPathOnly.country === "" && apPathOnly.count === 3 &&
+      apPathOnly.rows.every(function (one) { return one && one.path === "import"; }) &&
+      apCombo.ok === true && apCombo.account === "USR-OWNER" &&
+      apCombo.country === "DE" && apCombo.path === "import" &&
+      apCombo.from === apDay && apCombo.to === apDay &&
+      apCombo.count === 1 && apCombo.rows[0] &&
+      apCombo.rows[0].note === "de import today" &&
+      apCombo.rows[0].country === "DE" && apCombo.rows[0].path === "import" &&
+      apOtherCombo.ok === true && apOtherCombo.count === 1 &&
+      apOtherCombo.rows[0] && apOtherCombo.rows[0].note === "fr import today" &&
+      apBadCountry.status === 400 && apBadCountry.ok === false &&
+      String(apBadCountry.error || "").indexOf("country filter") >= 0 &&
+      apBadCountryShort.status === 400 &&
+      apBadPath.status === 400 && apBadPath.ok === false &&
+      String(apBadPath.error || "").indexOf("path filter") >= 0 &&
+      apCsvReport.ok === true && apCsvReport.count === 1 &&
+      apCsv.charCodeAt(0) === 0xFEFF &&
+      apCsv.indexOf("\uFEFFcountry,path,note,removedAt,reason,account") === 0 &&
+      apCsvLines.length === 2 &&
+      apCsvLines[1].indexOf("DE,import,de import today,") === 0 &&
+      apCsv.indexOf("de export today") === -1 &&
+      apCsv.indexOf("fr import today") === -1 &&
+      apCsv.indexOf("de import yesterday") === -1 &&
+      apYesterday !== apDay,
+      JSON.stringify([apCountry.count, apPathOnly.count, apCombo.count,
+        apBadCountry.status, apBadPath.status]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the archive country and path filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

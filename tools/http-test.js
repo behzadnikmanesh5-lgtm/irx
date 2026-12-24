@@ -3395,6 +3395,94 @@ async function collectionLedgerTest() {
       waComboCsv.text.indexOf("the archive check is done") >= 0,
       JSON.stringify([waComboBody.count, waComboCsv.headers.get("x-irx-rows")]).slice(0, 160));
 
+    const waFilterDay = function (ms) {
+      return ms ? new Date(Number(ms)).toISOString().slice(0, 10) : "";
+    };
+    const waFrRows = waRows.filter(function (one) {
+      return one && one.country === "FR" &&
+        waFilterDay(one.removedAt) === waToday;
+    });
+    const waServiceRows = waRows.filter(function (one) {
+      return one && one.path === "service" &&
+        waFilterDay(one.removedAt) === waToday;
+    });
+    const waDeImportRows = waRows.filter(function (one) {
+      return one && one.account === waAccount && one.country === "DE" &&
+        one.path === "import" && waFilterDay(one.removedAt) === waToday;
+    });
+    const waFilterCountry = await askC("/api/watch-archive?country=fr&from=" +
+      waToday + "&to=" + waToday, { headers: { cookie: cookie } });
+    const waFilterCountryBody = dsvBody(waFilterCountry) || {};
+    const waFilterPath = await askC("/api/watch-archive?path=SERVICE&from=" +
+      waToday + "&to=" + waToday, { headers: { cookie: cookie } });
+    const waFilterPathBody = dsvBody(waFilterPath) || {};
+    const waFilterCombo = await askC("/api/watch-archive?account=" +
+      encodeURIComponent(waAccount) + "&country=de&path=IMPORT&from=" +
+      waToday + "&to=" + waToday, { headers: { cookie: cookie } });
+    const waFilterComboBody = dsvBody(waFilterCombo) || {};
+    const waFilterCsv = await askC("/api/watch-archive?format=csv&account=" +
+      encodeURIComponent(waAccount) + "&country=DE&path=import&from=" +
+      waToday + "&to=" + waToday, { headers: { cookie: cookie } });
+    const waFilterCsvLines = waFilterCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const waFilterBadCountry = await askC("/api/watch-archive?country=DEU",
+      { headers: { cookie: cookie } });
+    const waFilterBadCountryBody = dsvBody(waFilterBadCountry) || {};
+    const waFilterBadPath = await askC("/api/watch-archive?path=air",
+      { headers: { cookie: cookie } });
+    const waFilterBadPathBody = dsvBody(waFilterBadPath) || {};
+    ok("the watch archive filters by country and by path, alone and with account and days over HTTP, applies the same filters to the CSV and refuses an invalid country or path with 400",
+      waFilterCountry.status === 200 && waFilterCountryBody.ok === true &&
+      waFilterCountryBody.country === "FR" && waFilterCountryBody.path === "" &&
+      waFilterCountryBody.account === "" &&
+      waFilterCountryBody.from === waToday && waFilterCountryBody.to === waToday &&
+      waFrRows.length >= 1 &&
+      waFilterCountryBody.count === waFrRows.length &&
+      (waFilterCountryBody.rows || []).every(function (one) {
+        return one && one.country === "FR";
+      }) &&
+      waFilterPath.status === 200 && waFilterPathBody.ok === true &&
+      waFilterPathBody.country === "" && waFilterPathBody.path === "service" &&
+      waServiceRows.length >= 1 &&
+      waFilterPathBody.count === waServiceRows.length &&
+      (waFilterPathBody.rows || []).every(function (one) {
+        return one && one.path === "service";
+      }) &&
+      (waFilterPathBody.rows || []).some(function (one) {
+        return one && one.note === "the replaced note";
+      }) &&
+      waFilterCombo.status === 200 && waFilterComboBody.ok === true &&
+      waFilterComboBody.account === waAccount &&
+      waFilterComboBody.country === "DE" && waFilterComboBody.path === "import" &&
+      waDeImportRows.length >= 1 &&
+      waFilterComboBody.count === waDeImportRows.length &&
+      (waFilterComboBody.rows || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import" &&
+          one.account === waAccount;
+      }) &&
+      (waFilterComboBody.rows || []).some(function (one) {
+        return one && one.note === "archive note, one";
+      }) &&
+      waFilterCsv.status === 200 &&
+      String(waFilterCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(waFilterCsv.headers.get("x-irx-rows") || "") ===
+        String(waDeImportRows.length) &&
+      waFilterCsv.text.indexOf("country,path,note,removedAt,reason,account") === 0 &&
+      waFilterCsvLines.length === waDeImportRows.length + 1 &&
+      waFilterCsvLines.slice(1).every(function (line) {
+        return line.indexOf("DE,import,") === 0;
+      }) &&
+      waFilterCsv.text.indexOf("the replaced note") === -1 &&
+      waFilterCsv.text.indexOf("@") === -1 &&
+      waFilterBadCountry.status === 400 &&
+      String(waFilterBadCountryBody.error || "").indexOf("country filter") >= 0 &&
+      waFilterBadPath.status === 400 &&
+      String(waFilterBadPathBody.error || "").indexOf("path filter") >= 0,
+      JSON.stringify([waFilterCountryBody.count, waFilterPathBody.count,
+        waFilterComboBody.count, waFilterBadCountry.status,
+        waFilterBadPath.status]).slice(0, 240));
+
     /* ---- restoring one archived watched market over HTTP: the owner names
        the archive row by its removal time, country and path; the market comes
        back with the note and account of that row and a fresh previous reading,
