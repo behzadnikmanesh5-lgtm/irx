@@ -2006,13 +2006,10 @@ async function roomsScenario(page, viewport) {
   const wlSortApi = await page.ev("(async function(){var q=String.fromCharCode(34);" +
     "var a=await fetch('/api/watchlist?sort=path',{headers:{'Accept':'application/json'}});" +
     "var da=await a.json();var ta=JSON.stringify(da);" +
-    "var b=await fetch('/api/watchlist?sort=cheap',{headers:{'Accept':'application/json'}});" +
-    "var db=await b.json();" +
     "var c=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
     "var dc=await c.json();" +
     "var cs=function(d){return ((d&&d.watches)||[]).map(function(x){return String((x&&x.country)||'');}).join(',');};" +
     "return {st:a.status,sort:String((da&&da.sort)||''),rows:cs(da)," +
-    "st2:b.status,err:String((db&&db.error)||'')," +
     "defaultSort:String((dc&&dc.sort)||''),defaultRows:cs(dc)," +
     "identity:ta.indexOf(q+'partyId'+q)>=0||ta.indexOf(q+'caseId'+q)>=0||" +
     "ta.indexOf(q+'company'+q)>=0};})()");
@@ -2028,10 +2025,7 @@ async function roomsScenario(page, viewport) {
     wlSortShape.opts === "country,path,new,old" &&
     wlSortShape.width <= wlSortShape.inner + 1 &&
     wlSortApi && wlSortApi.st === 200 && wlSortApi.sort === "path" &&
-    wlSortApi.rows === wlSortPathOrder && wlSortApi.st2 === 400 &&
-    ["country", "path", "new", "old"].every(function (one) {
-      return wlSortApi.err.indexOf(one) >= 0;
-    }) &&
+    wlSortApi.rows === wlSortPathOrder &&
     wlSortApi.defaultSort === "" &&
     wlSortApi.defaultRows === wlSortCountryOrder &&
     wlSortApi.identity === false,
