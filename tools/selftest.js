@@ -16437,9 +16437,9 @@ ok("the audit trail can be read, and only read",
     const daPage = daReadFile("irx-command.html");
     ok("the daily digest account filter is kept by the module, the store and the route, and the watch panel has the account field beside the daily buttons in both cultures",
       daMod.indexOf("const account = text(body.account, 80);") > 0 &&
-      daMod.indexOf("queuedDigestsOf(queuedRows, account)") > 0 &&
+      daMod.indexOf("queuedDigestsOf(queuedRows, account, from, to)") > 0 &&
       daMod.indexOf("const matched = account ? out.filter(function (one) {") > 0 &&
-      daStore.indexOf("watchdaily.read({ day: body.day, account: body.account }") > 0 &&
+      daStore.indexOf("watchdaily.read({ day: body.day, account: body.account,") > 0 &&
       daIndex.indexOf('account: String(url.searchParams.get("account") || "").trim(),') > 0 &&
       daPage.indexOf('roomField("wnAccountIn", "wlDailyAccountFilter"') > 0 &&
       daPage.indexOf("function wnAccountQuery(first)") > 0 &&
@@ -16533,6 +16533,161 @@ ok("the audit trail can be read, and only read",
       JSON.stringify([daFiltered, daNone.counts, daLong.account.length]).slice(0, 240));
   } catch (err) {
     ok("the daily digest account filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
+/* ---- round 121: the range of days on the queued daily digests — GET
+   /api/watch-daily takes optional from and to (real days YYYY-MM-DD, the end
+   not before the start, otherwise 400) and narrows queuedDigests to the days
+   inside that range; it works with day and account and in the CSV; the daily
+   section of the watch panel has the two day fields beside the account field
+   and the read and CSV send them ---- */
+(async function () {
+  let stage = "the daily digest range filter";
+  try {
+    const wd = require("../server/watchdaily.js");
+    const drFs = require("fs");
+    const drPath = require("path");
+    const drRead = function (name) {
+      return drFs.readFileSync(drPath.join(__dirname, "..", name), "utf8");
+    };
+    const drMod = drRead("server/watchdaily.js");
+    const drStore = drRead("server/store.js");
+    const drIndex = drRead("server/index.js");
+    const drPage = drRead("irx-command.html");
+    ok("the daily digest range filter is kept by the module, the store and the route, and the watch panel has the from and to day fields beside the account field in both cultures",
+      drMod.indexOf("const fromRaw = text(body.from, 10);") > 0 &&
+      drMod.indexOf("const toRaw = text(body.to, 10);") > 0 &&
+      drMod.indexOf("from is a real day, YYYY-MM-DD") > 0 &&
+      drMod.indexOf("to is a real day, YYYY-MM-DD") > 0 &&
+      drMod.indexOf("the period starts before it ends: from is after to") > 0 &&
+      drMod.indexOf("queuedDigestsOf(queuedRows, account, from, to)") > 0 &&
+      drMod.indexOf("const since = dayOf(from);") > 0 &&
+      drMod.indexOf("const until = dayOf(to);") > 0 &&
+      drStore.indexOf("from: body.from, to: body.to }") > 0 &&
+      drIndex.indexOf('from: String(url.searchParams.get("from") || "").trim(),') > 0 &&
+      drIndex.indexOf('to: String(url.searchParams.get("to") || "").trim(),\n          who: wnWho });') > 0 &&
+      drPage.indexOf('roomField("wnFromIn", "wlDailyFrom"') > 0 &&
+      drPage.indexOf('roomField("wnToIn", "wlDailyTo"') > 0 &&
+      drPage.indexOf('var from = ledgerValue("wnFromIn");') > 0 &&
+      drPage.indexOf('var to = ledgerValue("wnToIn");') > 0 &&
+      drPage.indexOf('parts.push("from=" + encodeURIComponent(from));') > 0 &&
+      drPage.indexOf('parts.push("to=" + encodeURIComponent(to));') > 0 &&
+      drPage.indexOf('/api/watch-daily?format=csv" + wnAccountQuery("&")') > 0 &&
+      (drPage.match(/wlDailyFrom:/g) || []).length === 2 &&
+      (drPage.match(/wlDailyTo:/g) || []).length === 2 &&
+      drPage.indexOf("از روز (YYYY-MM-DD)") > 0 &&
+      drPage.indexOf("تا روز (YYYY-MM-DD)") > 0,
+      JSON.stringify([drMod.indexOf("text(body.from, 10)"),
+        drStore.indexOf("from: body.from, to: body.to"),
+        drPage.indexOf("wnFromIn")]).slice(0, 200));
+
+    const drOwner = { role: "owner", id: "USR-OWNER" };
+    const drRequests = [
+      { id: "REQ-DR1", status: "received", product: "Pistachio kernels", qty: 5,
+        destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-DR2", status: "received", product: "Pistachio kernels", qty: 2,
+        destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+    ];
+    const drWatches = [
+      { id: "WCH-DR1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-DR2", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const drMakeOut = function (day, account, at) {
+      const row = { day: day, accountId: account, key: wd.keyOf(day, account),
+        markets: [{ country: "DE", path: "export",
+          reasons: ["1 new case asks in this market since the previous reading"] }] };
+      const out = wd.outboxOf(row, at);
+      return { id: "OUT-DR-" + day + "-" + account, at: out.at,
+        channel: out.channel, to: out.to, status: "queued",
+        idempotencyKey: out.key, body: out.body };
+    };
+    const drSources = {
+      watches: drWatches, parties: [], requests: drRequests, listings: [],
+      markets: [], outbox: [
+        drMakeOut("2026-04-08", "USR-A", 1000),
+        drMakeOut("2026-04-09", "USR-A", 2000),
+        drMakeOut("2026-04-10", "USR-A", 3000),
+        drMakeOut("2026-04-11", "USR-A", 4000),
+        drMakeOut("2026-04-10", "USR-B", 5000)
+      ]
+    };
+    const drAll = wd.read({ day: "2026-04-12" }, drSources, drOwner);
+    const drRange = wd.read({ day: "2026-04-12", from: "2026-04-09",
+      to: "2026-04-10" }, drSources, drOwner);
+    const drAccRange = wd.read({ day: "2026-04-12", account: "USR-A",
+      from: "2026-04-09", to: "2026-04-10" }, drSources, drOwner);
+    const drFrom = wd.read({ day: "2026-04-12", account: "USR-A",
+      from: "2026-04-10" }, drSources, drOwner);
+    const drTo = wd.read({ day: "2026-04-12", account: "USR-A",
+      to: "2026-04-09" }, drSources, drOwner);
+    const drNone = wd.read({ day: "2026-04-12", account: "USR-A",
+      from: "2026-01-01", to: "2026-01-02" }, drSources, drOwner);
+    const drDayOnly = wd.read({ day: "2026-04-12", from: "2026-04-11",
+      to: "2026-04-11" }, drSources, drOwner);
+    const drBadFrom = wd.read({ day: "2026-04-12", from: "2026-02-30" },
+      drSources, drOwner);
+    const drBadTo = wd.read({ day: "2026-04-12", to: "2026-13-01" },
+      drSources, drOwner);
+    const drBadOrder = wd.read({ day: "2026-04-12", from: "2026-04-11",
+      to: "2026-04-09" }, drSources, drOwner);
+    const drCsv = wd.csv(drAccRange);
+    const drCsvLines = drCsv.split("\n").filter(function (one) { return one.length > 0; });
+    const drText = JSON.stringify(drAccRange);
+    ok("the reading narrows the queued digests to the named range of days, works with the account filter, keeps the plan rows, answers an empty range with no queued row and refuses a bad day or a reversed range with 400, and the CSV carries only the rows of the range",
+      drAll.ok === true && drAll.queuedDigests.length === 5 &&
+      drAll.from === "" && drAll.to === "" &&
+      drRange.ok === true && drRange.from === "2026-04-09" &&
+      drRange.to === "2026-04-10" && drRange.rows.length === 2 &&
+      drRange.queuedDigests.length === 3 &&
+      drRange.queuedDigests.every(function (one) {
+        return one && one.day >= "2026-04-09" && one.day <= "2026-04-10";
+      }) &&
+      drAccRange.ok === true && drAccRange.account === "USR-A" &&
+      drAccRange.from === "2026-04-09" && drAccRange.to === "2026-04-10" &&
+      drAccRange.rows.length === 1 && drAccRange.rows[0].accountId === "USR-A" &&
+      drAccRange.queuedDigests.length === 2 &&
+      drAccRange.queuedDigests[0].day === "2026-04-10" &&
+      drAccRange.queuedDigests[0].accountId === "USR-A" &&
+      drAccRange.queuedDigests[1].day === "2026-04-09" &&
+      drAccRange.queuedDigests[1].accountId === "USR-A" &&
+      drFrom.ok === true && drFrom.from === "2026-04-10" && drFrom.to === "" &&
+      drFrom.queuedDigests.length === 2 &&
+      drFrom.queuedDigests.every(function (one) {
+        return one && one.accountId === "USR-A" && one.day >= "2026-04-10";
+      }) &&
+      drTo.ok === true && drTo.from === "" && drTo.to === "2026-04-09" &&
+      drTo.queuedDigests.length === 2 &&
+      drTo.queuedDigests.every(function (one) {
+        return one && one.accountId === "USR-A" && one.day <= "2026-04-09";
+      }) &&
+      drNone.ok === true && drNone.queuedDigests.length === 0 &&
+      drNone.rows.length === 1 && drNone.rows[0].accountId === "USR-A" &&
+      drDayOnly.ok === true && drDayOnly.rows.length === 2 &&
+      drDayOnly.queuedDigests.length === 1 &&
+      drDayOnly.queuedDigests[0].day === "2026-04-11" &&
+      drBadFrom.ok === false && drBadFrom.status === 400 &&
+      String(drBadFrom.error || "").indexOf("from is a real day") >= 0 &&
+      drBadTo.ok === false && drBadTo.status === 400 &&
+      String(drBadTo.error || "").indexOf("to is a real day") >= 0 &&
+      drBadOrder.ok === false && drBadOrder.status === 400 &&
+      String(drBadOrder.error || "").indexOf("starts before it ends") >= 0 &&
+      drCsv.charCodeAt(0) === 0xFEFF &&
+      drCsv.indexOf("\uFEFFday,account,country,path,reasons,queuedAt") === 0 &&
+      drCsvLines.length === 3 &&
+      drCsvLines[1].indexOf("2026-04-10,USR-A,DE,export,") === 0 &&
+      drCsvLines[2].indexOf("2026-04-09,USR-A,DE,export,") === 0 &&
+      drCsv.indexOf("2026-04-11") === -1 && drCsv.indexOf("USR-B") === -1 &&
+      drText.indexOf("@") === -1 && drText.indexOf("REQ-") === -1 &&
+      drCsv.indexOf("@") === -1 && drCsv.indexOf("REQ-") === -1,
+      JSON.stringify([drRange.queuedDigests.length, drAccRange.queuedDigests.length,
+        drFrom.queuedDigests.length, drTo.queuedDigests.length,
+        drBadFrom.status, drBadOrder.status]).slice(0, 240));
+  } catch (err) {
+    ok("the daily digest range filter rules failed at " + stage + " (" +
       err.message + ")", false);
   }
 })();

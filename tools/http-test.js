@@ -2370,6 +2370,110 @@ async function collectionLedgerTest() {
         wnAccBody.queuedDigests && wnAccBody.queuedDigests.length,
         wnAccEmptyBody.counts, wnAccCsv.headers.get("x-irx-rows")]).slice(0, 240));
 
+    const wnRangeBadFrom = await askC("/api/watch-daily?day=" + wnDay +
+      "&from=2026-02-30", { headers: { cookie: cookie } });
+    const wnRangeBadFromBody = dsvBody(wnRangeBadFrom) || {};
+    const wnRangeBadTo = await askC("/api/watch-daily?day=" + wnDay +
+      "&to=2026-13-01", { headers: { cookie: cookie } });
+    const wnRangeBadToBody = dsvBody(wnRangeBadTo) || {};
+    const wnRangeBadOrder = await askC("/api/watch-daily?day=" + wnDay +
+      "&from=" + wnNextDay + "&to=" + wnDay, { headers: { cookie: cookie } });
+    const wnRangeBadOrderBody = dsvBody(wnRangeBadOrder) || {};
+    const wnRangeBoth = await askC("/api/watch-daily?day=" + wnDay +
+      "&account=" + encodeURIComponent(wnFilterAccount) +
+      "&from=" + wnDay + "&to=" + wnNextDay, { headers: { cookie: cookie } });
+    const wnRangeBothBody = dsvBody(wnRangeBoth) || {};
+    const wnRangeNext = await askC("/api/watch-daily?day=" + wnDay +
+      "&account=" + encodeURIComponent(wnFilterAccount) +
+      "&from=" + wnNextDay + "&to=" + wnNextDay, { headers: { cookie: cookie } });
+    const wnRangeNextBody = dsvBody(wnRangeNext) || {};
+    const wnRangeToday = await askC("/api/watch-daily?day=" + wnDay +
+      "&account=" + encodeURIComponent(wnFilterAccount) +
+      "&from=" + wnDay + "&to=" + wnDay, { headers: { cookie: cookie } });
+    const wnRangeTodayBody = dsvBody(wnRangeToday) || {};
+    const wnRangeNone = await askC("/api/watch-daily?day=" + wnDay +
+      "&account=" + encodeURIComponent(wnFilterAccount) +
+      "&from=2020-01-01&to=2020-01-02", { headers: { cookie: cookie } });
+    const wnRangeNoneBody = dsvBody(wnRangeNone) || {};
+    ok("the daily digest GET filters the queued digests by a range of real days, works with day and account, keeps the plan rows and refuses an invalid day or a reversed range with 400",
+      wnRangeBadFrom.status === 400 && wnRangeBadFromBody.ok === false &&
+      String(wnRangeBadFromBody.error || "").indexOf("from is a real day") >= 0 &&
+      wnRangeBadTo.status === 400 &&
+      String(wnRangeBadToBody.error || "").indexOf("to is a real day") >= 0 &&
+      wnRangeBadOrder.status === 400 &&
+      String(wnRangeBadOrderBody.error || "").indexOf("starts before it ends") >= 0 &&
+      wnRangeBoth.status === 200 && wnRangeBothBody.ok === true &&
+      wnRangeBothBody.from === wnDay && wnRangeBothBody.to === wnNextDay &&
+      wnRangeBothBody.day === wnDay &&
+      Array.isArray(wnRangeBothBody.rows) && wnRangeBothBody.rows.length >= 1 &&
+      wnRangeBothBody.rows.every(function (one) {
+        return one && one.accountId === wnFilterAccount;
+      }) &&
+      Array.isArray(wnRangeBothBody.queuedDigests) &&
+      wnRangeBothBody.queuedDigests.length >= 2 &&
+      wnRangeBothBody.queuedDigests.every(function (one) {
+        return one && one.accountId === wnFilterAccount &&
+          one.day >= wnDay && one.day <= wnNextDay;
+      }) &&
+      wnRangeBothBody.queuedDigests.some(function (one) {
+        return one && one.day === wnDay;
+      }) &&
+      wnRangeBothBody.queuedDigests.some(function (one) {
+        return one && one.day === wnNextDay;
+      }) &&
+      wnRangeNext.status === 200 && wnRangeNextBody.ok === true &&
+      wnRangeNextBody.from === wnNextDay && wnRangeNextBody.to === wnNextDay &&
+      Array.isArray(wnRangeNextBody.queuedDigests) &&
+      wnRangeNextBody.queuedDigests.length >= 1 &&
+      wnRangeNextBody.queuedDigests.every(function (one) {
+        return one && one.day === wnNextDay;
+      }) &&
+      wnRangeToday.status === 200 && wnRangeTodayBody.ok === true &&
+      Array.isArray(wnRangeTodayBody.queuedDigests) &&
+      wnRangeTodayBody.queuedDigests.length >= 1 &&
+      wnRangeTodayBody.queuedDigests.every(function (one) {
+        return one && one.day === wnDay;
+      }) &&
+      wnRangeNone.status === 200 && wnRangeNoneBody.ok === true &&
+      wnRangeNoneBody.from === "2020-01-01" && wnRangeNoneBody.to === "2020-01-02" &&
+      Array.isArray(wnRangeNoneBody.queuedDigests) &&
+      wnRangeNoneBody.queuedDigests.length === 0 &&
+      Array.isArray(wnRangeNoneBody.rows) && wnRangeNoneBody.rows.length >= 1 &&
+      wnRangeBoth.text.indexOf("@") === -1 && wnRangeBoth.text.indexOf("REQ-") === -1 &&
+      wnRangeBoth.text.indexOf(caseId) === -1,
+      JSON.stringify([wnRangeBadFrom.status, wnRangeBadTo.status,
+        wnRangeBadOrder.status,
+        wnRangeBothBody.queuedDigests && wnRangeBothBody.queuedDigests.length,
+        wnRangeNextBody.queuedDigests && wnRangeNextBody.queuedDigests.length,
+        wnRangeNoneBody.queuedDigests]).slice(0, 240));
+
+    const wnRangeCsv = await askC("/api/watch-daily?format=csv&day=" + wnDay +
+      "&account=" + encodeURIComponent(wnFilterAccount) +
+      "&from=" + wnNextDay + "&to=" + wnNextDay, { headers: { cookie: cookie } });
+    const wnRangeCsvLines = wnRangeCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wnRangeCsvBad = await askC("/api/watch-daily?format=csv&day=" + wnDay +
+      "&from=" + wnNextDay + "&to=" + wnDay, { headers: { cookie: cookie } });
+    ok("the daily digest CSV applies the range of days to the queued rows with the header and the filtered row count, and a reversed range with format=csv is 400",
+      wnRangeCsv.status === 200 &&
+      String(wnRangeCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wnRangeCsv.headers.get("content-disposition") || "").indexOf("irx-watch-daily.csv") >= 0 &&
+      wnRangeCsvLines.length >= 2 &&
+      String(wnRangeCsv.headers.get("x-irx-rows") || "") === String(wnRangeCsvLines.length - 1) &&
+      wnRangeCsv.text.indexOf("day,account,country,path,reasons,queuedAt") === 0 &&
+      wnRangeCsvLines.slice(1).every(function (line) {
+        return line.indexOf(wnNextDay + ",") === 0 &&
+          line.indexOf("," + wnFilterAccount + ",") > 0;
+      }) &&
+      wnRangeCsv.text.indexOf(wnDay + ",") === -1 &&
+      wnRangeCsv.text.indexOf("@") === -1 && wnRangeCsv.text.indexOf("REQ-") === -1 &&
+      wnRangeCsv.text.indexOf(caseId) === -1 &&
+      wnRangeCsvBad.status === 400 &&
+      String(wnRangeCsvBad.headers.get("content-type") || "").indexOf("application/json") >= 0,
+      JSON.stringify([wnRangeCsv.status, wnRangeCsv.headers.get("x-irx-rows"),
+        wnRangeCsvLines.length, wnRangeCsvBad.status]).slice(0, 240));
+
     /* ---- the near-cap alert of the watch list over HTTP: when an import
        brings an account's watched markets to forty (eighty percent of the cap
        of fifty), one internal alert and one outbox row on the internal channel

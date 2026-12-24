@@ -3315,7 +3315,8 @@ async function handler(req, res) {
      reading, one outbox row on the internal channel for that account, once in
      each day, with the list of that day's markets and the reason of each and
      no contact or case id in the words. GET reads what the day would queue
-     and what is already queued — narrowed by `account` when one is named —
+     and what is already queued — narrowed by `account` when one is named and
+     by `from`/`to` when a range of real days is asked on the queued digests —
      or, with format=csv, the queued WATCHDAY rows as a CSV file; POST queues
      the new rows; only a role that reads every row reaches it, and nothing
      is sent: the row waits in the outbox for the relay. ---- */
@@ -3340,6 +3341,8 @@ async function handler(req, res) {
         const listed = await store.watchDailyRead({
           day: String(url.searchParams.get("day") || "").trim(),
           account: String(url.searchParams.get("account") || "").trim(),
+          from: String(url.searchParams.get("from") || "").trim(),
+          to: String(url.searchParams.get("to") || "").trim(),
           who: wnWho });
         if (wnFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);

@@ -1398,6 +1398,8 @@
     wlDailyNone: "No daily digest is queued yet.",
     wlDailyCsv: "Download the daily CSV",
     wlDailyAccountFilter: "Account filter (USR-…)",
+    wlDailyFrom: "From day (YYYY-MM-DD)",
+    wlDailyTo: "To day (YYYY-MM-DD)",
     wlArchiveTitle: "Removed market archive",
     wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account; only the owner restores a row to the watch list. Narrow by account, country, trade path, search text or by from and to days; the CSV is the same filter.",
     wlArchiveAccount: "Account filter (USR-…)",
@@ -1596,6 +1598,8 @@
     wlDailyNone: "هنوز هیچ خلاصهٔ روزانه‌ای در صف نیست.",
     wlDailyCsv: "دریافت CSV روزانه",
     wlDailyAccountFilter: "صافی حساب (USR-…)",
+    wlDailyFrom: "از روز (YYYY-MM-DD)",
+    wlDailyTo: "تا روز (YYYY-MM-DD)",
     wlArchiveTitle: "بایگانی بازارهای برداشته‌شده",
     wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب؛ مالک می‌تواند ردیفی را به فهرست برگرداند. با حساب، کشور، مسیر تجاری، متن جست‌وجو یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
     wlArchiveAccount: "صافی حساب (USR-…)",
@@ -7909,13 +7913,19 @@
   }
 
   /* The daily digest as the panel asks for it: GET /api/watch-daily with the
-     account the field holds (only when one is typed) and the same filter on
-     the CSV file. The server decides the account and the day; the page shows
-     the rows it answered. */
+     account and the from and to days the fields hold (only when one is typed)
+     and the same filter on the CSV file. The server decides the account, the
+     day and the range; the page shows the rows it answered. */
   function wnAccountQuery(first) {
+    var parts = [];
     var account = ledgerValue("wnAccountIn");
-    if (!account) return "";
-    return (first || "?") + "account=" + encodeURIComponent(account);
+    var from = ledgerValue("wnFromIn");
+    var to = ledgerValue("wnToIn");
+    if (account) parts.push("account=" + encodeURIComponent(account));
+    if (from) parts.push("from=" + encodeURIComponent(from));
+    if (to) parts.push("to=" + encodeURIComponent(to));
+    if (!parts.length) return "";
+    return (first || "?") + parts.join("&");
   }
 
   function wnDailyUrl() {
@@ -8141,6 +8151,8 @@
       "<p class='mut'>" + esc(t("wlDailyHint")) + "</p>" +
       "<form id='wnFilterForm' class='calcgrid'>" +
       roomField("wnAccountIn", "wlDailyAccountFilter", " placeholder='USR-…'") +
+      roomField("wnFromIn", "wlDailyFrom", " placeholder='2026-01-01'") +
+      roomField("wnToIn", "wlDailyTo", " placeholder='2026-01-31'") +
       "<div class='actions'>" + roomLoadButton("wn-load", "wlDailyLoad") +
       "<button class='btn' type='button' data-room-act='wn-queue'>" +
       esc(t("wlDailyQueue")) + "</button>" +

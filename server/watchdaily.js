@@ -30,7 +30,12 @@
      at most eighty characters): only that account's plan rows and queued
      digest rows are returned, in the reading and in the CSV alike; an
      account with no row answers an empty 200, and the answer still carries no
-     contact and no case id. */
+     contact and no case id;
+   - the reading takes an optional range of days for the queued digests —
+     `from` and `to`, each a real day YYYY-MM-DD and the end not before the
+     start (any invalid value or range is 400): only the queued digests whose
+     day falls inside that range are returned, in the reading and in the CSV
+     alike, together with the account filter and the plan day. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");
@@ -205,12 +210,19 @@ function queuedDigestOf(row) {
 
 /* The digest rows already queued in the outbox, newest first and at most
    KEEP, with the day, the account, the markets of that day with their reasons
-   and the time queued; when an account is named, only that account's rows. */
-function queuedDigestsOf(outboxRows, account) {
+   and the time queued; when an account is named, only that account's rows;
+   when a range of days is named, only the rows whose day is inside it. */
+function queuedDigestsOf(outboxRows, account, from, to) {
   const wanted = text(account, 80);
+  const since = dayOf(from);
+  const until = dayOf(to);
   return (Array.isArray(outboxRows) ? outboxRows : []).map(queuedDigestOf)
     .filter(function (one) {
-      return one && (!wanted || one.accountId === wanted);
+      if (!one) return false;
+      if (wanted && one.accountId !== wanted) return false;
+      if (since && one.day < since) return false;
+      if (until && one.day > until) return false;
+      return true;
     }).sort(function (left, right) {
       return Number(right.queuedAt) - Number(left.queuedAt);
     }).slice(0, KEEP);
@@ -233,6 +245,20 @@ function read(input, sources, who) {
     return { ok: false, status: 400, error: "the day is a real date, YYYY-MM-DD" };
   }
   const account = text(body.account, 80);
+  const fromRaw = text(body.from, 10);
+  const from = fromRaw ? dayOf(fromRaw) : "";
+  if (fromRaw && !from) {
+    return { ok: false, status: 400, error: "from is a real day, YYYY-MM-DD" };
+  }
+  const toRaw = text(body.to, 10);
+  const to = toRaw ? dayOf(toRaw) : "";
+  if (toRaw && !to) {
+    return { ok: false, status: 400, error: "to is a real day, YYYY-MM-DD" };
+  }
+  if (from && to && from > to) {
+    return { ok: false, status: 400,
+      error: "the period starts before it ends: from is after to" };
+  }
   const rows = sources && typeof sources === "object" ? sources : {};
   const watches = Array.isArray(rows.watches) ? rows.watches : [];
   const queuedRows = Array.isArray(rows.outbox) ? rows.outbox : [];
@@ -278,8 +304,9 @@ function read(input, sources, who) {
   kept.forEach(function (one) { markets += one.count; });
   const already = kept.filter(function (one) { return one.queued; }).length;
   return { ok: true, engine: "internal-rules", channel: CHANNEL, day: day,
-    account: account, accounts: kept.length, markets: markets, rows: kept,
-    queuedDigests: queuedDigestsOf(queuedRows, account),
+    account: account, from: from, to: to, accounts: kept.length,
+    markets: markets, rows: kept,
+    queuedDigests: queuedDigestsOf(queuedRows, account, from, to),
     counts: { accounts: kept.length, markets: markets, queued: already,
       fresh: kept.length - already }, note: NOTE };
 }
