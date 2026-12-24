@@ -3378,3 +3378,41 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 - `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
 - تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
 - دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
+
+
+## ۱۰۵. دور ۱۱۴ — برون‌بری CSV خلاصهٔ روزانهٔ دیده‌بان (ویژگی تازهٔ نقشهٔ کار؛ نه ردیفی از ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+خلاصه‌های روزانهٔ دیده‌بان در صندوق خروجی و نمایششان در پنل آماده بود، ولی خروجی CSV همان صف ساخته نشده بود. بند تازهٔ نقشهٔ کار: `GET /api/watch-daily` با `format=csv` ردیف‌های صف‌شدهٔ `WATCHDAY` را با سرستون `day,account,country,path,reasons,queuedAt` و یک ردیف برای هر بازار هر خلاصه بدهد، بی‌تماس و بی‌شناسهٔ پرونده، و `format` ناشناخته ۴۰۰ بگیرد؛ در بخش خلاصهٔ روزانهٔ پنل دیده‌بان دکمهٔ دریافت CSV باشد که همان فایل را با نام `irx-watch-daily.csv` از سرور بگیرد و خطا را نشان دهد؛ آزمون قواعد، HTTP و مرورگر.
+
+### پیاده‌سازی (Code)
+
+- `server/watchdaily.js` (۲۷۶ → ۳۳۶ سطر): سرصفحهٔ ماژول CSV را توضیح می‌دهد؛ `CSV_HEAD = ["day", "account", "country", "path", "reasons", "queuedAt"]`؛ `defuse` و `cell`؛ `rows(report)` سرستون و برای هر ردیف `queuedDigests` یک خط برای هر بازار با روز و حساب و کشور و مسیر و دلیل‌ها پیوسته با `; ` و زمان صف‌شدن می‌سازد و خلاصهٔ بی‌بازار را با سلول‌های خالی بازار نگه می‌دارد؛ `csv(report)` با BOM و سرستون و ردیف‌ها؛ صادرات `CSV_HEAD`/`rows`/`csv`.
+- `server/index.js` (۵۷۱۸ → ۵۷۳۸ سطر): در `GET /api/watch-daily` مقدار `format` (`json` یا `csv`، وگرنه ۴۰۰ «format must be json or csv»)؛ برای CSV فایل با `content-type: text/csv; charset=utf-8`، `cache-control: no-store`، `content-disposition: attachment; filename=irx-watch-daily.csv`، `x-irx-rows` و `content-length`؛ خطای روز JSON با وضعیت خودش؛ `POST` و دسترسی `records:all` بی‌تغییر.
+- `irx-command.html` (۱۰۵۷۲ → ۱۰۵۹۴ سطر): واژهٔ دوزبانهٔ `wlDailyCsv` («Download the daily CSV» / «دریافت CSV روزانه»)؛ دکمهٔ `data-wndcsv='1'` کنار دکمه‌های خواندن و صف‌کردن خلاصه‌های روزانه و افزودن `[data-wndcsv]` به شنوندهٔ کلیک؛ شاخهٔ `onClick` که `/api/watch-daily?format=csv` را با سرصفحهٔ CSRF می‌خواند و `irx-watch-daily.csv` را با `download` و پیام `saved` می‌دهد و خطا را با `IRX_ERROR.text` نشان می‌دهد.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` ۱۲۰۰ چاپی (شمارشی ۱۲۲۸؛ ۲ بررسی همگام تازه): `rows`/`csv` روی سه ردیف نمونه با نقل‌قول ویرگول و ردیف بی‌بازار و سرستون و BOM و بی‌تماس/بی‌شناسه؛ بررسی ایستای مسیر و دکمه و هر دو فرهنگ.
+- `tools/http-test.js` **۱۱۴۵** (۱۱۴۴ + ۱): `format=xml` ۴۰۰ و روز نامعتبر با CSV ۴۰۰؛ فایل با `text/csv` و `attachment` و نام `irx-watch-daily.csv` و `x-irx-rows` و سرستون `day,account,country,path,reasons,queuedAt` و ردیف‌های روز و روز بعد با حساب و `DE,import` و دلیل و بی `@`/`REQ-`/شناسهٔ پرونده.
+- `tools/browser-test.js` **۶۸۲** (۶۸۰ + ۱ در هر اندازه: دکمهٔ `data-wndcsv` با برچسب «Download the daily CSV»؛ زدن دکمه `/api/watch-daily?format=csv` را با ۲۰۰ می‌خواند و دانلود `irx-watch-daily.csv` را می‌دهد؛ خواندن همان فایل از سرور با سرستون و ردیف‌های روز و حساب و کشور و دلیل `new case` و بی `@`/`REQ-`/شناسهٔ پرونده؛ بی‌خطا و بی‌سرریز).
+- `tools/stage-b-pg-flow-test.js` ۱۶۳ (بی‌تغییر)، `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- `f945493` (job `159693606896`، run `51662106459`) **success** (2m 28s) در اجرای نخست: Stage A هر چهار سوئیت با کد خروج ۰ (`selftest` ۱۲۰۰ چاپی، `http-test` ۱۱۴۵، `stage-a-gap` ۱۵، `store-test` سبز)؛ `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۶۳، `browser-test` ۶۸۲ (Chrome/159.0.8154.58، تلفن 430×932 و دسکتاپ 1280×800)، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ artifact `browser-shots` 8,502,751 بایت (ID `17798728174`، SHA256 `d15ee751dcc9453687d8d4e415f1b1fb2337271695835f267d110a7f54ed48c0`).
+
+### جدول ۳۲۱ و نقشهٔ کار
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور ویژگی تازه‌ای از نقشهٔ کار بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر. نقشهٔ کار **۴۹ از ۵۱** و دو بند تازهٔ پیاده‌نشده باز است: صافی کشور و مسیر روی بایگانی دیده‌بان، دکمهٔ دریافت CSV فهرست دیده‌بان.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف و پرداخت/اشتراک خاموش است و MFA/محرمانگی/عملیات حساس دست‌نخورده‌اند؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. CSV همان ۲۰۰ ردیف تازه‌ترین خلاصه‌های روزانهٔ صف‌شده را یک ردیف برای هر بازار می‌دهد و چیزی نمی‌نویسد یا نمی‌فرستد؛ صافی روز روی CSV جداگانه خواسته نشده بود و فایل همهٔ ردیف‌های `WATCHDAY` صف‌شده را می‌دهد؛ Safari/WebKit و Android در این محیط در دسترس نیست؛ Firefox سناریوی چیدمان را اجرا نمی‌کند (۹۲ بررسی بی‌تغییر).
+
+### کارهای مالک (کمینه)
+
+- `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
+- تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
+- دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
