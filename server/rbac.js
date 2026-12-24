@@ -263,6 +263,12 @@ const ROUTES = [
      for a range of days, as numbers and as a CSV file. Any signed-in account
      with `state:read` reads it, and nothing is written or sent. */
   ["GET", "/api/watch-summary", "state:read"],
+  /* The weekly watch digest: for each account with a watched market that has a
+     new gap or new demand since its previous reading, one outbox row on the
+     internal channel for that account once in each ISO week. The same right
+     the discovery engine and its gap alert ask. */
+  ["GET", "/api/watch-digest", "records:all"],
+  ["POST", "/api/watch-digest", "records:all"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

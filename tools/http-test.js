@@ -1982,6 +1982,104 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "remove", id: wlNoteAgainId,
         reason: "the note check is done" }) });
 
+    /* ---- the weekly watch digest over HTTP: for each account with a watched
+       market that has a new gap or new demand since its previous reading, one
+       outbox row on the internal channel with the week's key, the list of that
+       week's markets and the reason of each, no contact and no case id, once
+       for each account in each week; a second run in the same week adds
+       nothing and the next week is a new row ---- */
+    const wdRules = require("../server/watchdigest.js");
+    const wdDay = new Date().toISOString().slice(0, 10);
+    const wdNextWeekDay = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const wdWeek = wdRules.weekOf(wdDay);
+    const wdAnon = await askC("/api/watch-digest?day=" + wdDay);
+    const wdSalesGet = await askC("/api/watch-digest?day=" + wdDay,
+      { headers: { cookie: salesCookie } });
+    const wdSalesPost = await askC("/api/watch-digest", { method: "POST", headers: salesHeaders,
+      body: JSON.stringify({ day: wdDay }) });
+    const wdBadGet = await askC("/api/watch-digest?day=2026-02-30", { headers: { cookie: cookie } });
+    const wdBadPost = await askC("/api/watch-digest", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: "2026-13-01" }) });
+    ok("the weekly watch digest refuses an anonymous caller, a scoped account and a day that is no date",
+      wdAnon.status === 401 && wdSalesGet.status === 403 && wdSalesPost.status === 403 &&
+      wdBadGet.status === 400 && wdBadPost.status === 400,
+      JSON.stringify([wdAnon.status, wdSalesGet.status, wdSalesPost.status,
+        wdBadGet.status, wdBadPost.status]).slice(0, 200));
+    const wdPlan = await askC("/api/watch-digest?day=" + wdDay, { headers: { cookie: cookie } });
+    const wdPlanBody = dsvBody(wdPlan) || {};
+    const wdPlanRow = (wdPlanBody.rows || []).filter(function (one) {
+      return one && one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wdPlanMarket = wdPlanRow ? (wdPlanRow.markets || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null : null;
+    ok("the weekly digest reads the watched market with its reason for its account, not yet queued, with no contact and no case id",
+      wdPlan.status === 200 && wdPlanBody.ok === true &&
+      wdPlanBody.channel === "internal" && wdPlanBody.day === wdDay &&
+      wdPlanBody.week === wdWeek && wdPlanBody.accounts === 1 &&
+      Boolean(wdPlanRow) &&
+      wdPlanRow.key === "WATCHWEEK:" + wdWeek + ":" + wlHistImport.by &&
+      wdPlanRow.queued === false && wdPlanRow.count === 1 &&
+      Boolean(wdPlanMarket) && wdPlanMarket.gapNew === true &&
+      wdPlanMarket.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      wdPlan.text.indexOf("@") === -1 &&
+      wdPlan.text.indexOf("REQ-") === -1 &&
+      wdPlan.text.indexOf(caseId) === -1,
+      wdPlan.text.slice(0, 240));
+    const wdRun = await askC("/api/watch-digest", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wdDay }) });
+    const wdRan = dsvBody(wdRun) || {};
+    const wdMade = (wdRan.notifications || []).filter(function (one) {
+      return one && one.accountId === wlHistImport.by;
+    })[0] || null;
+    ok("the digest pass queues one outbox row on the internal channel for the account with the week's key",
+      wdRun.status === 200 && wdRan.ok === true && wdRan.channel === "internal" &&
+      wdRan.day === wdDay && wdRan.week === wdWeek && wdRan.queued >= 1 &&
+      Boolean(wdMade) && String(wdMade.outboxId || "").indexOf("OUT-") === 0 &&
+      wdMade.key === "WATCHWEEK:" + wdWeek + ":" + wlHistImport.by &&
+      (wdMade.markets || []).length === 1 &&
+      wdRun.text.indexOf("@") === -1 && wdRun.text.indexOf("REQ-") === -1 &&
+      wdRun.text.indexOf(caseId) === -1,
+      wdRun.text.slice(0, 240));
+    const wdOutboxGet = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wdOutboxBody = dsvBody(wdOutboxGet) || {};
+    const wdOutboxRow = (wdOutboxBody.rows || []).filter(function (one) {
+      return one && one.id === (wdMade && wdMade.outboxId);
+    })[0] || null;
+    ok("the outbox row waits on the internal channel for the account's id with the week's markets and reasons and no contact in its words",
+      wdOutboxGet.status === 200 && Boolean(wdOutboxRow) &&
+      wdOutboxRow.channel === "internal" && wdOutboxRow.to === wlHistImport.by &&
+      wdOutboxRow.status === "queued" &&
+      String(wdOutboxRow.body || "").indexOf("DE / import") >= 0 &&
+      String(wdOutboxRow.body || "").indexOf("missing side of the gap changed") >= 0 &&
+      String(wdOutboxRow.body || "").indexOf("@") === -1 &&
+      String(wdOutboxRow.body || "").indexOf("REQ-") === -1 &&
+      String(wdOutboxRow.body || "").indexOf(caseId) === -1,
+      JSON.stringify(wdOutboxRow).slice(0, 240));
+    const wdAgain = await askC("/api/watch-digest", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wdDay }) });
+    const wdAgainBody = dsvBody(wdAgain) || {};
+    ok("a second run of the weekly digest in the same week adds nothing",
+      wdAgain.status === 200 && wdAgainBody.ok === true && wdAgainBody.queued === 0 &&
+      wdAgainBody.repeated >= 1 && (wdAgainBody.notifications || []).length === 0 &&
+      wdAgainBody.week === wdWeek,
+      JSON.stringify([wdAgainBody.queued, wdAgainBody.repeated]).slice(0, 120));
+    const wdNext = await askC("/api/watch-digest", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wdNextWeekDay }) });
+    const wdNextBody = dsvBody(wdNext) || {};
+    const wdNextMade = (wdNextBody.notifications || []).filter(function (one) {
+      return one && one.accountId === wlHistImport.by;
+    })[0] || null;
+    ok("the digest of the next week is a new row with a new weekly key",
+      wdNext.status === 200 && wdNextBody.ok === true && wdNextBody.queued >= 1 &&
+      Boolean(wdNextMade) && wdNextMade.key !== (wdMade && wdMade.key) &&
+      wdNextMade.outboxId !== (wdMade && wdMade.outboxId) &&
+      wdNextBody.week === wdRules.weekOf(wdNextWeekDay) &&
+      wdNextBody.week !== wdWeek,
+      wdNext.text.slice(0, 160));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

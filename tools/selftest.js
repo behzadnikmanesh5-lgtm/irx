@@ -13238,6 +13238,224 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 97: the weekly watch digest in the outbox — for each account
+   with a watched market that has a new gap or new demand since its previous
+   reading, one outbox row on the internal channel with the weekly key, the
+   list of that week's markets and the reason of each, with no contact and no
+   case id, once for each account in each week; a second run of the same week
+   adds nothing ---- */
+(function () {
+  let stage = "the week";
+  try {
+    const wd = require("../server/watchdigest.js");
+    const wdBypass = require("../server/bypass.js");
+    const wdOutbox = require("../server/outbox.js");
+    const wdRbac = require("../server/rbac.js");
+    const wdFs = require("fs");
+    const wdPath = require("path");
+    const wdRead = function (name) {
+      return wdFs.readFileSync(wdPath.join(__dirname, "..", name), "utf8");
+    };
+    const wdMod = wdRead("server/watchdigest.js");
+    const wdIndex = wdRead("server/index.js");
+    const wdStore = wdRead("server/store.js");
+    const wdOwner = { role: "owner", id: "USR-OWNER" };
+    const wdSales = { role: "sales", id: "USR-SALES" };
+
+    ok("the week is the ISO week of the day on the UTC clock and the key is one week and one account",
+      wd.CHANNEL === "internal" && wd.KEY_PREFIX === "WATCHWEEK:" && wd.KEEP === 200 &&
+      wd.dayOf("2026-04-10") === "2026-04-10" && wd.dayOf("2026-02-30") === "" &&
+      wd.weekOf("2026-04-06") === "2026-W15" && wd.weekOf("2026-04-12") === "2026-W15" &&
+      wd.weekOf("2026-04-13") === "2026-W16" && wd.weekOf("2026-01-01") === "2026-W01" &&
+      wd.weekOf("2025-12-29") === "2026-W01" && wd.weekOf("2027-01-01") === "2026-W53" &&
+      wd.weekOf("2026-13-01") === "" &&
+      wd.keyOf("2026-W15", "USR-A") === "WATCHWEEK:2026-W15:USR-A" &&
+      wd.keyOf("2026-W15", "USR-A") !== wd.keyOf("2026-W16", "USR-A") &&
+      wd.keyOf("2026-W15", "USR-A") !== wd.keyOf("2026-W15", "USR-B") &&
+      wdMod.indexOf("function weekOf(") > 0 &&
+      wdMod.indexOf('require("./watchlist.js")') > 0 &&
+      wdMod.indexOf("watchlist.rowOf(record, rows)") > 0,
+      JSON.stringify([wd.weekOf("2026-04-06"), wd.weekOf("2027-01-01")]).slice(0, 200));
+
+    stage = "the scoped account and the bad day";
+    const wdScoped = wd.read({ day: "2026-04-10" }, { watches: [] }, wdSales);
+    const wdBadDay = wd.read({ day: "2026-02-30" }, { watches: [] }, wdOwner);
+    ok("a scoped account reads no weekly digest and a day that is no date is 400",
+      wdScoped.ok === false && wdScoped.status === 403 &&
+      wdBadDay.ok === false && wdBadDay.status === 400,
+      JSON.stringify([wdScoped.status, wdBadDay.status]));
+
+    stage = "the digest rows";
+    const wdWatches = [
+      { id: "WCH-A1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-A2", country: "FR", path: "import", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-A3", country: "DE", path: "import", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-B1", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const wdSources = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-W1", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-W2", status: "received", product: "Pistachio kernels", qty: 4,
+          destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-W3", status: "received", product: "Pistachio kernels", qty: 2,
+          destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wdPlan = wd.read({ day: "2026-04-10" }, {
+      watches: wdWatches, parties: wdSources.parties, requests: wdSources.requests,
+      listings: wdSources.listings, markets: wdSources.markets, outbox: [] }, wdOwner);
+    const wdRowA = (wdPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const wdRowB = (wdPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const wdPlanText = JSON.stringify(wdPlan);
+    ok("each account with a watched market that has something new this week gets its own row with that week's markets and no case id",
+      wdPlan.ok === true && wdPlan.channel === "internal" &&
+      wdPlan.day === "2026-04-10" && wdPlan.week === "2026-W15" &&
+      wdPlan.accounts === 2 && wdPlan.rows.length === 2 &&
+      wdPlan.counts.accounts === 2 && wdPlan.counts.markets === 3 &&
+      Boolean(wdRowA) && wdRowA.key === "WATCHWEEK:2026-W15:USR-A" &&
+      wdRowA.queued === false && wdRowA.count === 2 &&
+      wdRowA.markets.length === 2 &&
+      wdRowA.markets.every(function (one) { return one.country === "DE"; }) &&
+      wdRowA.markets[0].path === "export" && wdRowA.markets[1].path === "import" &&
+      wdRowA.markets[0].newCases === 1 && wdRowA.markets[0].newQty === 5 &&
+      wdRowA.markets[0].gapNew === true &&
+      wdRowA.markets[0].reasons.indexOf("1 new case asks in this market since the previous reading") >= 0 &&
+      wdRowA.markets[0].reasons.indexOf("5 more quantity is asked in this market since the previous reading") >= 0 &&
+      wdRowA.markets[0].reasons.indexOf("a gap is open in this market and none was open at the previous reading") >= 0 &&
+      wdRowA.markets[1].newCases === 1 && wdRowA.markets[1].newQty === 4 &&
+      Boolean(wdRowB) && wdRowB.key === "WATCHWEEK:2026-W15:USR-B" &&
+      wdRowB.count === 1 && wdRowB.markets[0].country === "OM" &&
+      wdRowB.markets[0].path === "export" && wdRowB.markets[0].newCases === 1 &&
+      wdRowB.markets[0].reasons[0] === "1 new case asks in this market since the previous reading" &&
+      wdPlanText.indexOf("REQ-") === -1 && wdPlanText.indexOf("@") === -1 &&
+      wdPlanText.indexOf('"email"') === -1 && wdPlanText.indexOf('"phone"') === -1,
+      JSON.stringify(wdRowA && wdRowA.markets).slice(0, 240));
+
+    stage = "the changed side";
+    const wdMoved = wd.read({ day: "2026-04-10" }, {
+      watches: [
+        { id: "WCH-C1", country: "DE", path: "export", by: "USR-C",
+          reading: { at: 1, cases: 1, qty: 5,
+            gap: { side: "buyer", missing: ["buyer", "listing"] } } },
+        { id: "WCH-C2", country: "FR", path: "import", by: "USR-C",
+          reading: { at: 1, cases: 0, qty: 0, gap: null } }
+      ],
+      parties: [], requests: [
+        { id: "REQ-W4", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ],
+      listings: [{ id: "LST-W1", status: "published", country: "DE", path: "export",
+        product: "Pistachio kernels" }],
+      markets: []
+    }, wdOwner);
+    const wdMovedRow = (wdMoved.rows || [])[0] || null;
+    const wdMovedMarket = wdMovedRow ? (wdMovedRow.markets || [])[0] || null : null;
+    ok("a gap whose missing side changed since the previous reading is in the week with its reason, and a market with nothing new is not",
+      wdMoved.ok === true && wdMoved.accounts === 1 && Boolean(wdMovedRow) &&
+      wdMovedRow.count === 1 && Boolean(wdMovedMarket) &&
+      wdMovedMarket.gapNew === true && wdMovedMarket.newCases === 0 &&
+      wdMovedMarket.newQty === 0 &&
+      wdMovedMarket.reasons.length === 1 &&
+      wdMovedMarket.reasons[0] ===
+        "the missing side of the gap changed since the previous reading (buyer)",
+      JSON.stringify(wdMovedMarket).slice(0, 200));
+
+    stage = "the words and the outbox";
+    const wdWords = wd.wordsFor(wdRowA);
+    const wdScan = wdBypass.scan({ text: [wdWords.fa, wdWords.en] });
+    ok("the words of the digest list that week's markets with the reason of each and carry no contact and no case id",
+      wdWords.en.indexOf("2026-W15") >= 0 &&
+      wdWords.en.indexOf("DE / export") >= 0 &&
+      wdWords.en.indexOf("DE / import") >= 0 &&
+      wdWords.en.indexOf("1 new case asks in this market since the previous reading") >= 0 &&
+      wdWords.en.indexOf("a gap is open in this market and none was open at the previous reading") >= 0 &&
+      wdWords.fa.indexOf("2026-W15") >= 0 && wdWords.fa.indexOf("DE") >= 0 &&
+      wdWords.fa.indexOf("صادرات") >= 0 &&
+      wdWords.en.indexOf("@") === -1 && wdWords.fa.indexOf("@") === -1 &&
+      wdWords.en.indexOf("REQ-") === -1 &&
+      wdScan.held === false && wdScan.flags.email === false &&
+      wdScan.flags.phone === false && wdScan.flags.link === false &&
+      wdScan.flags.handle === false && wdScan.flags.qr === false &&
+      wdScan.flags.logo === false && wdScan.flags.price === false,
+      JSON.stringify([wdWords.en.slice(0, 160), wdScan.flags]).slice(0, 240));
+
+    const wdQueueDoc = { alerts: [], outbox: [] };
+    const wdOutboxRow = wd.outboxOf(wdRowA, 5000);
+    const wdQueued = wdOutbox.queue(wdQueueDoc, wdOutboxRow);
+    const wdQueuedEntry = (wdQueued && wdQueued.entry) || {};
+    ok("the outbox row waits on the internal channel for the account with its weekly key and no contact",
+      wdOutboxRow.channel === "internal" && wdOutboxRow.to === "USR-A" &&
+      wdOutboxRow.key === "WATCHWEEK:2026-W15:USR-A" && wdOutboxRow.at === 5000 &&
+      wdOutboxRow.body === wdWords.en &&
+      wdQueued.ok === true && wdQueuedEntry.channel === "internal" &&
+      wdQueuedEntry.to === "USR-A" && wdQueuedEntry.status === "queued" &&
+      wdQueuedEntry.idempotencyKey === "WATCHWEEK:2026-W15:USR-A" &&
+      String(wdQueuedEntry.body || "").indexOf("DE / export") >= 0 &&
+      String(wdQueuedEntry.body || "").indexOf("@") === -1 &&
+      String(wdQueuedEntry.body || "").indexOf("REQ-") === -1,
+      JSON.stringify(wdQueuedEntry).slice(0, 240));
+
+    const wdAgain = wd.read({ day: "2026-04-11" }, {
+      watches: wdWatches, parties: wdSources.parties, requests: wdSources.requests,
+      listings: wdSources.listings, markets: wdSources.markets,
+      outbox: wdQueueDoc.outbox }, wdOwner);
+    const wdAgainA = (wdAgain.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const wdAgainB = (wdAgain.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const wdNextWeek = wd.read({ day: "2026-04-13" }, {
+      watches: wdWatches, parties: wdSources.parties, requests: wdSources.requests,
+      listings: wdSources.listings, markets: wdSources.markets,
+      outbox: wdQueueDoc.outbox }, wdOwner);
+    const wdNextA = (wdNextWeek.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    ok("a second run in the same week is already queued for that account, another account is its own row, and the next week is a new row",
+      wdAgain.ok === true && wdAgain.week === "2026-W15" &&
+      Boolean(wdAgainA) && wdAgainA.queued === true &&
+      wdAgainA.outboxId === wdQueuedEntry.id &&
+      Boolean(wdAgainB) && wdAgainB.queued === false &&
+      wdAgain.counts.queued === 1 && wdAgain.counts.fresh === 1 &&
+      wdNextWeek.ok === true && wdNextWeek.week === "2026-W16" &&
+      Boolean(wdNextA) && wdNextA.queued === false &&
+      wdNextA.key === "WATCHWEEK:2026-W16:USR-A" &&
+      wdNextA.key !== wdAgainA.key,
+      JSON.stringify([wdAgain.counts, wdNextA && wdNextA.key]).slice(0, 240));
+
+    stage = "the route";
+    ok("the weekly digest is a route with the right of the engine, the store hands it the watched markets and the outbox, and nothing is sent by it",
+      wdRbac.permissionFor("GET", "/api/watch-digest") === "records:all" &&
+      wdRbac.permissionFor("POST", "/api/watch-digest") === "records:all" &&
+      wdRbac.allows("sales", "records:all") === false &&
+      wdIndex.indexOf('pathname === "/api/watch-digest"') > 0 &&
+      wdIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      wdIndex.indexOf("store.watchDigestRead(") > 0 &&
+      wdIndex.indexOf("store.watchDigestRun(") > 0 &&
+      wdStore.indexOf("watchDigestRead: watchDigestRead") > 0 &&
+      wdStore.indexOf("watchDigestRun: guarded(watchDigestRun)") > 0 &&
+      wdStore.indexOf("watchdigest.read(") > 0 &&
+      wdStore.indexOf("watchdigest.outboxOf(") > 0 &&
+      wdStore.indexOf("outbox.queue(draft,") > 0 &&
+      wdStore.indexOf('action: "watch.digest"') > 0 &&
+      wdStore.indexOf("watchlist.every()") > 0 &&
+      wdStore.indexOf("outboxRows()") > 0);
+  } catch (err) {
+    ok("the weekly watch digest rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

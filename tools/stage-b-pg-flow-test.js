@@ -3466,6 +3466,63 @@ async function main() {
       pgR96Audit.rows[0].role === "owner",
       JSON.stringify([pgR96Note.status, pgR93Row && pgR93Row.note,
         pgR96Csv.text.slice(0, 120), pgR96Audit.rows.length]).slice(0, 240));
+
+    /* ---- 12k7. The weekly watch digest after the restart: a new case in the
+       watched market is this week's new demand; the pass queues one outbox
+       row on the internal channel for the account with the week's key and the
+       list of that week's markets and the reason of each, no contact and no
+       case id, a second pass in the same week adds nothing, and the outbox
+       row and its audit line are rows of the database ---- */
+    const pgR97Day = new Date().toISOString().slice(0, 10);
+    const pgR97Case = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: "export", destCountry: "DE" }) });
+    const pgR97Plan = await ask(port2, "/api/watch-digest?day=" + pgR97Day,
+      { headers: { cookie: owner2.cookie } });
+    const pgR97Run = await ask(port2, "/api/watch-digest", { method: "POST",
+      headers: headers(owner2.cookie), body: JSON.stringify({ day: pgR97Day }) });
+    const pgR97Made = ((pgR97Run.body && pgR97Run.body.notifications) || []).filter(function (one) {
+      return one && one.accountId === (pgR93Row && pgR93Row.by);
+    })[0] || null;
+    const pgR97Again = await ask(port2, "/api/watch-digest", { method: "POST",
+      headers: headers(owner2.cookie), body: JSON.stringify({ day: pgR97Day }) });
+    const pgR97Out = await pool.query(
+      "select id, channel, to_ref, idempotency_key, body, status from outbox" +
+        " where idempotency_key like $1", ["WATCHWEEK:%"]);
+    const pgR97Audit = await pool.query(
+      "select action, record_table, source, record_id, role from audit_event" +
+        " where action = $1", ["watch.digest"]);
+    ok("pg-flow: the weekly watch digest queues one outbox row on the internal channel for the account with the week's markets and reasons, and a second pass in the same week adds nothing",
+      pgR97Case.status === 200 && pgR97Plan.status === 200 &&
+      pgR97Plan.body && pgR97Plan.body.ok === true &&
+      pgR97Plan.body.channel === "internal" &&
+      pgR97Plan.body.rows && pgR97Plan.body.rows.length === 1 &&
+      pgR97Plan.body.rows[0].accountId === (pgR93Row && pgR93Row.by) &&
+      pgR97Plan.body.rows[0].queued === false &&
+      pgR97Run.status === 200 && pgR97Run.body && pgR97Run.body.ok === true &&
+      pgR97Run.body.channel === "internal" && pgR97Run.body.queued >= 1 &&
+      Boolean(pgR97Made) && String(pgR97Made.outboxId || "").indexOf("OUT-") === 0 &&
+      pgR97Out.rows.length === 1 &&
+      pgR97Out.rows[0].channel === "internal" &&
+      pgR97Out.rows[0].to_ref === (pgR93Row && pgR93Row.by) &&
+      pgR97Out.rows[0].status === "queued" &&
+      pgR97Out.rows[0].idempotency_key === pgR97Made.key &&
+      String(pgR97Out.rows[0].idempotency_key || "").indexOf("WATCHWEEK:") === 0 &&
+      String(pgR97Out.rows[0].body || "").indexOf("DE / export") >= 0 &&
+      String(pgR97Out.rows[0].body || "").indexOf("new case") >= 0 &&
+      String(pgR97Out.rows[0].body || "").indexOf("@") === -1 &&
+      String(pgR97Out.rows[0].body || "").indexOf("REQ-") === -1 &&
+      String(pgR97Out.rows[0].body || "").indexOf(reqId) === -1 &&
+      pgR97Again.status === 200 && pgR97Again.body && pgR97Again.body.ok === true &&
+      pgR97Again.body.queued === 0 && pgR97Again.body.repeated >= 1 &&
+      pgR97Audit.rows.length === 1 &&
+      pgR97Audit.rows[0].record_table === "outbox" &&
+      pgR97Audit.rows[0].source === "watchlist",
+      JSON.stringify([pgR97Run.status, pgR97Out.rows.length,
+        pgR97Out.rows[0] && pgR97Out.rows[0].idempotency_key,
+        pgR97Again.body && pgR97Again.body.queued,
+        pgR97Audit.rows.length]).slice(0, 240));
     const pgR89Removed = await ask(port2, "/api/watchlist", { method: "POST",
       headers: headers(owner2.cookie),
       body: JSON.stringify({ action: "remove", id: pgR89WatchId,

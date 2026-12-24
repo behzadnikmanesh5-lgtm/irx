@@ -3093,6 +3093,69 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the weekly watch digest (server/watchdigest.js): for each account
+     with a watched market that has a new gap or new demand since its previous
+     reading, one outbox row on the internal channel for that account, once in
+     each ISO week, with the list of that week's markets and the reason of
+     each and no contact or case id in the words. GET reads what the week
+     would queue and what is already queued; POST queues the new rows; only a
+     role that reads every row reaches it, and nothing is sent: the row waits
+     in the outbox for the relay. ---- */
+  if (pathname === "/api/watch-digest") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    const wdWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.watchDigestRead({
+          day: String(url.searchParams.get("day") || "").trim(),
+          who: wdWho });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the weekly watch digest could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the weekly watch digest could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let wdBody = null;
+    try {
+      const rawWd = await readBody(req);
+      wdBody = rawWd ? JSON.parse(rawWd) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.watchDigestRun({
+        day: String((wdBody && wdBody.day) || "").trim(),
+        who: wdWho });
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the weekly watch digest could not be queued:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the weekly watch digest could not be queued" });
+    }
+    return;
+  }
+
   /* ---- the matching engine: which verified suppliers could serve one request,
      with the reasons. Only a role that reads every row reaches it (the internal
      decision logic is not a buyer's or a supplier's to call); it returns a ranking
