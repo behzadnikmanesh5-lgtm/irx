@@ -52,6 +52,11 @@
      nothing, and taking a market off frees a place; the list answer gives
      each signed-in account its own cap — the limit, the count it holds and
      the places left (never below zero) — counted by the same rule as the 409;
+   - the owner takes every market one account put on the list off at once
+     (`clear` with the account id and a reason of two letters at least):
+     only the markets whose `by` is that account are taken off, each with
+     its own `watch.remove` audit line carrying the same reason, the places
+     of its cap are freed, and an account with no market on the list is 404;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -763,6 +768,62 @@ async function remove(input, who) {
   return { ok: true, id: current.id, reason: reason, storage: mode(), audit: audit };
 }
 
+/* The owner takes every market one account put on the watch list off at
+   once, and the reason is required: only the markets whose `by` is that
+   account are taken off, each with its own `watch.remove` audit line
+   carrying the same reason, and the places of its cap are freed; an account
+   with no market on the list is 404 (so a second clear is 404 too), a short
+   reason or no account id is 400, and only the owner does it. */
+async function clear(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner takes markets off the watch list" };
+  }
+  const reason = text(body.reason, 300);
+  if (reason.length < REASON_MIN) {
+    return { ok: false, status: 400,
+      error: "taking markets off the watch list needs a reason" };
+  }
+  const accountId = text(body.accountId, 80);
+  if (!accountId) {
+    return { ok: false, status: 400,
+      error: "a clear names the account: accountId" };
+  }
+  const all = await every();
+  const targets = all.filter(function (one) {
+    return one && (text(one.by, 80) || "owner") === accountId;
+  });
+  if (!targets.length) {
+    return { ok: false, status: 404,
+      error: "no watched market of this account: " + accountId };
+  }
+  const ids = [];
+  const audit = [];
+  for (const current of targets) {
+    watches.delete(current.id);
+    ids.push(current.id);
+    audit.push(entry("watch.remove", current, actor, {
+      before: { country: current.country, path: current.path, by: current.by || "",
+        created: current.created || 0 },
+      reason: reason,
+      note: "watch " + current.id + " removed: " + reason }));
+  }
+  if (pool) {
+    for (const one of targets) {
+      await db.deleteMeta(pool, PREFIX + one.id);
+    }
+    await db.appendAudit(pool, audit);
+  }
+  return { ok: true, accountId: accountId, removed: ids.length, ids: ids,
+    reason: reason, storage: mode(), audit: audit };
+}
+
 /* The owner writes a short note on one watched market: at most three hundred
    characters, kept in the same record — so it is read back from the database
    after a restart and comes beside the market in the list row and the CSV —
@@ -916,6 +977,7 @@ module.exports = {
   list: list,
   add: add,
   remove: remove,
+  clear: clear,
   note: note,
   reading: reading,
   forget: forget

@@ -2091,6 +2091,14 @@ async function watchRemove(input) {
   return watchDone(await watchlist.remove(body, body.who || body));
 }
 
+/* The owner takes every market one account put on the watch list off at
+   once, with its reason: only the markets whose `by` is that account, each
+   with its watch.remove audit line, and the account's cap places freed. */
+async function watchClear(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return watchDone(await watchlist.clear(body, body.who || body));
+}
+
 /* The owner's short note on one watched market: kept in the same record in
    meta, so it is read back after a restart and comes beside the market in
    the list row and the CSV; only the owner writes it, and taking the market
@@ -3875,6 +3883,7 @@ module.exports = {
   watchList: watchList,
   watchAdd: guarded(watchAdd),
   watchRemove: guarded(watchRemove),
+  watchClear: guarded(watchClear),
   watchNote: guarded(watchNote),
   watchImport: guarded(watchImport),
   watchReading: guarded(watchReading),

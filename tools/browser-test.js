@@ -2377,6 +2377,76 @@ async function roomsScenario(page, viewport) {
     wlSearchEndShape.width <= wlSearchEndShape.inner + 1,
     JSON.stringify([wlSearchCombinedShape, wlSearchApiCombined,
       wlSearchCsv, wlSearchClean]).slice(0, 240));
+  /* clearing every watched market of one account: the watch panel has the
+     account field, the shared reason field and the button to take the
+     account's markets off; two markets are put on the list, the button
+     clears both at once with a reason, the panel comes back empty with the
+     cap at zero of fifty, the server answers the same, there is no error and
+     no overflow. Each viewport clears its own markets. */
+  const wlClearA = viewport.name === "phone" ? "DE" : "IT";
+  const wlClearB = viewport.name === "phone" ? "FR" : "ES";
+  const wlClearReady = await page.waitFor(
+    "document.getElementById('wlAccountIn') !== null && " +
+    "document.querySelector(\"[data-room-act='wl-clear']\") !== null", 8000);
+  const wlClearSeed = await page.ev("(async function(){var pairs=[" +
+    "{country:" + JSON.stringify(wlClearA) + ",path:'import'}," +
+    "{country:" + JSON.stringify(wlClearB) + ",path:'export'}];var out=[];" +
+    "for(var i=0;i<pairs.length;i++){var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'add',country:pairs[i].country,path:pairs[i].path})});" +
+    "var d=await r.json();out.push({status:r.status," +
+    "id:String((d&&d.watch&&d.watch.id)||'')});}return out;})()");
+  if (wlClearReady) await page.click("[data-room-act='wl-load']");
+  const wlClearTwo = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelectorAll('table tbody tr').length===2 && c && " +
+    "String(c.textContent||'').indexOf('2 of 50')>=0;})()", 8000);
+  const wlClearPane = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var acc=document.getElementById('wlAccountIn');var reason=document.getElementById('wlReasonIn');" +
+    "var btn=document.querySelector(\"[data-room-act='wl-clear']\");" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "account:Boolean(acc),reason:Boolean(reason),button:Boolean(btn)," +
+    "label:String(btn?btn.textContent:'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlClearApi = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];return {status:r.status,count:Number((d&&d.count)||0)," +
+    "by:String((rows[0]&&rows[0].by)||'')};})()");
+  ok(label + ": the watch panel has the account field, the reason and the button to take every market of one account off",
+    wlClearReady && wlClearSeed && wlClearSeed.length === 2 &&
+    wlClearSeed.every(function (one) {
+      return one && one.status === 200 && one.id.indexOf("WCH-") === 0;
+    }) &&
+    wlClearTwo === true && wlClearPane && wlClearPane.err === "" &&
+    wlClearPane.account === true && wlClearPane.reason === true &&
+    wlClearPane.button === true &&
+    wlClearPane.label.indexOf("Take this account's markets off") >= 0 &&
+    wlClearPane.width <= wlClearPane.inner + 1 &&
+    wlClearApi && wlClearApi.status === 200 && wlClearApi.count === 2 &&
+    wlClearApi.by.length > 0,
+    JSON.stringify([wlClearPane, wlClearApi]).slice(0, 240));
+  await page.setValue("#wlAccountIn", String((wlClearApi && wlClearApi.by) || ""));
+  await page.setValue("#wlReasonIn", "the browser clear check");
+  if (wlClearReady) await page.click("[data-room-act='wl-clear']");
+  const wlClearEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelector('.empty') !== null && c && " +
+    "String(c.textContent||'').indexOf('0 of 50')>=0 && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlClearEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlClearAfterApi = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,count:Number((d&&d.count)||0)," +
+    "used:Number((d&&d.cap&&d.cap.used)||0),left:Number((d&&d.cap&&d.cap.left)||0)};})()");
+  ok(label + ": the clear button takes both markets of the account off with its reason, empties the panel and frees the cap to zero of fifty",
+    wlClearEnd === true && wlClearEndShape && wlClearEndShape.err === "" &&
+    wlClearEndShape.width <= wlClearEndShape.inner + 1 &&
+    wlClearAfterApi && wlClearAfterApi.status === 200 &&
+    wlClearAfterApi.count === 0 && wlClearAfterApi.used === 0 &&
+    wlClearAfterApi.left === 50,
+    JSON.stringify([wlClearEndShape, wlClearAfterApi]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

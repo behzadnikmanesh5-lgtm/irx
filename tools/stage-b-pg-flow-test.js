@@ -3626,6 +3626,88 @@ async function main() {
       JSON.stringify([pgR89Removed.status, pgR89Gone.body && pgR89Gone.body.count,
         pgR89MetaGone.rows.length, pgR89Audit.rows.length]).slice(0, 240));
 
+    /* ---- 12k9. Clearing every watched market of one account on PostgreSQL:
+       the owner clears all markets whose by is one account with a reason of
+       two letters at least; only that account's markets leave meta, each
+       with its own watch.remove audit line carrying the same reason, the
+       account's cap is freed, a short reason or no account id is 400 and an
+       account with no market is 404 ---- */
+    const pgR102Headers = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.99" });
+    const pgR102Short = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-OWNER", reason: "x" }) });
+    const pgR102NoAccount = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "clear", reason: "no account named" }) });
+    const pgR102Nobody = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-NOBODY",
+        reason: "no market of this account" }) });
+    ok("pg-flow: a clear with a short reason or no account id is 400 on PostgreSQL and an account with no watched market is 404",
+      pgR102Short.status === 400 && pgR102NoAccount.status === 400 &&
+      pgR102Nobody.status === 404,
+      JSON.stringify([pgR102Short.status, pgR102NoAccount.status,
+        pgR102Nobody.status]).slice(0, 160));
+    const pgR102AddA = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "add", country: "JP", path: "export" }) });
+    const pgR102AddB = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "add", country: "KR", path: "import" }) });
+    const pgR102IdA = String((pgR102AddA.body && pgR102AddA.body.watch &&
+      pgR102AddA.body.watch.id) || "");
+    const pgR102IdB = String((pgR102AddB.body && pgR102AddB.body.watch &&
+      pgR102AddB.body.watch.id) || "");
+    const pgR102Clear = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-OWNER",
+        reason: "the account's markets are covered" }) });
+    const pgR102List = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR102Meta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR102Audit = await pool.query(
+      "select action, record_table, actor, role, source, record_id, note from audit_event" +
+        " where action = $1 and record_id in ($2,$3)",
+      ["watch.remove", pgR102IdA, pgR102IdB]);
+    const pgR102Again = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR102Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-OWNER",
+        reason: "the account's markets are covered" }) });
+    ok("pg-flow: clearing one account on PostgreSQL takes its markets out of meta with a watch.remove audit row carrying the same reason for each, frees its cap and a second clear is 404",
+      pgR102AddA.status === 200 && pgR102AddA.body && pgR102AddA.body.ok === true &&
+      pgR102AddB.status === 200 && pgR102AddB.body && pgR102AddB.body.ok === true &&
+      pgR102IdA.indexOf("WCH-") === 0 && pgR102IdB.indexOf("WCH-") === 0 &&
+      pgR102Clear.status === 200 && pgR102Clear.body &&
+      pgR102Clear.body.ok === true && pgR102Clear.body.removed === 2 &&
+      Array.isArray(pgR102Clear.body.ids) && pgR102Clear.body.ids.length === 2 &&
+      pgR102Clear.body.ids.indexOf(pgR102IdA) >= 0 &&
+      pgR102Clear.body.ids.indexOf(pgR102IdB) >= 0 &&
+      Array.isArray(pgR102Clear.body.audit) && pgR102Clear.body.audit.length === 2 &&
+      pgR102Clear.body.audit.every(function (one) {
+        return one && one.action === "watch.remove" &&
+          one.recordTable === "watches" && one.source === "watchlist" &&
+          one.actor === "USR-OWNER" && one.role === "owner" &&
+          one.reason === "the account's markets are covered" &&
+          String(one.note || "").indexOf("the account's markets are covered") >= 0 &&
+          pgR102Clear.body.ids.indexOf(one.recordId) >= 0;
+      }) &&
+      pgR102List.status === 200 && pgR102List.body && pgR102List.body.ok === true &&
+      pgR102List.body.count === 0 && pgR102List.body.cap &&
+      pgR102List.body.cap.used === 0 && pgR102List.body.cap.left === 50 &&
+      pgR102Meta.rows[0].n === 0 &&
+      pgR102Audit.rows.length === 2 &&
+      pgR102Audit.rows.every(function (one) {
+        return one.record_table === "watches" && one.source === "watchlist" &&
+          one.actor === "USR-OWNER" && one.role === "owner" &&
+          String(one.note || "").indexOf("the account's markets are covered") >= 0;
+      }) &&
+      pgR102Again.status === 404,
+      JSON.stringify([pgR102Clear.status, pgR102Clear.body && pgR102Clear.body.removed,
+        pgR102Meta.rows[0].n, pgR102Audit.rows.length,
+        pgR102Again.status]).slice(0, 240));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

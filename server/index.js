@@ -2937,7 +2937,8 @@ async function handler(req, res) {
      discovery engine's gap and the demand that is new since the previous
      reading — with counts and written reasons and no identity. Any signed-in
      account reads the list; only the owner adds a market, takes a new reading
-     or takes a market off with its reason, and the module keeps that check
+     or takes a market off with its reason, or every market of one account at
+     once (action `clear`), and the module keeps that check
      itself. The list carries no buyer, no company and no case id. The gaps
      view of the list (`?gaps=new`) keeps only the markets whose gap is new
      or whose missing side changed, and the country view (`?country=DE`)
@@ -3018,13 +3019,17 @@ async function handler(req, res) {
       return;
     }
     const wlAction = String((wlBody && wlBody.action) || "").trim().toLowerCase();
-    if (wlAction !== "add" && wlAction !== "remove" && wlAction !== "read" &&
-      wlAction !== "import" && wlAction !== "note") {
-      sendJSON(res, 400, { ok: false, error: "action must be add, remove, read, import or note" });
+    if (wlAction !== "add" && wlAction !== "remove" && wlAction !== "clear" &&
+      wlAction !== "read" && wlAction !== "import" && wlAction !== "note") {
+      sendJSON(res, 400, { ok: false, error: "action must be add, remove, clear, read, import or note" });
       return;
     }
     if (wlAction === "remove" && !(wlBody && wlBody.id)) {
       sendJSON(res, 400, { ok: false, error: "a removal names the market on the watch list: id" });
+      return;
+    }
+    if (wlAction === "clear" && !(wlBody && wlBody.accountId)) {
+      sendJSON(res, 400, { ok: false, error: "a clear names the account: accountId" });
       return;
     }
     if (wlAction === "note" && !(wlBody && wlBody.id)) {
@@ -3040,6 +3045,7 @@ async function handler(req, res) {
       let made = null;
       if (wlAction === "add") made = await store.watchAdd(wlShared);
       else if (wlAction === "remove") made = await store.watchRemove(wlShared);
+      else if (wlAction === "clear") made = await store.watchClear(wlShared);
       else if (wlAction === "import") made = await store.watchImport(wlShared);
       else if (wlAction === "note") made = await store.watchNote(wlShared);
       else made = await store.watchReading(wlShared);

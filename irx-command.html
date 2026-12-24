@@ -1375,6 +1375,8 @@
     wlCap: "Watch cap",
     wlCapOf: "of",
     wlSearch: "Search note, country or path",
+    wlAccount: "Account id (whose markets are taken off)",
+    wlClear: "Take this account's markets off",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1533,6 +1535,8 @@
     wlCap: "سقف دیده‌بان",
     wlCapOf: "از",
     wlSearch: "جست‌وجو در یادداشت، کشور یا مسیر",
+    wlAccount: "شناسهٔ حساب (بازارهای همین حساب)",
+    wlClear: "برداشتن بازارهای این حساب",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7864,6 +7868,10 @@
       esc(t("wlGaps")) + "</button></div></form>" +
       "<label class='field'><span>" + esc(t("wlReason")) + "</span>" +
       "<input id='wlReasonIn' autocomplete='off' /></label>" +
+      "<form id='wlClearForm' class='calcgrid'>" +
+      roomField("wlAccountIn", "wlAccount", " placeholder='USR-…'") +
+      "<div class='actions'><button class='btn' type='button' data-room-act='wl-clear'>" +
+      esc(t("wlClear")) + "</button></div></form>" +
       "<form id='wlFilterForm' class='calcgrid'>" +
       roomField("wlFilterCountryIn", "wlCountry", " placeholder='DE'") +
       roomField("wlSearchIn", "wlSearch", " placeholder='note, DE, import'") +
@@ -8264,6 +8272,12 @@
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
     if (act === "wl-gaps") { roomLoad("watchlist", "/api/watchlist?gaps=new"); return; }
+    if (act === "wl-clear") {
+      roomSend("watchlist", "/api/watchlist", { action: "clear",
+        accountId: ledgerValue("wlAccountIn"), reason: ledgerValue("wlReasonIn") },
+        "/api/watchlist");
+      return;
+    }
     if (act === "rev-load") { roomLoad("reveal", "/api/disclosure-policy"); return; }
     if (act === "dsc-read") {
       roomLoad("disclosureRead", "/api/disclosure?id=" +

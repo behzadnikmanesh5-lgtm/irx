@@ -13913,6 +13913,136 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 102: clearing every watched market of one account — the owner
+   clears all markets whose by is one account with a reason of two letters at
+   least; only that account's markets are taken off, each with its own
+   watch.remove audit line carrying the same reason, the places of its cap
+   are freed, an account with no market is 404, a short reason or no account
+   id is 400, and only the owner clears ---- */
+(async function () {
+  let stage = "the clear of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlStore = wlRead("server/store.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlOther = { role: "owner", id: "USR-OTHER" };
+    const wlSales = { role: "sales", id: "USR-SALES" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    ok("the owner clears every market of one account with a reason — the rule is kept in the server, the store and the page",
+      typeof wl.clear === "function" &&
+      wlMod.indexOf("async function clear(") > 0 &&
+      wlMod.indexOf("removed: ids.length") > 0 &&
+      wlStore.indexOf("function watchClear(") > 0 &&
+      wlStore.indexOf("watchClear: guarded(watchClear)") > 0 &&
+      wlIndex.indexOf("action must be add, remove, clear, read, import or note") > 0 &&
+      wlIndex.indexOf("store.watchClear(wlShared)") > 0 &&
+      wlPage.indexOf("data-room-act='wl-clear'") > 0 &&
+      wlPage.indexOf("wlAccountIn") > 0 &&
+      wlPage.indexOf("wlClear:") > 0,
+      JSON.stringify([typeof wl.clear, wlIndex.indexOf("store.watchClear(wlShared)")]).slice(0, 200));
+
+    stage = "the refused clear";
+    await wl.add({ country: "DE", path: "import" }, wlOwner, wlSources);
+    const wlClearSales = await wl.clear(
+      { accountId: "USR-OWNER", reason: "a scoped clear" }, wlSales);
+    const wlClearShort = await wl.clear(
+      { accountId: "USR-OWNER", reason: "x" }, wlOwner);
+    const wlClearNoAccount = await wl.clear(
+      { reason: "no account named" }, wlOwner);
+    const wlClearNobody = await wl.clear(
+      { accountId: "USR-NOBODY", reason: "no market of this account" }, wlOwner);
+    ok("a scoped account, a short reason, a missing account id and an account with no market are refused — 403, 400, 400 and 404",
+      wlClearSales.ok === false && wlClearSales.status === 403 &&
+      wlClearShort.ok === false && wlClearShort.status === 400 &&
+      wlClearNoAccount.ok === false && wlClearNoAccount.status === 400 &&
+      wlClearNobody.ok === false && wlClearNobody.status === 404,
+      JSON.stringify([wlClearSales.status, wlClearShort.status,
+        wlClearNoAccount.status, wlClearNobody.status]).slice(0, 200));
+
+    stage = "the clear of one account";
+    const wlOwnerRow = ((await wl.every()).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0]) || {};
+    await wl.add({ country: "DE", path: "export" }, wlOwner, wlSources);
+    const wlOtherAdd = await wl.add({ country: "FR", path: "import" }, wlOther, wlSources);
+    const wlOtherId = String((wlOtherAdd.watch && wlOtherAdd.watch.id) || "");
+    const wlClearOne = await wl.clear(
+      { accountId: "USR-OWNER", reason: "the owner's markets are done" }, wlOwner);
+    const wlAfterClear = await wl.list({}, wlOwner, wlSources);
+    const wlAfterClearOther = await wl.list({}, wlOther, wlSources);
+    const wlClearAgain = await wl.clear(
+      { accountId: "USR-OWNER", reason: "the owner's markets are done" }, wlOwner);
+    ok("clearing one account takes off only its own markets, writes a watch.remove audit line with the same reason for each, frees its cap and leaves the other account's market",
+      wlClearOne.ok === true && wlClearOne.accountId === "USR-OWNER" &&
+      wlClearOne.removed === 2 && Array.isArray(wlClearOne.ids) &&
+      wlClearOne.ids.length === 2 &&
+      wlClearOne.ids.indexOf(wlOwnerRow.id) >= 0 &&
+      wlClearOne.reason === "the owner's markets are done" &&
+      Array.isArray(wlClearOne.audit) && wlClearOne.audit.length === 2 &&
+      wlClearOne.audit.every(function (one) {
+        return one && one.action === "watch.remove" &&
+          one.recordTable === "watches" && one.source === "watchlist" &&
+          one.actor === "USR-OWNER" && one.role === "owner" &&
+          one.reason === "the owner's markets are done" &&
+          String(one.note || "").indexOf("the owner's markets are done") >= 0 &&
+          wlClearOne.ids.indexOf(one.recordId) >= 0;
+      }) &&
+      wlAfterClear.ok === true && wlAfterClear.count === 1 &&
+      (wlAfterClear.watches || []).length === 1 &&
+      wlAfterClear.watches[0].id === wlOtherId &&
+      wlAfterClear.cap.used === 0 && wlAfterClear.cap.left === 50 &&
+      wlAfterClearOther.ok === true && wlAfterClearOther.count === 1 &&
+      wlAfterClearOther.cap.used === 1 && wlAfterClearOther.cap.left === 49 &&
+      (await wl.every()).length === 1 &&
+      wlClearAgain.ok === false && wlClearAgain.status === 404,
+      JSON.stringify([wlClearOne.removed, wlAfterClear.count,
+        wlAfterClear.cap, wlClearAgain.status]).slice(0, 240));
+
+    stage = "the other account and the imported markets";
+    const wlClearOther = await wl.clear(
+      { accountId: "USR-OTHER", reason: "the other markets are done" }, wlOwner);
+    const wlEmptyAfterOther = await wl.list({}, wlOwner, wlSources);
+    const wlClearImp = await wl.importText(
+      { text: "country,path\nCA,import\nJP,export\n" }, wlOwner, wlSources);
+    const wlClearImported = await wl.clear(
+      { accountId: "USR-OWNER", reason: "the imported markets are done" }, wlOwner);
+    const wlFinalClear = await wl.list({}, wlOwner, wlSources);
+    const wlClearAfterAll = await wl.clear(
+      { accountId: "USR-OWNER", reason: "nothing is left" }, wlOwner);
+    ok("clearing another account takes its market off and clearing after an import takes the imported markets with their audit lines and an empty list",
+      wlClearOther.ok === true && wlClearOther.removed === 1 &&
+      wlClearOther.audit.length === 1 && wlClearOther.audit[0].recordId === wlOtherId &&
+      wlEmptyAfterOther.ok === true && wlEmptyAfterOther.count === 0 &&
+      wlEmptyAfterOther.cap.used === 0 && wlEmptyAfterOther.cap.left === 50 &&
+      wlClearImp.ok === true && wlClearImp.added === 2 &&
+      wlClearImported.ok === true && wlClearImported.removed === 2 &&
+      wlClearImported.audit.length === 2 &&
+      wlClearImported.audit.every(function (one) {
+        return one && one.action === "watch.remove" &&
+          one.reason === "the imported markets are done" &&
+          wlClearImported.ids.indexOf(one.recordId) >= 0;
+      }) &&
+      wlFinalClear.ok === true && wlFinalClear.count === 0 &&
+      wlFinalClear.cap.used === 0 && wlFinalClear.cap.left === 50 &&
+      (await wl.every()).length === 0 &&
+      wlClearAfterAll.ok === false && wlClearAfterAll.status === 404,
+      JSON.stringify([wlClearOther.removed, wlClearImported.removed,
+        wlFinalClear.count]).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the watch clear rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

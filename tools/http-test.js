@@ -2472,6 +2472,107 @@ async function collectionLedgerTest() {
       qTestAllBody.count === 1 && qTestAllBody.q === "",
       qTestAfter.text.slice(0, 200));
 
+    /* ---- clearing every watched market of one account over HTTP: the owner
+       clears all markets whose by is one account with a reason of two letters
+       at least, only that account's markets are taken off, each with its own
+       watch.remove audit line carrying the same reason, the account's cap is
+       freed, an account with no market is 404, a short reason or no account
+       id is 400 and only the owner clears ---- */
+    const clearStateHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.93" });
+    const clearStateList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const clearStateListBody = dsvBody(clearStateList) || {};
+    const clearStateRow = (clearStateListBody.watches || [])[0] || {};
+    const clearStateAccount = String(clearStateRow.by || "");
+    const clearStateFirstId = String(clearStateRow.id || "");
+    const clearStateShort = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: clearStateAccount, reason: "x" }) });
+    const clearStateNoAccount = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "clear", reason: "no account named" }) });
+    const clearStateNobody = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: "USR-NOBODY",
+        reason: "no market of this account" }) });
+    const clearStateSales = await askC("/api/watchlist", { method: "POST",
+      headers: Object.assign({}, salesHeaders, { "x-forwarded-for": "198.51.100.92" }),
+      body: JSON.stringify({ action: "clear", accountId: clearStateAccount,
+        reason: "a scoped clear" }) });
+    const clearStateStill = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const clearStateStillBody = dsvBody(clearStateStill) || {};
+    ok("a clear over HTTP refuses a scoped account 403, a short reason and a missing account id 400, and an account with no market 404 while the list stays",
+      clearStateAccount.length > 0 &&
+      clearStateShort.status === 400 && clearStateNoAccount.status === 400 &&
+      clearStateNobody.status === 404 && clearStateSales.status === 403 &&
+      clearStateStill.status === 200 && clearStateStillBody.ok === true &&
+      clearStateStillBody.count === 1 &&
+      clearStateStill.text.indexOf('"partyId"') === -1,
+      JSON.stringify([clearStateShort.status, clearStateNoAccount.status,
+        clearStateNobody.status, clearStateSales.status]).slice(0, 200));
+    const clearStateOne = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: clearStateAccount,
+        reason: "the account's markets are done" }) });
+    const clearStateOneBody = dsvBody(clearStateOne) || {};
+    const clearStateAfter = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const clearStateAfterBody = dsvBody(clearStateAfter) || {};
+    const clearStateAgain = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: clearStateAccount,
+        reason: "the account's markets are done" }) });
+    ok("clearing the account over HTTP takes its market off with one watch.remove audit line carrying the reason, frees the cap and a second clear is 404",
+      clearStateAccount === String((clearStateRow.by || "")) &&
+      clearStateFirstId.indexOf("WCH-") === 0 &&
+      clearStateOne.status === 200 && clearStateOneBody.ok === true &&
+      clearStateOneBody.accountId === clearStateAccount &&
+      clearStateOneBody.removed === 1 &&
+      Array.isArray(clearStateOneBody.ids) &&
+      clearStateOneBody.ids.length === 1 &&
+      clearStateOneBody.ids[0] === clearStateFirstId &&
+      Array.isArray(clearStateOneBody.audit) &&
+      clearStateOneBody.audit.length === 1 &&
+      clearStateOneBody.audit[0].action === "watch.remove" &&
+      clearStateOneBody.audit[0].recordId === clearStateFirstId &&
+      clearStateOneBody.audit[0].recordTable === "watches" &&
+      clearStateOneBody.audit[0].source === "watchlist" &&
+      clearStateOneBody.audit[0].reason === "the account's markets are done" &&
+      clearStateAfter.status === 200 && clearStateAfterBody.ok === true &&
+      clearStateAfterBody.count === 0 &&
+      clearStateAfterBody.cap.used === 0 && clearStateAfterBody.cap.left === 50 &&
+      clearStateAgain.status === 404,
+      JSON.stringify([clearStateOne.status, clearStateOneBody.removed,
+        clearStateAfterBody.count, clearStateAgain.status]).slice(0, 200));
+    const clearStateImport = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path\nCA,import\nJP,export\n" }) });
+    const clearStateImportBody = dsvBody(clearStateImport) || {};
+    const clearStateTwo = await askC("/api/watchlist", { method: "POST",
+      headers: clearStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: clearStateAccount,
+        reason: "the imported markets are done" }) });
+    const clearStateTwoBody = dsvBody(clearStateTwo) || {};
+    const clearStateCsv = await askC("/api/watchlist?format=csv",
+      { headers: { cookie: cookie } });
+    ok("clearing after an import over HTTP takes both imported markets off with a watch.remove audit line for each and leaves the CSV empty",
+      clearStateImport.status === 200 && clearStateImportBody.ok === true &&
+      clearStateImportBody.added === 2 &&
+      clearStateTwo.status === 200 && clearStateTwoBody.ok === true &&
+      clearStateTwoBody.removed === 2 &&
+      Array.isArray(clearStateTwoBody.audit) &&
+      clearStateTwoBody.audit.length === 2 &&
+      clearStateTwoBody.audit.every(function (one) {
+        return one && one.action === "watch.remove" &&
+          one.recordTable === "watches" && one.source === "watchlist" &&
+          one.reason === "the imported markets are done" &&
+          String(one.note || "").indexOf("the imported markets are done") >= 0 &&
+          clearStateTwoBody.ids.indexOf(one.recordId) >= 0;
+      }) &&
+      clearStateCsv.status === 200 &&
+      String(clearStateCsv.headers.get("x-irx-rows") || "") === "0",
+      JSON.stringify([clearStateImportBody.added, clearStateTwoBody.removed,
+        String(clearStateCsv.headers.get("x-irx-rows") || "")]).slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",
