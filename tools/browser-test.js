@@ -3541,6 +3541,7 @@ async function roomsScenario(page, viewport) {
     "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
     "hasCase:" + JSON.stringify(wlDailyCase) + ".length>0&&t.indexOf(" +
     JSON.stringify(wlDailyCase) + ")>=0};})()");
+  const wlDailyRangeErrBase = page.errors.length;
   const wlDailyRangeApi = await page.ev("(async function(){var day=" + JSON.stringify(wlDailyDay) +
     ";var next=" + JSON.stringify(wlDailyNextDay) +
     ";var by=" + JSON.stringify(wlDailyAccount) +
@@ -3574,11 +3575,17 @@ async function roomsScenario(page, viewport) {
     "var e=v?v.querySelector('.err'):null;" +
     "return {err:e?String(e.textContent||''):''," +
     "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  await wait(250);
+  page.errors.length = wlDailyRangeErrBase;
   if (wlDailyRangeHook) {
     await page.setValue("#wnAccountIn", "");
     await page.setValue("#wnFromIn", "");
     await page.setValue("#wnToIn", "");
+    await page.click("[data-room-act='wn-load']");
   }
+  const wlDailyRangeCleared = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlDailyOut');return v!==null && out!==null && " +
+    "v.querySelector('.err')===null && out.querySelector('table')!==null;})()", 8000);
   ok(label + ": the watch panel's daily digest from and to day fields sit beside the account field, the read and CSV ask the server with the range and the account, another day shows the empty list, a reversed range shows the server's error, and the CSV file carries only the rows of the range with no contact or case id",
     wlDailyRangeShape && wlDailyRangeShape.inputs === true &&
     wlDailyRangeShape.buttons === true &&
@@ -3631,7 +3638,8 @@ async function roomsScenario(page, viewport) {
     wlDailyRangeApi.hasCase === false &&
     wlDailyRangeError === true && wlDailyRangeEndShape &&
     wlDailyRangeEndShape.err.indexOf("before it ends") >= 0 &&
-    wlDailyRangeEndShape.width <= wlDailyRangeEndShape.inner + 1,
+    wlDailyRangeEndShape.width <= wlDailyRangeEndShape.inner + 1 &&
+    wlDailyRangeCleared === true,
     JSON.stringify([wlDailyRangeShape, wlDailyRangeRead && wlDailyRangeRead.urls,
       wlDailyRangeCsv, wlDailyRangeFile, wlDailyRangeApi,
       wlDailyRangeEndShape]).slice(0, 240));
