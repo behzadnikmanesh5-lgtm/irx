@@ -3894,6 +3894,175 @@ async function main() {
         pgR103CapRep.status, pgR103CapMeta.rows[0].n,
         pgR103Over.status, pgR103Clean.body && pgR103Clean.body.removed]).slice(0, 240));
 
+    /* ---- 12k11. The near-cap alert on PostgreSQL: when an add brings an
+       account's watched markets to forty (eighty percent of the cap of
+       fifty), one internal alert and one outbox row are queued for that
+       account in the same change, with the day's key, used 40 and left 10 and
+       no contact in the words; below forty nothing is queued, a later add on
+       the same day queues no second row, and the check cleans up ---- */
+    const pgR105Day = new Date().toISOString().slice(0, 10);
+    const pgR105Owner = await inviteAndSignIn(port2, owner2.cookie,
+      "PG Flow Cap Owner", "pgflow.capowner@irx.test", "owner", null,
+      "198.51.100.85");
+    const pgR105AccountId = String((pgR105Owner.invited && pgR105Owner.invited.body &&
+      pgR105Owner.invited.body.account && pgR105Owner.invited.body.account.id) || "");
+    const pgR105Key = "WATCHCAP:" + pgR105Day + ":" + pgR105AccountId;
+    const pgR105KeyBefore = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key = $1", [pgR105Key]);
+    const pgR105AlertBefore = await pool.query(
+      "select count(*)::int as n from alerts where ref like $1",
+      ["watchcap:%:" + pgR105AccountId]);
+    const pgR105BaseOut = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key like $1",
+      ["WATCHCAP:%"]);
+    const pgR105BaseAlerts = await pool.query(
+      "select count(*)::int as n from alerts where ref like $1", ["watchcap:%"]);
+    const pgR105Headers = Object.assign({}, headers(pgR105Owner.cookie),
+      { "x-forwarded-for": "198.51.100.86" });
+    const pgR105Paths = ["domestic", "export", "import", "service"];
+    const pgR105Market = function (i) {
+      return { country: String.fromCharCode(77 + Math.floor(i / 4)) +
+        String.fromCharCode(65 + (i % 4)), path: pgR105Paths[i % 4] };
+    };
+    let pgR105SeedOk = true;
+    for (let pgR105I = 0; pgR105I < 39; pgR105I += 1) {
+      const pgR105Add = await ask(port2, "/api/watchlist", { method: "POST",
+        headers: pgR105Headers,
+        body: JSON.stringify(Object.assign({ action: "add" }, pgR105Market(pgR105I))) });
+      if (pgR105Add.status !== 200 || !pgR105Add.body || pgR105Add.body.ok !== true ||
+        pgR105Add.body.capAlert) {
+        pgR105SeedOk = false;
+      }
+    }
+    const pgR105At39Meta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR105At39Out = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key like $1",
+      ["WATCHCAP:%"]);
+    const pgR105At39Alerts = await pool.query(
+      "select count(*)::int as n from alerts where ref like $1", ["watchcap:%"]);
+    ok("pg-flow: below forty watched markets on PostgreSQL no near-cap alert is queued — thirty-nine adds leave the outbox and alerts as they were",
+      pgR105Owner.invited && pgR105Owner.invited.status === 200 &&
+      pgR105AccountId.indexOf("USR-") === 0 && pgR105SeedOk &&
+      pgR105KeyBefore.rows[0].n === 0 && pgR105AlertBefore.rows[0].n === 0 &&
+      pgR105At39Meta.rows[0].n === 39 &&
+      pgR105At39Out.rows[0].n === pgR105BaseOut.rows[0].n &&
+      pgR105At39Alerts.rows[0].n === pgR105BaseAlerts.rows[0].n,
+      JSON.stringify([pgR105AccountId, pgR105SeedOk, pgR105At39Meta.rows[0].n,
+        pgR105At39Out.rows[0].n, pgR105BaseOut.rows[0].n]).slice(0, 240));
+
+    const pgR105Forty = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR105Headers,
+      body: JSON.stringify(Object.assign({ action: "add" }, pgR105Market(39))) });
+    const pgR105Cap = pgR105Forty.body && pgR105Forty.body.capAlert;
+    const pgR105OutRows = await pool.query(
+      "select id, channel, to_ref, idempotency_key, status, body from outbox" +
+        " where idempotency_key = $1", [pgR105Key]);
+    const pgR105AlertRows = await pool.query(
+      "select id, level, ref, done, fa, en from alerts where id = $1",
+      [String((pgR105Cap && pgR105Cap.alertId) || "")]);
+    const pgR105AlertMeta = await pool.query(
+      "select value from meta where key = $1",
+      ["irx:alertmeta:" + String((pgR105Cap && pgR105Cap.alertId) || "")]);
+    const pgR105OwnerMeta = await pool.query(
+      "select value from meta where key = $1",
+      ["irx:own:alerts:" + String((pgR105Cap && pgR105Cap.alertId) || "")]);
+    const pgR105Audit = await pool.query(
+      "select action, record_table, actor, role, source, record_id from audit_event" +
+        " where action = $1 and record_id = $2",
+      ["watch.cap", String((pgR105Cap && pgR105Cap.alertId) || "")]);
+    const pgR105State = await ask(port2, "/api/state",
+      { headers: { cookie: pgR105Owner.cookie } });
+    const pgR105Alerts = (pgR105State.body && pgR105State.body.data &&
+      pgR105State.body.data.alerts) || [];
+    const pgR105StateAlert = pgR105Alerts.filter(function (one) {
+      return one && one.id === (pgR105Cap && pgR105Cap.alertId);
+    })[0] || null;
+    ok("pg-flow: the fortieth market on PostgreSQL queues one internal alert and one internal outbox row for the account with used 40 and left 10, the day's key, its audit line and no contact or case id in the words",
+      pgR105Forty.status === 200 && pgR105Forty.body &&
+      pgR105Forty.body.ok === true && Boolean(pgR105Cap) &&
+      pgR105Cap.key === pgR105Key && pgR105Cap.day === pgR105Day &&
+      pgR105Cap.accountId === pgR105AccountId &&
+      pgR105Cap.used === 40 && pgR105Cap.left === 10 &&
+      String(pgR105Cap.alertId || "").indexOf("AL-") === 0 &&
+      String(pgR105Cap.outboxId || "").indexOf("OUT-") === 0 &&
+      pgR105OutRows.rows.length === 1 &&
+      pgR105OutRows.rows[0].channel === "internal" &&
+      pgR105OutRows.rows[0].to_ref === pgR105AccountId &&
+      pgR105OutRows.rows[0].idempotency_key === pgR105Key &&
+      pgR105OutRows.rows[0].status === "queued" &&
+      String(pgR105OutRows.rows[0].body || "").indexOf("40 of 50") >= 0 &&
+      String(pgR105OutRows.rows[0].body || "").indexOf("10 places are left") >= 0 &&
+      String(pgR105OutRows.rows[0].body || "").indexOf("@") === -1 &&
+      String(pgR105OutRows.rows[0].body || "").indexOf("REQ-") === -1 &&
+      pgR105AlertRows.rows.length === 1 &&
+      pgR105AlertRows.rows[0].level === "info" &&
+      pgR105AlertRows.rows[0].ref === "watchcap:" + pgR105Day + ":" + pgR105AccountId &&
+      pgR105AlertRows.rows[0].done === false &&
+      String(pgR105AlertRows.rows[0].en || "").indexOf("40 of 50") >= 0 &&
+      String(pgR105AlertRows.rows[0].fa || "").indexOf("40") >= 0 &&
+      pgR105AlertMeta.rows.length === 1 &&
+      String(pgR105AlertMeta.rows[0].value || "").indexOf('"channel":"internal"') >= 0 &&
+      pgR105OwnerMeta.rows.length === 1 &&
+      String(pgR105OwnerMeta.rows[0].value || "").indexOf(pgR105AccountId) >= 0 &&
+      pgR105Audit.rows.length === 1 &&
+      pgR105Audit.rows[0].record_table === "alerts" &&
+      pgR105Audit.rows[0].source === "watchlist" &&
+      pgR105Audit.rows[0].actor === pgR105AccountId &&
+      pgR105Audit.rows[0].role === "owner" &&
+      Boolean(pgR105StateAlert) &&
+      pgR105StateAlert.channel === "internal" &&
+      pgR105StateAlert.ownerId === pgR105AccountId &&
+      JSON.stringify(pgR105StateAlert).indexOf("@") === -1 &&
+      JSON.stringify(pgR105StateAlert).indexOf("REQ-") === -1,
+      JSON.stringify([pgR105Cap, pgR105OutRows.rows.length,
+        pgR105AlertRows.rows.length, pgR105Audit.rows.length]).slice(0, 240));
+
+    const pgR105FortyFirst = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR105Headers,
+      body: JSON.stringify(Object.assign({ action: "add" }, pgR105Market(40))) });
+    const pgR105Meta41 = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR105Out41 = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key like $1",
+      ["WATCHCAP:%"]);
+    const pgR105Alerts41 = await pool.query(
+      "select count(*)::int as n from alerts where ref like $1", ["watchcap:%"]);
+    const pgR105OwnerKey = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key like $1",
+      ["WATCHCAP:%:USR-OWNER"]);
+    ok("pg-flow: the forty-first market on the same day queues no second row for the account on PostgreSQL, while the earlier replace at fifty left its account to one row of the day",
+      pgR105FortyFirst.status === 200 && pgR105FortyFirst.body &&
+      pgR105FortyFirst.body.ok === true && !pgR105FortyFirst.body.capAlert &&
+      pgR105Meta41.rows[0].n === 41 &&
+      pgR105Out41.rows[0].n === pgR105BaseOut.rows[0].n + 1 &&
+      pgR105Alerts41.rows[0].n === pgR105BaseAlerts.rows[0].n + 1 &&
+      pgR105OwnerKey.rows[0].n === 1,
+      JSON.stringify([pgR105FortyFirst.status, pgR105Meta41.rows[0].n,
+        pgR105Out41.rows[0].n, pgR105OwnerKey.rows[0].n]).slice(0, 240));
+
+    const pgR105Clean = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR105Headers,
+      body: JSON.stringify({ action: "clear", accountId: pgR105AccountId,
+        reason: "the near-cap check on PostgreSQL is done" }) });
+    const pgR105EmptyMeta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR105ListAfter = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR105OutAfter = await pool.query(
+      "select count(*)::int as n from outbox where idempotency_key like $1",
+      ["WATCHCAP:%"]);
+    ok("pg-flow: the near-cap check cleans up its markets and keeps the one row of the day in the outbox",
+      pgR105Clean.status === 200 && pgR105Clean.body &&
+      pgR105Clean.body.ok === true && pgR105Clean.body.removed === 41 &&
+      pgR105EmptyMeta.rows[0].n === 0 &&
+      pgR105ListAfter.status === 200 && pgR105ListAfter.body &&
+      pgR105ListAfter.body.ok === true && pgR105ListAfter.body.count === 0 &&
+      pgR105OutAfter.rows[0].n === pgR105BaseOut.rows[0].n + 1,
+      JSON.stringify([pgR105Clean.body && pgR105Clean.body.removed,
+        pgR105EmptyMeta.rows[0].n,
+        pgR105OutAfter.rows[0].n]).slice(0, 200));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

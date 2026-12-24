@@ -2052,8 +2052,11 @@ async function repGapAlertsRun(input) {
    come from the document, the listings from the listings module and the
    markets from the owner's registry. A reading that finds new demand or a
    new gap queues an internal alert and an outbox row for the owner's account
-   in one change, once for each market on each day; nothing is sent, and the
-   rows wait in the outbox for the relay. ---- */
+   in one change, once for each market on each day; an add, an import or a
+   replacement that brings an account's watched markets to forty or more
+   queues one internal alert and one outbox row for that account with the
+   count used and the places left, once for each account on each day; nothing
+   is sent, and the rows wait in the outbox for the relay. ---- */
 async function watchSources() {
   const snap = snapshot();
   const registry = await parties.list({ role: "system" });
@@ -2074,6 +2077,57 @@ function watchDone(made) {
   return made;
 }
 
+/* The near-cap alert: when an add, an import or a replacement plans one
+   (the account holds forty watched markets or more and the day's key is not
+   already queued), one internal alert on the account itself (`ownerId`) and
+   one internal outbox row to the account id are queued in one change, with
+   the count used and the places left and no contact in the words; the audit
+   line says watch.cap. A second change on the same day finds the key in the
+   outbox and queues nothing. Nothing is sent: the row waits for the relay. */
+async function watchCapQueue(made, who) {
+  if (!made || !made.capPlan) return made;
+  const plan = made.capPlan;
+  const out = Object.assign({}, made);
+  delete out.capPlan;
+  const change = await changeWith(function (draft) {
+    const alertMade = applyAction(draft, Object.assign({ type: "alert-create" },
+      plan.alert));
+    if (!alertMade || alertMade.ok !== true) {
+      return { ok: false,
+        error: (alertMade && alertMade.error) || "the near-cap alert could not be made" };
+    }
+    const alertRow = (Array.isArray(draft.alerts) ? draft.alerts : []).filter(function (one) {
+      return one && one.id === alertMade.id;
+    })[0] || null;
+    if (alertRow) alertRow.ownerId = plan.accountId;
+    const queued = outbox.queue(draft, plan.outbox);
+    if (!queued || queued.ok !== true) {
+      return { ok: false,
+        error: (queued && queued.error) || "the near-cap outbox row could not be queued" };
+    }
+    const outboxId = queued.entry ? String(queued.entry.id || "") : "";
+    const auditLine = { action: "watch.cap", recordTable: "alerts",
+      recordId: alertMade.id, source: "watchlist",
+      actor: String(who && who.id || "") || "owner",
+      role: String(who && who.role || "") || "owner",
+      after: { day: plan.day, key: plan.key, accountId: plan.accountId,
+        used: plan.used, left: plan.left },
+      note: "the watch list of " + plan.accountId + " is near its cap on " +
+        plan.day + ": " + plan.used + " of " + watchlist.ACCOUNT_CAP +
+        " used, " + plan.left + " left" };
+    return { ok: true, capAlert: { key: plan.key, day: plan.day,
+      accountId: plan.accountId, used: plan.used, left: plan.left,
+      alertId: alertMade.id, outboxId: outboxId }, audit: [auditLine] };
+  });
+  if (!change.saved) {
+    return Object.assign(out, { capAlert: null,
+      capError: (change.result && change.result.error) || "" });
+  }
+  return Object.assign(out, {
+    capAlert: (change.result && change.result.capAlert) || null,
+    audit: (made.audit || []).concat((change.result && change.result.audit) || []) });
+}
+
 async function watchList(input) {
   const body = input && typeof input === "object" ? input : {};
   const source = await watchSources();
@@ -2082,8 +2136,13 @@ async function watchList(input) {
 
 async function watchAdd(input) {
   const body = input && typeof input === "object" ? input : {};
-  const source = await watchSources();
-  return watchDone(await watchlist.add(body, body.who || body, source));
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    const source = await watchSources();
+    source.outbox = outboxRows();
+    const made = await watchlist.add(body, who, source);
+    return watchDone(await watchCapQueue(made, who));
+  });
 }
 
 async function watchRemove(input) {
@@ -2105,8 +2164,13 @@ async function watchClear(input) {
    its previous reading and a watch.add audit in the same chain. */
 async function watchReplace(input) {
   const body = input && typeof input === "object" ? input : {};
-  const source = await watchSources();
-  return watchDone(await watchlist.replace(body, body.who || body, source));
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    const source = await watchSources();
+    source.outbox = outboxRows();
+    const made = await watchlist.replace(body, who, source);
+    return watchDone(await watchCapQueue(made, who));
+  });
 }
 
 /* The owner's short note on one watched market: kept in the same record in
@@ -2129,7 +2193,9 @@ async function watchImport(input) {
   const who = body.who || body;
   return serializeWrite(async function () {
     const source = await watchSources();
-    return watchDone(await watchlist.importText(body, who, source));
+    source.outbox = outboxRows();
+    const made = await watchlist.importText(body, who, source);
+    return watchDone(await watchCapQueue(made, who));
   });
 }
 

@@ -52,6 +52,14 @@
      nothing, and taking a market off frees a place; the list answer gives
      each signed-in account its own cap — the limit, the count it holds and
      the places left (never below zero) — counted by the same rule as the 409;
+   - when an add, an import or a replacement brings an account's watched
+     markets to forty or more (eighty percent of the cap of fifty), one
+     internal alert and one outbox row on the internal channel are queued for
+     that account with the count used and the places left — once for each
+     account on each day, with the key `WATCHCAP:<day>:<account>`, and a
+     second change on the same day finds the key in the outbox and queues no
+     new row; below forty nothing is queued, and nothing is sent: the row
+     waits in the outbox for the relay;
    - the owner takes every market one account put on the list off at once
      (`clear` with the account id and a reason of two letters at least):
      only the markets whose `by` is that account are taken off, each with
@@ -100,6 +108,8 @@ const COUNTRIES = /^[A-Z]{2}$/;
 const SORTS = ["country", "path", "new", "old"];
 const KEEP = 200;
 const ACCOUNT_CAP = 50;
+const CAP_NEAR = 40;
+const CAP_KEY_PREFIX = "WATCHCAP:";
 const REASON_MIN = 2;
 const HISTORY = 10;
 const NOTE_MAX = 300;
@@ -405,6 +415,75 @@ function outboxOf(row, at) {
     key: text(row && row.key, 64), at: Number(at) || nowMs() };
 }
 
+/* One account, one day: the key of the near-cap alert. The outbox keeps a key
+   of at most sixty-four characters, so the key is cut to that. */
+function capKeyOf(day, accountId) {
+  return (CAP_KEY_PREFIX + text(day, 10) + ":" +
+    (text(accountId, 80) || "owner")).slice(0, 64);
+}
+
+function capRefOf(row) {
+  return ("watchcap:" + text(row && row.day, 10) + ":" +
+    (text(row && row.accountId, 80) || "owner")).slice(0, 80);
+}
+
+/* The words of the near-cap alert: the count of markets used and the places
+   left, and nothing that reaches a person — no email, no phone, no link, no
+   handle and no case id. */
+function capWordsFor(row) {
+  const used = Number(row && row.used) || 0;
+  const left = Number(row && row.left) || 0;
+  const en = "The watch list of this account is near its cap: " + used +
+    " of " + ACCOUNT_CAP + " markets are used and " + left +
+    " places are left. The watch list is read on the command page.";
+  const fa = "فهرست دیده‌بان این حساب به سقف نزدیک است: " + used +
+    " بازار از " + ACCOUNT_CAP + " بازار استفاده شده و " + left +
+    " جای خالی مانده است. فهرست دیده‌بان در صفحهٔ فرمان خوانده می‌شود.";
+  return { fa: fa.slice(0, 200), en: en.slice(0, 200) };
+}
+
+/* The notification of the near-cap mark for the account: internal, on the
+   account itself (`ownerId`), tied to the day and the account, and never a
+   contact in its words. */
+function capAlertOf(row) {
+  const words = capWordsFor(row);
+  return { level: LEVEL, fa: words.fa, en: words.en, ref: capRefOf(row),
+    channel: CHANNEL, age: 0, done: false,
+    ownerId: text(row && row.accountId, 80) || "owner" };
+}
+
+/* The outbox row of the near-cap mark: on the internal channel, to the
+   account id — never an address — with the day's key and the alert's words. */
+function capOutboxOf(row, at) {
+  const words = capWordsFor(row);
+  return { channel: CHANNEL, to: text(row && row.accountId, 80) || "owner",
+    body: words.en, key: text(row && row.key, 64), at: Number(at) || nowMs() };
+}
+
+/* The near-cap plan of one account after a change: when the account holds
+   forty watched markets or more (eighty percent of the cap of fifty) and the
+   day's key is not already queued in the outbox, one alert and one outbox row
+   are planned; below forty, or when the day's key is already queued (a row
+   that failed or died does not hold it), there is no plan. */
+function capPlanFor(all, accountId, at, queuedRows) {
+  const who = text(accountId, 80) || "owner";
+  const cap = capOf(all, who);
+  if (cap.used < CAP_NEAR) return null;
+  const stamp = Number(at) || nowMs();
+  const day = dayOf(stamp);
+  const key = capKeyOf(day, who);
+  const rows = Array.isArray(queuedRows) ? queuedRows : [];
+  const twin = rows.filter(function (one) {
+    return one && one.idempotencyKey === key &&
+      one.status !== "failed" && one.status !== "dead";
+  })[0] || null;
+  if (twin) return null;
+  const piece = { key: key, day: day, accountId: who,
+    used: cap.used, left: cap.left };
+  return { key: key, day: day, accountId: who, used: cap.used, left: cap.left,
+    alert: capAlertOf(piece), outbox: capOutboxOf(piece, stamp) };
+}
+
 /* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
    cell that starts with a tab or a carriage return can hide one. Such a value
    is prefixed with a quote, so the file stays a list of words. */
@@ -524,6 +603,7 @@ async function importText(input, who, sources) {
   const ids = [];
   const markets = [];
   const audit = [];
+  const fresh = [];
   for (const line of parsed.lines) {
     const key = line.country + "\u0001" + line.path;
     if (known[key]) {
@@ -544,14 +624,21 @@ async function importText(input, who, sources) {
         record.path + " (line " + line.line + ")" });
     await persist(record, [lineAudit]);
     known[key] = record;
+    fresh.push(record);
     added += 1;
     ids.push(record.id);
     markets.push({ country: line.country, path: line.path, status: "added",
       id: record.id });
     audit.push(lineAudit);
   }
-  return { ok: true, added: added, existing: existing, ids: ids, markets: markets,
-    storage: mode(), audit: audit };
+  const out = { ok: true, added: added, existing: existing, ids: ids,
+    markets: markets, storage: mode(), audit: audit };
+  if (added > 0) {
+    const capPlan = capPlanFor(all.concat(fresh), actor.id, nowMs(),
+      sources && sources.outbox);
+    if (capPlan) out.capPlan = capPlan;
+  }
+  return out;
 }
 
 /* The list every signed-in account reads: each market on the watch list with
@@ -756,7 +843,11 @@ async function add(input, who, sources) {
         qty: reading.qty, gap: reading.gap ? reading.gap.side : "" },
       note: "watch " + record.id + " added: " + country + "/" + path })];
     await persist(record, audit);
-    return { ok: true, watch: view(record), storage: mode(), audit: audit };
+    const capPlan = capPlanFor(all.concat([record]), record.by, at,
+      sources && sources.outbox);
+    const out = { ok: true, watch: view(record), storage: mode(), audit: audit };
+    if (capPlan) out.capPlan = capPlan;
+    return out;
   } finally {
     claims.delete(key);
   }
@@ -876,8 +967,12 @@ async function replace(input, who, sources) {
     await db.swapMetaAudited(pool, PREFIX + current.id, PREFIX + record.id,
       JSON.stringify(record), audit);
   }
-  return { ok: true, removed: view(current), watch: view(record),
+  const capPlan = capPlanFor(remaining.concat([record]), record.by, at,
+    sources && sources.outbox);
+  const out = { ok: true, removed: view(current), watch: view(record),
     reason: reason, storage: mode(), audit: audit };
+  if (capPlan) out.capPlan = capPlan;
+  return out;
 }
 
 /* The owner takes every market one account put on the watch list off at
@@ -1056,7 +1151,15 @@ module.exports = {
   SORTS: SORTS,
   KEEP: KEEP,
   ACCOUNT_CAP: ACCOUNT_CAP,
+  CAP_NEAR: CAP_NEAR,
+  CAP_KEY_PREFIX: CAP_KEY_PREFIX,
   capOf: capOf,
+  capKeyOf: capKeyOf,
+  capRefOf: capRefOf,
+  capWordsFor: capWordsFor,
+  capAlertOf: capAlertOf,
+  capOutboxOf: capOutboxOf,
+  capPlanFor: capPlanFor,
   REASON_MIN: REASON_MIN,
   HISTORY: HISTORY,
   NOTE_MAX: NOTE_MAX,

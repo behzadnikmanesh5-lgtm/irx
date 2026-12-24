@@ -2080,6 +2080,167 @@ async function collectionLedgerTest() {
       wdNextBody.week !== wdWeek,
       wdNext.text.slice(0, 160));
 
+    /* ---- the near-cap alert of the watch list over HTTP: when an import
+       brings an account's watched markets to forty (eighty percent of the cap
+       of fifty), one internal alert and one outbox row on the internal channel
+       are queued for that account with used 40 and left 10 and the day's key;
+       below forty nothing is queued, a second change on the same day queues no
+       new row, and the check leaves the list as it found it ---- */
+    const capNearHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.87" });
+    const capNearPaths = ["domestic", "export", "import", "service"];
+    const capNearMarket = function (i) {
+      return { country: String.fromCharCode(66 + Math.floor(i / 4)) +
+        String.fromCharCode(65 + (i % 4)), path: capNearPaths[i % 4] };
+    };
+    const capNearStart = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const capNearStartBody = dsvBody(capNearStart) || {};
+    let capNearSeedOk = true;
+    for (let capNearI = 0; capNearI < 38; capNearI += 1) {
+      const capNearAdd = await askC("/api/watchlist", { method: "POST",
+        headers: capNearHeaders,
+        body: JSON.stringify(Object.assign({ action: "add" }, capNearMarket(capNearI))) });
+      const capNearBody = dsvBody(capNearAdd) || {};
+      if (capNearAdd.status !== 200 || capNearBody.ok !== true || capNearBody.capAlert) {
+        capNearSeedOk = false;
+      }
+    }
+    const capNearAt39 = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const capNearAt39Body = dsvBody(capNearAt39) || {};
+    const capNearState39 = await askC("/api/state", { headers: { cookie: cookie } });
+    const capNearState39Body = dsvBody(capNearState39) || {};
+    const capNearBeforeAlerts = ((capNearState39Body.data &&
+      capNearState39Body.data.alerts) || []).filter(function (one) {
+      return one && String(one.ref || "").indexOf("watchcap:") === 0;
+    });
+    const capNearOutbox39 = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const capNearOutbox39Body = dsvBody(capNearOutbox39) || {};
+    const capNearBeforeRows = (capNearOutbox39Body.rows || []).filter(function (one) {
+      return one && String(one.body || "").indexOf("near its cap") >= 0;
+    });
+    ok("below forty watched markets no near-cap alert is queued over HTTP: the thirty-eight adds carry no alert and the list holds thirty-nine markets with 39 used and 11 left",
+      capNearStart.status === 200 && capNearStartBody.count === 1 &&
+      capNearSeedOk && capNearAt39.status === 200 &&
+      capNearAt39Body.ok === true && capNearAt39Body.count === 39 &&
+      capNearAt39Body.cap && capNearAt39Body.cap.used === 39 &&
+      capNearAt39Body.cap.left === 11 &&
+      capNearBeforeAlerts.length === 0 && capNearBeforeRows.length === 0,
+      JSON.stringify([capNearStartBody.count, capNearAt39Body.count,
+        capNearAt39Body.cap, capNearBeforeAlerts.length,
+        capNearBeforeRows.length]).slice(0, 240));
+
+    const capNearImport = await askC("/api/watchlist", { method: "POST",
+      headers: capNearHeaders,
+      body: JSON.stringify({ action: "import", text: "LA,domestic\n" }) });
+    const capNearImportBody = dsvBody(capNearImport) || {};
+    const capNearDay = new Date().toISOString().slice(0, 10);
+    const capNearAccount = String(capNearImportBody.capAlert &&
+      capNearImportBody.capAlert.accountId ||
+      ((capNearAt39Body.watches || [])[0] || {}).by || "");
+    const capNearAlert = capNearImportBody.capAlert || null;
+    const capNearKey = "WATCHCAP:" + capNearDay + ":" + capNearAccount;
+    const capNearImportOk = capNearImport.status === 200 &&
+      capNearImportBody.ok === true && capNearImportBody.added === 1 &&
+      Boolean(capNearAlert) && capNearAlert.key === capNearKey &&
+      capNearAlert.day === capNearDay &&
+      capNearAlert.accountId === capNearAccount &&
+      capNearAlert.used === 40 && capNearAlert.left === 10 &&
+      String(capNearAlert.alertId || "").indexOf("AL-") === 0 &&
+      String(capNearAlert.outboxId || "").indexOf("OUT-") === 0;
+    const capNearState = await askC("/api/state", { headers: { cookie: cookie } });
+    const capNearStateBody = dsvBody(capNearState) || {};
+    const capNearAlertRow = ((capNearStateBody.data && capNearStateBody.data.alerts) ||
+      []).filter(function (one) {
+      return one && one.id === (capNearAlert && capNearAlert.alertId);
+    })[0] || null;
+    const capNearOutbox = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const capNearOutboxBody = dsvBody(capNearOutbox) || {};
+    const capNearOutboxRow = (capNearOutboxBody.rows || []).filter(function (one) {
+      return one && one.id === (capNearAlert && capNearAlert.outboxId);
+    })[0] || null;
+    const capNearText = JSON.stringify([capNearAlertRow, capNearOutboxRow]);
+    ok("an import that brings the account to forty queues one internal alert and one internal outbox row for the account with used 40 and left 10, the day's key and no contact or case id in the words",
+      capNearImportOk && Boolean(capNearAlertRow) &&
+      capNearAlertRow.channel === "internal" &&
+      capNearAlertRow.ownerId === capNearAccount &&
+      capNearAlertRow.level === "info" && capNearAlertRow.done === false &&
+      capNearAlertRow.ref === "watchcap:" + capNearDay + ":" + capNearAccount &&
+      String(capNearAlertRow.en || "").indexOf("40 of 50") >= 0 &&
+      String(capNearAlertRow.en || "").indexOf("10 places are left") >= 0 &&
+      String(capNearAlertRow.fa || "").indexOf("40") >= 0 &&
+      String(capNearAlertRow.fa || "").indexOf("10") >= 0 &&
+      Boolean(capNearOutboxRow) && capNearOutboxRow.channel === "internal" &&
+      capNearOutboxRow.to === capNearAccount &&
+      capNearOutboxRow.status === "queued" &&
+      String(capNearOutboxRow.body || "").indexOf("40 of 50") >= 0 &&
+      String(capNearOutboxRow.body || "").indexOf("10 places are left") >= 0 &&
+      capNearText.indexOf("@") === -1 && capNearText.indexOf("REQ-") === -1 &&
+      capNearText.indexOf("http") === -1,
+      JSON.stringify([capNearAlert, capNearAlertRow && capNearAlertRow.ref,
+        capNearOutboxRow]).slice(0, 240));
+
+    const capNearAdd41 = await askC("/api/watchlist", { method: "POST",
+      headers: capNearHeaders,
+      body: JSON.stringify({ action: "add", country: "LB", path: "domestic" }) });
+    const capNearAdd41Body = dsvBody(capNearAdd41) || {};
+    const capNearList41 = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const capNearList41Body = dsvBody(capNearList41) || {};
+    const capNearHome = ((capNearList41Body.watches || []).filter(function (one) {
+      return one && one.country === "BA" && one.path === "domestic";
+    })[0] || null);
+    const capNearReplace = await askC("/api/watchlist", { method: "POST",
+      headers: capNearHeaders,
+      body: JSON.stringify({ action: "replace",
+        id: String((capNearHome && capNearHome.id) || ""),
+        country: "LC", path: "service", reason: "the near-cap HTTP check" }) });
+    const capNearReplaceBody = dsvBody(capNearReplace) || {};
+    const capNearState41 = await askC("/api/state", { headers: { cookie: cookie } });
+    const capNearState41Body = dsvBody(capNearState41) || {};
+    const capNearAlerts41 = ((capNearState41Body.data &&
+      capNearState41Body.data.alerts) || []).filter(function (one) {
+      return one &&
+        String(one.ref || "") === "watchcap:" + capNearDay + ":" + capNearAccount;
+    });
+    const capNearOutbox41 = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const capNearOutbox41Body = dsvBody(capNearOutbox41) || {};
+    const capNearRows41 = (capNearOutbox41Body.rows || []).filter(function (one) {
+      return one && one.channel === "internal" && one.to === capNearAccount &&
+        String(one.body || "").indexOf("near its cap") >= 0;
+    });
+    ok("a later add or replacement on the same day queues no second alert or outbox row: the account keeps one of each for the day",
+      capNearAdd41.status === 200 && capNearAdd41Body.ok === true &&
+      !capNearAdd41Body.capAlert && capNearList41Body.count === 41 &&
+      Boolean(capNearHome) && capNearReplace.status === 200 &&
+      capNearReplaceBody.ok === true && !capNearReplaceBody.capAlert &&
+      capNearAlerts41.length === 1 && capNearRows41.length === 1,
+      JSON.stringify([capNearAdd41.status, capNearReplace.status,
+        capNearAlerts41.length, capNearRows41.length]).slice(0, 200));
+
+    const capNearFinalList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const capNearFinalBody = dsvBody(capNearFinalList) || {};
+    const capNearExtra = (capNearFinalBody.watches || []).filter(function (one) {
+      return one && !(one.country === "DE" && one.path === "import");
+    });
+    let capNearRemovedOk = true;
+    for (const capNearRow of capNearExtra) {
+      const capNearRemove = await askC("/api/watchlist", { method: "POST",
+        headers: capNearHeaders,
+        body: JSON.stringify({ action: "remove", id: capNearRow.id,
+          reason: "the near-cap HTTP check is done" }) });
+      if (capNearRemove.status !== 200) capNearRemovedOk = false;
+    }
+    const capNearAfterList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const capNearAfterBody = dsvBody(capNearAfterList) || {};
+    ok("after the near-cap HTTP check the added markets are off and the list keeps its first market",
+      capNearExtra.length === 40 && capNearRemovedOk &&
+      capNearAfterList.status === 200 && capNearAfterBody.ok === true &&
+      capNearAfterBody.count === 1 &&
+      (capNearAfterBody.watches || []).every(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      }),
+      JSON.stringify([capNearExtra.length, capNearRemovedOk,
+        capNearAfterBody.count]).slice(0, 200));
+
     /* ---- the cap of watched markets for each account over HTTP: an account
        keeps at most fifty watched markets; adding one more is 409 with a
        written error and nothing is added, an import obeys the same cap and

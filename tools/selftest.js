@@ -14343,6 +14343,226 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 105: the near-cap alert — when an add, an import or a
+   replacement brings an account's watched markets to forty or more (eighty
+   percent of the cap of fifty), one internal alert and one outbox row on the
+   internal channel are queued for that account with the count used and the
+   places left, once for each account on each day with the key
+   WATCHCAP:<day>:<account>; below forty nothing is queued, and a second
+   change on the same day queues no new row ---- */
+(async function () {
+  let stage = "the near-cap alert rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlOutbox = require("../server/outbox.js");
+    const capFs = require("fs");
+    const capPath = require("path");
+    const capRead = function (name) {
+      return capFs.readFileSync(capPath.join(__dirname, "..", name), "utf8");
+    };
+    const capMod = capRead("server/watchlist.js");
+    const capStore = capRead("server/store.js");
+    ok("the near-cap alert keeps its threshold, key and queue in the server — forty of fifty, the day and the account in the key, an internal alert and an outbox row queued in one change",
+      wl.CAP_NEAR === 40 && wl.CAP_KEY_PREFIX === "WATCHCAP:" &&
+      wl.capKeyOf("2026-04-10", "USR-X") === "WATCHCAP:2026-04-10:USR-X" &&
+      wl.capKeyOf("2026-04-10", "x".repeat(100)).length === 64 &&
+      wl.capRefOf({ day: "2026-04-10", accountId: "x".repeat(100) }).length === 80 &&
+      capMod.indexOf("const CAP_NEAR = 40;") > 0 &&
+      capMod.indexOf('const CAP_KEY_PREFIX = "WATCHCAP:";') > 0 &&
+      capMod.indexOf("function capPlanFor(") > 0 &&
+      capStore.indexOf("watchCapQueue") > 0 &&
+      capStore.indexOf('action: "watch.cap"') > 0 &&
+      capStore.indexOf("source.outbox = outboxRows();") > 0,
+      JSON.stringify([wl.CAP_NEAR, wl.capKeyOf("2026-04-10", "USR-X"),
+        capStore.indexOf("watchCapQueue")]).slice(0, 200));
+
+    wl.forget();
+    const capOwner = { role: "owner", id: "USR-CAP" };
+    const capPaths = ["domestic", "export", "import", "service"];
+    const capMarket = function (i) {
+      return { country: String.fromCharCode(66 + Math.floor(i / 4)) +
+        String.fromCharCode(65 + (i % 4)), path: capPaths[i % 4] };
+    };
+    const capSources = { parties: [], listings: [], markets: [], requests: [] };
+    let capPlansBelow = 0;
+    let capLast = null;
+    for (let i = 0; i < 39; i += 1) {
+      capLast = await wl.add(capMarket(i), capOwner, capSources);
+      if (!capLast.ok) break;
+      if (capLast.capPlan) capPlansBelow += 1;
+    }
+    const capAt39 = await wl.list({}, capOwner, capSources);
+    ok("below forty watched markets no near-cap alert is planned: thirty-nine adds carry no plan and the cap reads 39 used and 11 left",
+      capLast && capLast.ok === true && capPlansBelow === 0 &&
+      capAt39.ok === true && capAt39.cap.used === 39 && capAt39.cap.left === 11,
+      JSON.stringify([capLast && capLast.ok, capPlansBelow,
+        capAt39.cap]).slice(0, 200));
+
+    stage = "the fortieth market";
+    const capDay = wl.dayOf(Date.now());
+    const capKey = "WATCHCAP:" + capDay + ":USR-CAP";
+    const capForth = await wl.add(capMarket(39), capOwner, capSources);
+    const capPlan = capForth.capPlan || null;
+    const capAlert = capPlan ? capPlan.alert : {};
+    const capRow = capPlan ? capPlan.outbox : {};
+    const capWords = JSON.stringify([capAlert, capRow]);
+    ok("the fortieth market plans one internal alert and one internal outbox row for the account with 40 used and 10 left, keyed by the day and the account and with no contact or case id in the words",
+      capForth.ok === true && Boolean(capPlan) && capPlan.key === capKey &&
+      capPlan.day === capDay && capPlan.accountId === "USR-CAP" &&
+      capPlan.used === 40 && capPlan.left === 10 &&
+      capAlert.channel === "internal" && capAlert.ownerId === "USR-CAP" &&
+      capAlert.level === "info" && capAlert.done === false &&
+      capAlert.ref === "watchcap:" + capDay + ":USR-CAP" &&
+      String(capAlert.en || "").indexOf("40 of 50") >= 0 &&
+      String(capAlert.en || "").indexOf("10 places are left") >= 0 &&
+      String(capAlert.fa || "").indexOf("40") >= 0 &&
+      String(capAlert.fa || "").indexOf("10") >= 0 &&
+      String(capAlert.en || "").length <= 200 &&
+      String(capAlert.fa || "").length <= 200 &&
+      capRow.channel === "internal" && capRow.to === "USR-CAP" &&
+      capRow.key === capKey && capRow.body === capAlert.en &&
+      capWords.indexOf("@") === -1 && capWords.indexOf("REQ-") === -1 &&
+      capWords.indexOf("http") === -1 && capWords.indexOf("www.") === -1,
+      JSON.stringify([capPlan && capPlan.key, capAlert.ref,
+        String(capAlert.en || "").length]).slice(0, 240));
+
+    stage = "the queued row and the same day";
+    const capDoc = { alerts: [], outbox: [] };
+    const capQueued = wlOutbox.queue(capDoc, capRow);
+    const capAgain = wlOutbox.queue(capDoc, capRow);
+    ok("the planned row is one queued internal outbox row with the day's key and queueing it again is the same row",
+      capQueued.ok === true && capQueued.entry.channel === "internal" &&
+      capQueued.entry.to === "USR-CAP" && capQueued.entry.status === "queued" &&
+      capQueued.entry.idempotencyKey === capKey && capDoc.outbox.length === 1 &&
+      capAgain.ok === true && capAgain.repeated === true &&
+      capDoc.outbox.length === 1,
+      JSON.stringify([capQueued.entry && capQueued.entry.idempotencyKey,
+        capDoc.outbox.length]).slice(0, 200));
+    const capQueuedSources = Object.assign({}, capSources,
+      { outbox: capDoc.outbox });
+    const capFortyFirst = await wl.add(capMarket(40), capOwner, capQueuedSources);
+    ok("when the count rises again on the same day the account's key is already in the outbox and no new plan is made",
+      capFortyFirst.ok === true && !capFortyFirst.capPlan,
+      JSON.stringify([capFortyFirst.ok, Boolean(capFortyFirst.capPlan)]).slice(0, 160));
+    const capFailedSources = Object.assign({}, capSources,
+      { outbox: [{ idempotencyKey: capKey, status: "failed" }] });
+    const capAfterFailed = await wl.add(capMarket(41), capOwner, capFailedSources);
+    ok("a row of the day that failed does not hold the key: the next add plans the alert again with the count now 42 and 8 left",
+      capAfterFailed.ok === true && Boolean(capAfterFailed.capPlan) &&
+      capAfterFailed.capPlan.key === capKey &&
+      capAfterFailed.capPlan.used === 42 && capAfterFailed.capPlan.left === 8,
+      JSON.stringify([capAfterFailed.capPlan && capAfterFailed.capPlan.used,
+        capAfterFailed.capPlan && capAfterFailed.capPlan.left]).slice(0, 160));
+    const capTomorrow = Date.now() + 24 * 60 * 60 * 1000;
+    const capTomorrowPlan = wl.capPlanFor(await wl.every(), "USR-CAP",
+      capTomorrow, capDoc.outbox);
+    ok("another day is another key: the day's row does not hold the next day",
+      Boolean(capTomorrowPlan) &&
+      capTomorrowPlan.key === "WATCHCAP:" + wl.dayOf(capTomorrow) + ":USR-CAP" &&
+      capTomorrowPlan.key !== capKey &&
+      capTomorrowPlan.day === wl.dayOf(capTomorrow) &&
+      capTomorrowPlan.used === 42 && capTomorrowPlan.left === 8,
+      JSON.stringify(capTomorrowPlan && capTomorrowPlan.key).slice(0, 160));
+
+    stage = "the import crossing forty";
+    wl.forget();
+    const capImporter = { role: "owner", id: "USR-CAP-OTHER" };
+    let capImportSeedOk = true;
+    for (let i = 0; i < 38; i += 1) {
+      const one = await wl.add(capMarket(i), capImporter, capSources);
+      if (!one.ok || one.capPlan) capImportSeedOk = false;
+    }
+    const capImportLines = capMarket(38).country + "," + capMarket(38).path +
+      "\n" + capMarket(39).country + "," + capMarket(39).path + "\n";
+    const capImported = await wl.importText({ text: capImportLines }, capImporter,
+      capSources);
+    const capImportKey = "WATCHCAP:" + capDay + ":USR-CAP-OTHER";
+    ok("an import that brings the account to forty plans the alert for that account with used 40 and left 10 under its own key",
+      capImportSeedOk && capImported.ok === true && capImported.added === 2 &&
+      Boolean(capImported.capPlan) && capImported.capPlan.key === capImportKey &&
+      capImported.capPlan.accountId === "USR-CAP-OTHER" &&
+      capImported.capPlan.used === 40 && capImported.capPlan.left === 10 &&
+      capImported.capPlan.alert.ownerId === "USR-CAP-OTHER" &&
+      capImported.capPlan.outbox.to === "USR-CAP-OTHER" &&
+      capImported.capPlan.alert.ref === "watchcap:" + capDay + ":USR-CAP-OTHER",
+      JSON.stringify([capImported.added, capImported.capPlan &&
+        capImported.capPlan.key]).slice(0, 200));
+    const capImportSame = await wl.importText({
+      text: capMarket(38).country + "," + capMarket(38).path + "\n" },
+      capImporter, capSources);
+    ok("an import that adds no market leaves the plan empty even at forty",
+      capImportSame.ok === true && capImportSame.added === 0 &&
+      capImportSame.existing === 1 && !capImportSame.capPlan,
+      JSON.stringify([capImportSame.added,
+        Boolean(capImportSame.capPlan)]).slice(0, 160));
+    const capOtherList = [];
+    for (let i = 0; i < 40; i += 1) {
+      capOtherList.push({ id: "WCH-OTHER-" + i, country: capMarket(i).country,
+        path: capMarket(i).path, by: "USR-CAP-OTHER" });
+    }
+    const capOtherPlan = wl.capPlanFor(capOtherList, "USR-CAP-OTHER", Date.now(), []);
+    ok("another account has its own count and its own key in the day",
+      Boolean(capOtherPlan) &&
+      capOtherPlan.key === "WATCHCAP:" + capDay + ":USR-CAP-OTHER" &&
+      capOtherPlan.accountId === "USR-CAP-OTHER" && capOtherPlan.used === 40 &&
+      capOtherPlan.left === 10 && capOtherPlan.alert.ownerId === "USR-CAP-OTHER" &&
+      capOtherPlan.outbox.to === "USR-CAP-OTHER" &&
+      wl.capPlanFor(capOtherList, "USR-CAP-THIRD", Date.now(), []) === null,
+      JSON.stringify([capOtherPlan && capOtherPlan.key,
+        capOtherPlan && capOtherPlan.accountId]).slice(0, 200));
+
+    stage = "the replace at forty";
+    wl.forget();
+    const capKeyToday = "WATCHCAP:" + capDay + ":USR-CAP";
+    const capHoldSources = Object.assign({}, capSources,
+      { outbox: [{ idempotencyKey: capKeyToday, status: "queued" }] });
+    for (let i = 0; i < 40; i += 1) {
+      await wl.add(capMarket(i), capOwner, capHoldSources);
+    }
+    const capRows = await wl.list({}, capOwner, capSources);
+    const capFirst = (capRows.watches || []).filter(function (one) {
+      return one && one.country === capMarket(0).country &&
+        one.path === capMarket(0).path;
+    })[0] || null;
+    const capReplaced = await wl.replace({ id: capFirst && capFirst.id,
+      country: "ZY", path: "service", reason: "the near-cap replace check" },
+      capOwner, capSources);
+    const capAfterReplace = await wl.list({}, capOwner, capSources);
+    ok("a replacement at forty plans one alert with used 40 and left 10 and the count stays forty",
+      Boolean(capFirst) && capReplaced.ok === true &&
+      capReplaced.removed && capReplaced.removed.id === capFirst.id &&
+      capReplaced.watch && capReplaced.watch.country === "ZY" &&
+      capReplaced.watch.path === "service" &&
+      Boolean(capReplaced.capPlan) && capReplaced.capPlan.key === capKeyToday &&
+      capReplaced.capPlan.used === 40 && capReplaced.capPlan.left === 10 &&
+      capAfterReplace.ok === true && capAfterReplace.count === 40 &&
+      capAfterReplace.cap.used === 40 && capAfterReplace.cap.left === 10,
+      JSON.stringify([capReplaced.ok,
+        capReplaced.capPlan && capReplaced.capPlan.used,
+        capAfterReplace.count]).slice(0, 200));
+    wl.forget();
+    for (let i = 0; i < 39; i += 1) {
+      await wl.add(capMarket(i), capOwner, capSources);
+    }
+    const capRows39 = await wl.list({}, capOwner, capSources);
+    const capFirst39 = (capRows39.watches || [])[0] || null;
+    const capReplaced39 = await wl.replace({ id: capFirst39 && capFirst39.id,
+      country: "ZX", path: "service", reason: "the below-cap replace check" },
+      capOwner, capSources);
+    const capAfter39 = await wl.list({}, capOwner, capSources);
+    ok("a replacement that leaves the account at thirty-nine plans nothing",
+      Boolean(capFirst39) && capReplaced39.ok === true &&
+      !capReplaced39.capPlan && capAfter39.ok === true &&
+      capAfter39.count === 39 && capAfter39.cap.used === 39 &&
+      capAfter39.cap.left === 11,
+      JSON.stringify([capReplaced39.ok, Boolean(capReplaced39.capPlan),
+        capAfter39.count]).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the near-cap alert rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
