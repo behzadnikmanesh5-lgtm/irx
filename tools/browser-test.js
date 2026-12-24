@@ -2834,6 +2834,140 @@ async function roomsScenario(page, viewport) {
     wlDigestCsvFile.hasAt === false && wlDigestCsvFile.hasReq === false &&
     wlDigestCsvFile.hasCase === false,
     JSON.stringify([wlDigestCsvButton, wlDigestCsvFile]).slice(0, 240));
+  /* the daily digests of the watch list: the watch panel has the read and
+     queue buttons; a watched market with a new case is in the day's plan; the
+     read button asks GET /api/watch-daily and shows the list; the queue
+     button asks POST and then reads the list with the day, account, market
+     and reason, no error and no overflow; a second pass in the same day adds
+     nothing and there is one row per account in the day; both sizes use the
+     same day and account, so the second size also proves that one row; the
+     owner takes the market off. */
+  const wlDailyCountry = "PT";
+  const wlDailyDay = new Date().toISOString().slice(0, 10);
+  const wlDailyReady = await page.waitFor(
+    "document.querySelector(\"[data-room-act='wn-load']\") !== null && " +
+    "document.querySelector(\"[data-room-act='wn-queue']\") !== null && " +
+    "document.getElementById('wlDailyOut') !== null", 8000);
+  const wlDailySetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlDailyCountry) + ";var day=" + JSON.stringify(wlDailyDay) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'import'})});" +
+    "var ad=await a.json();var by=String((ad&&ad.watch&&ad.watch.by)||'');" +
+    "var q=await fetch('/api/requests',{method:'POST',headers:h," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:1,path:'import',destCountry:c})});" +
+    "var qd=await q.json();var caseId=String((qd&&qd.id)||'');" +
+    "var g=await fetch('/api/watch-daily?day='+encodeURIComponent(day)," +
+    "{headers:{'Accept':'application/json'}});var gd=await g.json();" +
+    "var text=JSON.stringify(gd);var rows=(gd&&gd.rows)||[];" +
+    "var one=rows.filter(function(x){return x&&x.accountId===by&&" +
+    "Array.isArray(x.markets)&&x.markets.some(function(m){return m&&m.country===c&&" +
+    "m.path==='import';});})[0]||null;" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),by:by,caseStatus:q.status," +
+    "caseId:caseId,get:g.status,getOk:Boolean(gd&&gd.ok),day:String((gd&&gd.day)||'')," +
+    "rows:rows.length,one:one,hasAt:text.indexOf('@')>=0," +
+    "hasReq:text.indexOf('REQ-')>=0,hasCase:caseId.length>0&&text.indexOf(caseId)>=0};})()");
+  const wlDailyAccount = String((wlDailySetup && wlDailySetup.by) || "");
+  const wlDailyCase = String((wlDailySetup && wlDailySetup.caseId) || "");
+  if (wlDailyReady) await page.click("[data-room-act='wn-load']");
+  const wlDailyLoaded = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlDailyOut');" +
+    "return v!==null && out!==null && out.querySelector('table')!==null && " +
+    "v.querySelector('.err')===null;})()", 8000);
+  if (wlDailyReady) await page.click("[data-room-act='wn-queue']");
+  const wlDailyQueued = await page.waitFor("(function(){var out=document.getElementById('wlDailyOut');" +
+    "if(!out)return false;var t=out.textContent||'';" +
+    "return out.querySelectorAll('table tbody tr').length>=1 && " +
+    "t.indexOf(" + JSON.stringify(wlDailyDay) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlDailyCountry) + ")>=0 && " +
+    "t.indexOf('new case')>=0;})()", 8000);
+  const wlDailyApi = await page.ev("(async function(){var day=" + JSON.stringify(wlDailyDay) +
+    ";var by=" + JSON.stringify(wlDailyAccount) +
+    ";var caseId=" + JSON.stringify(wlDailyCase) + ";" +
+    "var r=await fetch('/api/watch-daily?day='+encodeURIComponent(day)," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var text=JSON.stringify(d);var list=(d&&d.queuedDigests)||[];" +
+    "var key='WATCHDAY:'+day+':'+by;" +
+    "var mine=list.filter(function(x){return x&&x.key===key;});" +
+    "var plan=(d&&d.rows)||[];var row=plan.filter(function(x){return x&&x.accountId===by;})[0]||null;" +
+    "var again=await fetch('/api/watch-daily',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({day:day})});var ag=await again.json();" +
+    "return {status:r.status,ok:Boolean(d&&d.ok),day:String((d&&d.day)||'')," +
+    "mine:mine.length,one:mine[0]||null,plan:Boolean(row),queued:Boolean(row&&row.queued)," +
+    "again:again.status,againOk:Boolean(ag&&ag.ok),againQueued:Number((ag&&ag.queued)||0)," +
+    "againRepeated:Number((ag&&ag.repeated)||0),hasAt:text.indexOf('@')>=0," +
+    "hasReq:text.indexOf('REQ-')>=0,hasCase:caseId.length>0&&text.indexOf(caseId)>=0};})()");
+  const wlDailyQueuedText = wlDailyApi && wlDailyApi.one && wlDailyApi.one.queuedAt
+    ? new Date(Number(wlDailyApi.one.queuedAt)).toISOString().slice(0, 16).replace("T", " ")
+    : "";
+  const wlDailyShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlDailyOut'):null;" +
+    "var load=document.querySelector(\"[data-room-act='wn-load']\");" +
+    "var queue=document.querySelector(\"[data-room-act='wn-queue']\");" +
+    "var t=out?String(out.textContent||''):'';" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "head:out?Array.prototype.map.call(out.querySelectorAll('table thead th')," +
+    "function(x){return String(x.textContent||'');}).join('|'):''," +
+    "load:Boolean(load),loadLabel:String(load?load.textContent:'')," +
+    "queue:Boolean(queue),queueLabel:String(queue?queue.textContent:'')," +
+    "day:t.indexOf(" + JSON.stringify(wlDailyDay) + ")>=0," +
+    "account:t.indexOf(" + JSON.stringify(wlDailyAccount) + ")>=0," +
+    "country:t.indexOf(" + JSON.stringify(wlDailyCountry) + ")>=0," +
+    "reason:t.indexOf('new case')>=0," +
+    "queued:t.indexOf(" + JSON.stringify(wlDailyQueuedText) + ")>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlDailyClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];var out={status:r.status,count:Number((d&&d.count)||0)};" +
+    "for(var i=0;i<rows.length;i++){if(rows[i]&&rows[i].country===" +
+    JSON.stringify(wlDailyCountry) + "){var x=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the daily digest check is done'})});out.status=x.status;}}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();out.count=Number((d2&&d2.count)||0);return out;})()");
+  ok(label + ": the watch panel's daily digest read and queue buttons ask GET and POST /api/watch-daily, show one WATCHDAY row per account in the day with the market and reason and no contact or case id, a second pass adds nothing and the market is taken off",
+    wlDailyReady === true && wlDailySetup && wlDailySetup.add === 200 &&
+    wlDailySetup.addOk === true && wlDailySetup.by.length > 0 &&
+    wlDailySetup.caseStatus === 200 && wlDailySetup.caseId.length > 0 &&
+    wlDailySetup.get === 200 && wlDailySetup.getOk === true &&
+    wlDailySetup.day === wlDailyDay && wlDailySetup.one &&
+    wlDailySetup.one.key === "WATCHDAY:" + wlDailyDay + ":" + wlDailyAccount &&
+    wlDailySetup.one.markets.some(function (one) {
+      return one && one.country === wlDailyCountry && one.path === "import" &&
+        Array.isArray(one.reasons) && one.reasons.some(function (why) {
+          return why.indexOf("new case") >= 0;
+        });
+    }) &&
+    wlDailySetup.hasAt === false && wlDailySetup.hasReq === false &&
+    wlDailySetup.hasCase === false &&
+    wlDailyLoaded === true && wlDailyQueued === true &&
+    wlDailyShape && wlDailyShape.err === "" && wlDailyShape.rows >= 1 &&
+    wlDailyShape.head.indexOf("Day") >= 0 &&
+    wlDailyShape.head.indexOf("Account") >= 0 &&
+    wlDailyShape.head.indexOf("Markets and reasons") >= 0 &&
+    wlDailyShape.head.indexOf("Queued at") >= 0 &&
+    wlDailyShape.load === true &&
+    wlDailyShape.loadLabel.indexOf("Read daily digests") >= 0 &&
+    wlDailyShape.queue === true &&
+    wlDailyShape.queueLabel.indexOf("Queue daily digests") >= 0 &&
+    wlDailyShape.day === true && wlDailyShape.account === true &&
+    wlDailyShape.country === true && wlDailyShape.reason === true &&
+    wlDailyShape.queued === true &&
+    wlDailyShape.width <= wlDailyShape.inner + 1 &&
+    wlDailyApi && wlDailyApi.status === 200 && wlDailyApi.ok === true &&
+    wlDailyApi.day === wlDailyDay && wlDailyApi.mine === 1 &&
+    wlDailyApi.one && wlDailyApi.one.day === wlDailyDay &&
+    wlDailyApi.one.accountId === wlDailyAccount &&
+    wlDailyApi.one.count >= 1 && wlDailyApi.plan === true &&
+    wlDailyApi.queued === true && wlDailyApi.again === 200 &&
+    wlDailyApi.againOk === true && wlDailyApi.againQueued === 0 &&
+    wlDailyApi.againRepeated >= 1 && wlDailyApi.hasAt === false &&
+    wlDailyApi.hasReq === false && wlDailyApi.hasCase === false &&
+    wlDailyClean && wlDailyClean.status === 200 && wlDailyClean.count === 0,
+    JSON.stringify([wlDailySetup, wlDailyShape, wlDailyApi,
+      wlDailyClean]).slice(0, 240));
   /* the removed markets archive on the watch panel: the setup adds a watched
      market with a note and takes it off with a reason; the panel's form reads
      GET /api/watch-archive with the account and the two days and shows the

@@ -42,6 +42,7 @@ const repgapalerts = require("./repgapalerts.js");
 const watchlist = require("./watchlist.js");
 const watchsummary = require("./watchsummary.js");
 const watchdigest = require("./watchdigest.js");
+const watchdaily = require("./watchdaily.js");
 const listings = require("./listings.js");
 const finance = require("./finance.js");
 const expenses = require("./expenses.js");
@@ -2389,6 +2390,92 @@ async function watchDigestRun(input) {
   });
 }
 
+/* ---- the daily watch digest (server/watchdaily.js): for each account with a
+   watched market that has a new gap or new demand since its previous
+   reading, one outbox row on the internal channel for that account with the
+   list of that day's markets and the reason of each, once for each account in
+   each day; the rows wait in the outbox for the relay and nothing is sent. ---- */
+async function watchDailyRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the daily watch digest is the company's own reading of its records" };
+  }
+  const source = await watchDigestSources();
+  const out = watchdaily.read({ day: body.day }, {
+    watches: source.watches, parties: source.parties, requests: source.requests,
+    listings: source.listings, markets: source.markets, outbox: outboxRows()
+  }, who);
+  if (!out.ok) return out;
+  return Object.assign({}, out, { storage: (source.snap && source.snap.storage) || mode });
+}
+
+/* The pass that queues the rows: one outbox row for each account of that day
+   that is not queued yet, in one change with its audit line; a second pass in
+   the same day finds every account's key in the outbox and writes nothing. */
+async function watchDailyRun(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the daily watch digest is the company's own reading of its records" };
+  }
+  const source = await watchDigestSources();
+  return serializeWrite(async function () {
+    const preview = watchdaily.read({ day: body.day }, {
+      watches: source.watches, parties: source.parties, requests: source.requests,
+      listings: source.listings, markets: source.markets, outbox: outboxRows()
+    }, who);
+    if (!preview.ok) return preview;
+    const fresh = preview.rows.filter(function (one) { return !one.queued; });
+    if (!fresh.length) {
+      return { ok: true, storage: mode, engine: preview.engine, channel: preview.channel,
+        day: preview.day, accounts: preview.accounts,
+        markets: preview.markets, queued: 0, repeated: preview.rows.length,
+        notifications: [], counts: preview.counts, note: preview.note };
+    }
+    const change = await changeWith(function (draft) {
+      const plan = watchdaily.read({ day: body.day }, {
+        watches: source.watches, parties: source.parties,
+        requests: Array.isArray(draft.requests) ? draft.requests : source.requests,
+        listings: source.listings, markets: source.markets,
+        outbox: Array.isArray(draft.outbox) ? draft.outbox : []
+      }, who);
+      if (!plan.ok) return plan;
+      const at = Date.now();
+      const made = [];
+      const audit = [];
+      plan.rows.forEach(function (row) {
+        if (row.queued) return;
+        const queued = outbox.queue(draft, watchdaily.outboxOf(row, at));
+        if (!queued || queued.ok !== true) return;
+        const outboxId = queued.entry ? String(queued.entry.id || "") : "";
+        made.push({ key: row.key, day: row.day,
+          accountId: row.accountId, count: row.count, markets: row.markets,
+          outboxId: outboxId });
+        audit.push({ action: "watch.daily", recordTable: "outbox",
+          recordId: outboxId, source: "watchlist",
+          actor: String(who.id || "") || "owner",
+          role: String(who.role || "") || "owner",
+          after: { day: row.day, accountId: row.accountId, markets: row.count,
+            key: row.key },
+          note: "the daily watch digest for " + row.accountId +
+            " was queued on " + row.day });
+      });
+      return { ok: true, engine: plan.engine, channel: plan.channel, day: plan.day,
+        accounts: plan.accounts, markets: plan.markets,
+        queued: made.length, repeated: plan.rows.length - made.length,
+        notifications: made,
+        counts: { accounts: plan.counts.accounts, markets: plan.counts.markets,
+          queued: plan.counts.queued + made.length, fresh: made.length },
+        audit: audit, note: plan.note };
+    });
+    if (!change.saved) return change.result;
+    return Object.assign({}, change.result, { storage: mode });
+  });
+}
+
 /* ---- matching: which verified suppliers could serve one request, with the reasons.
    The engine (server/matching.js) is rules only; this file gathers the candidates
    from the buyer/supplier registry and the request from the case. It returns a
@@ -3985,6 +4072,8 @@ module.exports = {
   watchSummaryRead: watchSummaryRead,
   watchDigestRead: watchDigestRead,
   watchDigestRun: guarded(watchDigestRun),
+  watchDailyRead: watchDailyRead,
+  watchDailyRun: guarded(watchDailyRun),
   caseToolOpen: caseToolOpen,
   caseToolRun: guarded(caseToolRun),
   acqList: acqList,

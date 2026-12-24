@@ -15120,6 +15120,268 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 111: the daily watch digest in the outbox — for each account
+   with a watched market that has a new gap or new demand since its previous
+   reading, one outbox row on the internal channel with the day's key
+   WATCHDAY:<day>:<account>, the list of that day's markets and the reason of
+   each, with no contact and no case id, once for each account in each day; a
+   second run of the same day adds nothing; the panel of the watch list has
+   the read and queue buttons ---- */
+(function () {
+  let stage = "the day and the key";
+  try {
+    const dd = require("../server/watchdaily.js");
+    const ddBypass = require("../server/bypass.js");
+    const ddOutbox = require("../server/outbox.js");
+    const ddRbac = require("../server/rbac.js");
+    const ddFs = require("fs");
+    const ddPath = require("path");
+    const ddRead = function (name) {
+      return ddFs.readFileSync(ddPath.join(__dirname, "..", name), "utf8");
+    };
+    const ddMod = ddRead("server/watchdaily.js");
+    const ddIndex = ddRead("server/index.js");
+    const ddStore = ddRead("server/store.js");
+    const ddPage = ddRead("irx-command.html");
+    const ddOwner = { role: "owner", id: "USR-OWNER" };
+    const ddSales = { role: "sales", id: "USR-SALES" };
+
+    ok("the day is a real UTC day and the daily digest key is one day and one account",
+      dd.CHANNEL === "internal" && dd.KEY_PREFIX === "WATCHDAY:" && dd.KEEP === 200 &&
+      dd.dayOf("2026-04-10") === "2026-04-10" && dd.dayOf("2026-02-30") === "" &&
+      dd.keyOf("2026-04-10", "USR-A") === "WATCHDAY:2026-04-10:USR-A" &&
+      dd.keyOf("2026-04-10", "USR-A") !== dd.keyOf("2026-04-11", "USR-A") &&
+      dd.keyOf("2026-04-10", "USR-A") !== dd.keyOf("2026-04-10", "USR-B") &&
+      dd.dayOfKey("WATCHDAY:2026-04-10:USR-A") === "2026-04-10" &&
+      dd.dayOfKey("WATCHDAY:2026-02-30:USR-A") === "" &&
+      dd.dayOfKey("WATCHWEEK:2026-W15:USR-A") === "" &&
+      ddMod.indexOf('const KEY_PREFIX = "WATCHDAY:";') > 0 &&
+      ddMod.indexOf('require("./watchlist.js")') > 0 &&
+      ddMod.indexOf("watchlist.rowOf(record, rows)") > 0,
+      JSON.stringify([dd.keyOf("2026-04-10", "USR-A"),
+        dd.dayOfKey("WATCHDAY:2026-02-30:USR-A")]).slice(0, 200));
+
+    stage = "the scoped account and the bad day";
+    const ddScoped = dd.read({ day: "2026-04-10" }, { watches: [] }, ddSales);
+    const ddBadDay = dd.read({ day: "2026-02-30" }, { watches: [] }, ddOwner);
+    ok("a scoped account reads no daily digest and a day that is no date is 400",
+      ddScoped.ok === false && ddScoped.status === 403 &&
+      ddBadDay.ok === false && ddBadDay.status === 400,
+      JSON.stringify([ddScoped.status, ddBadDay.status]));
+
+    stage = "the digest rows";
+    const ddWatches = [
+      { id: "WCH-A1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-A2", country: "FR", path: "import", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-A3", country: "DE", path: "import", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-B1", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const ddSources = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-D1", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-D2", status: "received", product: "Pistachio kernels", qty: 4,
+          destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-D3", status: "received", product: "Pistachio kernels", qty: 2,
+          destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const ddPlan = dd.read({ day: "2026-04-10" }, {
+      watches: ddWatches, parties: ddSources.parties, requests: ddSources.requests,
+      listings: ddSources.listings, markets: ddSources.markets, outbox: [] }, ddOwner);
+    const ddRowA = (ddPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const ddRowB = (ddPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const ddPlanText = JSON.stringify(ddPlan);
+    ok("each account with a watched market that has something new on the day gets its own daily row with that day's markets and reasons and no case id",
+      ddPlan.ok === true && ddPlan.channel === "internal" &&
+      ddPlan.day === "2026-04-10" && ddPlan.accounts === 2 &&
+      ddPlan.rows.length === 2 && ddPlan.counts.accounts === 2 &&
+      ddPlan.counts.markets === 3 &&
+      Boolean(ddRowA) && ddRowA.key === "WATCHDAY:2026-04-10:USR-A" &&
+      ddRowA.day === "2026-04-10" && ddRowA.queued === false && ddRowA.count === 2 &&
+      ddRowA.markets.length === 2 &&
+      ddRowA.markets.every(function (one) { return one.country === "DE"; }) &&
+      ddRowA.markets[0].path === "export" && ddRowA.markets[1].path === "import" &&
+      ddRowA.markets[0].newCases === 1 && ddRowA.markets[0].newQty === 5 &&
+      ddRowA.markets[0].gapNew === true &&
+      ddRowA.markets[0].reasons.indexOf("1 new case asks in this market since the previous reading") >= 0 &&
+      ddRowA.markets[0].reasons.indexOf("5 more quantity is asked in this market since the previous reading") >= 0 &&
+      ddRowA.markets[0].reasons.indexOf("a gap is open in this market and none was open at the previous reading") >= 0 &&
+      ddRowA.markets[1].newCases === 1 && ddRowA.markets[1].newQty === 4 &&
+      Boolean(ddRowB) && ddRowB.key === "WATCHDAY:2026-04-10:USR-B" &&
+      ddRowB.count === 1 && ddRowB.markets[0].country === "OM" &&
+      ddRowB.markets[0].path === "export" && ddRowB.markets[0].newCases === 1 &&
+      ddPlanText.indexOf("REQ-") === -1 && ddPlanText.indexOf("@") === -1 &&
+      ddPlanText.indexOf('"email"') === -1 && ddPlanText.indexOf('"phone"') === -1,
+      JSON.stringify(ddRowA && ddRowA.markets).slice(0, 240));
+
+    stage = "the changed side";
+    const ddMoved = dd.read({ day: "2026-04-10" }, {
+      watches: [
+        { id: "WCH-C1", country: "DE", path: "export", by: "USR-C",
+          reading: { at: 1, cases: 1, qty: 5,
+            gap: { side: "buyer", missing: ["buyer", "listing"] } } },
+        { id: "WCH-C2", country: "FR", path: "import", by: "USR-C",
+          reading: { at: 1, cases: 0, qty: 0, gap: null } }
+      ],
+      parties: [], requests: [
+        { id: "REQ-D4", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 }
+      ],
+      listings: [{ id: "LST-D1", status: "published", country: "DE", path: "export",
+        product: "Pistachio kernels" }],
+      markets: []
+    }, ddOwner);
+    const ddMovedRow = (ddMoved.rows || [])[0] || null;
+    const ddMovedMarket = ddMovedRow ? (ddMovedRow.markets || [])[0] || null : null;
+    ok("a gap whose missing side changed since the previous reading is in the day with its reason, and a market with nothing new is not",
+      ddMoved.ok === true && ddMoved.accounts === 1 && Boolean(ddMovedRow) &&
+      ddMovedRow.key === "WATCHDAY:2026-04-10:USR-C" &&
+      ddMovedRow.count === 1 && Boolean(ddMovedMarket) &&
+      ddMovedMarket.gapNew === true && ddMovedMarket.newCases === 0 &&
+      ddMovedMarket.newQty === 0 && ddMovedMarket.reasons.length === 1 &&
+      ddMovedMarket.reasons[0] ===
+        "the missing side of the gap changed since the previous reading (buyer)",
+      JSON.stringify(ddMovedMarket).slice(0, 200));
+
+    stage = "the words and the outbox";
+    const ddWords = dd.wordsFor(ddRowA);
+    const ddScan = ddBypass.scan({ text: [ddWords.fa, ddWords.en] });
+    ok("the words of the daily digest list that day's markets with the reason of each and carry no contact and no case id",
+      ddWords.en.indexOf("2026-04-10") >= 0 &&
+      ddWords.en.indexOf("DE / export") >= 0 &&
+      ddWords.en.indexOf("DE / import") >= 0 &&
+      ddWords.en.indexOf("1 new case asks in this market since the previous reading") >= 0 &&
+      ddWords.fa.indexOf("2026-04-10") >= 0 && ddWords.fa.indexOf("DE") >= 0 &&
+      ddWords.fa.indexOf("صادرات") >= 0 &&
+      ddWords.en.indexOf("@") === -1 && ddWords.fa.indexOf("@") === -1 &&
+      ddWords.en.indexOf("REQ-") === -1 &&
+      ddScan.held === false && ddScan.flags.email === false &&
+      ddScan.flags.phone === false && ddScan.flags.link === false &&
+      ddScan.flags.handle === false && ddScan.flags.qr === false &&
+      ddScan.flags.logo === false && ddScan.flags.price === false,
+      JSON.stringify([ddWords.en.slice(0, 160), ddScan.flags]).slice(0, 240));
+
+    const ddQueueDoc = { alerts: [], outbox: [] };
+    const ddOutboxRow = dd.outboxOf(ddRowA, 5000);
+    const ddQueued = ddOutbox.queue(ddQueueDoc, ddOutboxRow);
+    const ddQueuedEntry = (ddQueued && ddQueued.entry) || {};
+    const ddQueuedAgain = ddOutbox.queue(ddQueueDoc, ddOutboxRow);
+    const ddBack = dd.marketsFromBody(ddOutboxRow.body);
+    ok("the outbox row waits on the internal channel for the account with its daily key, the same day is one row and the words read back as that day's markets",
+      ddOutboxRow.channel === "internal" && ddOutboxRow.to === "USR-A" &&
+      ddOutboxRow.key === "WATCHDAY:2026-04-10:USR-A" && ddOutboxRow.at === 5000 &&
+      ddOutboxRow.body === ddWords.en &&
+      ddQueued.ok === true && ddQueuedEntry.channel === "internal" &&
+      ddQueuedEntry.to === "USR-A" && ddQueuedEntry.status === "queued" &&
+      ddQueuedEntry.idempotencyKey === "WATCHDAY:2026-04-10:USR-A" &&
+      String(ddQueuedEntry.body || "").indexOf("DE / export") >= 0 &&
+      String(ddQueuedEntry.body || "").indexOf("@") === -1 &&
+      String(ddQueuedEntry.body || "").indexOf("REQ-") === -1 &&
+      ddQueuedAgain.repeated === true &&
+      ddQueuedAgain.entry && ddQueuedAgain.entry.id === ddQueuedEntry.id &&
+      ddBack.length === 2 && ddBack[0].country === "DE" &&
+      ddBack[0].path === "export" && ddBack[0].reasons.length >= 1,
+      JSON.stringify(ddQueuedEntry).slice(0, 240));
+
+    const ddWeeklyRow = { id: "OUT-WK1", at: 4000, channel: "internal", to: "USR-A",
+      idempotencyKey: "WATCHWEEK:2026-W15:USR-A", status: "queued",
+      body: "Your watch list for the week 2026-W15: DE / export — something new." };
+    const ddAgain = dd.read({ day: "2026-04-10" }, {
+      watches: ddWatches, parties: ddSources.parties, requests: ddSources.requests,
+      listings: ddSources.listings, markets: ddSources.markets,
+      outbox: ddQueueDoc.outbox.concat([ddWeeklyRow]) }, ddOwner);
+    const ddAgainA = (ddAgain.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const ddAgainB = (ddAgain.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const ddQueuedFirst = (ddAgain.queuedDigests || [])[0] || null;
+    const ddAgainText = JSON.stringify(ddAgain);
+    const ddNextDay = dd.read({ day: "2026-04-11" }, {
+      watches: ddWatches, parties: ddSources.parties, requests: ddSources.requests,
+      listings: ddSources.listings, markets: ddSources.markets,
+      outbox: ddQueueDoc.outbox }, ddOwner);
+    const ddNextA = (ddNextDay.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    ok("a second run in the same day is already queued for that account and another account is its own row, the queued daily rows are read back with day, account, markets and queued time, and the next day is a new row",
+      ddAgain.ok === true && ddAgain.day === "2026-04-10" &&
+      Boolean(ddAgainA) && ddAgainA.queued === true &&
+      ddAgainA.outboxId === ddQueuedEntry.id &&
+      Boolean(ddAgainB) && ddAgainB.queued === false &&
+      ddAgain.counts.queued === 1 && ddAgain.counts.fresh === 1 &&
+      Array.isArray(ddAgain.queuedDigests) && ddAgain.queuedDigests.length === 1 &&
+      Boolean(ddQueuedFirst) &&
+      ddQueuedFirst.key === "WATCHDAY:2026-04-10:USR-A" &&
+      ddQueuedFirst.day === "2026-04-10" && ddQueuedFirst.accountId === "USR-A" &&
+      ddQueuedFirst.queuedAt === 5000 && ddQueuedFirst.at === 5000 &&
+      ddQueuedFirst.count === 2 && ddQueuedFirst.markets.length === 2 &&
+      ddQueuedFirst.markets[0].country === "DE" &&
+      ddQueuedFirst.markets[0].path === "export" &&
+      ddQueuedFirst.markets[0].reasons.indexOf(
+        "1 new case asks in this market since the previous reading") >= 0 &&
+      ddQueuedFirst.markets[1].path === "import" &&
+      ddAgainText.indexOf("@") === -1 && ddAgainText.indexOf("REQ-") === -1 &&
+      ddNextDay.ok === true && ddNextDay.day === "2026-04-11" &&
+      Boolean(ddNextA) && ddNextA.queued === false &&
+      ddNextA.key === "WATCHDAY:2026-04-11:USR-A" &&
+      ddNextA.key !== ddAgainA.key,
+      JSON.stringify([ddAgain.counts, ddQueuedFirst && ddQueuedFirst.key]).slice(0, 240));
+
+    stage = "the route and the panel";
+    ok("the daily digest is a route with the right of records:all, the store hands it the watched markets and the outbox and queues WATCHDAY rows with an audit line, and the watch panel has the read and queue buttons and the daily list",
+      ddRbac.permissionFor("GET", "/api/watch-daily") === "records:all" &&
+      ddRbac.permissionFor("POST", "/api/watch-daily") === "records:all" &&
+      ddRbac.allows("sales", "records:all") === false &&
+      ddIndex.indexOf('pathname === "/api/watch-daily"') > 0 &&
+      ddIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      ddIndex.indexOf("store.watchDailyRead(") > 0 &&
+      ddIndex.indexOf("store.watchDailyRun(") > 0 &&
+      ddStore.indexOf('const watchdaily = require("./watchdaily.js");') > 0 &&
+      ddStore.indexOf("watchDailyRead: watchDailyRead") > 0 &&
+      ddStore.indexOf("watchDailyRun: guarded(watchDailyRun)") > 0 &&
+      ddStore.indexOf("watchdaily.read(") > 0 &&
+      ddStore.indexOf("watchdaily.outboxOf(") > 0 &&
+      ddStore.indexOf("outbox.queue(draft,") > 0 &&
+      ddStore.indexOf('action: "watch.daily"') > 0 &&
+      ddStore.indexOf("watchlist.every()") > 0 &&
+      ddStore.indexOf("outboxRows()") > 0 &&
+      ddPage.indexOf('roomLoadButton("wn-load", "wlDailyLoad")') > 0 &&
+      ddPage.indexOf("data-room-act='wn-queue'") > 0 &&
+      ddPage.indexOf("id='wlDailyOut'") > 0 &&
+      ddPage.indexOf('if (act === "wn-load")') > 0 &&
+      ddPage.indexOf('if (act === "wn-queue")') > 0 &&
+      ddPage.indexOf('roomSend("watchDaily", "/api/watch-daily"') > 0 &&
+      ddPage.indexOf("ROOM.data.watchDaily") > 0 &&
+      ddPage.indexOf("queuedDigests") > 0 &&
+      (ddPage.match(/wlDailyTitle:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyHint:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyLoad:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyQueue:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyDay:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyAccount:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyMarkets:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyQueued:/g) || []).length === 2 &&
+      (ddPage.match(/wlDailyNone:/g) || []).length === 2,
+      JSON.stringify([ddIndex.indexOf('pathname === "/api/watch-daily"'),
+        ddPage.indexOf("id='wlDailyOut'"),
+        ddStore.indexOf('action: "watch.daily"')]).slice(0, 200));
+  } catch (err) {
+    ok("the daily watch digest rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

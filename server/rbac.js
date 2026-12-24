@@ -269,6 +269,12 @@ const ROUTES = [
      the discovery engine and its gap alert ask. */
   ["GET", "/api/watch-digest", "records:all"],
   ["POST", "/api/watch-digest", "records:all"],
+  /* The daily watch digest: for each account with a watched market that has a
+     new gap or new demand since its previous reading, one outbox row on the
+     internal channel for that account once in each day. The same right the
+     discovery engine and its gap alert ask. */
+  ["GET", "/api/watch-daily", "records:all"],
+  ["POST", "/api/watch-daily", "records:all"],
   /* The tools of one case: opening reads the case it names; a run asks the
      change right, and the module itself keeps the case's own account (and the
      draft contract's writer) as its own check. */

@@ -2144,6 +2144,145 @@ async function collectionLedgerTest() {
       wdCsvGet.text.indexOf(caseId) === -1,
       wdCsvGet.text.slice(0, 240));
 
+    /* ---- the daily watch digest over HTTP: for each account with a watched
+       market that has a new gap or new demand since its previous reading, one
+       outbox row on the internal channel with the day's key WATCHDAY:<day>:<account>,
+       the list of that day's markets and the reason of each, no contact and no
+       case id, once for each account in each day; a second run in the same day
+       adds nothing and the next day is a new row ---- */
+    const wnRules = require("../server/watchdaily.js");
+    const wnDay = new Date().toISOString().slice(0, 10);
+    const wnNextDay = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const wnAnon = await askC("/api/watch-daily?day=" + wnDay);
+    const wnSalesGet = await askC("/api/watch-daily?day=" + wnDay,
+      { headers: { cookie: salesCookie } });
+    const wnSalesPost = await askC("/api/watch-daily", { method: "POST",
+      headers: salesHeaders, body: JSON.stringify({ day: wnDay }) });
+    const wnBadGet = await askC("/api/watch-daily?day=2026-02-30",
+      { headers: { cookie: cookie } });
+    const wnBadPost = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: "2026-13-01" }) });
+    ok("the daily watch digest refuses an anonymous caller, a scoped account and a day that is no date",
+      wnAnon.status === 401 && wnSalesGet.status === 403 && wnSalesPost.status === 403 &&
+      wnBadGet.status === 400 && wnBadPost.status === 400,
+      JSON.stringify([wnAnon.status, wnSalesGet.status, wnSalesPost.status,
+        wnBadGet.status, wnBadPost.status]).slice(0, 200));
+    const wnPlan = await askC("/api/watch-daily?day=" + wnDay,
+      { headers: { cookie: cookie } });
+    const wnPlanBody = dsvBody(wnPlan) || {};
+    const wnPlanRow = (wnPlanBody.rows || []).filter(function (one) {
+      return one && one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wnPlanMarket = wnPlanRow ? (wnPlanRow.markets || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null : null;
+    ok("the daily digest reads the watched market with its reason for its account, not yet queued, with no contact and no case id",
+      wnPlan.status === 200 && wnPlanBody.ok === true &&
+      wnPlanBody.channel === "internal" && wnPlanBody.day === wnDay &&
+      wnPlanBody.accounts === 1 &&
+      Boolean(wnPlanRow) &&
+      wnPlanRow.key === "WATCHDAY:" + wnDay + ":" + wlHistImport.by &&
+      wnPlanRow.day === wnDay && wnPlanRow.queued === false &&
+      wnPlanRow.count === 1 &&
+      Boolean(wnPlanMarket) && wnPlanMarket.gapNew === true &&
+      wnPlanMarket.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      wnPlan.text.indexOf("@") === -1 &&
+      wnPlan.text.indexOf("REQ-") === -1 &&
+      wnPlan.text.indexOf(caseId) === -1,
+      wnPlan.text.slice(0, 240));
+    const wnRun = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wnDay }) });
+    const wnRan = dsvBody(wnRun) || {};
+    const wnMade = (wnRan.notifications || []).filter(function (one) {
+      return one && one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wnOutboxGet = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOutboxBody = dsvBody(wnOutboxGet) || {};
+    const wnOutboxRow = (wnOutboxBody.rows || []).filter(function (one) {
+      return one && one.id === (wnMade && wnMade.outboxId);
+    })[0] || null;
+    ok("the daily digest pass queues one outbox row on the internal channel for the account with the day's key and markets and no contact",
+      wnRun.status === 200 && wnRan.ok === true && wnRan.channel === "internal" &&
+      wnRan.day === wnDay && wnRan.queued >= 1 &&
+      Boolean(wnMade) && String(wnMade.outboxId || "").indexOf("OUT-") === 0 &&
+      wnMade.key === "WATCHDAY:" + wnDay + ":" + wlHistImport.by &&
+      wnMade.day === wnDay && (wnMade.markets || []).length === 1 &&
+      wnRun.text.indexOf("@") === -1 && wnRun.text.indexOf("REQ-") === -1 &&
+      wnRun.text.indexOf(caseId) === -1 &&
+      wnOutboxGet.status === 200 && Boolean(wnOutboxRow) &&
+      wnOutboxRow.channel === "internal" && wnOutboxRow.to === wlHistImport.by &&
+      wnOutboxRow.status === "queued" &&
+      String(wnOutboxRow.body || "").indexOf("DE / import") >= 0 &&
+      String(wnOutboxRow.body || "").indexOf("missing side of the gap changed") >= 0 &&
+      String(wnOutboxRow.body || "").indexOf("for the day " + wnDay) >= 0 &&
+      String(wnOutboxRow.body || "").indexOf("@") === -1 &&
+      String(wnOutboxRow.body || "").indexOf("REQ-") === -1 &&
+      String(wnOutboxRow.body || "").indexOf(caseId) === -1,
+      JSON.stringify(wnOutboxRow).slice(0, 240));
+    const wnAgain = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wnDay }) });
+    const wnAgainBody = dsvBody(wnAgain) || {};
+    ok("a second run of the daily digest in the same day adds nothing",
+      wnAgain.status === 200 && wnAgainBody.ok === true &&
+      wnAgainBody.queued === 0 && wnAgainBody.repeated >= 1 &&
+      (wnAgainBody.notifications || []).length === 0 &&
+      wnAgainBody.day === wnDay,
+      JSON.stringify([wnAgainBody.queued, wnAgainBody.repeated]).slice(0, 120));
+    const wnNext = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wnNextDay }) });
+    const wnNextBody = dsvBody(wnNext) || {};
+    const wnNextMade = (wnNextBody.notifications || []).filter(function (one) {
+      return one && one.accountId === wlHistImport.by;
+    })[0] || null;
+    ok("the daily digest of the next day is a new row with a new day key",
+      wnNext.status === 200 && wnNextBody.ok === true && wnNextBody.queued >= 1 &&
+      Boolean(wnNextMade) && wnNextMade.key !== (wnMade && wnMade.key) &&
+      wnNextMade.outboxId !== (wnMade && wnMade.outboxId) &&
+      wnNextMade.key === "WATCHDAY:" + wnNextDay + ":" + wlHistImport.by &&
+      wnNextBody.day === wnNextDay,
+      wnNext.text.slice(0, 160));
+    const wnQueuedGet = await askC("/api/watch-daily?day=" + wnDay,
+      { headers: { cookie: cookie } });
+    const wnQueuedBody = dsvBody(wnQueuedGet) || {};
+    const wnQueuedList = Array.isArray(wnQueuedBody.queuedDigests)
+      ? wnQueuedBody.queuedDigests : [];
+    const wnQueuedFirst = wnQueuedList.filter(function (one) {
+      return one && one.day === wnDay && one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wnQueuedNext = wnQueuedList.filter(function (one) {
+      return one && one.day === wnNextDay && one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wnQueuedMarket = wnQueuedFirst
+      ? (wnQueuedFirst.markets || []).filter(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      })[0] || null
+      : null;
+    ok("the GET of the daily digest returns the queued WATCHDAY rows from the outbox — the day, the account, that day's markets with their reasons and the queued time, with no contact or case id — and marks the day's plan queued",
+      wnQueuedGet.status === 200 && wnQueuedBody.ok === true &&
+      wnQueuedBody.day === wnDay && wnQueuedList.length >= 2 &&
+      Boolean(wnQueuedFirst) &&
+      wnQueuedFirst.key === "WATCHDAY:" + wnDay + ":" + wlHistImport.by &&
+      wnQueuedFirst.day === wnDay &&
+      wnQueuedFirst.accountId === wlHistImport.by &&
+      Number(wnQueuedFirst.queuedAt) > 0 &&
+      wnQueuedFirst.at === wnQueuedFirst.queuedAt &&
+      Boolean(wnQueuedMarket) && Array.isArray(wnQueuedMarket.reasons) &&
+      wnQueuedMarket.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      Boolean(wnQueuedNext) &&
+      wnQueuedNext.key === "WATCHDAY:" + wnNextDay + ":" + wlHistImport.by &&
+      (wnQueuedBody.rows || []).some(function (one) {
+        return one && one.accountId === wlHistImport.by && one.queued === true;
+      }) &&
+      wnQueuedGet.text.indexOf("@") === -1 &&
+      wnQueuedGet.text.indexOf("REQ-") === -1 &&
+      wnQueuedGet.text.indexOf(caseId) === -1,
+      JSON.stringify([wnQueuedList.length, wnQueuedFirst,
+        wnQueuedMarket]).slice(0, 240));
+
     /* ---- the near-cap alert of the watch list over HTTP: when an import
        brings an account's watched markets to forty (eighty percent of the cap
        of fifty), one internal alert and one outbox row on the internal channel

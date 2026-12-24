@@ -3565,6 +3565,88 @@ async function main() {
         pgR97Again.body && pgR97Again.body.queued,
         pgR97Audit.rows.length]).slice(0, 240));
 
+    /* ---- 12k7b. The daily watch digest on PostgreSQL after the restart: a
+       new case in the watched market is the day's new demand; the pass queues
+       one outbox row on the internal channel for the account with the day's
+       key WATCHDAY:<day>:<account> and the list of that day's markets and the
+       reason of each, no contact and no case id, a second pass in the same day
+       adds nothing, the GET returns the queued row and the day's plan, and the
+       outbox row and its audit line are rows of the database ---- */
+    const pgR97bPlan = await ask(port2, "/api/watch-daily?day=" + pgR97Day,
+      { headers: { cookie: owner2.cookie } });
+    const pgR97bRun = await ask(port2, "/api/watch-daily", { method: "POST",
+      headers: headers(owner2.cookie), body: JSON.stringify({ day: pgR97Day }) });
+    const pgR97bMade = ((pgR97bRun.body && pgR97bRun.body.notifications) || []).filter(function (one) {
+      return one && one.accountId === (pgR93Row && pgR93Row.by);
+    })[0] || null;
+    const pgR97bAgain = await ask(port2, "/api/watch-daily", { method: "POST",
+      headers: headers(owner2.cookie), body: JSON.stringify({ day: pgR97Day }) });
+    const pgR97bOut = await pool.query(
+      "select id, channel, to_ref, idempotency_key, body, status from outbox" +
+        " where idempotency_key like $1", ["WATCHDAY:%"]);
+    const pgR97bAudit = await pool.query(
+      "select action, record_table, source, record_id, role from audit_event" +
+        " where action = $1", ["watch.daily"]);
+    const pgR97bRead = await ask(port2, "/api/watch-daily?day=" + pgR97Day,
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: the daily watch digest queues one outbox row on the internal channel for the account with the day's markets and reasons, reads back the queued row and the day's plan, and a second pass in the same day adds nothing",
+      pgR97bPlan.status === 200 && pgR97bPlan.body && pgR97bPlan.body.ok === true &&
+      pgR97bPlan.body.channel === "internal" &&
+      pgR97bPlan.body.day === pgR97Day &&
+      pgR97bPlan.body.rows && pgR97bPlan.body.rows.length === 1 &&
+      pgR97bPlan.body.rows[0].key === "WATCHDAY:" + pgR97Day + ":" + (pgR93Row && pgR93Row.by) &&
+      pgR97bPlan.body.rows[0].day === pgR97Day &&
+      pgR97bPlan.body.rows[0].accountId === (pgR93Row && pgR93Row.by) &&
+      pgR97bPlan.body.rows[0].queued === false &&
+      pgR97bPlan.body.rows[0].count === 1 &&
+      pgR97bPlan.body.rows[0].markets &&
+      pgR97bPlan.body.rows[0].markets[0].country === "DE" &&
+      pgR97bPlan.body.rows[0].markets[0].path === "export" &&
+      Array.isArray(pgR97bPlan.body.rows[0].markets[0].reasons) &&
+      pgR97bPlan.body.rows[0].markets[0].reasons.some(function (one) {
+        return String(one).indexOf("new case") >= 0;
+      }) &&
+      pgR97bPlan.text.indexOf("@") === -1 &&
+      pgR97bPlan.text.indexOf("REQ-") === -1 &&
+      pgR97bPlan.text.indexOf(reqId) === -1 &&
+      pgR97bRun.status === 200 && pgR97bRun.body && pgR97bRun.body.ok === true &&
+      pgR97bRun.body.channel === "internal" && pgR97bRun.body.day === pgR97Day &&
+      pgR97bRun.body.queued >= 1 &&
+      Boolean(pgR97bMade) && String(pgR97bMade.outboxId || "").indexOf("OUT-") === 0 &&
+      pgR97bMade.key === "WATCHDAY:" + pgR97Day + ":" + (pgR93Row && pgR93Row.by) &&
+      pgR97bOut.rows.length === 1 &&
+      pgR97bOut.rows[0].channel === "internal" &&
+      pgR97bOut.rows[0].to_ref === (pgR93Row && pgR93Row.by) &&
+      pgR97bOut.rows[0].status === "queued" &&
+      pgR97bOut.rows[0].idempotency_key === pgR97bMade.key &&
+      String(pgR97bOut.rows[0].idempotency_key || "").indexOf("WATCHDAY:") === 0 &&
+      String(pgR97bOut.rows[0].body || "").indexOf("DE / export") >= 0 &&
+      String(pgR97bOut.rows[0].body || "").indexOf("new case") >= 0 &&
+      String(pgR97bOut.rows[0].body || "").indexOf("@") === -1 &&
+      String(pgR97bOut.rows[0].body || "").indexOf("REQ-") === -1 &&
+      String(pgR97bOut.rows[0].body || "").indexOf(reqId) === -1 &&
+      pgR97bAgain.status === 200 && pgR97bAgain.body && pgR97bAgain.body.ok === true &&
+      pgR97bAgain.body.queued === 0 && pgR97bAgain.body.repeated >= 1 &&
+      pgR97bAudit.rows.length === 1 &&
+      pgR97bAudit.rows[0].record_table === "outbox" &&
+      pgR97bAudit.rows[0].source === "watchlist" &&
+      pgR97bRead.status === 200 && pgR97bRead.body && pgR97bRead.body.ok === true &&
+      pgR97bRead.body.day === pgR97Day &&
+      Array.isArray(pgR97bRead.body.queuedDigests) &&
+      pgR97bRead.body.queuedDigests.some(function (one) {
+        return one && one.key === pgR97bMade.key && one.day === pgR97Day &&
+          one.accountId === (pgR93Row && pgR93Row.by) &&
+          Array.isArray(one.markets) && one.markets.length === 1 &&
+          one.markets[0].country === "DE" && one.markets[0].path === "export";
+      }) &&
+      pgR97bRead.text.indexOf("@") === -1 &&
+      pgR97bRead.text.indexOf("REQ-") === -1 &&
+      pgR97bRead.text.indexOf(reqId) === -1,
+      JSON.stringify([pgR97bRun.status, pgR97bOut.rows.length,
+        pgR97bOut.rows[0] && pgR97bOut.rows[0].idempotency_key,
+        pgR97bAgain.body && pgR97bAgain.body.queued,
+        pgR97bAudit.rows.length]).slice(0, 240));
+
     /* ---- 12k8. The cap of watched markets for each account on PostgreSQL:
        an account keeps at most fifty watched markets; adding one more is 409
        with a written error, an import obeys the same cap and imports nothing

@@ -1386,6 +1386,13 @@
     wlDigestMarkets: "Markets and reasons", wlDigestQueued: "Queued at",
     wlDigestNone: "No weekly digest is queued yet.",
     wlDigestCsv: "Download the digest CSV",
+    wlDailyTitle: "Daily watch digests",
+    wlDailyHint: "The daily digests queued in the outbox for each account: the day, the account, that day's watched markets with the reason of each and the time queued — with no contact and no case id. Nothing is sent: the row waits in the outbox for the relay.",
+    wlDailyLoad: "Read daily digests",
+    wlDailyQueue: "Queue daily digests",
+    wlDailyDay: "Day", wlDailyAccount: "Account",
+    wlDailyMarkets: "Markets and reasons", wlDailyQueued: "Queued at",
+    wlDailyNone: "No daily digest is queued yet.",
     wlArchiveTitle: "Removed market archive",
     wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account, read-only for the owner. Narrow by account or by from and to days; the CSV is the same filter.",
     wlArchiveAccount: "Account filter (USR-…)",
@@ -1566,6 +1573,13 @@
     wlDigestMarkets: "بازارها و دلیل هر کدام", wlDigestQueued: "زمان صف‌شدن",
     wlDigestNone: "هنوز هیچ خلاصهٔ هفتگی در صف نیست.",
     wlDigestCsv: "دریافت CSV خلاصه‌ها",
+    wlDailyTitle: "خلاصه‌های روزانهٔ دیده‌بان",
+    wlDailyHint: "خلاصه‌های روزانهٔ صف‌شده در صندوق خروجی برای هر حساب: روز، حساب، بازارهای زیر نظر همان روز با دلیل هر کدام و زمان صف‌شدن — بی‌تماس و بی‌شناسهٔ پرونده. چیزی ارسال نمی‌شود: ردیف در صندوق خروجی برای رله می‌ماند.",
+    wlDailyLoad: "خواندن خلاصه‌های روزانه",
+    wlDailyQueue: "صف‌کردن خلاصه‌های روزانه",
+    wlDailyDay: "روز", wlDailyAccount: "حساب",
+    wlDailyMarkets: "بازارها و دلیل هر کدام", wlDailyQueued: "زمان صف‌شدن",
+    wlDailyNone: "هنوز هیچ خلاصهٔ روزانه‌ای در صف نیست.",
     wlArchiveTitle: "بایگانی بازارهای برداشته‌شده",
     wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب — فقط‌خواندنی برای مالک. با حساب یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
     wlArchiveAccount: "صافی حساب (USR-…)",
@@ -7838,6 +7852,34 @@
       "</tbody></table></div>";
   }
 
+  /* The daily digests queued in the outbox: day, account, that day's markets
+     with the reason of each and the time queued — what GET /api/watch-daily
+     answered; the page prints it and decides no rule. */
+  function wlDailyOut() {
+    var d = ROOM.data.watchDaily;
+    if (!d || !d.ok) return "";
+    var rows = Array.isArray(d.queuedDigests) ? d.queuedDigests : [];
+    var body = rows.map(function (one) {
+      var markets = (Array.isArray(one.markets) ? one.markets : []).map(function (m) {
+        return "<div><b>" + esc(String((m && m.country) || "—")) + " / " +
+          esc(engPathName(m && m.path)) + "</b><br><small>" +
+          esc(((m && m.reasons) || []).join(" · ")) + "</small></div>";
+      }).join("");
+      return "<tr><td><b>" + esc(String(one.day || "—")) + "</b></td><td>" +
+        esc(String(one.accountId || "—")) + "</td><td>" + (markets || "—") +
+        "</td><td><small>" + esc(wlQueuedAt(one.queuedAt !== undefined
+          ? one.queuedAt : one.at)) + "</small></td></tr>";
+    }).join("");
+    return "<p class='mut'><b>" + esc(t("wlDailyTitle")) + ":</b> " +
+      num(rows.length) + "</p><div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("wlDailyDay")) + "</th><th>" + esc(t("wlDailyAccount")) + "</th><th>" +
+      esc(t("wlDailyMarkets")) + "</th><th>" + esc(t("wlDailyQueued")) +
+      "</th></tr></thead><tbody>" +
+      (body || "<tr><td colspan='4'><div class='empty'>" +
+        esc(t("wlDailyNone")) + "</div></td></tr>") +
+      "</tbody></table></div>";
+  }
+
   /* The removed market archive as the panel asks for it: GET
      /api/watch-archive with the account and the two days the form holds (only
      what was typed), and the same filter as a CSV file. The server decides the
@@ -8007,6 +8049,13 @@
       "<p class='mut'>" + esc(t("wlDigestHint")) + "</p>" +
       roomNote("watchDigest") +
       "<div id='wlDigestOut'>" + wlDigestOut() + "</div>" +
+      "<div class='head'><h2>" + esc(t("wlDailyTitle")) +
+      "</h2>" + roomLoadButton("wn-load", "wlDailyLoad") +
+      "<button class='btn' type='button' data-room-act='wn-queue'>" +
+      esc(t("wlDailyQueue")) + "</button></div>" +
+      "<p class='mut'>" + esc(t("wlDailyHint")) + "</p>" +
+      roomNote("watchDaily") +
+      "<div id='wlDailyOut'>" + wlDailyOut() + "</div>" +
       "<div class='head'><h2>" + esc(t("wlArchiveTitle")) + "</h2></div>" +
       "<p class='mut'>" + esc(t("wlArchiveHint")) + "</p>" +
       roomNote("watchArchive") +
@@ -8407,6 +8456,11 @@
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
     if (act === "wd-load") { roomLoad("watchDigest", "/api/watch-digest"); return; }
+    if (act === "wn-load") { roomLoad("watchDaily", "/api/watch-daily"); return; }
+    if (act === "wn-queue") {
+      roomSend("watchDaily", "/api/watch-daily", {}, "/api/watch-daily");
+      return;
+    }
     if (act === "wl-gaps") { roomLoad("watchlist", "/api/watchlist?gaps=new"); return; }
     if (act === "wl-clear") {
       roomSend("watchlist", "/api/watchlist", { action: "clear",
