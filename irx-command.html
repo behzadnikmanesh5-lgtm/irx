@@ -1377,6 +1377,7 @@
     wlSearch: "Search note, country or path",
     wlAccount: "Account id (whose markets are taken off)",
     wlClear: "Take this account's markets off",
+    wlReplace: "Replace",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1537,6 +1538,7 @@
     wlSearch: "جست‌وجو در یادداشت، کشور یا مسیر",
     wlAccount: "شناسهٔ حساب (بازارهای همین حساب)",
     wlClear: "برداشتن بازارهای این حساب",
+    wlReplace: "جایگزینی",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7745,6 +7747,8 @@
         esc(wlDay(one.at)) + wlTrend(one) + "</small></td><td><button class='btn' type='button'" +
         " data-room-act='wl-read|" + esc(String(one.id || "")) + "'>" +
         esc(t("wlRead")) + "</button> <button class='btn' type='button'" +
+        " data-room-act='wl-replace|" + esc(String(one.id || "")) + "'>" +
+        esc(t("wlReplace")) + "</button> <button class='btn' type='button'" +
         " data-room-act='wl-remove|" + esc(String(one.id || "")) + "'>" +
         esc(t("wlRemove")) + "</button></td></tr>";
     }).join("");
@@ -8293,6 +8297,12 @@
     if (bits[0] === "wl-read") {
       roomSend("watchlist", "/api/watchlist", { action: "read", id: bits[1] },
         "/api/watchlist");
+      return;
+    }
+    if (bits[0] === "wl-replace") {
+      roomSend("watchlist", "/api/watchlist", { action: "replace", id: bits[1],
+        country: ledgerValue("wlCountryIn"), path: ledgerValue("wlPathIn"),
+        reason: ledgerValue("wlReasonIn") }, "/api/watchlist");
       return;
     }
     if (bits[0] === "wl-remove") {

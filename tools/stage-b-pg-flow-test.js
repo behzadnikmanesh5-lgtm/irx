@@ -3708,6 +3708,192 @@ async function main() {
         pgR102Meta.rows[0].n, pgR102Audit.rows.length,
         pgR102Again.status]).slice(0, 240));
 
+    /* ---- 12k10. Replacing one watched market with a fresh one on PostgreSQL:
+       the fresh market keeps every rule of the add first and a bad country or
+       a duplicate leaves everything as it was; on success the old meta row
+       leaves, the fresh record takes its place with its previous reading and
+       the watch.remove (with the reason) and watch.add audit lines are written
+       in one chain; at the cap the removal frees the place so the replacement
+       fits and the list stays at fifty ---- */
+    const pgR103Headers = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.90" });
+    const pgR103Short = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "replace", id: "WCH-NOPE", country: "TH",
+        path: "service", reason: "x" }) });
+    const pgR103Unknown = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "replace", id: "WCH-NOPE", country: "TH",
+        path: "service", reason: "unknown market" }) });
+    const pgR103AddA = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "add", country: "SG", path: "import" }) });
+    const pgR103AddB = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "add", country: "MY", path: "export" }) });
+    const pgR103IdA = String((pgR103AddA.body && pgR103AddA.body.watch &&
+      pgR103AddA.body.watch.id) || "");
+    const pgR103IdB = String((pgR103AddB.body && pgR103AddB.body.watch &&
+      pgR103AddB.body.watch.id) || "");
+    const pgR103Country = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "replace", id: pgR103IdA, country: "Germany",
+        path: "service", reason: "bad country" }) });
+    const pgR103Dup = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "replace", id: pgR103IdA, country: "MY",
+        path: "export", reason: "a duplicate market" }) });
+    const pgR103Still = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    ok("pg-flow: a replace with a short reason or a bad country is 400, an unknown market is 404 and a duplicate is 409 naming its row on PostgreSQL while the list stays as it was",
+      pgR103Short.status === 400 && pgR103Unknown.status === 404 &&
+      pgR103Country.status === 400 &&
+      pgR103AddA.status === 200 && pgR103AddB.status === 200 &&
+      pgR103IdA.indexOf("WCH-") === 0 && pgR103IdB.indexOf("WCH-") === 0 &&
+      pgR103Dup.status === 409 && pgR103Dup.body &&
+      pgR103Dup.body.duplicate === true && pgR103Dup.body.watch &&
+      pgR103Dup.body.watch.id === pgR103IdB &&
+      pgR103Still.status === 200 && pgR103Still.body &&
+      pgR103Still.body.ok === true && pgR103Still.body.count === 2 &&
+      (pgR103Still.body.watches || []).some(function (one) {
+        return one && one.id === pgR103IdA && one.country === "SG" &&
+          one.path === "import";
+      }) &&
+      (pgR103Still.body.watches || []).some(function (one) {
+        return one && one.id === pgR103IdB && one.country === "MY" &&
+          one.path === "export";
+      }),
+      JSON.stringify([pgR103Short.status, pgR103Unknown.status,
+        pgR103Country.status, pgR103Dup.status]).slice(0, 200));
+    const pgR103Make = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "replace", id: pgR103IdA, country: "TH",
+        path: "service", reason: "the market is replaced on PostgreSQL" }) });
+    const pgR103NewId = String((pgR103Make.body && pgR103Make.body.watch &&
+      pgR103Make.body.watch.id) || "");
+    const pgR103OldMeta = await pool.query(
+      "select count(*)::int as n from meta where key = $1", ["irx:watch:" + pgR103IdA]);
+    const pgR103NewMeta = await pool.query(
+      "select value from meta where key = $1", ["irx:watch:" + pgR103NewId]);
+    let pgR103Record = null;
+    try {
+      pgR103Record = JSON.parse(String((pgR103NewMeta.rows[0] || {}).value || ""));
+    } catch (err) { pgR103Record = null; }
+    const pgR103List = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR103Meta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR103RemoveAudit = await pool.query(
+      "select action, record_table, actor, role, source, record_id, note from audit_event" +
+        " where action = $1 and record_id = $2", ["watch.remove", pgR103IdA]);
+    const pgR103AddAudit = await pool.query(
+      "select action, record_table, actor, role, source, record_id from audit_event" +
+        " where action = $1 and record_id = $2", ["watch.add", pgR103NewId]);
+    ok("pg-flow: replacing a market on PostgreSQL moves the meta row in one chain, with the watch.remove audit carrying the reason and the watch.add audit for the fresh market with its previous reading",
+      pgR103Make.status === 200 && pgR103Make.body &&
+      pgR103Make.body.ok === true && pgR103Make.body.removed &&
+      pgR103Make.body.removed.id === pgR103IdA &&
+      pgR103NewId.indexOf("WCH-") === 0 && pgR103NewId !== pgR103IdA &&
+      pgR103Make.body.watch.country === "TH" &&
+      pgR103Make.body.watch.path === "service" &&
+      pgR103Make.body.watch.previous &&
+      Array.isArray(pgR103Make.body.audit) &&
+      pgR103Make.body.audit.length === 2 &&
+      pgR103Make.body.audit[0].action === "watch.remove" &&
+      pgR103Make.body.audit[0].recordId === pgR103IdA &&
+      pgR103Make.body.audit[0].reason === "the market is replaced on PostgreSQL" &&
+      pgR103Make.body.audit[1].action === "watch.add" &&
+      pgR103Make.body.audit[1].recordId === pgR103NewId &&
+      pgR103OldMeta.rows[0].n === 0 &&
+      pgR103NewMeta.rows.length === 1 && pgR103Record &&
+      pgR103Record.country === "TH" && pgR103Record.path === "service" &&
+      pgR103Record.by === "USR-OWNER" && pgR103Record.reading &&
+      pgR103List.status === 200 && pgR103List.body &&
+      pgR103List.body.ok === true && pgR103List.body.count === 2 &&
+      pgR103List.body.cap && pgR103List.body.cap.used === 2 &&
+      pgR103List.body.cap.left === 48 &&
+      pgR103Meta.rows[0].n === 2 &&
+      pgR103RemoveAudit.rows.length === 1 &&
+      pgR103RemoveAudit.rows[0].record_table === "watches" &&
+      pgR103RemoveAudit.rows[0].source === "watchlist" &&
+      pgR103RemoveAudit.rows[0].actor === "USR-OWNER" &&
+      pgR103RemoveAudit.rows[0].role === "owner" &&
+      String(pgR103RemoveAudit.rows[0].note || "")
+        .indexOf("the market is replaced on PostgreSQL") >= 0 &&
+      pgR103AddAudit.rows.length === 1 &&
+      pgR103AddAudit.rows[0].record_table === "watches" &&
+      pgR103AddAudit.rows[0].source === "watchlist" &&
+      pgR103AddAudit.rows[0].actor === "USR-OWNER" &&
+      pgR103AddAudit.rows[0].role === "owner",
+      JSON.stringify([pgR103Make.status, pgR103NewId, pgR103OldMeta.rows[0].n,
+        pgR103Meta.rows[0].n, pgR103List.body && pgR103List.body.count]).slice(0, 240));
+    const pgR103Paths = ["domestic", "export", "import", "service"];
+    for (let pgR103I = 0; pgR103I < 48; pgR103I += 1) {
+      await ask(port2, "/api/watchlist", { method: "POST", headers: pgR103Headers,
+        body: JSON.stringify({ action: "add",
+          country: String.fromCharCode(65 + Math.floor(pgR103I / 4)) +
+            String.fromCharCode(65 + (pgR103I % 4)),
+          path: pgR103Paths[pgR103I % 4] }) });
+    }
+    const pgR103Full = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR103FullRow = ((pgR103Full.body && pgR103Full.body.watches) || [])
+      .filter(function (one) {
+        return one && one.country === "AA" && one.path === "domestic";
+      })[0] || {};
+    const pgR103CapRep = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "replace", id: pgR103FullRow.id, country: "ZZ",
+        path: "service", reason: "the cap place is freed on PostgreSQL" }) });
+    const pgR103AfterCap = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR103CapNewId = String((pgR103CapRep.body && pgR103CapRep.body.watch &&
+      pgR103CapRep.body.watch.id) || "");
+    const pgR103CapMeta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    const pgR103Over = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "add", country: "ZY", path: "service" }) });
+    const pgR103Clean = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgR103Headers,
+      body: JSON.stringify({ action: "clear", accountId: "USR-OWNER",
+        reason: "the replace check is done" }) });
+    const pgR103Empty = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgR103EmptyMeta = await pool.query(
+      "select count(*)::int as n from meta where key like $1", ["irx:watch:%"]);
+    ok("pg-flow: at the cap on PostgreSQL the removal inside the replacement frees the place, the fresh market fits and the count stays fifty, and the check cleans up",
+      pgR103Full.status === 200 && pgR103Full.body &&
+      pgR103Full.body.ok === true && pgR103Full.body.count === 50 &&
+      pgR103Full.body.cap && pgR103Full.body.cap.used === 50 &&
+      pgR103Full.body.cap.left === 0 && pgR103FullRow.id &&
+      pgR103CapRep.status === 200 && pgR103CapRep.body &&
+      pgR103CapRep.body.ok === true &&
+      pgR103CapRep.body.removed.id === pgR103FullRow.id &&
+      pgR103CapRep.body.watch.country === "ZZ" &&
+      pgR103CapRep.body.watch.path === "service" &&
+      pgR103CapNewId.indexOf("WCH-") === 0 &&
+      pgR103AfterCap.status === 200 && pgR103AfterCap.body &&
+      pgR103AfterCap.body.ok === true && pgR103AfterCap.body.count === 50 &&
+      pgR103AfterCap.body.cap.used === 50 && pgR103AfterCap.body.cap.left === 0 &&
+      (pgR103AfterCap.body.watches || []).some(function (one) {
+        return one && one.id === pgR103CapNewId && one.country === "ZZ" &&
+          one.path === "service";
+      }) &&
+      (pgR103AfterCap.body.watches || []).every(function (one) {
+        return one && one.id !== pgR103FullRow.id;
+      }) &&
+      pgR103CapMeta.rows[0].n === 50 &&
+      pgR103Over.status === 409 && pgR103Over.body && pgR103Over.body.cap === true &&
+      pgR103Clean.status === 200 && pgR103Clean.body &&
+      pgR103Clean.body.ok === true && pgR103Clean.body.removed === 50 &&
+      pgR103Empty.status === 200 && pgR103Empty.body &&
+      pgR103Empty.body.ok === true && pgR103Empty.body.count === 0 &&
+      pgR103EmptyMeta.rows[0].n === 0,
+      JSON.stringify([pgR103Full.body && pgR103Full.body.cap,
+        pgR103CapRep.status, pgR103CapMeta.rows[0].n,
+        pgR103Over.status, pgR103Clean.body && pgR103Clean.body.removed]).slice(0, 240));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

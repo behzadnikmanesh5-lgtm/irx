@@ -13943,7 +13943,7 @@ ok("the audit trail can be read, and only read",
       wlMod.indexOf("removed: ids.length") > 0 &&
       wlStore.indexOf("function watchClear(") > 0 &&
       wlStore.indexOf("watchClear: guarded(watchClear)") > 0 &&
-      wlIndex.indexOf("action must be add, remove, clear, read, import or note") > 0 &&
+      wlIndex.indexOf("action must be add, remove, replace, clear, read, import or note") > 0 &&
       wlIndex.indexOf("store.watchClear(wlShared)") > 0 &&
       wlPage.indexOf("data-room-act='wl-clear'") > 0 &&
       wlPage.indexOf("wlAccountIn") > 0 &&
@@ -14040,6 +14040,160 @@ ok("the audit trail can be read, and only read",
     wl.forget();
   } catch (err) {
     ok("the watch clear rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
+/* ---- round 103: replacing one watched market with a fresh one — the owner
+   gives the current market's id, the fresh country and path and the reason of
+   the removal; the fresh market keeps every rule of the add first (two
+   letters, one of the four paths, not on the list — 409 naming the row it
+   is), and if a rule fails nothing changes; the current market leaves with
+   its watch.remove audit and reason and the fresh one takes its place with
+   its previous reading and a watch.add audit in the same chain; the cap
+   place is freed by the removal and both changes answer one ok ---- */
+(async function () {
+  let stage = "the replace of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlStore = wlRead("server/store.js");
+    const wlDb = wlRead("server/db.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlSales = { role: "sales", id: "USR-SALES" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    ok("the owner replaces one watched market with a fresh one in a single action — the rule is kept in the server, the store, the database and the page",
+      typeof wl.replace === "function" &&
+      wlMod.indexOf("async function replace(") > 0 &&
+      wlStore.indexOf("function watchReplace(") > 0 &&
+      wlStore.indexOf("watchReplace: guarded(watchReplace)") > 0 &&
+      wlDb.indexOf("function swapMetaAudited(") > 0 &&
+      wlDb.indexOf("swapMetaAudited: swapMetaAudited") > 0 &&
+      wlIndex.indexOf("action must be add, remove, replace, clear, read, import or note") > 0 &&
+      wlIndex.indexOf("store.watchReplace(wlShared)") > 0 &&
+      wlPage.indexOf("wl-replace|") > 0 &&
+      wlPage.indexOf("wlReplace:") > 0,
+      JSON.stringify([typeof wl.replace,
+        wlIndex.indexOf("store.watchReplace(wlShared)")]).slice(0, 200));
+
+    stage = "the refused replace";
+    const wlCur = await wl.add({ country: "DE", path: "import" }, wlOwner, wlSources);
+    const wlCurId = String((wlCur.watch && wlCur.watch.id) || "");
+    const wlKeep = await wl.add({ country: "FR", path: "export" }, wlOwner, wlSources);
+    const wlKeepId = String((wlKeep.watch && wlKeep.watch.id) || "");
+    const wlRepSales = await wl.replace({ id: wlCurId, country: "DE", path: "service",
+      reason: "a scoped replace" }, wlSales, wlSources);
+    const wlRepShort = await wl.replace({ id: wlCurId, country: "DE", path: "service",
+      reason: "x" }, wlOwner, wlSources);
+    const wlRepNoId = await wl.replace({ country: "DE", path: "service",
+      reason: "no market named" }, wlOwner, wlSources);
+    const wlRepUnknown = await wl.replace({ id: "WCH-NOPE", country: "DE", path: "service",
+      reason: "unknown market" }, wlOwner, wlSources);
+    const wlRepCountry = await wl.replace({ id: wlCurId, country: "Germany", path: "service",
+      reason: "bad country" }, wlOwner, wlSources);
+    const wlRepPath = await wl.replace({ id: wlCurId, country: "DE", path: "space",
+      reason: "bad path" }, wlOwner, wlSources);
+    const wlRepDup = await wl.replace({ id: wlCurId, country: "FR", path: "export",
+      reason: "a duplicate market" }, wlOwner, wlSources);
+    const wlAfterRefused = await wl.list({}, wlOwner, wlSources);
+    ok("a scoped account, short reason, missing or unknown id and a bad country or path are refused 403, 400 and 404, a duplicate is 409 naming its row and nothing changes",
+      wlRepSales.ok === false && wlRepSales.status === 403 &&
+      wlRepShort.ok === false && wlRepShort.status === 400 &&
+      wlRepNoId.ok === false && wlRepNoId.status === 400 &&
+      wlRepUnknown.ok === false && wlRepUnknown.status === 404 &&
+      wlRepCountry.ok === false && wlRepCountry.status === 400 &&
+      wlRepPath.ok === false && wlRepPath.status === 400 &&
+      wlRepDup.ok === false && wlRepDup.status === 409 &&
+      wlRepDup.duplicate === true && wlRepDup.watch &&
+      wlRepDup.watch.id === wlKeepId &&
+      wlAfterRefused.ok === true && wlAfterRefused.count === 2 &&
+      wlAfterRefused.watches.some(function (one) {
+        return one && one.id === wlCurId && one.country === "DE" && one.path === "import";
+      }) &&
+      wlAfterRefused.watches.some(function (one) { return one && one.id === wlKeepId; }),
+      JSON.stringify([wlRepSales.status, wlRepShort.status, wlRepNoId.status,
+        wlRepUnknown.status, wlRepCountry.status, wlRepPath.status,
+        wlRepDup.status]).slice(0, 200));
+
+    stage = "the replace";
+    const wlRep = await wl.replace({ id: wlCurId, country: "DE", path: "service",
+      reason: "the market moved" }, wlOwner, wlSources);
+    const wlNewId = String((wlRep.watch && wlRep.watch.id) || "");
+    const wlAfterRep = await wl.list({}, wlOwner, wlSources);
+    const wlEveryRep = await wl.every();
+    ok("replacing a market removes it with its watch.remove audit and reason and places the fresh market with its previous reading and a watch.add audit in the same chain",
+      wlRep.ok === true && wlRep.removed && wlRep.removed.id === wlCurId &&
+      wlRep.removed.country === "DE" && wlRep.removed.path === "import" &&
+      wlNewId.indexOf("WCH-") === 0 && wlNewId !== wlCurId &&
+      wlRep.watch.country === "DE" && wlRep.watch.path === "service" &&
+      wlRep.watch.by === "USR-OWNER" && wlRep.watch.previous &&
+      typeof wlRep.watch.previous.at === "number" &&
+      typeof wlRep.watch.previous.cases === "number" &&
+      typeof wlRep.watch.previous.qty === "number" &&
+      wlRep.reason === "the market moved" &&
+      Array.isArray(wlRep.audit) && wlRep.audit.length === 2 &&
+      wlRep.audit[0].action === "watch.remove" &&
+      wlRep.audit[0].recordId === wlCurId &&
+      wlRep.audit[0].recordTable === "watches" &&
+      wlRep.audit[0].source === "watchlist" &&
+      wlRep.audit[0].reason === "the market moved" &&
+      String(wlRep.audit[0].note || "").indexOf("the market moved") >= 0 &&
+      wlRep.audit[1].action === "watch.add" &&
+      wlRep.audit[1].recordId === wlNewId &&
+      wlRep.audit[1].recordTable === "watches" &&
+      wlRep.audit[1].source === "watchlist" &&
+      wlAfterRep.ok === true && wlAfterRep.count === 2 &&
+      wlAfterRep.watches.some(function (one) {
+        return one && one.id === wlNewId && one.country === "DE" && one.path === "service";
+      }) &&
+      wlAfterRep.watches.every(function (one) { return one && one.id !== wlCurId; }) &&
+      wlEveryRep.length === 2 &&
+      wlEveryRep.some(function (one) { return one && one.id === wlNewId; }) &&
+      wlEveryRep.every(function (one) { return one && one.id !== wlCurId; }),
+      JSON.stringify([wlRep.ok, wlNewId, wlRep.audit && wlRep.audit.length,
+        wlAfterRep.count]).slice(0, 240));
+
+    stage = "the cap place";
+    wl.forget();
+    const wlPaths = ["domestic", "export", "import", "service"];
+    for (let wlI = 0; wlI < 50; wlI += 1) {
+      await wl.add({ country: String.fromCharCode(65 + Math.floor(wlI / 4)) +
+        String.fromCharCode(65 + (wlI % 4)), path: wlPaths[wlI % 4] }, wlOwner, wlSources);
+    }
+    const wlFull = await wl.list({}, wlOwner, wlSources);
+    const wlFullRow = (await wl.every()).filter(function (one) {
+      return one && one.country === "AA" && one.path === "domestic";
+    })[0] || {};
+    const wlCapRep = await wl.replace({ id: wlFullRow.id, country: "ZZ", path: "service",
+      reason: "the cap place is freed" }, wlOwner, wlSources);
+    const wlCapAfter = await wl.list({}, wlOwner, wlSources);
+    const wlCapNewId = String((wlCapRep.watch && wlCapRep.watch.id) || "");
+    const wlOverAfter = await wl.add({ country: "ZY", path: "service" }, wlOwner, wlSources);
+    ok("at the cap the removal inside the replacement frees the place, so the fresh market fits and the count stays fifty",
+      wlFull.ok === true && wlFull.cap.used === 50 && wlFull.cap.left === 0 &&
+      wlCapRep.ok === true && wlCapRep.removed.id === wlFullRow.id &&
+      wlCapRep.watch.country === "ZZ" && wlCapRep.watch.path === "service" &&
+      wlCapNewId.indexOf("WCH-") === 0 &&
+      wlCapAfter.ok === true && wlCapAfter.count === 50 &&
+      wlCapAfter.cap.used === 50 && wlCapAfter.cap.left === 0 &&
+      wlCapAfter.watches.some(function (one) {
+        return one && one.id === wlCapNewId && one.country === "ZZ" && one.path === "service";
+      }) &&
+      wlCapAfter.watches.every(function (one) { return one && one.id !== wlFullRow.id; }) &&
+      wlOverAfter.ok === false && wlOverAfter.status === 409 &&
+      wlOverAfter.cap === true,
+      JSON.stringify([wlFull.cap, wlCapAfter.cap,
+        wlOverAfter.status]).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the watch replace rules failed at " + stage + " (" + err.message + ")", false);
   }
 })();
 

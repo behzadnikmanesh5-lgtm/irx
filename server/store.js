@@ -2099,6 +2099,16 @@ async function watchClear(input) {
   return watchDone(await watchlist.clear(body, body.who || body));
 }
 
+/* The owner replaces one watched market with a fresh one in a single action:
+   the fresh market keeps the rules of the add, the current market leaves with
+   its reason and a watch.remove audit and the fresh one takes its place with
+   its previous reading and a watch.add audit in the same chain. */
+async function watchReplace(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const source = await watchSources();
+  return watchDone(await watchlist.replace(body, body.who || body, source));
+}
+
 /* The owner's short note on one watched market: kept in the same record in
    meta, so it is read back after a restart and comes beside the market in
    the list row and the CSV; only the owner writes it, and taking the market
@@ -3884,6 +3894,7 @@ module.exports = {
   watchAdd: guarded(watchAdd),
   watchRemove: guarded(watchRemove),
   watchClear: guarded(watchClear),
+  watchReplace: guarded(watchReplace),
   watchNote: guarded(watchNote),
   watchImport: guarded(watchImport),
   watchReading: guarded(watchReading),

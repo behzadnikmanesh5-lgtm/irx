@@ -1854,6 +1854,31 @@ async function writeMetaAudited(pool, key, value, entries) {
   }
 }
 
+/* One meta row replaced by another and the lines that say who did it, in one
+   transaction: the old row leaves, the new one is written and every audit
+   line is appended together — the removal and the add stand or fall as one. */
+async function swapMetaAudited(pool, oldKey, key, value, entries) {
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("delete from meta where key = $1", [String(oldKey)]);
+    await client.query(
+      "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
+      [String(key), String(value)]
+    );
+    for (const entry of (Array.isArray(entries) ? entries : [])) {
+      await auditRow(client, entry);
+    }
+    await client.query("commit");
+    return true;
+  } catch (err) {
+    await client.query("rollback");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 /* The last notes of the audit trail, newest first, for the owner's own screen.
    It only reads: nothing here can change a row. */
 async function readAudit(pool, limit) {
@@ -1888,6 +1913,7 @@ module.exports = {
   claimMeta: claimMeta,
   appendAudit: appendAudit,
   writeMetaAudited: writeMetaAudited,
+  swapMetaAudited: swapMetaAudited,
   tradeReady: function () { return tradeReady; },
   tradeColumns: function () { return tradeColumns; },
   ownerReady: function () { return ownerReady; },

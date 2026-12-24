@@ -2573,6 +2573,136 @@ async function collectionLedgerTest() {
       JSON.stringify([clearStateImportBody.added, clearStateTwoBody.removed,
         String(clearStateCsv.headers.get("x-irx-rows") || "")]).slice(0, 200));
 
+    /* ---- replacing one watched market with a fresh one over HTTP: the owner
+       gives the current market's id, the fresh country and path and the
+       removal's reason; the fresh market keeps every rule of the add first
+       and if a rule fails nothing changes; on success the current market
+       leaves with a watch.remove audit and reason and the fresh one takes its
+       place with its previous reading and a watch.add audit, one ok ---- */
+    const repStateHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.91" });
+    const repStateAddA = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "add", country: "DE", path: "import" }) });
+    const repStateAddABody = dsvBody(repStateAddA) || {};
+    const repStateIdA = String((repStateAddABody.watch && repStateAddABody.watch.id) || "");
+    const repStateAddB = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "add", country: "FR", path: "export" }) });
+    const repStateAddBBody = dsvBody(repStateAddB) || {};
+    const repStateIdB = String((repStateAddBBody.watch && repStateAddBBody.watch.id) || "");
+    const repStateSales = await askC("/api/watchlist", { method: "POST",
+      headers: Object.assign({}, salesHeaders, { "x-forwarded-for": "198.51.100.89" }),
+      body: JSON.stringify({ action: "replace", id: repStateIdA, country: "DE",
+        path: "service", reason: "a scoped replace" }) });
+    const repStateShort = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", id: repStateIdA, country: "DE",
+        path: "service", reason: "x" }) });
+    const repStateNoId = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", country: "DE", path: "service",
+        reason: "no market named" }) });
+    const repStateUnknown = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", id: "WCH-NOPE", country: "DE",
+        path: "service", reason: "unknown market" }) });
+    const repStateCountry = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", id: repStateIdA, country: "Germany",
+        path: "service", reason: "bad country" }) });
+    const repStatePath = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", id: repStateIdA, country: "DE",
+        path: "space", reason: "bad path" }) });
+    const repStateDup = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", id: repStateIdA, country: "FR",
+        path: "export", reason: "a duplicate market" }) });
+    const repStateDupBody = dsvBody(repStateDup) || {};
+    const repStateStill = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const repStateStillBody = dsvBody(repStateStill) || {};
+    ok("a replace over HTTP refuses a scoped account 403, short reason and missing id 400, an unknown market 404, a bad country or path 400 and a duplicate 409 naming its row while nothing changes",
+      repStateAddA.status === 200 && repStateAddB.status === 200 &&
+      repStateIdA.indexOf("WCH-") === 0 && repStateIdB.indexOf("WCH-") === 0 &&
+      repStateSales.status === 403 && repStateShort.status === 400 &&
+      repStateNoId.status === 400 && repStateUnknown.status === 404 &&
+      repStateCountry.status === 400 && repStatePath.status === 400 &&
+      repStateDup.status === 409 && repStateDupBody.ok === false &&
+      repStateDupBody.duplicate === true && repStateDupBody.watch &&
+      repStateDupBody.watch.id === repStateIdB &&
+      repStateStill.status === 200 && repStateStillBody.ok === true &&
+      repStateStillBody.count === 2 &&
+      (repStateStillBody.watches || []).some(function (one) {
+        return one && one.id === repStateIdA && one.country === "DE" &&
+          one.path === "import";
+      }) &&
+      (repStateStillBody.watches || []).some(function (one) {
+        return one && one.id === repStateIdB && one.country === "FR" &&
+          one.path === "export";
+      }),
+      JSON.stringify([repStateSales.status, repStateShort.status,
+        repStateNoId.status, repStateUnknown.status, repStateCountry.status,
+        repStatePath.status, repStateDup.status]).slice(0, 240));
+    const repStateMake = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "replace", id: repStateIdA, country: "DE",
+        path: "service", reason: "the market moved over HTTP" }) });
+    const repStateMakeBody = dsvBody(repStateMake) || {};
+    const repStateNewId = String((repStateMakeBody.watch && repStateMakeBody.watch.id) || "");
+    const repStateAfter = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const repStateAfterBody = dsvBody(repStateAfter) || {};
+    ok("replacing a market over HTTP removes it with its watch.remove audit and reason and places the fresh market with its previous reading and a watch.add audit, one ok",
+      repStateMake.status === 200 && repStateMakeBody.ok === true &&
+      repStateMakeBody.removed && repStateMakeBody.removed.id === repStateIdA &&
+      repStateMakeBody.removed.country === "DE" &&
+      repStateMakeBody.removed.path === "import" &&
+      repStateNewId.indexOf("WCH-") === 0 && repStateNewId !== repStateIdA &&
+      repStateMakeBody.watch.country === "DE" &&
+      repStateMakeBody.watch.path === "service" &&
+      repStateMakeBody.watch.previous &&
+      typeof repStateMakeBody.watch.previous.at === "number" &&
+      Array.isArray(repStateMakeBody.audit) &&
+      repStateMakeBody.audit.length === 2 &&
+      repStateMakeBody.audit[0].action === "watch.remove" &&
+      repStateMakeBody.audit[0].recordId === repStateIdA &&
+      repStateMakeBody.audit[0].reason === "the market moved over HTTP" &&
+      String(repStateMakeBody.audit[0].note || "").indexOf("the market moved over HTTP") >= 0 &&
+      repStateMakeBody.audit[1].action === "watch.add" &&
+      repStateMakeBody.audit[1].recordId === repStateNewId &&
+      repStateMakeBody.audit[1].recordTable === "watches" &&
+      repStateMakeBody.audit[1].source === "watchlist" &&
+      repStateAfter.status === 200 && repStateAfterBody.ok === true &&
+      repStateAfterBody.count === 2 &&
+      repStateAfterBody.cap.used === 2 && repStateAfterBody.cap.left === 48 &&
+      (repStateAfterBody.watches || []).some(function (one) {
+        return one && one.id === repStateNewId && one.country === "DE" &&
+          one.path === "service";
+      }) &&
+      (repStateAfterBody.watches || []).some(function (one) {
+        return one && one.id === repStateIdB;
+      }) &&
+      (repStateAfterBody.watches || []).every(function (one) {
+        return one && one.id !== repStateIdA;
+      }),
+      JSON.stringify([repStateMake.status, repStateNewId,
+        repStateAfterBody.count, repStateAfterBody.cap]).slice(0, 240));
+    const repStateAccount = String(((repStateAfterBody.watches || [])[0] || {}).by || "");
+    const repStateClean = await askC("/api/watchlist", { method: "POST",
+      headers: repStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: repStateAccount,
+        reason: "the replace check is done" }) });
+    const repStateCleanBody = dsvBody(repStateClean) || {};
+    const repStateEmpty = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const repStateEmptyBody = dsvBody(repStateEmpty) || {};
+    ok("after the replace check the two markets are off again and the watch list is empty",
+      repStateAccount.length > 0 && repStateClean.status === 200 &&
+      repStateCleanBody.ok === true && repStateCleanBody.removed === 2 &&
+      repStateEmpty.status === 200 && repStateEmptyBody.ok === true &&
+      repStateEmptyBody.count === 0,
+      JSON.stringify([repStateClean.status, repStateCleanBody.removed,
+        repStateEmptyBody.count]).slice(0, 160));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

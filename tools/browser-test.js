@@ -2447,6 +2447,109 @@ async function roomsScenario(page, viewport) {
     wlClearAfterApi.count === 0 && wlClearAfterApi.used === 0 &&
     wlClearAfterApi.left === 50,
     JSON.stringify([wlClearEndShape, wlClearAfterApi]).slice(0, 240));
+  /* replacing one watched market with a fresh one: every row of the watch
+     panel carries the replace button beside its other actions; the owner puts
+     the fresh country and path in the form, writes the reason and presses the
+     replace button of one row, and the row is swapped with the fresh market
+     with its previous reading in one answer, the cap count unchanged, no
+     error and no overflow. Each viewport replaces its own markets. */
+  const wlRepA = viewport.name === "phone" ? "DE" : "IT";
+  const wlRepB = viewport.name === "phone" ? "FR" : "ES";
+  const wlRepC = viewport.name === "phone" ? "AE" : "OM";
+  const wlRepReady = await page.waitFor(
+    "document.querySelector(\"[data-room-act^='wl-replace|']\") !== null || " +
+    "document.getElementById('wlCountryIn') !== null", 8000);
+  const wlRepSeed = await page.ev("(async function(){var pairs=[" +
+    "{country:" + JSON.stringify(wlRepA) + ",path:'import'}," +
+    "{country:" + JSON.stringify(wlRepB) + ",path:'export'}];var out=[];" +
+    "for(var i=0;i<pairs.length;i++){var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'add',country:pairs[i].country,path:pairs[i].path})});" +
+    "var d=await r.json();out.push({status:r.status," +
+    "id:String((d&&d.watch&&d.watch.id)||'')});}return out;})()");
+  if (wlRepReady) await page.click("[data-room-act='wl-load']");
+  const wlRepTwo = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelectorAll('table tbody tr').length===2 && c && " +
+    "String(c.textContent||'').indexOf('2 of 50')>=0;})()", 8000);
+  const wlRepPane = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var btns=document.querySelectorAll(\"[data-room-act^='wl-replace|']\");" +
+    "var labels=[].map.call(btns,function(b){return String(b.textContent||'');});" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "buttons:btns.length,labels:labels.join('|')," +
+    "country:Boolean(document.getElementById('wlCountryIn'))," +
+    "path:Boolean(document.getElementById('wlPathIn'))," +
+    "reason:Boolean(document.getElementById('wlReasonIn'))," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": every row of the watch panel carries the replace button beside its actions",
+    wlRepReady && wlRepSeed && wlRepSeed.length === 2 &&
+    wlRepSeed.every(function (one) {
+      return one && one.status === 200 && one.id.indexOf("WCH-") === 0;
+    }) &&
+    wlRepTwo === true && wlRepPane && wlRepPane.err === "" &&
+    wlRepPane.buttons === 2 &&
+    wlRepPane.labels.indexOf("Replace") >= 0 &&
+    wlRepPane.country === true && wlRepPane.path === true &&
+    wlRepPane.reason === true &&
+    wlRepPane.width <= wlRepPane.inner + 1,
+    JSON.stringify(wlRepPane).slice(0, 240));
+  await page.setValue("#wlCountryIn", wlRepC);
+  await page.setValue("#wlPathIn", "service");
+  await page.setValue("#wlReasonIn", "the browser replace check");
+  const wlRepClick = await page.ev("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');" +
+    "for(var i=0;i<trs.length;i++){var b=trs[i].querySelector('td b');" +
+    "if(b && String(b.textContent||'')===" + JSON.stringify(wlRepA) + "){" +
+    "var btn=trs[i].querySelector(\"[data-room-act^='wl-replace|']\");" +
+    "if(!btn)return false;btn.click();return true;}}return false;})()");
+  const wlRepDone = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==2)return false;" +
+    "var cs=[].map.call(trs,function(tr){var b=tr.querySelector('td b');" +
+    "return b?String(b.textContent||''):'';});" +
+    "return cs.indexOf(" + JSON.stringify(wlRepC) + ")>=0 && " +
+    "cs.indexOf(" + JSON.stringify(wlRepB) + ")>=0 && " +
+    "cs.indexOf(" + JSON.stringify(wlRepA) + ")<0 && " +
+    "(out.textContent||'').toLowerCase().indexOf('service')>=0;})()", 8000);
+  const wlRepShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;var c=document.getElementById('wlCap');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "cap:String(c?c.textContent:'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlRepApi = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];return {status:r.status,count:Number((d&&d.count)||0)," +
+    "pairs:rows.map(function(x){return String((x&&x.country)||'')+'/'+String((x&&x.path)||'');}).join(',')," +
+    "used:Number((d&&d.cap&&d.cap.used)||0),left:Number((d&&d.cap&&d.cap.left)||0)};})()");
+  const wlRepClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];for(var i=0;i<rows.length;i++){" +
+    "await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the replace check is done'})});}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();return {status:r2.status,count:Number((d2&&d2.count)||0)};})()");
+  if (wlRepReady) await page.click("[data-room-act='wl-load']");
+  const wlRepEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlRepEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the replace button swaps the row with the fresh market in one answer, keeps the cap count and the owner takes the markets off",
+    wlRepClick === true && wlRepDone === true && wlRepShape &&
+    wlRepShape.err === "" && wlRepShape.rows === 2 &&
+    wlRepShape.cap.indexOf("2 of 50") >= 0 &&
+    wlRepShape.width <= wlRepShape.inner + 1 &&
+    wlRepApi && wlRepApi.status === 200 && wlRepApi.count === 2 &&
+    wlRepApi.used === 2 && wlRepApi.left === 48 &&
+    wlRepApi.pairs.indexOf(wlRepC + "/service") >= 0 &&
+    wlRepApi.pairs.indexOf(wlRepB + "/export") >= 0 &&
+    wlRepApi.pairs.indexOf(wlRepA + "/") === -1 &&
+    wlRepClean && wlRepClean.status === 200 && wlRepClean.count === 0 &&
+    wlRepEnd === true && wlRepEndShape && wlRepEndShape.err === "" &&
+    wlRepEndShape.width <= wlRepEndShape.inner + 1,
+    JSON.stringify([wlRepShape, wlRepApi, wlRepClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

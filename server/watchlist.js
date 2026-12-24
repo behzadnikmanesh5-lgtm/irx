@@ -57,6 +57,15 @@
      only the markets whose `by` is that account are taken off, each with
      its own `watch.remove` audit line carrying the same reason, the places
      of its cap are freed, and an account with no market on the list is 404;
+   - the owner replaces one market with a fresh one in a single action
+     (`replace` with the market's id, the fresh country and path and the
+     reason of the removal): the fresh market keeps every rule of the add
+     first (two letters, one of the four paths, not on the list — 409 naming
+     the row it is), and if a rule fails nothing changes; the current market
+     is then taken off with its `watch.remove` audit and reason and the
+     fresh one takes its place with its previous reading and a `watch.add`
+     audit, in one chain: the place of the cap is freed by the removal, so
+     at the cap the replacement fits, and both answer one ok;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -768,6 +777,89 @@ async function remove(input, who) {
   return { ok: true, id: current.id, reason: reason, storage: mode(), audit: audit };
 }
 
+/* The owner replaces one watched market with a fresh one in a single action:
+   the fresh market is checked by every rule of the add first — a country of
+   two letters, one of the four paths, and not already on the list (a 409
+   naming the row it already is) — and if a rule fails nothing changes; the
+   current market is then taken off with the removal's reason and its
+   `watch.remove` audit, and the fresh market takes its place with its
+   previous reading and a `watch.add` audit in the same chain. The removal
+   frees the place of the cap, so at the cap the replacement fits, and both
+   changes answer one ok; only the owner does it, an unknown market is 404 and
+   a short reason or no market id is 400. */
+async function replace(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner replaces a market on the watch list" };
+  }
+  const reason = text(body.reason, 300);
+  if (reason.length < REASON_MIN) {
+    return { ok: false, status: 400,
+      error: "replacing a market needs the reason of its removal" };
+  }
+  const id = text(body.id, 120);
+  if (!id) {
+    return { ok: false, status: 400,
+      error: "a replacement names the market on the watch list: id" };
+  }
+  const country = upper(body.country, 60);
+  if (!COUNTRIES.test(country)) {
+    return { ok: false, status: 400, error: "the country is two letters: IR, DE…" };
+  }
+  const path = lower(body.path, 20);
+  if (PATHS.indexOf(path) === -1) {
+    return { ok: false, status: 400,
+      error: "the trade path is one of: " + PATHS.join(", ") };
+  }
+  const all = await every();
+  const current = all.filter(function (one) {
+    return one && one.id === id;
+  })[0] || null;
+  if (!current) return { ok: false, status: 404, error: "unknown watch: " + id };
+  const twin = all.filter(function (one) {
+    return one && one.country === country && one.path === path;
+  })[0] || null;
+  if (twin) {
+    return { ok: false, duplicate: true, status: 409,
+      error: "this market is already on the watch list (" + twin.id + ")",
+      watch: view(twin) };
+  }
+  const remaining = all.filter(function (one) {
+    return one && one.id !== current.id;
+  });
+  if (countOf(remaining, actor.id) >= ACCOUNT_CAP) return capError("add");
+  const at = nowMs();
+  const reading = baseline(sources, country, path, at);
+  const record = { id: idOf("WCH"), country: country, path: path,
+    by: text(actor.id, 80) || "owner", created: at, updated: at,
+    status: "watching", reading: reading };
+  const audit = [
+    entry("watch.remove", current, actor, {
+      before: { country: current.country, path: current.path, by: current.by || "",
+        created: current.created || 0 },
+      reason: reason,
+      note: "watch " + current.id + " removed: " + reason }),
+    entry("watch.add", record, actor, {
+      after: { country: country, path: path, at: reading.at, cases: reading.cases,
+        qty: reading.qty, gap: reading.gap ? reading.gap.side : "" },
+      note: "watch " + record.id + " added: " + country + "/" + path })
+  ];
+  watches.delete(current.id);
+  watches.set(record.id, record);
+  if (pool) {
+    await db.swapMetaAudited(pool, PREFIX + current.id, PREFIX + record.id,
+      JSON.stringify(record), audit);
+  }
+  return { ok: true, removed: view(current), watch: view(record),
+    reason: reason, storage: mode(), audit: audit };
+}
+
 /* The owner takes every market one account put on the watch list off at
    once, and the reason is required: only the markets whose `by` is that
    account are taken off, each with its own `watch.remove` audit line
@@ -978,6 +1070,7 @@ module.exports = {
   add: add,
   remove: remove,
   clear: clear,
+  replace: replace,
   note: note,
   reading: reading,
   forget: forget
