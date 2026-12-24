@@ -47,6 +47,15 @@
      beside the market in the list row and the CSV; no name, email or case
      id is added to the answer, and taking the market off takes its note with
      it;
+   - the CSV of the list is the header `country,path,note` and one line for
+     each market; an import reads one market a line, `country,path` or
+     `country,path,note` (quoted where the note holds a comma, a quote or a
+     newline), skips the header `country,path` or `country,path,note`, checks
+     every line before writing anything, saves a new market with its note and
+     its previous reading, leaves an existing market's note as it is and
+     counts it in `existing`, and refuses a bad line or a note over three
+     hundred characters or with an email (@) or a case id (REQ-…) in it with
+     400 naming its line;
    - an account keeps at most fifty watched markets: adding one more is 409
      with a written error, an import that would go over the cap imports
      nothing, and taking a market off frees a place; the list answer gives
@@ -655,7 +664,7 @@ function cell(value) {
 /* The CSV of the watch list: the header `country,path,note` and one line for
    each market on the list, sorted by the country and the trade path — the
    owner's note beside its market, and the same markets the import reads back
-   as `country,path`. */
+   as `country,path` or `country,path,note`. */
 function csv(watches) {
   const rows = (Array.isArray(watches) ? watches : []).filter(function (one) {
     return one && one.country && one.path;
@@ -674,28 +683,125 @@ function csv(watches) {
   }).join("\n") + "\n";
 }
 
-/* The lines of an import text: one market a line, `country,path`, with the
-   header `country,path` skipped when it opens the file; a blank line is
-   skipped. A line that is not a two-letter country and one of the four trade
-   paths is a 400 that names the line it is on. Every line is checked before
-   anything is written, so a bad line imports nothing. */
+/* The note of a market follows one rule, both when the owner writes it and
+   when an import brings it: trimmed, at most three hundred characters, no
+   email address (no @) and no case id (no REQ-…). The answer is the written
+   error, or empty when the note is allowed. */
+function noteProblem(value) {
+  const raw = String(value === null || value === undefined ? "" : value).trim();
+  if (raw.length > NOTE_MAX) {
+    return "a note is at most " + NOTE_MAX + " characters";
+  }
+  if (raw.indexOf("@") !== -1) {
+    return "a note carries no email address: no @";
+  }
+  if (/(^|[^A-Za-z0-9])REQ-[A-Za-z0-9]/i.test(raw)) {
+    return "a note carries no case id: no REQ-…";
+  }
+  return "";
+}
+
+/* The records of a CSV-like text: fields are separated by commas, a quoted
+   field holds a comma, a doubled quote ("" -> ") and a newline, and every
+   record remembers the physical line it begins on. */
+function recordsOf(raw) {
+  const out = [];
+  let fields = [];
+  let field = "";
+  let quoted = false;
+  let fieldQuoted = false;
+  let started = false;
+  let line = 1;
+  let recordLine = 1;
+  let at = 0;
+  while (at < raw.length) {
+    const ch = raw[at];
+    if (quoted) {
+      if (ch === '"') {
+        if (raw[at + 1] === '"') { field += '"'; at += 2; continue; }
+        quoted = false;
+        at += 1;
+        continue;
+      }
+      if (ch === "\n") line += 1;
+      field += ch;
+      at += 1;
+      continue;
+    }
+    if (ch === '"' && field === "" && !fieldQuoted) {
+      quoted = true;
+      fieldQuoted = true;
+      started = true;
+      at += 1;
+      continue;
+    }
+    if (ch === ",") {
+      fields.push(field);
+      field = "";
+      fieldQuoted = false;
+      started = true;
+      at += 1;
+      continue;
+    }
+    if (ch === "\n") {
+      if (started || fields.length || field.length) {
+        fields.push(field);
+        out.push({ fields: fields, line: recordLine });
+      }
+      fields = [];
+      field = "";
+      fieldQuoted = false;
+      started = false;
+      line += 1;
+      recordLine = line;
+      at += 1;
+      continue;
+    }
+    field += ch;
+    started = true;
+    at += 1;
+  }
+  if (quoted) {
+    return { ok: false, status: 400, line: recordLine,
+      error: "line " + recordLine + " has an unclosed quote" };
+  }
+  if (started || fields.length || field.length) {
+    fields.push(field);
+    out.push({ fields: fields, line: recordLine });
+  }
+  return { ok: true, records: out };
+}
+
+/* The lines of an import text: one market a line, `country,path` or
+   `country,path,note`, with the header `country,path` or `country,path,note`
+   skipped when it opens the file; a blank line is skipped. A quoted field
+   holds a comma, a doubled quote or a newline, so the CSV of the list reads
+   back the same way. A line that is not a two-letter country and one of the
+   four trade paths, or a note outside the owner's note rule, is a 400 that
+   names the line it is on. Every line is checked before anything is written,
+   so a bad line imports nothing. */
 function linesOf(value) {
   const raw = String(value === null || value === undefined ? "" : value)
-    .replace(/^\uFEFF/, "");
-  const lines = raw.split(/\r?\n/);
+    .replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const parsed = recordsOf(raw);
+  if (!parsed.ok) return parsed;
   const out = [];
-  for (let at = 0; at < lines.length; at += 1) {
-    const line = lines[at].trim();
-    const number = at + 1;
-    if (!line) continue;
-    if (!out.length && line.replace(/\s+/g, "").toLowerCase() === "country,path") continue;
-    const bits = line.split(",");
-    const country = upper(bits[0], 60);
-    const path = lower(bits.length > 1 ? bits[1] : "", 20);
-    if (bits.length !== 2) {
-      return { ok: false, status: 400, line: number,
-        error: "line " + number + " is not a market: a line is country,path" };
+  for (const record of parsed.records) {
+    const fields = record.fields;
+    const number = record.line;
+    if (fields.length === 1 && fields[0].trim() === "") continue;
+    const headKey = fields.map(function (one) {
+      return one.replace(/\s+/g, "").toLowerCase();
+    }).join(",");
+    if (!out.length && (headKey === "country,path" || headKey === "country,path,note")) {
+      continue;
     }
+    if (fields.length < 2 || fields.length > 3) {
+      return { ok: false, status: 400, line: number,
+        error: "line " + number + " is not a market: a line is country,path or country,path,note" };
+    }
+    const country = upper(fields[0], 60);
+    const path = lower(fields[1], 20);
     if (!COUNTRIES.test(country)) {
       return { ok: false, status: 400, line: number,
         error: "line " + number + " is not a market: the country is two letters: IR, DE…" };
@@ -705,7 +811,13 @@ function linesOf(value) {
         error: "line " + number + " is not a market: the trade path is one of: " +
           PATHS.join(", ") };
     }
-    out.push({ country: country, path: path, line: number });
+    const note = String(fields.length === 3 ? fields[2] : "").trim();
+    const problem = noteProblem(note);
+    if (problem) {
+      return { ok: false, status: 400, line: number,
+        error: "line " + number + ": " + problem };
+    }
+    out.push({ country: country, path: path, note: note, line: number });
   }
   return { ok: true, lines: out };
 }
@@ -713,8 +825,9 @@ function linesOf(value) {
 /* The owner imports a text of markets, one a line: every line follows the
    rules of a market — two letters and one of the four trade paths — a bad
    line is 400 naming its line and imports nothing, a market already on the
-   list is not put on again and is counted in `existing`, and a new market is
-   saved with its previous reading like any other add. */
+   list is not put on again and is counted in `existing` (its note is left as
+   it is), and a new market is saved with its optional note and its previous
+   reading like any other add. */
 async function importText(input, who, sources) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -767,6 +880,7 @@ async function importText(input, who, sources) {
     const record = { id: idOf("WCH"), country: line.country, path: line.path,
       by: text(actor.id, 80) || "owner", created: at, updated: at,
       status: "watching", reading: reading };
+    if (line.note) record.note = line.note;
     const lineAudit = entry("watch.import", record, actor, {
       after: { country: record.country, path: record.path, at: reading.at,
         cases: reading.cases, qty: reading.qty,
@@ -1211,16 +1325,8 @@ async function note(input, who) {
   const id = text(body.id, 120);
   if (!id) return { ok: false, status: 400, error: "a note names the watched market: id" };
   const raw = String(body.note === null || body.note === undefined ? "" : body.note).trim();
-  if (raw.length > NOTE_MAX) {
-    return { ok: false, status: 400,
-      error: "a note is at most " + NOTE_MAX + " characters" };
-  }
-  if (raw.indexOf("@") !== -1) {
-    return { ok: false, status: 400, error: "a note carries no email address: no @" };
-  }
-  if (/(^|[^A-Za-z0-9])REQ-[A-Za-z0-9]/i.test(raw)) {
-    return { ok: false, status: 400, error: "a note carries no case id: no REQ-…" };
-  }
+  const problem = noteProblem(raw);
+  if (problem) return { ok: false, status: 400, error: problem };
   const current = await load(id);
   if (!current) return { ok: false, status: 404, error: "unknown watch: " + id };
   const before = text(current.note, NOTE_MAX);
@@ -1359,6 +1465,8 @@ module.exports = {
   alertOf: alertOf,
   outboxOf: outboxOf,
   csv: csv,
+  recordsOf: recordsOf,
+  noteProblem: noteProblem,
   linesOf: linesOf,
   importText: importText,
   list: list,

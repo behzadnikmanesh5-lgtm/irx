@@ -3139,6 +3139,136 @@ async function collectionLedgerTest() {
       waCsvNone.text.indexOf("country,path,note,removedAt,reason,account") === 0,
       waCsv.text.slice(0, 240));
 
+    /* ---- importing the watch list with the optional note column over HTTP:
+       a line is country,path or country,path,note; a note follows the owner's
+       rules (trimmed to three hundred characters, no @, no REQ-…) and a bad
+       note is 400 naming its line, an existing market keeps its note and is
+       counted, a two-column line leaves the note empty, and the exported CSV
+       with the header country,path,note imports again ---- */
+    const wlniHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.80" });
+    const wlniAdd = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "add", country: "DE", path: "import" }) });
+    const wlniAddBody = dsvBody(wlniAdd) || {};
+    const wlniId = String((wlniAddBody.watch && wlniAddBody.watch.id) || "");
+    const wlniBy = String((wlniAddBody.watch && wlniAddBody.watch.by) || "");
+    const wlniNote = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "note", id: wlniId, note: "old note stays" }) });
+    const wlniImport = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path,note\n" +
+        "DE,import,attempted change\nFR,import,\"  Buyer asks, wait  \"\n" +
+        "AE,service,\"Say \"\"hello\"\" twice\"\nIT,service\nES,import,\n" +
+        "FR,import,second note\n" }) });
+    const wlniImportBody = dsvBody(wlniImport) || {};
+    const wlniList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlniListBody = dsvBody(wlniList) || {};
+    const wlniRow = function (country, path) {
+      return (wlniListBody.watches || []).filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    ok("the note column of the import over HTTP saves a note on a new market with its previous reading, leaves an existing market's note as it is and counts it, and a two-column line leaves the note empty",
+      wlniAdd.status === 200 && wlniId.indexOf("WCH-") === 0 &&
+      wlniNote.status === 200 && wlniImport.status === 200 &&
+      wlniImportBody.ok === true && wlniImportBody.added === 4 &&
+      wlniImportBody.existing === 2 &&
+      Array.isArray(wlniImportBody.ids) && wlniImportBody.ids.length === 4 &&
+      wlniList.status === 200 && wlniListBody.ok === true &&
+      wlniListBody.count === 5 &&
+      Boolean(wlniRow("DE", "import")) &&
+      wlniRow("DE", "import").id === wlniId &&
+      wlniRow("DE", "import").note === "old note stays" &&
+      Boolean(wlniRow("FR", "import")) &&
+      wlniRow("FR", "import").note === "Buyer asks, wait" &&
+      wlniRow("FR", "import").previous &&
+      Boolean(wlniRow("AE", "service")) &&
+      wlniRow("AE", "service").note === "Say \"hello\" twice" &&
+      wlniRow("AE", "service").previous &&
+      Boolean(wlniRow("IT", "service")) &&
+      wlniRow("IT", "service").note === "" &&
+      wlniRow("IT", "service").previous &&
+      Boolean(wlniRow("ES", "import")) && wlniRow("ES", "import").note === "",
+      JSON.stringify([wlniImport.status, wlniImportBody.added,
+        wlniImportBody.existing, wlniRow("FR", "import")]).slice(0, 240));
+
+    const wlniBadLong = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path,note\n" +
+        "PT,import," + "x".repeat(301) + "\n" }) });
+    const wlniBadLongBody = dsvBody(wlniBadLong) || {};
+    const wlniBadEmail = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path,note\n" +
+        "PT,import,fine note\nGR,import,someone@example.com\n" }) });
+    const wlniBadEmailBody = dsvBody(wlniBadEmail) || {};
+    const wlniBadReq = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path,note\n" +
+        "PT,import,fine note\nRO,import,see REQ-123 and follow\n" }) });
+    const wlniBadReqBody = dsvBody(wlniBadReq) || {};
+    const wlniAfterBad = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlniAfterBadBody = dsvBody(wlniAfterBad) || {};
+    ok("an import with a note that is too long, has an email or a case id is 400 with the line number and imports nothing",
+      wlniBadLong.status === 400 && wlniBadLongBody.line === 2 &&
+      String(wlniBadLongBody.error || "").indexOf("line 2") >= 0 &&
+      wlniBadEmail.status === 400 && wlniBadEmailBody.line === 3 &&
+      String(wlniBadEmailBody.error || "").indexOf("line 3") >= 0 &&
+      wlniBadReq.status === 400 && wlniBadReqBody.line === 3 &&
+      String(wlniBadReqBody.error || "").indexOf("line 3") >= 0 &&
+      wlniAfterBad.status === 200 && wlniAfterBadBody.ok === true &&
+      wlniAfterBadBody.count === 5 &&
+      !(wlniAfterBadBody.watches || []).some(function (one) {
+        return one && (one.country === "PT" || one.country === "GR" ||
+          one.country === "RO");
+      }),
+      JSON.stringify([wlniBadLong.status, wlniBadLongBody.line,
+        wlniBadEmail.status, wlniBadEmailBody.line, wlniBadReq.status,
+        wlniBadReqBody.line, wlniAfterBadBody.count]).slice(0, 240));
+
+    const wlniCsv = await askC("/api/watchlist?format=csv",
+      { headers: { cookie: cookie } });
+    const wlniClear = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "clear", accountId: wlniBy,
+        reason: "the note import check is done" }) });
+    const wlniClearBody = dsvBody(wlniClear) || {};
+    const wlniAgain = await askC("/api/watchlist", { method: "POST",
+      headers: wlniHeaders,
+      body: JSON.stringify({ action: "import", text: wlniCsv.text }) });
+    const wlniAgainBody = dsvBody(wlniAgain) || {};
+    const wlniBack = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wlniBackBody = dsvBody(wlniBack) || {};
+    const wlniBackRow = function (country, path) {
+      return (wlniBackBody.watches || []).filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    ok("the exported CSV with the header country,path,note and its quoted notes imports again over HTTP with every note restored",
+      wlniCsv.status === 200 && String(wlniCsv.headers.get("x-irx-rows") || "") === "5" &&
+      wlniCsv.text.indexOf("country,path,note") === 0 &&
+      wlniCsv.text.indexOf('FR,import,"Buyer asks, wait"') >= 0 &&
+      wlniCsv.text.indexOf('AE,service,"Say ""hello"" twice"') >= 0 &&
+      wlniClear.status === 200 && wlniClearBody.removed === 5 &&
+      wlniAgain.status === 200 && wlniAgainBody.ok === true &&
+      wlniAgainBody.added === 5 && wlniAgainBody.existing === 0 &&
+      wlniBack.status === 200 && wlniBackBody.ok === true &&
+      wlniBackBody.count === 5 &&
+      wlniBackRow("DE", "import") && wlniBackRow("DE", "import").note === "old note stays" &&
+      wlniBackRow("FR", "import") && wlniBackRow("FR", "import").note === "Buyer asks, wait" &&
+      wlniBackRow("AE", "service") &&
+      wlniBackRow("AE", "service").note === "Say \"hello\" twice" &&
+      wlniBackRow("IT", "service") && wlniBackRow("IT", "service").note === "" &&
+      wlniBackRow("ES", "import") && wlniBackRow("ES", "import").note === "",
+      JSON.stringify([wlniCsv.status, wlniClearBody.removed,
+        wlniAgainBody.added, wlniAgainBody.existing,
+        wlniBackBody.count]).slice(0, 240));
+    await askC("/api/watchlist", { method: "POST", headers: wlniHeaders,
+      body: JSON.stringify({ action: "clear", accountId: wlniBy,
+        reason: "the note import check is done" }) });
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

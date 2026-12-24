@@ -14729,6 +14729,144 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 107: the import of the watch list with the optional note column —
+   a line is country,path or country,path,note with the CSV quoting of a note
+   that holds a comma, a quote or a newline; the note follows the owner's note
+   rules (trimmed to three hundred characters, no @, no REQ-…) and a bad note
+   is 400 naming its line; an existing market keeps its note and is counted in
+   existing, and a new market is saved with its note and its previous reading;
+   the exported CSV with the header country,path,note imports again ---- */
+(async function () {
+  let stage = "the note column of the import lines";
+  try {
+    const wl = require("../server/watchlist.js");
+    wl.forget();
+    const wnLines = wl.linesOf("\uFEFFcountry,path\nDE,import\nFR,export,\n" +
+      "AE,service,\"Check, then call\"\nIT,service,\"Say \"\"hello\"\"\"\n" +
+      "SE,export,\"  padded note  \"\n");
+    const wnHead = wl.linesOf("country,path,note\nDE,import,note one\n");
+    const wnMulti = wl.linesOf("country,path,note\nDE,import,\"line one\nline two\"\n" +
+      "FR,export,last\n");
+    ok("the import lines accept an optional third note column, quoted commas and quotes, a quoted newline and both headers, and a two-column line has an empty note",
+      wnLines.ok === true && wnLines.lines.length === 5 &&
+      wnLines.lines[0].country === "DE" && wnLines.lines[0].path === "import" &&
+      wnLines.lines[0].note === "" && wnLines.lines[0].line === 2 &&
+      wnLines.lines[1].country === "FR" && wnLines.lines[1].note === "" &&
+      wnLines.lines[2].country === "AE" && wnLines.lines[2].path === "service" &&
+      wnLines.lines[2].note === "Check, then call" && wnLines.lines[2].line === 4 &&
+      wnLines.lines[3].country === "IT" && wnLines.lines[3].note === "Say \"hello\"" &&
+      wnLines.lines[3].line === 5 &&
+      wnLines.lines[4].country === "SE" && wnLines.lines[4].note === "padded note" &&
+      wnLines.lines[4].line === 6 &&
+      wnHead.ok === true && wnHead.lines.length === 1 &&
+      wnHead.lines[0].country === "DE" && wnHead.lines[0].path === "import" &&
+      wnHead.lines[0].note === "note one" && wnHead.lines[0].line === 2 &&
+      wnMulti.ok === true && wnMulti.lines.length === 2 &&
+      wnMulti.lines[0].country === "DE" && wnMulti.lines[0].line === 2 &&
+      wnMulti.lines[0].note === "line one\nline two" &&
+      wnMulti.lines[1].country === "FR" && wnMulti.lines[1].line === 4 &&
+      wnMulti.lines[1].note === "last",
+      JSON.stringify([wnLines.lines, wnHead.lines, wnMulti.lines]).slice(0, 240));
+
+    stage = "the note rules of the import";
+    const wnOwner = { role: "owner", id: "USR-OWNER" };
+    const wnSources = { parties: [], listings: [], markets: [], requests: [] };
+    const wnBadLong = wl.linesOf("country,path,note\nDE,import," + "x".repeat(301) + "\n");
+    const wnBadEmail = wl.linesOf("DE,import,write to me@example.com\n");
+    const wnBadReq = wl.linesOf("DE,import,see REQ-123 and follow\n");
+    const wnBadCols = wl.linesOf("DE,import,one,two\n");
+    const wnBadQuote = wl.linesOf("DE,import,\"not closed\n");
+    const wnPartial = await wl.importText({ text: "country,path,note\n" +
+      "PT,import,fine note\nGR,import,\"ok\"\nRO,import,bad@mail\n" }, wnOwner, wnSources);
+    const wnAfterPartial = await wl.list({}, wnOwner, wnSources);
+    ok("an imported note follows the owner's note rules — trimmed and at most three hundred characters, no email (@) and no case id (REQ-…) — and a bad note or line is 400 naming its line and imports nothing",
+      wnBadLong.ok === false && wnBadLong.status === 400 && wnBadLong.line === 2 &&
+      String(wnBadLong.error || "").indexOf("line 2") >= 0 &&
+      String(wnBadLong.error || "").indexOf("300") >= 0 &&
+      wnBadEmail.ok === false && wnBadEmail.status === 400 && wnBadEmail.line === 1 &&
+      String(wnBadEmail.error || "").indexOf("line 1") >= 0 &&
+      wnBadReq.ok === false && wnBadReq.status === 400 && wnBadReq.line === 1 &&
+      String(wnBadReq.error || "").indexOf("line 1") >= 0 &&
+      wnBadCols.ok === false && wnBadCols.status === 400 && wnBadCols.line === 1 &&
+      wnBadQuote.ok === false && wnBadQuote.status === 400 && wnBadQuote.line === 1 &&
+      wnPartial.ok === false && wnPartial.status === 400 && wnPartial.line === 4 &&
+      String(wnPartial.error || "").indexOf("line 4") >= 0 &&
+      wnAfterPartial.ok === true && wnAfterPartial.count === 0 &&
+      (wnAfterPartial.watches || []).length === 0,
+      JSON.stringify([wnBadLong, wnBadEmail, wnBadReq, wnBadCols, wnBadQuote,
+        wnPartial]).slice(0, 240));
+
+    stage = "the note of the imported market";
+    wl.forget();
+    await wl.add({ country: "DE", path: "import" }, wnOwner, wnSources);
+    const wnSeed = await wl.list({}, wnOwner, wnSources);
+    const wnSeedRow = (wnSeed.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    await wl.note({ id: wnSeedRow && wnSeedRow.id, note: "old note stays" }, wnOwner);
+    const wnImported = await wl.importText({ text: "country,path,note\n" +
+      "DE,import,attempted change\nFR,import,\"  New note, with comma  \"\n" +
+      "AE,service,\"Say \"\"hello\"\" twice\"\nIT,service\nES,import,\n" +
+      "FR,import,second note\n" }, wnOwner, wnSources);
+    const wnList = await wl.list({}, wnOwner, wnSources);
+    const wnRow = function (country, path) {
+      return (wnList.watches || []).filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    ok("the import saves a note on a new market with its previous reading, leaves an existing market's note as it is and counts it, and a two-column line leaves the note empty",
+      wnImported.ok === true && wnImported.added === 4 && wnImported.existing === 2 &&
+      Array.isArray(wnImported.ids) && wnImported.ids.length === 4 &&
+      wnList.ok === true && wnList.count === 5 &&
+      Boolean(wnRow("DE", "import")) &&
+      wnRow("DE", "import").id === (wnSeedRow && wnSeedRow.id) &&
+      wnRow("DE", "import").note === "old note stays" &&
+      Boolean(wnRow("FR", "import")) && wnRow("FR", "import").note === "New note, with comma" &&
+      wnRow("FR", "import").previous && wnRow("FR", "import").by === "USR-OWNER" &&
+      Boolean(wnRow("AE", "service")) && wnRow("AE", "service").note === "Say \"hello\" twice" &&
+      wnRow("AE", "service").previous &&
+      Boolean(wnRow("IT", "service")) && wnRow("IT", "service").note === "" &&
+      wnRow("IT", "service").previous &&
+      Boolean(wnRow("ES", "import")) && wnRow("ES", "import").note === "",
+      JSON.stringify([wnImported.added, wnImported.existing,
+        wnRow("FR", "import"), wnRow("DE", "import")]).slice(0, 240));
+
+    stage = "the CSV of the list imports again";
+    const wnIt = wnRow("IT", "service");
+    await wl.note({ id: wnIt && wnIt.id, note: "line one\nline two" }, wnOwner);
+    const wnFull = await wl.list({}, wnOwner, wnSources);
+    const wnCsv = wl.csv(wnFull.watches);
+    const wnCleared = await wl.clear({ accountId: "USR-OWNER",
+      reason: "the note import check is done" }, wnOwner);
+    const wnAgain = await wl.importText({ text: wnCsv }, wnOwner, wnSources);
+    const wnBack = await wl.list({}, wnOwner, wnSources);
+    const wnBackRow = function (country, path) {
+      return (wnBack.watches || []).filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    ok("the exported CSV with the header country,path,note, its quoted commas and quotes and its quoted newline imports again with every note restored",
+      wnCsv.indexOf("\uFEFFcountry,path,note") === 0 &&
+      wnCsv.indexOf('FR,import,"New note, with comma"') >= 0 &&
+      wnCsv.indexOf('AE,service,"Say ""hello"" twice"') >= 0 &&
+      wnCsv.indexOf('IT,service,"line one\nline two"') >= 0 &&
+      wnCleared.ok === true && wnCleared.removed === 5 &&
+      wnAgain.ok === true && wnAgain.added === 5 && wnAgain.existing === 0 &&
+      wnBack.ok === true && wnBack.count === 5 &&
+      wnBackRow("DE", "import") && wnBackRow("DE", "import").note === "old note stays" &&
+      wnBackRow("FR", "import") && wnBackRow("FR", "import").note === "New note, with comma" &&
+      wnBackRow("AE", "service") && wnBackRow("AE", "service").note === "Say \"hello\" twice" &&
+      wnBackRow("IT", "service") && wnBackRow("IT", "service").note === "line one\nline two" &&
+      wnBackRow("ES", "import") && wnBackRow("ES", "import").note === "" &&
+      wnBackRow("FR", "import").previous,
+      JSON.stringify([wnAgain.added, wnAgain.existing, wnBack.count,
+        wnCsv.split("\n").slice(0, 4)]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch note import rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
