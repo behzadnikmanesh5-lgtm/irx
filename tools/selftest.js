@@ -14867,6 +14867,135 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 108: the weekly digests queued in the outbox shown on the watch
+   panel — GET /api/watch-digest also returns the WATCHWEEK rows already in
+   the outbox: the week, the account, that week's markets with the reason of
+   each and the time queued, with no contact and no case id; the panel of the
+   command page shows the list with a read button that asks the server; the
+   access stays records:all and POST queues as before ---- */
+(function () {
+  let stage = "the queued weekly digests";
+  try {
+    const wd = require("../server/watchdigest.js");
+    const wqFs = require("fs");
+    const wqPath = require("path");
+    const wqRead = function (name) {
+      return wqFs.readFileSync(wqPath.join(__dirname, "..", name), "utf8");
+    };
+    const wqMod = wqRead("server/watchdigest.js");
+    const wqStore = wqRead("server/store.js");
+    const wqIndex = wqRead("server/index.js");
+    const wqPage = wqRead("irx-command.html");
+    const wqOwner = { role: "owner", id: "USR-OWNER" };
+    const wqWatches = [
+      { id: "WCH-Q1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-Q2", country: "DE", path: "import", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-Q3", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const wqRequests = [
+      { id: "REQ-Q1", status: "received", product: "Pistachio kernels", qty: 5,
+        destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-Q2", status: "received", product: "Pistachio kernels", qty: 4,
+        destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-Q3", status: "received", product: "Pistachio kernels", qty: 2,
+        destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+    ];
+    const wqSources = { parties: [], listings: [], markets: [],
+      requests: wqRequests, watches: wqWatches };
+    const wqPlan = wd.read({ day: "2026-04-10" }, wqSources, wqOwner);
+    const wqRowA = (wqPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const wqRowB = (wqPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const wqBodyA = wqRowA ? wd.outboxOf(wqRowA, 5000).body : "";
+    const wqBodyB = wqRowB ? wd.outboxOf(wqRowB, 7000).body : "";
+    const wqOutbox = [
+      { id: "OUT-Q1", at: 5000, channel: "internal", to: "USR-A",
+        idempotencyKey: "WATCHWEEK:2026-W15:USR-A", status: "queued",
+        body: wqBodyA },
+      { id: "OUT-Q2", at: 7000, channel: "internal", to: "USR-B",
+        idempotencyKey: "WATCHWEEK:2026-W16:USR-B", status: "queued",
+        body: wqBodyB },
+      { id: "OUT-Q3", at: 8000, channel: "internal", to: "USR-A",
+        idempotencyKey: "OTHER:2026-W15:USR-A", status: "queued",
+        body: "not a digest" }
+    ];
+    const wqReadOut = wd.read({ day: "2026-04-11" },
+      Object.assign({}, wqSources, { outbox: wqOutbox }), wqOwner);
+    const wqDigests = wqReadOut.queuedDigests || [];
+    const wqFirst = wqDigests[0] || null;
+    const wqSecond = wqDigests[1] || null;
+    const wqText = JSON.stringify(wqReadOut);
+    ok("the weekly digest reading returns the queued WATCHWEEK rows from the outbox with week, account, markets and reasons and the queued time, newest first and with no contact or case id",
+      wqPlan.ok === true && wqReadOut.ok === true &&
+      Array.isArray(wqDigests) && wqDigests.length === 2 &&
+      wqFirst && wqFirst.key === "WATCHWEEK:2026-W16:USR-B" &&
+      wqFirst.week === "2026-W16" && wqFirst.accountId === "USR-B" &&
+      wqFirst.queuedAt === 7000 && wqFirst.at === 7000 &&
+      wqFirst.count === 1 && wqFirst.markets.length === 1 &&
+      wqFirst.markets[0].country === "OM" && wqFirst.markets[0].path === "export" &&
+      wqFirst.markets[0].reasons[0] ===
+        "1 new case asks in this market since the previous reading" &&
+      wqSecond && wqSecond.week === "2026-W15" && wqSecond.accountId === "USR-A" &&
+      wqSecond.queuedAt === 5000 && wqSecond.markets.length === 2 &&
+      wqSecond.markets[0].country === "DE" &&
+      wqSecond.markets[0].path === "export" &&
+      wqSecond.markets[0].reasons.length === 3 &&
+      wqSecond.markets[0].reasons.indexOf(
+        "1 new case asks in this market since the previous reading") >= 0 &&
+      wqSecond.markets[0].reasons.indexOf(
+        "5 more quantity is asked in this market since the previous reading") >= 0 &&
+      wqSecond.markets[1].path === "import" &&
+      wqSecond.markets[1].reasons.indexOf(
+        "4 more quantity is asked in this market since the previous reading") >= 0 &&
+      wqDigests.every(function (one) {
+        return one && one.key.indexOf("WATCHWEEK:") === 0 && one.week &&
+          one.accountId && Array.isArray(one.markets) && one.queuedAt > 0;
+      }) &&
+      wqText.indexOf("@") === -1 && wqText.indexOf("REQ-") === -1 &&
+      wqText.indexOf("REQ-Q1") === -1 && wqText.indexOf('"email"') === -1 &&
+      wqText.indexOf('"phone"') === -1 &&
+      wqReadOut.rows.length === 2 &&
+      (wqReadOut.rows || []).filter(function (one) {
+        return one && one.accountId === "USR-A";
+      })[0].queued === true &&
+      (wqReadOut.rows || []).filter(function (one) {
+        return one && one.accountId === "USR-B";
+      })[0].queued === false,
+      JSON.stringify([wqFirst, wqSecond]).slice(0, 240));
+
+    stage = "the digest panel";
+    ok("the digest panel of the command page shows the weekly digests list with a read button that asks the server, the route and store keep records:all, and POST is unchanged",
+      wqMod.indexOf("function queuedDigestOf(") > 0 &&
+      wqMod.indexOf("function marketsFromBody(") > 0 &&
+      wqMod.indexOf("queuedDigests: queuedDigestsOf(queuedRows)") > 0 &&
+      wqStore.indexOf("watchdigest.read(") > 0 &&
+      wqStore.indexOf("outboxRows()") > 0 &&
+      wqIndex.indexOf('pathname === "/api/watch-digest"') > 0 &&
+      wqIndex.indexOf('refuses(req, res, "records:all")') > 0 &&
+      wqIndex.indexOf("store.watchDigestRead(") > 0 &&
+      wqIndex.indexOf("store.watchDigestRun(") > 0 &&
+      wqPage.indexOf('roomLoadButton("wd-load", "wlDigestLoad")') > 0 &&
+      wqPage.indexOf("id='wlDigestOut'") > 0 &&
+      wqPage.indexOf('if (act === "wd-load")') > 0 &&
+      wqPage.indexOf("ROOM.data.watchDigest") > 0 &&
+      wqPage.indexOf("queuedDigests") > 0 &&
+      (wqPage.match(/wlDigestTitle:/g) || []).length === 2 &&
+      (wqPage.match(/wlDigestLoad:/g) || []).length === 2 &&
+      (wqPage.match(/wlDigestNone:/g) || []).length === 2,
+      JSON.stringify([wqMod.indexOf("queuedDigestsOf(queuedRows)"),
+        wqPage.indexOf("id='wlDigestOut'"),
+        wqIndex.indexOf('store.watchDigestRead(')]).slice(0, 200));
+  } catch (err) {
+    ok("the weekly digest panel rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

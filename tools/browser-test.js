@@ -2684,6 +2684,109 @@ async function roomsScenario(page, viewport) {
     wlAcctEndShape.width <= wlAcctEndShape.inner + 1,
     JSON.stringify([wlAcctCombinedShape, wlAcctCombinedApi,
       wlAcctCsv, wlAcctClean]).slice(0, 240));
+  /* the weekly digests of the watch list: the watch panel has the read
+     button for the queued weekly digests; a watched market with a new case
+     is digested (POST keeps its behaviour), the GET returns the queued
+     WATCHWEEK rows with the week, account, markets and reasons and the queued
+     time with no contact or case id, and pressing the button reads them from
+     the server and shows the list with no error and no overflow; the owner
+     takes the market off. Each viewport uses its own market and week. */
+  const wlDigestCountry = viewport.name === "phone" ? "NL" : "SE";
+  const wlDigestDay = viewport.name === "phone"
+    ? new Date().toISOString().slice(0, 10)
+    : new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const wlDigestReady = await page.waitFor(
+    "document.querySelector(\"[data-room-act='wd-load']\") !== null && " +
+    "document.getElementById('wlDigestOut') !== null", 8000);
+  const wlDigestSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlDigestCountry) + ";var day=" + JSON.stringify(wlDigestDay) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'import'})});" +
+    "var ad=await a.json();var by=String((ad&&ad.watch&&ad.watch.by)||'');" +
+    "var q=await fetch('/api/requests',{method:'POST',headers:h," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:1,path:'import',destCountry:c})});" +
+    "var qd=await q.json();var caseId=String((qd&&qd.id)||'');" +
+    "var d=await fetch('/api/watch-digest',{method:'POST',headers:h," +
+    "body:JSON.stringify({day:day})});var dd=await d.json();" +
+    "var g=await fetch('/api/watch-digest?day='+encodeURIComponent(day)," +
+    "{headers:{'Accept':'application/json'}});var gd=await g.json();" +
+    "var text=JSON.stringify(gd);var rows=(gd&&gd.queuedDigests)||[];" +
+    "var one=rows.filter(function(x){return x&&x.accountId===by&&" +
+    "Array.isArray(x.markets)&&x.markets.some(function(m){return m&&m.country===c&&" +
+    "m.path==='import';});})[0]||null;" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),by:by,caseStatus:q.status," +
+    "caseId:caseId,post:d.status,postOk:Boolean(dd&&dd.ok)," +
+    "postQueued:Number((dd&&dd.queued)||0),get:g.status,getOk:Boolean(gd&&gd.ok)," +
+    "rows:rows.length,one:one,hasAt:text.indexOf('@')>=0," +
+    "hasReq:text.indexOf('REQ-')>=0," +
+    "hasCase:caseId.length>0&&text.indexOf(caseId)>=0};})()");
+  const wlDigestWeek = String((wlDigestSetup && wlDigestSetup.one &&
+    wlDigestSetup.one.week) || "");
+  const wlDigestAccount = String((wlDigestSetup && wlDigestSetup.by) || "");
+  const wlDigestQueuedText = wlDigestSetup && wlDigestSetup.one
+    ? new Date(Number(wlDigestSetup.one.queuedAt)).toISOString()
+      .slice(0, 16).replace("T", " ")
+    : "";
+  if (wlDigestReady) await page.click("[data-room-act='wd-load']");
+  const wlDigestShown = await page.waitFor("(function(){var out=document.getElementById('wlDigestOut');" +
+    "if(!out)return false;var t=out.textContent||'';" +
+    "return out.querySelectorAll('table tbody tr').length>=1 && " +
+    "t.indexOf(" + JSON.stringify(wlDigestWeek) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlDigestCountry) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlDigestAccount) + ")>=0 && " +
+    "t.indexOf('new case')>=0;})()", 8000);
+  const wlDigestShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlDigestOut'):null;" +
+    "var btn=document.querySelector(\"[data-room-act='wd-load']\");" +
+    "var t=out?String(out.textContent||''):'';" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "button:Boolean(btn),label:String(btn?btn.textContent:'')," +
+    "week:t.indexOf(" + JSON.stringify(wlDigestWeek) + ")>=0," +
+    "account:t.indexOf(" + JSON.stringify(wlDigestAccount) + ")>=0," +
+    "market:t.indexOf(" + JSON.stringify(wlDigestCountry) + ")>=0," +
+    "reason:t.indexOf('new case')>=0," +
+    "queued:t.indexOf(" + JSON.stringify(wlDigestQueuedText) + ")>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlDigestClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];var out={status:r.status,count:Number((d&&d.count)||0)};" +
+    "for(var i=0;i<rows.length;i++){if(rows[i]&&rows[i].country===" +
+    JSON.stringify(wlDigestCountry) + "){var x=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the digest check is done'})});out.status=x.status;}}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();out.count=Number((d2&&d2.count)||0);return out;})()");
+  ok(label + ": the watch panel's weekly digests are read from the server by the read button with week, account, markets, reasons and queued time, the queued GET rows carry no contact or case id, and the market is taken off",
+    wlDigestReady && wlDigestSetup && wlDigestSetup.add === 200 &&
+    wlDigestSetup.addOk === true && wlDigestSetup.by.length > 0 &&
+    wlDigestSetup.caseStatus === 200 && wlDigestSetup.caseId.length > 0 &&
+    wlDigestSetup.post === 200 && wlDigestSetup.postOk === true &&
+    wlDigestSetup.postQueued >= 1 && wlDigestSetup.get === 200 &&
+    wlDigestSetup.getOk === true && wlDigestSetup.rows >= 1 &&
+    wlDigestSetup.one && wlDigestSetup.one.week === wlDigestWeek &&
+    wlDigestWeek.length > 0 &&
+    wlDigestSetup.one.accountId === wlDigestAccount &&
+    wlDigestSetup.one.queuedAt > 0 &&
+    wlDigestSetup.one.markets.some(function (one) {
+      return one && one.country === wlDigestCountry && one.path === "import" &&
+        Array.isArray(one.reasons) && one.reasons.some(function (why) {
+          return why.indexOf("new case") >= 0;
+        });
+    }) &&
+    wlDigestSetup.hasAt === false && wlDigestSetup.hasReq === false &&
+    wlDigestSetup.hasCase === false &&
+    wlDigestShown === true && wlDigestShape && wlDigestShape.err === "" &&
+    wlDigestShape.rows >= 1 && wlDigestShape.button === true &&
+    wlDigestShape.label.indexOf("Read weekly digests") >= 0 &&
+    wlDigestShape.week === true && wlDigestShape.account === true &&
+    wlDigestShape.market === true && wlDigestShape.reason === true &&
+    wlDigestShape.queued === true &&
+    wlDigestShape.width <= wlDigestShape.inner + 1 &&
+    wlDigestClean && wlDigestClean.status === 200 && wlDigestClean.count === 0,
+    JSON.stringify([wlDigestSetup, wlDigestShape, wlDigestClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

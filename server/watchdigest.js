@@ -20,7 +20,10 @@
      carry no way to reach anyone: no email, no phone, no link and no handle
      — the scan of server/bypass.js finds no sign in them — and no case id;
    - nothing here sends anything: the row waits in the outbox for the relay,
-     and a reading writes nothing. */
+     and a reading writes nothing. A reading also returns the digest rows
+     already queued in the outbox with the `WATCHWEEK:` key — the week, the
+     account, that week's markets with the reason of each and the time it was
+     queued, with no contact and no case id. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");
@@ -28,6 +31,9 @@ const rbac = require("./rbac.js");
 const CHANNEL = "internal";
 const KEY_PREFIX = "WATCHWEEK:";
 const KEEP = 200;
+const BODY_HEAD = "Your watch list for the week ";
+const BODY_TAIL = ". These watched markets have a new gap or new demand since the " +
+  "previous reading. The watch list is read on the command page.";
 const PATH_FA = { domestic: "داخلی", export: "صادرات", import: "واردات", service: "خدمات" };
 const NOTE = "the weekly digest of the local market watch list: for each account with " +
   "a watched market that has a new gap or new demand since its previous reading, one " +
@@ -139,6 +145,80 @@ function outboxOf(row, at) {
     key: text(row && row.key, 64), at: Number(at) || Date.now() };
 }
 
+/* The week of one digest key: WATCHWEEK:<YYYY-Www>:<account>. A key with
+   another prefix, or a week that is no week, has none. */
+function weekOfKey(key) {
+  const raw = text(key, 64);
+  if (raw.indexOf(KEY_PREFIX) !== 0) return "";
+  const rest = raw.slice(KEY_PREFIX.length);
+  const end = rest.indexOf(":");
+  const week = end >= 0 ? rest.slice(0, end) : rest;
+  return /^\d{4}-W\d{2}$/.test(week) ? week : "";
+}
+
+/* The markets of one digest row as its words carry them: each line is
+   `country / path — reason; reason`, lines separated by ` | `. The words are
+   this module's own (wordsFor), so the reading gives the same week, each
+   market and its reasons without writing anything new. */
+function marketsFromBody(body) {
+  const raw = String(body === null || body === undefined ? "" : body);
+  if (raw.indexOf(BODY_HEAD) !== 0) return [];
+  const rest = raw.slice(BODY_HEAD.length);
+  const colon = rest.indexOf(": ");
+  if (colon < 0) return [];
+  let listText = rest.slice(colon + 2);
+  const tailAt = listText.indexOf(BODY_TAIL);
+  if (tailAt >= 0) listText = listText.slice(0, tailAt);
+  const out = [];
+  listText.split(" | ").forEach(function (piece) {
+    const line = piece.trim();
+    if (!line) return;
+    const dashAt = line.indexOf(" — ");
+    if (dashAt < 0) return;
+    const left = line.slice(0, dashAt);
+    const why = line.slice(dashAt + 3);
+    const slashAt = left.indexOf(" / ");
+    if (slashAt < 0) return;
+    const country = text(left.slice(0, slashAt), 60).toUpperCase();
+    const path = text(left.slice(slashAt + 3), 20).toLowerCase();
+    if (!country || !path) return;
+    const reasons = why.split("; ").map(function (one) {
+      return text(one, 300);
+    }).filter(Boolean);
+    out.push({ country: country, path: path, reasons: reasons });
+  });
+  return out;
+}
+
+/* One digest row already in the outbox, read for the owner: its week, its
+   account, the markets of that week with the reason of each and the time it
+   was queued, with no contact and no case id. A row not keyed WATCHWEEK: is
+   not a digest row. */
+function queuedDigestOf(row) {
+  if (!row || typeof row !== "object") return null;
+  const key = text(row.idempotencyKey, 64);
+  if (key.indexOf(KEY_PREFIX) !== 0) return null;
+  const week = weekOfKey(key);
+  if (!week) return null;
+  const after = key.slice(KEY_PREFIX.length + week.length + 1);
+  const accountId = text(row.to, 80) || text(after, 80) || "owner";
+  const markets = marketsFromBody(row.body);
+  const queuedAt = Number(row.at) || 0;
+  return { key: key, week: week, accountId: accountId,
+    count: markets.length, markets: markets,
+    queuedAt: queuedAt, at: queuedAt };
+}
+
+/* The digest rows already queued in the outbox, newest first and at most
+   KEEP, with the week, the account, the markets of that week with their
+   reasons and the time queued. */
+function queuedDigestsOf(outboxRows) {
+  return (Array.isArray(outboxRows) ? outboxRows : []).map(queuedDigestOf)
+    .filter(Boolean).sort(function (left, right) {
+      return Number(right.queuedAt) - Number(left.queuedAt);
+    }).slice(0, KEEP);
+}
+
 /* The reading: the watched markets whose row has something new since its
    previous reading, grouped by the account that put them on the list, and
    whether the account's week is already queued in the outbox. Nothing is
@@ -199,6 +279,7 @@ function read(input, sources, who) {
   const already = kept.filter(function (one) { return one.queued; }).length;
   return { ok: true, engine: "internal-rules", channel: CHANNEL, day: day, week: week,
     accounts: kept.length, markets: markets, rows: kept,
+    queuedDigests: queuedDigestsOf(queuedRows),
     counts: { accounts: kept.length, markets: markets, queued: already,
       fresh: kept.length - already }, note: NOTE };
 }
@@ -206,4 +287,6 @@ function read(input, sources, who) {
 module.exports = { CHANNEL: CHANNEL, KEY_PREFIX: KEY_PREFIX, KEEP: KEEP,
   PATH_FA: PATH_FA, NOTE: NOTE, dayOf: dayOf, today: today, weekOf: weekOf,
   keyOf: keyOf, reasonOf: reasonOf, wordsFor: wordsFor, outboxOf: outboxOf,
+  weekOfKey: weekOfKey, marketsFromBody: marketsFromBody,
+  queuedDigestOf: queuedDigestOf, queuedDigestsOf: queuedDigestsOf,
   read: read };

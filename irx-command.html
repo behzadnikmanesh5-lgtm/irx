@@ -1379,6 +1379,12 @@
     wlClear: "Take this account's markets off",
     wlReplace: "Replace",
     wlAccountFilter: "Account filter (whose markets)",
+    wlDigestTitle: "Weekly watch digests",
+    wlDigestHint: "The weekly digests queued in the outbox for each account: the week, the account, that week's watched markets with the reason of each and the time queued — with no contact and no case id. Nothing is sent: the row waits in the outbox for the relay.",
+    wlDigestLoad: "Read weekly digests",
+    wlDigestWeek: "Week", wlDigestAccount: "Account",
+    wlDigestMarkets: "Markets and reasons", wlDigestQueued: "Queued at",
+    wlDigestNone: "No weekly digest is queued yet.",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1541,6 +1547,12 @@
     wlClear: "برداشتن بازارهای این حساب",
     wlReplace: "جایگزینی",
     wlAccountFilter: "صافی حساب (بازارهای همین حساب)",
+    wlDigestTitle: "خلاصه‌های هفتگی دیده‌بان",
+    wlDigestHint: "خلاصه‌های هفتگی صف‌شده در صندوق خروجی برای هر حساب: هفته، حساب، بازارهای زیر نظر همان هفته با دلیل هر کدام و زمان صف‌شدن — بی‌تماس و بی‌شناسهٔ پرونده. چیزی ارسال نمی‌شود: ردیف در صندوق خروجی برای رله می‌ماند.",
+    wlDigestLoad: "خواندن خلاصه‌های هفتگی",
+    wlDigestWeek: "هفته", wlDigestAccount: "حساب",
+    wlDigestMarkets: "بازارها و دلیل هر کدام", wlDigestQueued: "زمان صف‌شدن",
+    wlDigestNone: "هنوز هیچ خلاصهٔ هفتگی در صف نیست.",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7767,6 +7779,41 @@
       "<p class='mut'>" + esc(String(d.note || "")) + "</p>";
   }
 
+  function wlQueuedAt(value) {
+    var n = Number(value) || 0;
+    if (!n) return "—";
+    try { return new Date(n).toISOString().slice(0, 16).replace("T", " "); }
+    catch (err) { return "—"; }
+  }
+
+  /* The weekly digests queued in the outbox: week, account, that week's
+     markets with the reason of each and the time queued — what GET
+     /api/watch-digest answered; the page prints it and decides no rule. */
+  function wlDigestOut() {
+    var d = ROOM.data.watchDigest;
+    if (!d || !d.ok) return "";
+    var rows = Array.isArray(d.queuedDigests) ? d.queuedDigests : [];
+    var body = rows.map(function (one) {
+      var markets = (Array.isArray(one.markets) ? one.markets : []).map(function (m) {
+        return "<div><b>" + esc(String((m && m.country) || "—")) + " / " +
+          esc(engPathName(m && m.path)) + "</b><br><small>" +
+          esc(((m && m.reasons) || []).join(" · ")) + "</small></div>";
+      }).join("");
+      return "<tr><td><b>" + esc(String(one.week || "—")) + "</b></td><td>" +
+        esc(String(one.accountId || "—")) + "</td><td>" + (markets || "—") +
+        "</td><td><small>" + esc(wlQueuedAt(one.queuedAt !== undefined
+          ? one.queuedAt : one.at)) + "</small></td></tr>";
+    }).join("");
+    return "<p class='mut'><b>" + esc(t("wlDigestTitle")) + ":</b> " +
+      num(rows.length) + "</p><div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("wlDigestWeek")) + "</th><th>" + esc(t("wlDigestAccount")) + "</th><th>" +
+      esc(t("wlDigestMarkets")) + "</th><th>" + esc(t("wlDigestQueued")) +
+      "</th></tr></thead><tbody>" +
+      (body || "<tr><td colspan='4'><div class='empty'>" +
+        esc(t("wlDigestNone")) + "</div></td></tr>") +
+      "</tbody></table></div>";
+  }
+
   VIEWS.opportunities = function () {
     var d = ROOM.data.opportunities;
     var out = "";
@@ -7890,7 +7937,12 @@
       }).join("") + "</select></label>" +
       "<div class='actions'><button class='btn' type='submit'>" +
       esc(t("wlCountryShow")) + "</button></div></form>" +
-      "<div id='wlOut'>" + wlOut() + "</div></section>";
+      "<div id='wlOut'>" + wlOut() + "</div>" +
+      "<div class='head'><h2>" + esc(t("wlDigestTitle")) +
+      "</h2>" + roomLoadButton("wd-load", "wlDigestLoad") + "</div>" +
+      "<p class='mut'>" + esc(t("wlDigestHint")) + "</p>" +
+      roomNote("watchDigest") +
+      "<div id='wlDigestOut'>" + wlDigestOut() + "</div></section>";
   };
 
   /* The product listings and My Lists: a supplier's own list of its products
@@ -8278,6 +8330,7 @@
     if (act === "dsv-load") { roomLoad("discoverySaves", "/api/discovery-saves"); return; }
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
+    if (act === "wd-load") { roomLoad("watchDigest", "/api/watch-digest"); return; }
     if (act === "wl-gaps") { roomLoad("watchlist", "/api/watchlist?gaps=new"); return; }
     if (act === "wl-clear") {
       roomSend("watchlist", "/api/watchlist", { action: "clear",

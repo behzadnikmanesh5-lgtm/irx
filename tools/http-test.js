@@ -2079,6 +2079,46 @@ async function collectionLedgerTest() {
       wdNextBody.week === wdRules.weekOf(wdNextWeekDay) &&
       wdNextBody.week !== wdWeek,
       wdNext.text.slice(0, 160));
+    const wdQueuedGet = await askC("/api/watch-digest?day=" + wdDay,
+      { headers: { cookie: cookie } });
+    const wdQueuedBody = dsvBody(wdQueuedGet) || {};
+    const wdQueuedList = Array.isArray(wdQueuedBody.queuedDigests)
+      ? wdQueuedBody.queuedDigests : [];
+    const wdQueuedFirst = wdQueuedList.filter(function (one) {
+      return one && one.week === wdWeek && one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wdQueuedNext = wdQueuedList.filter(function (one) {
+      return one && one.week === wdRules.weekOf(wdNextWeekDay) &&
+        one.accountId === wlHistImport.by;
+    })[0] || null;
+    const wdQueuedMarket = wdQueuedFirst
+      ? (wdQueuedFirst.markets || []).filter(function (one) {
+        return one && one.country === "DE" && one.path === "import";
+      })[0] || null
+      : null;
+    ok("the GET of the weekly digest also returns the queued WATCHWEEK rows from the outbox — the week, the account, that week's markets with their reasons and the queued time, with no contact or case id — and POST keeps the same behaviour",
+      wdQueuedGet.status === 200 && wdQueuedBody.ok === true &&
+      wdQueuedBody.week === wdWeek && wdQueuedList.length >= 2 &&
+      Boolean(wdQueuedFirst) &&
+      wdQueuedFirst.key === "WATCHWEEK:" + wdWeek + ":" + wlHistImport.by &&
+      wdQueuedFirst.accountId === wlHistImport.by &&
+      Number(wdQueuedFirst.queuedAt) > 0 &&
+      wdQueuedFirst.at === wdQueuedFirst.queuedAt &&
+      Boolean(wdQueuedMarket) && Array.isArray(wdQueuedMarket.reasons) &&
+      wdQueuedMarket.reasons.some(function (one) {
+        return one.indexOf("missing side of the gap changed") >= 0;
+      }) &&
+      Boolean(wdQueuedNext) &&
+      wdQueuedNext.key ===
+        "WATCHWEEK:" + wdRules.weekOf(wdNextWeekDay) + ":" + wlHistImport.by &&
+      (wdQueuedBody.rows || []).some(function (one) {
+        return one && one.accountId === wlHistImport.by && one.queued === true;
+      }) &&
+      wdQueuedGet.text.indexOf("@") === -1 &&
+      wdQueuedGet.text.indexOf("REQ-") === -1 &&
+      wdQueuedGet.text.indexOf(caseId) === -1,
+      JSON.stringify([wdQueuedList.length, wdQueuedFirst,
+        wdQueuedMarket]).slice(0, 240));
 
     /* ---- the near-cap alert of the watch list over HTTP: when an import
        brings an account's watched markets to forty (eighty percent of the cap
