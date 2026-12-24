@@ -2950,7 +2950,10 @@ async function handler(req, res) {
      left out, any other value 400 naming the four), applied after the
      filters; the search (`?q=`, at most sixty characters, another length
      400) keeps the markets whose note, country or trade path contains the
-     text without case and works with the filters and the CSV of the view.
+     text without case and works with the filters and the CSV of the view;
+     the account filter (`?account=`, trimmed to eighty characters) keeps
+     only the markets whose `by` is that account, an account with no market
+     being an empty list, and works with them all.
      The owner also writes one short note on a watched
      market (action `note`, at most 300 characters, no email and no case id
      in it); the note stays in the same record and comes beside the market
@@ -2978,6 +2981,7 @@ async function handler(req, res) {
           gaps: String(url.searchParams.get("gaps") || "").trim(),
           country: String(url.searchParams.get("country") || "").trim(),
           q: String(url.searchParams.get("q") || "").trim(),
+          account: String(url.searchParams.get("account") || "").trim(),
           sort: String(url.searchParams.get("sort") || "").trim() });
         if (wlFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);

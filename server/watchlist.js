@@ -77,6 +77,12 @@
      the note of a market and in its country and trade path; it works with
      the gaps, country and sort parameters and the CSV of the view is built
      from the same filtered rows, with no identity in the answer;
+   - the list takes an account filter too: `account` is the account id
+     trimmed to at most eighty characters and keeps only the markets whose
+     `by` is that account (the same rule as the cap); it works with the gaps,
+     country, search and sort parameters, an account with no market is an
+     empty list and never 400, and the CSV of the view is built from the same
+     filtered rows;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -573,6 +579,12 @@ async function importText(input, who, sources) {
    longer text is 400; it works together with the gaps, country and sort
    parameters, and the answer carries no identity.
 
+   The account filter: `account` is the account id trimmed to at most eighty
+   characters and keeps only the markets whose `by` is that account — the
+   same rule as the cap; it works with the gaps, country, search and sort
+   parameters, an account with no market is an empty list and never 400, and
+   the answer carries the account it filtered by.
+
    The answer also carries the signed-in account's own cap (`cap`): the
    limit of fifty, how many markets of that account (`by`) are on the list
    and how many places are left, never below zero — counted by the same
@@ -634,6 +646,7 @@ async function list(input, who, sources) {
     return { ok: false, status: 400,
       error: "the search of the watch list is at most 60 characters" };
   }
+  const account = text(body.account, 80);
   const order = orderOf(sort);
   const all = await every();
   const rows = all.slice().sort(order);
@@ -654,9 +667,16 @@ async function list(input, who, sources) {
     });
     count = kept.length;
   }
+  if (account) {
+    kept = kept.filter(function (one) {
+      return one && (text(one.by, 80) || "owner") === account;
+    });
+    count = kept.length;
+  }
   kept.sort(order);
   return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
-    q: q, sort: sort, cap: capOf(all, actor.id), watches: kept, note: NOTE };
+    account: account, q: q, sort: sort, cap: capOf(all, actor.id), watches: kept,
+    note: NOTE };
 }
 
 /* The watched markets one account holds: the markets that account put on the

@@ -14197,6 +14197,152 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 104: the account filter of the watch list — account is the
+   account id trimmed to at most eighty characters and keeps only the markets
+   whose by is that account (the same rule as the cap); it works with the
+   gaps, country, search and sort parameters, an account with no market is an
+   empty list and never 400, the answer carries account and the CSV of the
+   view is built from the same filtered rows ---- */
+(async function () {
+  let stage = "the account filter of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlOther = { role: "owner", id: "USR-OTHER" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    ok("the account filter of the watch list keeps only the markets whose by is that account — the rule is kept in the server and the page",
+      wlMod.indexOf("const account = text(body.account, 80);") > 0 &&
+      wlMod.indexOf('(text(one.by, 80) || "owner") === account') > 0 &&
+      wlMod.indexOf("account: account, q: q, sort: sort") > 0 &&
+      wlIndex.indexOf('url.searchParams.get("account")') > 0 &&
+      wlIndex.indexOf('account: String(url.searchParams.get("account") || "").trim()') > 0 &&
+      wlPage.indexOf("wlAccountFilterIn") > 0 &&
+      wlPage.indexOf('roomField("wlAccountFilterIn", "wlAccountFilter"') > 0 &&
+      wlPage.indexOf('ledgerValue("wlAccountFilterIn")') > 0 &&
+      wlPage.indexOf('"account=" +') > 0 &&
+      wlPage.indexOf("wlAccountFilter:") > 0,
+      JSON.stringify([wlMod.indexOf("const account = text(body.account, 80);"),
+        wlPage.indexOf("wlAccountFilterIn")]).slice(0, 200));
+
+    stage = "the account filter";
+    await wl.add({ country: "DE", path: "import" }, wlOwner, wlSources);
+    await wl.add({ country: "FR", path: "export" }, wlOwner, wlSources);
+    await wl.add({ country: "AE", path: "service" }, wlOther, wlSources);
+    const wlAcctRows = await wl.list({}, wlOwner, wlSources);
+    const wlAcctById = function (out, country, path) {
+      return (out.watches || []).filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    const wlAcctDe = wlAcctById(wlAcctRows, "DE", "import");
+    const wlAcctFr = wlAcctById(wlAcctRows, "FR", "export");
+    const wlAcctAe = wlAcctById(wlAcctRows, "AE", "service");
+    await wl.note({ id: wlAcctDe.id, note: "dates shipment" }, wlOwner);
+    await wl.note({ id: wlAcctFr.id, note: "pistachio kernels" }, wlOwner);
+    await wl.note({ id: wlAcctAe.id, note: "service sample" }, wlOther);
+    const wlAcctOwner = await wl.list({ account: "USR-OWNER" }, wlOwner, wlSources);
+    const wlAcctOther = await wl.list({ account: "USR-OTHER" }, wlOwner, wlSources);
+    const wlAcctNobody = await wl.list({ account: "USR-NOBODY" }, wlOwner, wlSources);
+    const wlAcctTrim = await wl.list({ account: "  USR-OWNER  " }, wlOwner, wlSources);
+    const wlAcctLong = await wl.list({ account: "USR-" + "x".repeat(100) }, wlOwner, wlSources);
+    const wlAcctAll = await wl.list({}, wlOwner, wlSources);
+    ok("the account filter keeps only the markets whose by is that account — same rule as the cap — an unknown account is an empty list 200 and the text trims to eighty characters",
+      wlAcctOwner.ok === true && wlAcctOwner.account === "USR-OWNER" &&
+      wlAcctOwner.count === 2 &&
+      (wlAcctOwner.watches || []).every(function (one) {
+        return one && one.by === "USR-OWNER";
+      }) &&
+      Boolean(wlAcctById(wlAcctOwner, "DE", "import")) &&
+      Boolean(wlAcctById(wlAcctOwner, "FR", "export")) &&
+      wlAcctOther.ok === true && wlAcctOther.account === "USR-OTHER" &&
+      wlAcctOther.count === 1 && Boolean(wlAcctById(wlAcctOther, "AE", "service")) &&
+      wlAcctNobody.ok === true && wlAcctNobody.account === "USR-NOBODY" &&
+      wlAcctNobody.count === 0 && (wlAcctNobody.watches || []).length === 0 &&
+      wlAcctTrim.ok === true && wlAcctTrim.account === "USR-OWNER" &&
+      wlAcctTrim.count === 2 &&
+      wlAcctLong.ok === true &&
+      String(wlAcctLong.account || "").length === 80 &&
+      wlAcctLong.count === 0 &&
+      wlAcctAll.ok === true && wlAcctAll.account === "" &&
+      wlAcctAll.count === 3,
+      JSON.stringify([wlAcctOwner.count, wlAcctOther.count,
+        wlAcctNobody.count, String(wlAcctLong.account || "").length]).slice(0, 200));
+
+    stage = "the account filter with the other filters";
+    const wlAcctDemand = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-A1", status: "received", product: "Pistachio kernels", qty: 6,
+          destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wlAcctGap = await wl.list({ account: "USR-OWNER", gaps: "new" },
+      wlOwner, wlAcctDemand);
+    const wlAcctCountryQ = await wl.list({ account: "USR-OWNER", country: "FR",
+      q: "pistachio" }, wlOwner, wlAcctDemand);
+    const wlAcctQNo = await wl.list({ account: "USR-OWNER", q: "service" },
+      wlOwner, wlAcctDemand);
+    const wlAcctQOther = await wl.list({ account: "USR-OTHER", q: "service" },
+      wlOwner, wlAcctDemand);
+    ok("the account filter works together with the gaps, country and search filters and leaves out the markets of other accounts",
+      wlAcctGap.ok === true && wlAcctGap.account === "USR-OWNER" &&
+      wlAcctGap.gaps === "new" && wlAcctGap.count === 1 &&
+      Boolean(wlAcctById(wlAcctGap, "DE", "import")) &&
+      wlAcctCountryQ.ok === true && wlAcctCountryQ.account === "USR-OWNER" &&
+      wlAcctCountryQ.country === "FR" && wlAcctCountryQ.q === "pistachio" &&
+      wlAcctCountryQ.count === 1 &&
+      Boolean(wlAcctById(wlAcctCountryQ, "FR", "export")) &&
+      wlAcctQNo.ok === true && wlAcctQNo.q === "service" &&
+      wlAcctQNo.count === 0 &&
+      (wlAcctQNo.watches || []).length === 0 &&
+      wlAcctQOther.ok === true && wlAcctQOther.account === "USR-OTHER" &&
+      wlAcctQOther.q === "service" && wlAcctQOther.count === 1 &&
+      Boolean(wlAcctById(wlAcctQOther, "AE", "service")),
+      JSON.stringify([wlAcctGap.count, wlAcctCountryQ.count,
+        wlAcctQNo.count, wlAcctQOther.count]).slice(0, 200));
+
+    stage = "the order and the CSV";
+    const wlAcctPath = await wl.list({ account: "USR-OWNER", sort: "path" },
+      wlOwner, wlAcctDemand);
+    const wlAcctDefault = await wl.list({ account: "USR-OWNER" }, wlOwner, wlAcctDemand);
+    const wlAcctCsv = wl.csv(wlAcctCountryQ.watches);
+    const wlAcctText = JSON.stringify(wlAcctPath);
+    ok("the account filter keeps the order asked and the CSV of the view carries only the filtered account's rows, with no identity",
+      wlAcctPath.ok === true && wlAcctPath.account === "USR-OWNER" &&
+      wlAcctPath.sort === "path" &&
+      (wlAcctPath.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",") === "FR/export,DE/import" &&
+      wlAcctDefault.ok === true &&
+      (wlAcctDefault.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",") === "DE/import,FR/export" &&
+      wlAcctCsv.indexOf("country,path,note") >= 0 &&
+      wlAcctCsv.indexOf("FR,export,pistachio kernels") >= 0 &&
+      wlAcctCsv.indexOf("DE,import") === -1 &&
+      wlAcctCsv.indexOf("AE,service") === -1 &&
+      wlAcctText.indexOf("REQ-A1") === -1 &&
+      wlAcctText.indexOf('"partyId"') === -1 &&
+      wlAcctText.indexOf('"caseId"') === -1 &&
+      wlAcctText.indexOf('"company"') === -1,
+      JSON.stringify([wlAcctPath.watches && wlAcctPath.watches.map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(","), wlAcctCsv.slice(0, 80)]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch account filter rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

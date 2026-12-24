@@ -2703,6 +2703,117 @@ async function collectionLedgerTest() {
       JSON.stringify([repStateClean.status, repStateCleanBody.removed,
         repStateEmptyBody.count]).slice(0, 160));
 
+    /* ---- the account filter of the watch list over HTTP: account keeps only
+       the markets whose by is that account (the same rule as the cap),
+       trimmed to eighty characters; it works with the gaps, country, search
+       and sort parameters, an account with no market is an empty list 200,
+       the answer carries account and the CSV is built from the same rows ---- */
+    const acctStateHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.88" });
+    const acctStateAddA = await askC("/api/watchlist", { method: "POST",
+      headers: acctStateHeaders,
+      body: JSON.stringify({ action: "add", country: "DE", path: "import" }) });
+    const acctStateAddB = await askC("/api/watchlist", { method: "POST",
+      headers: acctStateHeaders,
+      body: JSON.stringify({ action: "add", country: "FR", path: "export" }) });
+    const acctStateAddBBody = dsvBody(acctStateAddB) || {};
+    const acctStateNoteB = await askC("/api/watchlist", { method: "POST",
+      headers: acctStateHeaders,
+      body: JSON.stringify({ action: "note",
+        id: String((acctStateAddBBody.watch && acctStateAddBBody.watch.id) || ""),
+        note: "pistachio kernels" }) });
+    const acctStateAll = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const acctStateAllBody = dsvBody(acctStateAll) || {};
+    const acctStateBy = String(((acctStateAllBody.watches || [])[0] || {}).by || "");
+    const acctStateOwner = await askC("/api/watchlist?account=" + encodeURIComponent(acctStateBy),
+      { headers: { cookie: cookie } });
+    const acctStateOwnerBody = dsvBody(acctStateOwner) || {};
+    const acctStateNobody = await askC("/api/watchlist?account=USR-NOBODY",
+      { headers: { cookie: cookie } });
+    const acctStateNobodyBody = dsvBody(acctStateNobody) || {};
+    const acctStateLong = await askC("/api/watchlist?account=" +
+      encodeURIComponent("USR-" + "x".repeat(100)), { headers: { cookie: cookie } });
+    const acctStateLongBody = dsvBody(acctStateLong) || {};
+    const acctStateBlank = await askC("/api/watchlist?account=%20%20",
+      { headers: { cookie: cookie } });
+    const acctStateBlankBody = dsvBody(acctStateBlank) || {};
+    ok("the account filter over HTTP keeps only the markets whose by is that account, an unknown account is an empty list 200 and the text trims to eighty characters",
+      acctStateAddA.status === 200 && acctStateAddB.status === 200 &&
+      acctStateNoteB.status === 200 && acctStateBy.length > 0 &&
+      acctStateOwner.status === 200 && acctStateOwnerBody.ok === true &&
+      acctStateOwnerBody.account === acctStateBy &&
+      acctStateOwnerBody.count === 2 &&
+      (acctStateOwnerBody.watches || []).every(function (one) {
+        return one && one.by === acctStateBy;
+      }) &&
+      acctStateNobody.status === 200 && acctStateNobodyBody.ok === true &&
+      acctStateNobodyBody.account === "USR-NOBODY" &&
+      acctStateNobodyBody.count === 0 &&
+      (acctStateNobodyBody.watches || []).length === 0 &&
+      acctStateLong.status === 200 && acctStateLongBody.ok === true &&
+      String(acctStateLongBody.account || "").length === 80 &&
+      acctStateLongBody.count === 0 &&
+      acctStateBlank.status === 200 && acctStateBlankBody.ok === true &&
+      acctStateBlankBody.account === "" && acctStateBlankBody.count === 2,
+      JSON.stringify([acctStateOwnerBody.account, acctStateOwnerBody.count,
+        acctStateNobodyBody.count,
+        String(acctStateLongBody.account || "").length]).slice(0, 200));
+    const acctStateCountry = await askC("/api/watchlist?account=" +
+      encodeURIComponent(acctStateBy) + "&country=DE", { headers: { cookie: cookie } });
+    const acctStateCountryBody = dsvBody(acctStateCountry) || {};
+    const acctStateQ = await askC("/api/watchlist?account=" +
+      encodeURIComponent(acctStateBy) + "&country=FR&q=pistachio",
+      { headers: { cookie: cookie } });
+    const acctStateQBody = dsvBody(acctStateQ) || {};
+    const acctStatePath = await askC("/api/watchlist?account=" +
+      encodeURIComponent(acctStateBy) + "&sort=path", { headers: { cookie: cookie } });
+    const acctStatePathBody = dsvBody(acctStatePath) || {};
+    const acctStateCsv = await askC("/api/watchlist?format=csv&account=" +
+      encodeURIComponent(acctStateBy) + "&country=DE", { headers: { cookie: cookie } });
+    const acctStateCsvNone = await askC("/api/watchlist?format=csv&account=USR-NOBODY",
+      { headers: { cookie: cookie } });
+    ok("the account filter works with the country, search and sort parameters over HTTP and the CSV carries only the filtered rows",
+      acctStateCountry.status === 200 && acctStateCountryBody.ok === true &&
+      acctStateCountryBody.account === acctStateBy &&
+      acctStateCountryBody.country === "DE" &&
+      acctStateCountryBody.count === 1 &&
+      (acctStateCountryBody.watches || []).length === 1 &&
+      acctStateCountryBody.watches[0].country === "DE" &&
+      acctStateCountryBody.watches[0].path === "import" &&
+      acctStateQ.status === 200 && acctStateQBody.ok === true &&
+      acctStateQBody.account === acctStateBy &&
+      acctStateQBody.country === "FR" && acctStateQBody.q === "pistachio" &&
+      acctStateQBody.count === 1 &&
+      (acctStateQBody.watches || [])[0].path === "export" &&
+      acctStatePath.status === 200 && acctStatePathBody.ok === true &&
+      acctStatePathBody.sort === "path" &&
+      (acctStatePathBody.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",") === "FR/export,DE/import" &&
+      acctStateCsv.status === 200 &&
+      String(acctStateCsv.headers.get("x-irx-rows") || "") === "1" &&
+      acctStateCsv.text.indexOf("DE,import") >= 0 &&
+      acctStateCsv.text.indexOf("FR,export") === -1 &&
+      acctStateCsvNone.status === 200 &&
+      String(acctStateCsvNone.headers.get("x-irx-rows") || "") === "0",
+      JSON.stringify([acctStateCountryBody.count, acctStateQBody.count,
+        acctStatePathBody.sort,
+        String(acctStateCsv.headers.get("x-irx-rows") || "")]).slice(0, 200));
+    const acctStateClean = await askC("/api/watchlist", { method: "POST",
+      headers: acctStateHeaders,
+      body: JSON.stringify({ action: "clear", accountId: acctStateBy,
+        reason: "the account filter check is done" }) });
+    const acctStateCleanBody = dsvBody(acctStateClean) || {};
+    const acctStateEmpty = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const acctStateEmptyBody = dsvBody(acctStateEmpty) || {};
+    ok("after the account filter check the two markets are off and the watch list is empty",
+      acctStateClean.status === 200 && acctStateCleanBody.ok === true &&
+      acctStateCleanBody.removed === 2 &&
+      acctStateEmpty.status === 200 && acctStateEmptyBody.ok === true &&
+      acctStateEmptyBody.count === 0,
+      JSON.stringify([acctStateClean.status, acctStateCleanBody.removed,
+        acctStateEmptyBody.count]).slice(0, 160));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

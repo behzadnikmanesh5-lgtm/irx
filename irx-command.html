@@ -1378,6 +1378,7 @@
     wlAccount: "Account id (whose markets are taken off)",
     wlClear: "Take this account's markets off",
     wlReplace: "Replace",
+    wlAccountFilter: "Account filter (whose markets)",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1539,6 +1540,7 @@
     wlAccount: "شناسهٔ حساب (بازارهای همین حساب)",
     wlClear: "برداشتن بازارهای این حساب",
     wlReplace: "جایگزینی",
+    wlAccountFilter: "صافی حساب (بازارهای همین حساب)",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7879,6 +7881,7 @@
       "<form id='wlFilterForm' class='calcgrid'>" +
       roomField("wlFilterCountryIn", "wlCountry", " placeholder='DE'") +
       roomField("wlSearchIn", "wlSearch", " placeholder='note, DE, import'") +
+      roomField("wlAccountFilterIn", "wlAccountFilter", " placeholder='USR-…'") +
       "<label class='field'><span>" + esc(t("wlSort")) + "</span><select id='wlSortIn'>" +
       ["country", "path", "new", "old"].map(function (one) {
         var key = { country: "wlSortCountry", path: "wlSortPath",
@@ -9010,15 +9013,20 @@
       event.preventDefault();
       var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();
       var wlFilterQ = String(ledgerValue("wlSearchIn") || "").trim();
+      var wlFilterAccount = String(ledgerValue("wlAccountFilterIn") || "").trim();
       var wlFilterSort = String(ledgerValue("wlSortIn") || "").trim();
       var wlFilterUrl = "/api/watchlist" + (wlFilterCountry
         ? "?country=" + encodeURIComponent(wlFilterCountry) : "");
       if (wlFilterQ) {
-        wlFilterUrl += (wlFilterCountry ? "&" : "?") + "q=" +
+        wlFilterUrl += (wlFilterUrl.indexOf("?") >= 0 ? "&" : "?") + "q=" +
           encodeURIComponent(wlFilterQ);
       }
+      if (wlFilterAccount) {
+        wlFilterUrl += (wlFilterUrl.indexOf("?") >= 0 ? "&" : "?") + "account=" +
+          encodeURIComponent(wlFilterAccount);
+      }
       if (wlFilterSort) {
-        wlFilterUrl += (wlFilterCountry || wlFilterQ ? "&" : "?") + "sort=" +
+        wlFilterUrl += (wlFilterUrl.indexOf("?") >= 0 ? "&" : "?") + "sort=" +
           encodeURIComponent(wlFilterSort);
       }
       roomLoad("watchlist", wlFilterUrl);

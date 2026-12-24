@@ -2550,6 +2550,140 @@ async function roomsScenario(page, viewport) {
     wlRepEnd === true && wlRepEndShape && wlRepEndShape.err === "" &&
     wlRepEndShape.width <= wlRepEndShape.inner + 1,
     JSON.stringify([wlRepShape, wlRepApi, wlRepClean]).slice(0, 240));
+  /* the account filter of the watch list: the account box beside the search
+     asks the server for its account with the other filters and the order the
+     page holds; only the markets whose by is that account come back, an
+     account with no market is an empty list with the page's own empty text,
+     clearing the account returns every market, the account works with the
+     search and the CSV of the same view is built from the same rows, the
+     answer carries account, there is no error and no overflow, and the owner
+     takes the markets off. Each viewport filters its own markets. */
+  const wlAcctA = viewport.name === "phone" ? "DE" : "IT";
+  const wlAcctB = viewport.name === "phone" ? "FR" : "ES";
+  const wlAcctReady = await page.waitFor(
+    "document.getElementById('wlAccountFilterIn') !== null", 8000);
+  const wlAcctSeed = await page.ev("(async function(){var pairs=[" +
+    "{country:" + JSON.stringify(wlAcctA) + ",path:'import'}," +
+    "{country:" + JSON.stringify(wlAcctB) + ",path:'export'}];var out=[];" +
+    "for(var i=0;i<pairs.length;i++){var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'add',country:pairs[i].country,path:pairs[i].path})});" +
+    "var d=await r.json();out.push({status:r.status," +
+    "id:String((d&&d.watch&&d.watch.id)||'')});}return out;})()");
+  if (wlAcctReady) await page.click("[data-room-act='wl-load']");
+  const wlAcctTwo = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelectorAll('table tbody tr').length===2;})()", 8000);
+  const wlAcctByRead = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];return {status:r.status,count:Number((d&&d.count)||0)," +
+    "by:String((rows[0]&&rows[0].by)||'')};})()");
+  const wlAcctBy = String((wlAcctByRead && wlAcctByRead.by) || "");
+  if (wlAcctReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: "", wlAccountFilterIn: wlAcctBy,
+      wlSortIn: "country" });
+  const wlAcctShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==2)return false;" +
+    "var cs=[].map.call(trs,function(tr){var b=tr.querySelector('td b');" +
+    "return b?String(b.textContent||''):'';});" +
+    "return cs.indexOf(" + JSON.stringify(wlAcctA) + ")>=0 && " +
+    "cs.indexOf(" + JSON.stringify(wlAcctB) + ")>=0;})()", 8000);
+  const wlAcctShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlAcctApi = await page.ev("(async function(){var r=await fetch('/api/watchlist?account='+" +
+    "encodeURIComponent(" + JSON.stringify(wlAcctBy) + "),{headers:{'Accept':'application/json'}});" +
+    "var d=await r.json();return {status:r.status,account:String((d&&d.account)||'')," +
+    "count:Number((d&&d.count)||0)};})()");
+  if (wlAcctReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: "", wlAccountFilterIn: "USR-NOBODY",
+      wlSortIn: "country" });
+  const wlAcctNone = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlAcctNoneShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlAcctNoneApi = await page.ev("(async function(){var r=await fetch('/api/watchlist?account=USR-NOBODY'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,account:String((d&&d.account)||''),count:Number((d&&d.count)||0)};})()");
+  if (wlAcctReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: "", wlAccountFilterIn: "", wlSortIn: "country" });
+  const wlAcctCleared = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelectorAll('table tbody tr').length===2;})()", 8000);
+  ok(label + ": the account filter beside the search asks the server for that account's markets, an unknown account is an empty list and clearing returns every market",
+    wlAcctReady && wlAcctSeed && wlAcctSeed.length === 2 &&
+    wlAcctSeed.every(function (one) {
+      return one && one.status === 200 && one.id.indexOf("WCH-") === 0;
+    }) &&
+    wlAcctTwo === true && wlAcctByRead && wlAcctByRead.status === 200 &&
+    wlAcctByRead.count === 2 && wlAcctBy.length > 0 &&
+    wlAcctShown === true && wlAcctShape && wlAcctShape.err === "" &&
+    wlAcctShape.rows === 2 &&
+    wlAcctShape.width <= wlAcctShape.inner + 1 &&
+    wlAcctApi && wlAcctApi.status === 200 &&
+    wlAcctApi.account === wlAcctBy && wlAcctApi.count === 2 &&
+    wlAcctNone === true && wlAcctNoneShape && wlAcctNoneShape.err === "" &&
+    wlAcctNoneShape.width <= wlAcctNoneShape.inner + 1 &&
+    wlAcctNoneApi && wlAcctNoneApi.status === 200 &&
+    wlAcctNoneApi.account === "USR-NOBODY" && wlAcctNoneApi.count === 0 &&
+    wlAcctCleared === true,
+    JSON.stringify([wlAcctShape, wlAcctApi, wlAcctNoneApi]).slice(0, 240));
+  if (wlAcctReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: "export", wlAccountFilterIn: wlAcctBy,
+      wlSortIn: "path" });
+  const wlAcctCombined = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==1)return false;" +
+    "var b=trs[0].querySelector('td b');return b && String(b.textContent||'')===" +
+    JSON.stringify(wlAcctB) + ";})()", 8000);
+  const wlAcctCombinedShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlAcctCombinedApi = await page.ev("(async function(){var r=await fetch('/api/watchlist?account='+" +
+    "encodeURIComponent(" + JSON.stringify(wlAcctBy) + ")+'&q=export'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,account:String((d&&d.account)||'')," +
+    "q:String((d&&d.q)||''),count:Number((d&&d.count)||0)," +
+    "countries:((d&&d.watches)||[]).map(function(x){return String((x&&x.country)||'');}).join(',')};})()");
+  const wlAcctCsv = await page.ev("(async function(){var r=await fetch('/api/watchlist?format=csv&account='+" +
+    "encodeURIComponent(" + JSON.stringify(wlAcctBy) + ")+'&q=export'," +
+    "{headers:{'Accept':'application/json'}});var t=await r.text();" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "has:t.indexOf(" + JSON.stringify(wlAcctB + ",export") + ")>=0," +
+    "other:t.indexOf(" + JSON.stringify(wlAcctA + ",import") + ")>=0};})()");
+  const wlAcctClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];for(var i=0;i<rows.length;i++){" +
+    "await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the account filter check is done'})});}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();return {status:r2.status,count:Number((d2&&d2.count)||0)};})()");
+  if (wlAcctReady) await page.click("[data-room-act='wl-load']");
+  const wlAcctEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlAcctEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the account filter works with the search and the order, the CSV of the view carries only its rows, and the owner takes the markets off",
+    wlAcctCombined === true && wlAcctCombinedShape &&
+    wlAcctCombinedShape.err === "" && wlAcctCombinedShape.rows === 1 &&
+    wlAcctCombinedShape.width <= wlAcctCombinedShape.inner + 1 &&
+    wlAcctCombinedApi && wlAcctCombinedApi.status === 200 &&
+    wlAcctCombinedApi.account === wlAcctBy &&
+    wlAcctCombinedApi.q === "export" && wlAcctCombinedApi.count === 1 &&
+    wlAcctCombinedApi.countries === wlAcctB &&
+    wlAcctCsv && wlAcctCsv.status === 200 && wlAcctCsv.rows === "1" &&
+    wlAcctCsv.has === true && wlAcctCsv.other === false &&
+    wlAcctClean && wlAcctClean.status === 200 && wlAcctClean.count === 0 &&
+    wlAcctEnd === true && wlAcctEndShape && wlAcctEndShape.err === "" &&
+    wlAcctEndShape.width <= wlAcctEndShape.inner + 1,
+    JSON.stringify([wlAcctCombinedShape, wlAcctCombinedApi,
+      wlAcctCsv, wlAcctClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,
