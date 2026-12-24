@@ -3545,7 +3545,7 @@ async function roomsScenario(page, viewport) {
     ";var next=" + JSON.stringify(wlDailyNextDay) +
     ";var by=" + JSON.stringify(wlDailyAccount) +
     ";var caseId=" + JSON.stringify(wlDailyCase) + ";" +
-    "var g=await fetch('/api/watch-daily?day='+encodeURIComponent(day)+'&account='+encodeURIComponent(by)+'&from='+day+'&to='+day)," +
+    "var g=await fetch('/api/watch-daily?day='+encodeURIComponent(day)+'&account='+encodeURIComponent(by)+'&from='+day+'&to='+day," +
     "{headers:{'Accept':'application/json'}});var gd=await g.json();var text=JSON.stringify(gd);" +
     "var badFrom=await fetch('/api/watch-daily?day='+encodeURIComponent(day)+'&from=2026-02-30'," +
     "{headers:{'Accept':'application/json'}});var badFromBody=await badFrom.json();" +
