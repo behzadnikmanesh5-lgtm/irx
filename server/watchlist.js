@@ -49,7 +49,9 @@
      it;
    - an account keeps at most fifty watched markets: adding one more is 409
      with a written error, an import that would go over the cap imports
-     nothing, and taking a market off frees a place;
+     nothing, and taking a market off frees a place; the list answer gives
+     each signed-in account its own cap — the limit, the count it holds and
+     the places left (never below zero) — counted by the same rule as the 409;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -545,7 +547,12 @@ async function importText(input, who, sources) {
    and then the trade path, `sort=path` is the trade path and then the
    country, `sort=new` is newest first and `sort=old` oldest first; any
    other value is 400 naming the four. The order is applied after the gaps
-   and country filters on the rows they return. */
+   and country filters on the rows they return.
+
+   The answer also carries the signed-in account's own cap (`cap`): the
+   limit of fifty, how many markets of that account (`by`) are on the list
+   and how many places are left, never below zero — counted by the same
+   rule and the same constant as the 409 of an add over the cap. */
 function orderOf(sort) {
   if (sort === "new") {
     return function (left, right) {
@@ -613,7 +620,7 @@ async function list(input, who, sources) {
   }
   kept.sort(order);
   return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
-    sort: sort, watches: kept, note: NOTE };
+    sort: sort, cap: capOf(all, actor.id), watches: kept, note: NOTE };
 }
 
 /* The watched markets one account holds: the markets that account put on the
@@ -623,6 +630,15 @@ function countOf(all, accountId) {
   return (Array.isArray(all) ? all : []).filter(function (one) {
     return one && (text(one.by, 80) || "owner") === who;
   }).length;
+}
+
+/* The cap of one account as the list answer gives it: the limit of fifty,
+   the markets that account holds on the list and the places left, never
+   below zero — the same count and constant the 409 of an add obeys. */
+function capOf(all, accountId) {
+  const used = countOf(all, accountId);
+  return { limit: ACCOUNT_CAP, used: used,
+    left: Math.max(0, ACCOUNT_CAP - used) };
 }
 
 /* The refusal of the cap: an account keeps at most fifty watched markets on
@@ -845,6 +861,7 @@ module.exports = {
   SORTS: SORTS,
   KEEP: KEEP,
   ACCOUNT_CAP: ACCOUNT_CAP,
+  capOf: capOf,
   REASON_MIN: REASON_MIN,
   HISTORY: HISTORY,
   NOTE_MAX: NOTE_MAX,

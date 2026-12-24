@@ -2109,6 +2109,138 @@ async function roomsScenario(page, viewport) {
     wlSortEndShape && wlSortEndShape.err === "" &&
     wlSortEndShape.width <= wlSortEndShape.inner + 1,
     JSON.stringify([wlSortClean, wlSortEndShape]).slice(0, 200));
+  /* the cap of the signed-in account in the watch panel: the header shows the
+     use of the cap as used of fifty beside the title from the server's
+     answer, the count follows an add made from the form, an import becomes
+     visible when the list is read again, and the owner takes the markets off;
+     no error and no overflow at any step. Each viewport keeps its own markets. */
+  const wlCapA = viewport.name === "phone" ? "DE" : "IT";
+  const wlCapB = viewport.name === "phone" ? "FR" : "ES";
+  const wlCapC = viewport.name === "phone" ? "AE" : "OM";
+  const wlCapButton = await page.waitFor(
+    "document.querySelector(\"[data-room-act='wl-load']\") !== null", 8000);
+  if (wlCapButton) await page.click("[data-room-act='wl-load']");
+  const wlCapZero = await page.waitFor("(function(){var c=document.getElementById('wlCap');" +
+    "return c && String(c.textContent||'').indexOf('Watch cap')>=0 && " +
+    "String(c.textContent||'').indexOf('0 of 50')>=0;})()", 8000);
+  const wlCapShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;var panel=out?out.closest('section.panel'):null;" +
+    "var head=panel?panel.querySelector('.head'):null;var c=head?head.querySelector('#wlCap'):null;" +
+    "var h2=head?head.querySelector('h2'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "text:String(c?c.textContent:''),near:Boolean(h2&&c&&h2.nextElementSibling===c)," +
+    "h2:String(h2?h2.textContent:'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlCapApiZero = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();var c=d&&d.cap?d.cap:{};" +
+    "return {status:r.status,limit:Number(c.limit),used:Number(c.used),left:Number(c.left)," +
+    "count:Number((d&&d.count)||0)};})()");
+  ok(label + ": the watch panel shows the use of the cap beside its title as used of fifty from the server's answer",
+    wlCapButton && wlCapZero === true && wlCapShape && wlCapShape.err === "" &&
+    wlCapShape.near === true &&
+    wlCapShape.h2.indexOf("Local market watch list") >= 0 &&
+    wlCapShape.text.indexOf("Watch cap") >= 0 &&
+    wlCapShape.text.indexOf("0 of 50") >= 0 &&
+    wlCapShape.width <= wlCapShape.inner + 1 &&
+    wlCapApiZero && wlCapApiZero.status === 200 &&
+    wlCapApiZero.limit === 50 && wlCapApiZero.used === 0 &&
+    wlCapApiZero.left === 50 && wlCapApiZero.count === 0,
+    JSON.stringify([wlCapShape, wlCapApiZero]).slice(0, 240));
+  if (wlCapButton) await page.fillAndSubmit("#wlForm",
+    { wlCountryIn: wlCapA, wlPathIn: "import" });
+  const wlCapOne = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelectorAll('table tbody tr').length===1 && c && " +
+    "String(c.textContent||'').indexOf('1 of 50')>=0;})()", 8000);
+  if (wlCapButton) await page.fillAndSubmit("#wlForm",
+    { wlCountryIn: wlCapB, wlPathIn: "export" });
+  const wlCapTwo = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelectorAll('table tbody tr').length===2 && c && " +
+    "String(c.textContent||'').indexOf('2 of 50')>=0;})()", 8000);
+  const wlCapAddShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;var c=document.getElementById('wlCap');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "text:String(c?c.textContent:'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlCapApiTwo = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();var c=d&&d.cap?d.cap:{};" +
+    "return {status:r.status,limit:Number(c.limit),used:Number(c.used),left:Number(c.left)," +
+    "count:Number((d&&d.count)||0)};})()");
+  ok(label + ": the cap beside the title follows an add made from the form — one of fifty, then two of fifty",
+    wlCapButton && wlCapOne === true && wlCapTwo === true &&
+    wlCapAddShape && wlCapAddShape.err === "" && wlCapAddShape.rows === 2 &&
+    wlCapAddShape.text.indexOf("2 of 50") >= 0 &&
+    wlCapAddShape.width <= wlCapAddShape.inner + 1 &&
+    wlCapApiTwo && wlCapApiTwo.status === 200 && wlCapApiTwo.limit === 50 &&
+    wlCapApiTwo.used === 2 && wlCapApiTwo.left === 48 &&
+    wlCapApiTwo.count === 2 &&
+    wlCapApiTwo.used + wlCapApiTwo.left === wlCapApiTwo.limit,
+    JSON.stringify([wlCapAddShape, wlCapApiTwo]).slice(0, 240));
+  await page.setValue("#wlReasonIn", "the cap check takes one off");
+  const wlCapRemoveButton = await page.waitFor(
+    "document.querySelector(\"[data-room-act^='wl-remove|']\") !== null", 8000);
+  if (wlCapRemoveButton) await page.click("[data-room-act^='wl-remove|']");
+  const wlCapOneAgain = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelectorAll('table tbody tr').length===1 && c && " +
+    "String(c.textContent||'').indexOf('1 of 50')>=0;})()", 8000);
+  const wlCapImportBody = JSON.stringify({ action: "import",
+    text: "country,path\n" + wlCapC + ",import\n" });
+  const wlCapImport = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify(" + wlCapImportBody + ")});" +
+    "var d=await r.json();return {status:r.status,ok:Boolean(d&&d.ok)," +
+    "added:Number((d&&d.added)||0)};})()");
+  if (wlCapButton) await page.click("[data-room-act='wl-load']");
+  const wlCapAfterImport = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelectorAll('table tbody tr').length===2 && c && " +
+    "String(c.textContent||'').indexOf('2 of 50')>=0;})()", 8000);
+  const wlCapApiImport = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();var c=d&&d.cap?d.cap:{};" +
+    "return {status:r.status,limit:Number(c.limit),used:Number(c.used),left:Number(c.left)," +
+    "count:Number((d&&d.count)||0)};})()");
+  const wlCapAfterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var c=document.getElementById('wlCap');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "text:String(c?c.textContent:'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlCapClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];for(var i=0;i<rows.length;i++){" +
+    "await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the cap check is done'})});}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();var c2=d2&&d2.cap?d2.cap:{};" +
+    "return {status:r2.status,count:Number((d2&&d2.count)||0)," +
+    "used:Number(c2.used||0),left:Number(c2.left||0)};})()");
+  if (wlCapButton) await page.click("[data-room-act='wl-load']");
+  const wlCapEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var c=document.getElementById('wlCap');" +
+    "return out && out.querySelector('.empty')!==null && c && " +
+    "String(c.textContent||'').indexOf('0 of 50')>=0;})()", 8000);
+  const wlCapEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the cap beside the title follows a removal and an import, and the owner takes the markets off back to zero of fifty",
+    wlCapRemoveButton && wlCapOneAgain === true &&
+    wlCapImport && wlCapImport.status === 200 && wlCapImport.ok === true &&
+    wlCapImport.added === 1 && wlCapAfterImport === true &&
+    wlCapApiImport && wlCapApiImport.status === 200 &&
+    wlCapApiImport.used === 2 && wlCapApiImport.left === 48 &&
+    wlCapApiImport.count === 2 &&
+    wlCapAfterShape && wlCapAfterShape.err === "" &&
+    wlCapAfterShape.text.indexOf("2 of 50") >= 0 &&
+    wlCapAfterShape.width <= wlCapAfterShape.inner + 1 &&
+    wlCapClean && wlCapClean.status === 200 && wlCapClean.count === 0 &&
+    wlCapClean.used === 0 && wlCapClean.left === 50 &&
+    wlCapEnd === true && wlCapEndShape && wlCapEndShape.err === "" &&
+    wlCapEndShape.width <= wlCapEndShape.inner + 1,
+    JSON.stringify([wlCapAfterShape, wlCapApiImport, wlCapClean,
+      wlCapEndShape]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

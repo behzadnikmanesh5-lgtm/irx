@@ -2268,6 +2268,80 @@ async function collectionLedgerTest() {
       sortAfterBody.watches[0].path === "import",
       sortAfter.text.slice(0, 200));
 
+    /* ---- the cap of the signed-in account in the watch list answer over
+       HTTP: the list gives the limit of fifty, the count of that account's
+       markets (by) and the places left, counted by the same rule and the
+       same constant as the 409 of an add over the cap, after an add, an
+       import and a removal, and a filtered list keeps the whole count ---- */
+    const capStateOf = function (one) {
+      const body = dsvBody(one) || {};
+      const cap = body.cap || {};
+      return { status: one.status, ok: body.ok === true,
+        limit: Number(cap.limit), used: Number(cap.used), left: Number(cap.left),
+        keys: Object.keys(cap).sort().join(","), count: Number(body.count || 0) };
+    };
+    const capStateOwner = capStateOf(await askC("/api/watchlist",
+      { headers: { cookie: cookie } }));
+    const capStateSales = capStateOf(await askC("/api/watchlist",
+      { headers: { cookie: salesCookie } }));
+    ok("the watch list answer gives the signed-in account its own cap — fifty, used and left — and another account counts its own markets",
+      capStateOwner.status === 200 && capStateOwner.ok === true &&
+      capStateOwner.limit === 50 && capStateOwner.used === 1 &&
+      capStateOwner.left === 49 && capStateOwner.keys === "left,limit,used" &&
+      capStateOwner.count === 1 &&
+      capStateSales.status === 200 && capStateSales.ok === true &&
+      capStateSales.limit === 50 && capStateSales.used === 0 &&
+      capStateSales.left === 50 && capStateSales.count === 1,
+      JSON.stringify([capStateOwner, capStateSales]).slice(0, 240));
+    const capStateHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.95" });
+    const capStateAdd = await askC("/api/watchlist", { method: "POST",
+      headers: capStateHeaders,
+      body: JSON.stringify({ action: "add", country: "FR", path: "import" }) });
+    const capStateAddBody = dsvBody(capStateAdd) || {};
+    const capStateAddId = String((capStateAddBody.watch && capStateAddBody.watch.id) || "");
+    const capStateAfterAdd = capStateOf(await askC("/api/watchlist",
+      { headers: { cookie: cookie } }));
+    const capStateImport = await askC("/api/watchlist", { method: "POST",
+      headers: capStateHeaders,
+      body: JSON.stringify({ action: "import", text: "country,path\nAE,export\n" }) });
+    const capStateImportBody = dsvBody(capStateImport) || {};
+    const capStateImportId = String((capStateImportBody.ids || [])[0] || "");
+    const capStateAfterImport = capStateOf(await askC("/api/watchlist",
+      { headers: { cookie: cookie } }));
+    const capStateFiltered = capStateOf(await askC("/api/watchlist?country=DE&sort=path",
+      { headers: { cookie: cookie } }));
+    ok("an add and an import raise the used count of the account and lower the places left, and a filtered list keeps the whole count",
+      capStateAdd.status === 200 && capStateAddBody.ok === true &&
+      capStateAfterAdd.used === 2 && capStateAfterAdd.left === 48 &&
+      capStateImport.status === 200 && capStateImportBody.ok === true &&
+      capStateImportBody.added === 1 &&
+      capStateAfterImport.used === 3 && capStateAfterImport.left === 47 &&
+      capStateAfterImport.count === 3 &&
+      capStateAfterImport.used + capStateAfterImport.left ===
+        capStateAfterImport.limit &&
+      capStateFiltered.status === 200 && capStateFiltered.ok === true &&
+      capStateFiltered.count === 1 && capStateFiltered.used === 3 &&
+      capStateFiltered.left === 47,
+      JSON.stringify([capStateAfterAdd, capStateAfterImport,
+        capStateFiltered]).slice(0, 240));
+    const capStateDown = await askC("/api/watchlist", { method: "POST",
+      headers: capStateHeaders,
+      body: JSON.stringify({ action: "remove", id: capStateAddId,
+        reason: "the cap check is done" }) });
+    const capStateDownTwo = await askC("/api/watchlist", { method: "POST",
+      headers: capStateHeaders,
+      body: JSON.stringify({ action: "remove", id: capStateImportId,
+        reason: "the cap check is done" }) });
+    const capStateAfterRemove = capStateOf(await askC("/api/watchlist?sort=old",
+      { headers: { cookie: cookie } }));
+    ok("taking the markets off lowers the used count and frees the places, back to the one market at the start",
+      capStateDown.status === 200 && capStateDownTwo.status === 200 &&
+      capStateAfterRemove.status === 200 && capStateAfterRemove.ok === true &&
+      capStateAfterRemove.count === 1 && capStateAfterRemove.used === 1 &&
+      capStateAfterRemove.left === 49 && capStateAfterRemove.limit === 50,
+      JSON.stringify(capStateAfterRemove).slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

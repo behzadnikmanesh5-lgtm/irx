@@ -13679,6 +13679,122 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 100: the cap of the signed-in account in the watch list answer —
+   the list gives the limit of fifty, the markets that account holds on the
+   list (by) and the places left never below zero, counted by the same rule
+   and constant as the 409 of an add over the cap; the page shows the use of
+   the cap beside the title as used of fifty ---- */
+(async function () {
+  let stage = "the cap of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlOther = { role: "owner", id: "USR-OTHER" };
+    const wlSales = { role: "sales", id: "USR-SALES" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    ok("the cap of the signed-in account comes from the server by the same rule as the 409 and the page shows the use of the cap beside the title",
+      wl.ACCOUNT_CAP === 50 && typeof wl.capOf === "function" &&
+      wlMod.indexOf("function capOf(") > 0 &&
+      wlMod.indexOf("left: Math.max(0, ACCOUNT_CAP - used)") > 0 &&
+      wlMod.indexOf("cap: capOf(all, actor.id)") > 0 &&
+      wlPage.indexOf("id='wlCap'") > 0 &&
+      wlPage.indexOf("d.cap.used") > 0 &&
+      wlPage.indexOf("wlCap:") > 0 && wlPage.indexOf("wlCapOf:") > 0,
+      JSON.stringify([wl.ACCOUNT_CAP, typeof wl.capOf]).slice(0, 200));
+
+    stage = "the counts";
+    const wlEmptyCap = await wl.list({}, wlOwner, wlSources);
+    await wl.add({ country: "DE", path: "import" }, wlOwner, wlSources);
+    await wl.add({ country: "DE", path: "export" }, wlOwner, wlSources);
+    await wl.add({ country: "FR", path: "import" }, wlOther, wlSources);
+    const wlOwnerCap = await wl.list({}, wlOwner, wlSources);
+    const wlOtherCap = await wl.list({}, wlOther, wlSources);
+    const wlSalesCap = await wl.list({}, wlSales, wlSources);
+    ok("the list answer gives the signed-in account its own cap — the limit of fifty, the count by and the places left — and another account's markets do not count",
+      wlEmptyCap.ok === true && wlEmptyCap.cap &&
+      wlEmptyCap.cap.limit === 50 && wlEmptyCap.cap.used === 0 &&
+      wlEmptyCap.cap.left === 50 &&
+      wlOwnerCap.ok === true && wlOwnerCap.cap.limit === 50 &&
+      wlOwnerCap.cap.used === 2 && wlOwnerCap.cap.left === 48 &&
+      Object.keys(wlOwnerCap.cap).length === 3 &&
+      wlOtherCap.ok === true && wlOtherCap.cap.limit === 50 &&
+      wlOtherCap.cap.used === 1 && wlOtherCap.cap.left === 49 &&
+      wlSalesCap.ok === true && wlSalesCap.cap.limit === 50 &&
+      wlSalesCap.cap.used === 0 && wlSalesCap.cap.left === 50,
+      JSON.stringify([wlOwnerCap.cap, wlOtherCap.cap, wlSalesCap.cap]).slice(0, 240));
+
+    stage = "the filtered cap and the floor";
+    const wlFilteredCap = await wl.list({ country: "DE" }, wlOwner, wlSources);
+    const wlFilteredOther = await wl.list({ country: "FR" }, wlOwner, wlSources);
+    const wlFakeAll = [];
+    for (let wlI = 0; wlI < 53; wlI += 1) {
+      wlFakeAll.push({ id: "WCH-F" + wlI, by: wlI < 52 ? "USR-OWNER" : "USR-OTHER" });
+    }
+    const wlFloor = wl.capOf(wlFakeAll, "USR-OWNER");
+    const wlFloorOther = wl.capOf(wlFakeAll, "USR-OTHER");
+    ok("the cap of a filtered list is still the account's whole count and the places left are never below zero",
+      wlFilteredCap.ok === true && wlFilteredCap.count === 2 &&
+      wlFilteredCap.cap.used === 2 && wlFilteredCap.cap.left === 48 &&
+      wlFilteredOther.ok === true && wlFilteredOther.count === 1 &&
+      wlFilteredOther.cap.used === 2 && wlFilteredOther.cap.left === 48 &&
+      wlFloor.limit === 50 && wlFloor.used === 52 && wlFloor.left === 0 &&
+      wlFloorOther.limit === 50 && wlFloorOther.used === 1 &&
+      wlFloorOther.left === 49,
+      JSON.stringify([wlFilteredCap.count, wlFilteredCap.cap,
+        wlFloor]).slice(0, 240));
+
+    stage = "the updates";
+    const wlOwnerRow = ((await wl.every()).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0]) || {};
+    const wlRemoved = await wl.remove({ id: wlOwnerRow.id,
+      reason: "the cap check frees a place" }, wlOwner);
+    const wlAfterRemove = await wl.list({}, wlOwner, wlSources);
+    const wlImported = await wl.importText(
+      { text: "country,path\nAE,export\n" }, wlOwner, wlSources);
+    const wlAfterImport = await wl.list({}, wlOwner, wlSources);
+    const wlImportExisting = await wl.importText(
+      { text: "AE,export" }, wlOwner, wlSources);
+    const wlAfterExisting = await wl.list({}, wlOwner, wlSources);
+    ok("the cap in the list answer follows a removal and an import — one off frees a place and an import counts its new markets only",
+      wlRemoved.ok === true && wlAfterRemove.ok === true &&
+      wlAfterRemove.cap.used === 1 && wlAfterRemove.cap.left === 49 &&
+      wlImported.ok === true && wlImported.added === 1 &&
+      wlAfterImport.ok === true &&
+      wlAfterImport.cap.limit === 50 && wlAfterImport.cap.used === 2 &&
+      wlAfterImport.cap.left === 48 &&
+      wlImportExisting.ok === true && wlImportExisting.added === 0 &&
+      wlAfterExisting.cap.used === 2 && wlAfterExisting.cap.left === 48,
+      JSON.stringify([wlAfterRemove.cap, wlAfterImport.cap]).slice(0, 240));
+
+    stage = "the cap at fifty";
+    wl.forget();
+    const wlPaths = ["domestic", "export", "import", "service"];
+    for (let wlJ = 0; wlJ < 50; wlJ += 1) {
+      await wl.add({ country: String.fromCharCode(65 + Math.floor(wlJ / 4)) +
+        String.fromCharCode(65 + (wlJ % 4)), path: wlPaths[wlJ % 4] }, wlOwner, wlSources);
+    }
+    const wlAtFifty = await wl.list({}, wlOwner, wlSources);
+    const wlOver = await wl.add({ country: "ZZ", path: "service" }, wlOwner, wlSources);
+    ok("at the limit the list answer gives fifty used and no place left, the same point where adding one more is 409",
+      wlAtFifty.ok === true && wlAtFifty.cap.limit === 50 &&
+      wlAtFifty.cap.used === 50 && wlAtFifty.cap.left === 0 &&
+      wlOver.ok === false && wlOver.status === 409 && wlOver.cap === true,
+      JSON.stringify([wlAtFifty.cap, wlOver.status]).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the watch cap answer rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

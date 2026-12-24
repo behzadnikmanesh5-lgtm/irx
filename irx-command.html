@@ -1372,6 +1372,8 @@
     wlSortPath: "Trade path and country",
     wlSortNew: "Newest first",
     wlSortOld: "Oldest first",
+    wlCap: "Watch cap",
+    wlCapOf: "of",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1527,6 +1529,8 @@
     wlSortPath: "مسیر تجاری و کشور",
     wlSortNew: "تازه‌ترین اول",
     wlSortOld: "قدیمی‌ترین اول",
+    wlCap: "سقف دیده‌بان",
+    wlCapOf: "از",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7710,6 +7714,13 @@
     }).join(" · ")) + "</small>";
   }
 
+  function wlCap() {
+    var d = ROOM.data.watchlist;
+    if (!d || !d.ok || !d.cap) return "";
+    return "<span id='wlCap' class='mut'>" + esc(t("wlCap")) + ": <b>" +
+      num(d.cap.used) + " " + esc(t("wlCapOf")) + " " + num(d.cap.limit) + "</b></span>";
+  }
+
   function wlOut() {
     var d = ROOM.data.watchlist;
     if (!d || !d.ok) return "";
@@ -7837,7 +7848,7 @@
          written reasons and no identity; a market is taken off only with its
          recorded reason. */
       "<section class='panel'><div class='head'><h2>" + esc(t("wlTitle")) +
-      "</h2>" + roomLoadButton("wl-load", "wlLoad") + "</div>" +
+      "</h2>" + wlCap() + roomLoadButton("wl-load", "wlLoad") + "</div>" +
       "<p class='mut'>" + esc(t("wlHint")) + "</p>" + roomNote("watchlist") +
       "<form id='wlForm' class='calcgrid'>" +
       roomField("wlCountryIn", "wlCountry", " placeholder='IR'") +
