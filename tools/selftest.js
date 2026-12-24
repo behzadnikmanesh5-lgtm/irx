@@ -14996,6 +14996,59 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 109: the removed market archive on the watch panel — GET
+   /api/watch-archive takes the account and the two real days and answers the
+   rows as JSON or the same filter as a CSV file; the watch panel has the form
+   with its read button and its CSV button, the empty line and the server's
+   error, and the page decides no rule of its own ---- */
+(function () {
+  let stage = "the archive panel";
+  try {
+    const waFs = require("fs");
+    const waPath = require("path");
+    const waRead = function (name) {
+      return waFs.readFileSync(waPath.join(__dirname, "..", name), "utf8");
+    };
+    const waPage = waRead("irx-command.html");
+    const waIndex = waRead("server/index.js");
+    const waList = waRead("server/watchlist.js");
+    ok("the watch panel's archive reads /api/watch-archive with the form's account and days, shows the rows and offers the same filter as a CSV file",
+      waIndex.indexOf('pathname === "/api/watch-archive"') > 0 &&
+      waIndex.indexOf("store.watchArchiveRead(") > 0 &&
+      waList.indexOf("async function archiveRead(") > 0 &&
+      waList.indexOf("function archiveCsv(") > 0 &&
+      waPage.indexOf("id='wlArchiveForm'") > 0 &&
+      waPage.indexOf("id='wlArchiveAccountIn'") > 0 &&
+      waPage.indexOf("id='wlArchiveFromIn'") > 0 &&
+      waPage.indexOf("id='wlArchiveToIn'") > 0 &&
+      waPage.indexOf("id='wlArchiveOut'") > 0 &&
+      waPage.indexOf("data-wacsv='1'") > 0 &&
+      waPage.indexOf('roomLoad("watchArchive", wlArchiveUrl("json"))') > 0 &&
+      waPage.indexOf('fetch(wlArchiveUrl("csv")') > 0 &&
+      waPage.indexOf('download("irx-watch-archive.csv"') > 0 &&
+      waPage.indexOf("ROOM.data.watchArchive") > 0 &&
+      (waPage.match(/wlArchiveTitle:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveHint:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveAccount:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveFrom:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveTo:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveLoad:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveCsv:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveCountry:/g) || []).length === 2 &&
+      (waPage.match(/wlArchivePath:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveNote:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveRemoved:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveReason:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveAccountCol:/g) || []).length === 2 &&
+      (waPage.match(/wlArchiveNone:/g) || []).length === 2,
+      JSON.stringify([waPage.indexOf("id='wlArchiveForm'"),
+        waPage.indexOf("data-wacsv='1'"),
+        waPage.indexOf('roomLoad("watchArchive"')]).slice(0, 200));
+  } catch (err) {
+    ok("the archive panel rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

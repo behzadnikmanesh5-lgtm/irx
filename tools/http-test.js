@@ -3179,6 +3179,34 @@ async function collectionLedgerTest() {
       waCsvNone.text.indexOf("country,path,note,removedAt,reason,account") === 0,
       waCsv.text.slice(0, 240));
 
+    const waCombo = await askC("/api/watch-archive?account=" +
+      encodeURIComponent(waAccount) + "&from=" + waToday + "&to=" + waToday,
+      { headers: { cookie: cookie } });
+    const waComboBody = dsvBody(waCombo) || {};
+    const waComboCsv = await askC("/api/watch-archive?format=csv&account=" +
+      encodeURIComponent(waAccount) + "&from=" + waToday + "&to=" + waToday,
+      { headers: { cookie: cookie } });
+    ok("the watch archive combines the account filter with the range of real days over HTTP, and the CSV with the same filters carries only that account's rows",
+      waCombo.status === 200 && waComboBody.ok === true &&
+      waComboBody.account === waAccount &&
+      waComboBody.from === waToday && waComboBody.to === waToday &&
+      waComboBody.count === waAfterBody.count &&
+      waComboBody.count >= 1 &&
+      (waComboBody.rows || []).every(function (one) {
+        return one && one.account === waAccount;
+      }) &&
+      waComboCsv.status === 200 &&
+      String(waComboCsv.headers.get("x-irx-rows") || "") ===
+        String(waComboBody.count) &&
+      waComboCsv.text.indexOf("country,path,note,removedAt,reason,account") === 0 &&
+      waComboCsv.text.split("\n").slice(1).filter(function (line) {
+        return line.length > 0;
+      }).every(function (line) {
+        return line.indexOf("," + waAccount) > 0;
+      }) &&
+      waComboCsv.text.indexOf("the archive check is done") >= 0,
+      JSON.stringify([waComboBody.count, waComboCsv.headers.get("x-irx-rows")]).slice(0, 160));
+
     /* ---- importing the watch list with the optional note column over HTTP:
        a line is country,path or country,path,note; a note follows the owner's
        rules (trimmed to three hundred characters, no @, no REQ-…) and a bad

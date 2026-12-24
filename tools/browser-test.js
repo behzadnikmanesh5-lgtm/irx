@@ -2787,6 +2787,165 @@ async function roomsScenario(page, viewport) {
     wlDigestShape.width <= wlDigestShape.inner + 1 &&
     wlDigestClean && wlDigestClean.status === 200 && wlDigestClean.count === 0,
     JSON.stringify([wlDigestSetup, wlDigestShape, wlDigestClean]).slice(0, 240));
+  /* the removed markets archive on the watch panel: the setup adds a watched
+     market with a note and takes it off with a reason; the panel's form reads
+     GET /api/watch-archive with the account and the two days and shows the
+     row with country, path, note, removal time, reason and account; an
+     account with no rows shows the empty line; the CSV button asks the same
+     filter with format=csv; an invalid day shows the server's line and no
+     overflow. Each viewport uses its own country. */
+  const wlArchiveCountry = viewport.name === "phone" ? "PL" : "AT";
+  const wlArchiveDay = new Date().toISOString().slice(0, 10);
+  const wlArchiveNote = "archive panel note";
+  const wlArchiveReason = "the archive panel check";
+  const wlArchiveReady = await page.waitFor(
+    "document.getElementById('wlArchiveForm') !== null && " +
+    "document.getElementById('wlArchiveAccountIn') !== null && " +
+    "document.getElementById('wlArchiveFromIn') !== null && " +
+    "document.getElementById('wlArchiveToIn') !== null && " +
+    "document.getElementById('wlArchiveOut') !== null && " +
+    "document.querySelector(\"[data-wacsv]\") !== null", 8000);
+  const wlArchiveSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlArchiveCountry) + ";var day=" + JSON.stringify(wlArchiveDay) +
+    ";var note=" + JSON.stringify(wlArchiveNote) +
+    ";var reason=" + JSON.stringify(wlArchiveReason) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'service'})});" +
+    "var ad=await a.json();var id=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var by=String((ad&&ad.watch&&ad.watch.by)||'');" +
+    "var n=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:id,note:note})});" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'remove',id:id,reason:reason})});" +
+    "var g=await fetch('/api/watch-archive?account='+encodeURIComponent(by)+" +
+    "'&from='+day+'&to='+day,{headers:{'Accept':'application/json'}});" +
+    "var gd=await g.json();var rows=(gd&&gd.rows)||[];" +
+    "var one=rows.filter(function(x){return x&&x.country===c&&" +
+    "x.path==='service'&&x.note===note&&x.reason===reason;})[0]||null;" +
+    "var k=await fetch('/api/watch-archive?format=csv&account='+encodeURIComponent(by)+" +
+    "'&from='+day+'&to='+day,{headers:{'Accept':'application/json'}});" +
+    "var kt=await k.text();" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),note:n.status,remove:r.status," +
+    "by:by,get:g.status,getOk:Boolean(gd&&gd.ok),rows:rows.length,one:one," +
+    "csv:k.status,csvRows:String(k.headers.get('x-irx-rows')||'')," +
+    "csvHeader:kt.indexOf('country,path,note,removedAt,reason,account')>=0," +
+    "csvRow:kt.indexOf(','+reason+','+by)>=0};})()");
+  const wlArchiveBy = String((wlArchiveSetup && wlArchiveSetup.by) || "");
+  const wlArchiveAt = wlArchiveSetup && wlArchiveSetup.one &&
+    wlArchiveSetup.one.removedAt
+    ? new Date(Number(wlArchiveSetup.one.removedAt)).toISOString()
+      .slice(0, 16).replace("T", " ")
+    : "";
+  if (wlArchiveReady) await page.fillAndSubmit("#wlArchiveForm", {
+    wlArchiveAccountIn: wlArchiveBy, wlArchiveFromIn: wlArchiveDay,
+    wlArchiveToIn: wlArchiveDay });
+  const wlArchiveShown = await page.waitFor("(function(){var out=document.getElementById('wlArchiveOut');" +
+    "if(!out)return false;var t=out.textContent||'';" +
+    "return out.querySelectorAll('table tbody tr').length>=1 && " +
+    "t.indexOf(" + JSON.stringify(wlArchiveCountry) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlArchiveNote) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlArchiveReason) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlArchiveBy) + ")>=0 && " +
+    "t.indexOf(" + JSON.stringify(wlArchiveAt) + ")>=0;})()", 8000);
+  const wlArchiveShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlArchiveOut'):null;" +
+    "var btn=document.querySelector(\"[data-wacsv]\");" +
+    "var t=out?String(out.textContent||''):'';" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "head:out?Array.prototype.map.call(out.querySelectorAll('table thead th')," +
+    "function(x){return String(x.textContent||'');}).join('|'):''," +
+    "button:Boolean(btn),label:String(btn?btn.textContent:'')," +
+    "country:t.indexOf(" + JSON.stringify(wlArchiveCountry) + ")>=0," +
+    "note:t.indexOf(" + JSON.stringify(wlArchiveNote) + ")>=0," +
+    "reason:t.indexOf(" + JSON.stringify(wlArchiveReason) + ")>=0," +
+    "account:t.indexOf(" + JSON.stringify(wlArchiveBy) + ")>=0," +
+    "at:t.indexOf(" + JSON.stringify(wlArchiveAt) + ")>=0," +
+    "path:t.indexOf('Service')>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlArchiveReady) await page.fillAndSubmit("#wlArchiveForm", {
+    wlArchiveAccountIn: "USR-NOBODY", wlArchiveFromIn: wlArchiveDay,
+    wlArchiveToIn: wlArchiveDay });
+  const wlArchiveEmpty = await page.waitFor("(function(){var out=document.getElementById('wlArchiveOut');" +
+    "if(!out)return false;var e=out.querySelector('.empty');" +
+    "return e!==null && String(e.textContent||'').indexOf(" +
+    JSON.stringify("No removed market is in the archive for this filter.") + ")>=0;})()", 8000);
+  if (wlArchiveReady) {
+    await page.setValue("#wlArchiveAccountIn", wlArchiveBy);
+    await page.setValue("#wlArchiveFromIn", wlArchiveDay);
+    await page.setValue("#wlArchiveToIn", wlArchiveDay);
+  }
+  const wlArchiveCsvClick = await page.ev("(function(){var b=document.querySelector(\"[data-wacsv]\");" +
+    "if(!b)return false;" +
+    "window.__waOrigFetch=window.fetch;" +
+    "window.__waOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__waUrls=[];window.__waDownloads=[];" +
+    "window.fetch=function(u,o){window.__waUrls.push(String(u));return window.__waOrigFetch(u,o);};" +
+    "HTMLAnchorElement.prototype.click=function(){window.__waDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlArchiveCsvWait = await page.waitFor("window.__waUrls && window.__waUrls.length >= 1 && " +
+    "window.__waDownloads && window.__waDownloads.length >= 1", 8000);
+  const wlArchiveCsvUrl = await page.ev("(function(){" +
+    "var out={url:String((window.__waUrls||[])[0]||'')," +
+    "download:String((window.__waDownloads||[])[0]||'')};" +
+    "if(window.__waOrigFetch)window.fetch=window.__waOrigFetch;" +
+    "if(window.__waOrigClick)HTMLAnchorElement.prototype.click=window.__waOrigClick;" +
+    "return out;})()");
+  const wlArchiveErrBase = page.errors.length;
+  if (wlArchiveReady) await page.fillAndSubmit("#wlArchiveForm", {
+    wlArchiveAccountIn: "", wlArchiveFromIn: "2026-02-30", wlArchiveToIn: "" });
+  const wlArchiveErrShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var e=v?v.querySelector('.err'):null;" +
+    "return e!==null && String(e.textContent||'').indexOf('from is a real day')>=0;})()", 8000);
+  await wait(200);
+  const wlArchiveErrShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var e=v?v.querySelector('.err'):null;" +
+    "return {text:e?String(e.textContent||''):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  page.errors.length = wlArchiveErrBase;
+  ok(label + ": the watch panel's archive reads the removed markets from the server with the form's account and days, shows the rows and the empty state, the CSV button asks the same filter with format=csv, and an invalid day shows the server's line with no overflow",
+    wlArchiveReady === true && wlArchiveSetup &&
+    wlArchiveSetup.add === 200 && wlArchiveSetup.addOk === true &&
+    wlArchiveSetup.note === 200 && wlArchiveSetup.remove === 200 &&
+    wlArchiveSetup.by.length > 0 && wlArchiveSetup.get === 200 &&
+    wlArchiveSetup.getOk === true && wlArchiveSetup.rows >= 1 &&
+    wlArchiveSetup.one && wlArchiveSetup.one.country === wlArchiveCountry &&
+    wlArchiveSetup.one.path === "service" &&
+    wlArchiveSetup.one.note === wlArchiveNote &&
+    wlArchiveSetup.one.reason === wlArchiveReason &&
+    wlArchiveSetup.one.account === wlArchiveBy &&
+    wlArchiveSetup.one.removedAt > 0 && wlArchiveAt.length > 0 &&
+    wlArchiveSetup.csv === 200 &&
+    wlArchiveSetup.csvRows === String(wlArchiveSetup.rows) &&
+    wlArchiveSetup.csvHeader === true && wlArchiveSetup.csvRow === true &&
+    wlArchiveShown === true && wlArchiveShape &&
+    wlArchiveShape.err === "" && wlArchiveShape.rows >= 1 &&
+    wlArchiveShape.head.indexOf("Country") >= 0 &&
+    wlArchiveShape.head.indexOf("Trade path") >= 0 &&
+    wlArchiveShape.head.indexOf("Note") >= 0 &&
+    wlArchiveShape.head.indexOf("Removed at") >= 0 &&
+    wlArchiveShape.head.indexOf("Reason") >= 0 &&
+    wlArchiveShape.head.indexOf("Account") >= 0 &&
+    wlArchiveShape.button === true &&
+    wlArchiveShape.label.indexOf("Download the CSV") >= 0 &&
+    wlArchiveShape.country === true && wlArchiveShape.note === true &&
+    wlArchiveShape.reason === true && wlArchiveShape.account === true &&
+    wlArchiveShape.at === true && wlArchiveShape.path === true &&
+    wlArchiveShape.width <= wlArchiveShape.inner + 1 &&
+    wlArchiveEmpty === true &&
+    wlArchiveCsvClick === true && wlArchiveCsvWait === true &&
+    wlArchiveCsvUrl && wlArchiveCsvUrl.url.indexOf("/api/watch-archive") === 0 &&
+    wlArchiveCsvUrl.url.indexOf("format=csv") >= 0 &&
+    wlArchiveCsvUrl.url.indexOf("account=" + encodeURIComponent(wlArchiveBy)) >= 0 &&
+    wlArchiveCsvUrl.url.indexOf("from=" + wlArchiveDay) >= 0 &&
+    wlArchiveCsvUrl.url.indexOf("to=" + wlArchiveDay) >= 0 &&
+    wlArchiveCsvUrl.download === "irx-watch-archive.csv" &&
+    wlArchiveErrShown === true && wlArchiveErrShape &&
+    wlArchiveErrShape.text.indexOf("from is a real day") >= 0 &&
+    wlArchiveErrShape.width <= wlArchiveErrShape.inner + 1,
+    JSON.stringify([wlArchiveSetup, wlArchiveShape, wlArchiveCsvUrl,
+      wlArchiveErrShape]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,
