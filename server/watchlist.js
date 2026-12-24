@@ -58,6 +58,11 @@
      first); any other value is 400 naming the four, the order is applied
      after the gaps and country filters on the rows they return, and the
      answer still carries no identity;
+   - the list takes a search from the server too: `q` is the trimmed text of
+     at most sixty characters (a longer one is 400) matched without case in
+     the note of a market and in its country and trade path; it works with
+     the gaps, country and sort parameters and the CSV of the view is built
+     from the same filtered rows, with no identity in the answer;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -549,6 +554,11 @@ async function importText(input, who, sources) {
    other value is 400 naming the four. The order is applied after the gaps
    and country filters on the rows they return.
 
+   The search `q` keeps only the markets whose note, country or trade path
+   contains the trimmed text, without case: at most sixty characters, and a
+   longer text is 400; it works together with the gaps, country and sort
+   parameters, and the answer carries no identity.
+
    The answer also carries the signed-in account's own cap (`cap`): the
    limit of fifty, how many markets of that account (`by`) are on the list
    and how many places are left, never below zero — counted by the same
@@ -605,6 +615,11 @@ async function list(input, who, sources) {
     return { ok: false, status: 400,
       error: "the sort of the watch list is one of: " + SORTS.join(", ") };
   }
+  const q = lower(body.q, 61);
+  if (q.length > 60) {
+    return { ok: false, status: 400,
+      error: "the search of the watch list is at most 60 characters" };
+  }
   const order = orderOf(sort);
   const all = await every();
   const rows = all.slice().sort(order);
@@ -618,9 +633,16 @@ async function list(input, who, sources) {
     kept = kept.filter(function (one) { return one.country === country; });
     count = kept.length;
   }
+  if (q) {
+    kept = kept.filter(function (one) {
+      return one && (text(one.note, NOTE_MAX) + " " + one.country + " " + one.path)
+        .toLowerCase().indexOf(q) >= 0;
+    });
+    count = kept.length;
+  }
   kept.sort(order);
   return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
-    sort: sort, cap: capOf(all, actor.id), watches: kept, note: NOTE };
+    q: q, sort: sort, cap: capOf(all, actor.id), watches: kept, note: NOTE };
 }
 
 /* The watched markets one account holds: the markets that account put on the

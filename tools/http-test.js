@@ -2342,6 +2342,136 @@ async function collectionLedgerTest() {
       capStateAfterRemove.left === 49 && capStateAfterRemove.limit === 50,
       JSON.stringify(capStateAfterRemove).slice(0, 200));
 
+    /* ---- the search of the watch list over HTTP: q is the trimmed text of
+       at most sixty characters (a longer one is 400), matched without case in
+       the note of a market and in its country and path; it works with the
+       country, gaps and sort parameters, the CSV of the view carries only the
+       matching rows and the answer carries no identity ---- */
+    const qTestHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.94" });
+    const qTestAdd = async function (country, path) {
+      const made = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
+        body: JSON.stringify({ action: "add", country: country, path: path }) });
+      const body = dsvBody(made) || {};
+      return { status: made.status, id: String((body.watch && body.watch.id) || "") };
+    };
+    const qTestNote = async function (id, note) {
+      const done = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
+        body: JSON.stringify({ action: "note", id: id, note: note }) });
+      const body = dsvBody(done) || {};
+      return { status: done.status, ok: body.ok === true };
+    };
+    const qTestA = await qTestAdd("FR", "import");
+    const qTestB = await qTestAdd("AE", "export");
+    const qTestNoteA = await qTestNote(qTestA.id, "distributor in Paris");
+    const qTestNoteB = await qTestNote(qTestB.id, "pistachio buyer");
+    const qTestLong = await askC("/api/watchlist?q=" + "x".repeat(61),
+      { headers: { cookie: cookie } });
+    const qTestLongBody = dsvBody(qTestLong) || {};
+    const qTestSixty = await askC("/api/watchlist?q=" + "x".repeat(60),
+      { headers: { cookie: cookie } });
+    const qTestSixtyBody = dsvBody(qTestSixty) || {};
+    const qTestBlank = await askC("/api/watchlist?q=%20%20",
+      { headers: { cookie: cookie } });
+    const qTestBlankBody = dsvBody(qTestBlank) || {};
+    ok("a search longer than sixty characters is 400 naming sixty over HTTP, sixty characters pass and a blank search returns every market",
+      qTestA.status === 200 && qTestA.id.indexOf("WCH-") === 0 &&
+      qTestB.status === 200 && qTestB.id.indexOf("WCH-") === 0 &&
+      qTestNoteA.status === 200 && qTestNoteA.ok === true &&
+      qTestNoteB.status === 200 && qTestNoteB.ok === true &&
+      qTestLong.status === 400 && qTestLongBody.ok === false &&
+      String(qTestLongBody.error || "").indexOf("60") >= 0 &&
+      qTestSixty.status === 200 && qTestSixtyBody.ok === true &&
+      qTestSixtyBody.q === "x".repeat(60) && qTestSixtyBody.count === 0 &&
+      qTestBlank.status === 200 && qTestBlankBody.ok === true &&
+      qTestBlankBody.q === "" && qTestBlankBody.count === 3,
+      qTestLong.text.slice(0, 200));
+    const qTestNoteList = await askC("/api/watchlist?q=DISTRIBUTOR",
+      { headers: { cookie: cookie } });
+    const qTestNoteBody = dsvBody(qTestNoteList) || {};
+    const qTestDe = await askC("/api/watchlist?q=de", { headers: { cookie: cookie } });
+    const qTestDeBody = dsvBody(qTestDe) || {};
+    const qTestExport = await askC("/api/watchlist?q=export",
+      { headers: { cookie: cookie } });
+    const qTestExportBody = dsvBody(qTestExport) || {};
+    const qTestNone = await askC("/api/watchlist?q=zzz-no-match",
+      { headers: { cookie: cookie } });
+    const qTestNoneBody = dsvBody(qTestNone) || {};
+    const qTestNoteRow = (qTestNoteBody.watches || [])[0] || {};
+    const qTestDeRow = (qTestDeBody.watches || [])[0] || {};
+    const qTestExportRow = (qTestExportBody.watches || [])[0] || {};
+    ok("the search matches the note, the country and the path without case over HTTP and a text that matches nothing returns an empty list",
+      qTestNoteList.status === 200 && qTestNoteBody.ok === true &&
+      qTestNoteBody.q === "distributor" && qTestNoteBody.count === 1 &&
+      qTestNoteRow.country === "FR" && qTestNoteRow.path === "import" &&
+      qTestNoteRow.note === "distributor in Paris" &&
+      qTestDe.status === 200 && qTestDeBody.ok === true &&
+      qTestDeBody.q === "de" && qTestDeBody.count === 1 &&
+      qTestDeRow.country === "DE" && qTestDeRow.path === "import" &&
+      qTestExport.status === 200 && qTestExportBody.ok === true &&
+      qTestExportBody.q === "export" && qTestExportBody.count === 1 &&
+      qTestExportRow.country === "AE" && qTestExportRow.path === "export" &&
+      qTestNone.status === 200 && qTestNoneBody.ok === true &&
+      qTestNoneBody.count === 0 && (qTestNoneBody.watches || []).length === 0 &&
+      qTestNoteList.text.indexOf('"partyId"') === -1 &&
+      qTestNoteList.text.indexOf('"caseId"') === -1 &&
+      qTestNoteList.text.indexOf('"company"') === -1,
+      JSON.stringify([qTestNoteBody.count, qTestDeBody.count,
+        qTestExportBody.count]).slice(0, 200));
+    const qTestCombined = await askC("/api/watchlist?q=import&country=FR&sort=new",
+      { headers: { cookie: cookie } });
+    const qTestCombinedBody = dsvBody(qTestCombined) || {};
+    const qTestOld = await askC("/api/watchlist?q=import&sort=old",
+      { headers: { cookie: cookie } });
+    const qTestOldBody = dsvBody(qTestOld) || {};
+    const qTestCsv = await askC("/api/watchlist?format=csv&q=export",
+      { headers: { cookie: cookie } });
+    const qTestCsvPair = await askC("/api/watchlist?format=csv&q=import&country=FR",
+      { headers: { cookie: cookie } });
+    ok("the search works with the country and sort parameters and the CSV of the view carries only the matching rows with the note",
+      qTestCombined.status === 200 && qTestCombinedBody.ok === true &&
+      qTestCombinedBody.q === "import" && qTestCombinedBody.country === "FR" &&
+      qTestCombinedBody.sort === "new" && qTestCombinedBody.count === 1 &&
+      (qTestCombinedBody.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",") === "FR/import" &&
+      qTestOld.status === 200 && qTestOldBody.ok === true &&
+      qTestOldBody.q === "import" && qTestOldBody.count === 2 &&
+      (qTestOldBody.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",") === "DE/import,FR/import" &&
+      qTestOld.text.indexOf("REQ-") === -1 &&
+      qTestOld.text.indexOf('"partyId"') === -1 &&
+      qTestCsv.status === 200 &&
+      String(qTestCsv.headers.get("x-irx-rows") || "") === "1" &&
+      qTestCsv.text.indexOf("AE,export,pistachio buyer") >= 0 &&
+      qTestCsv.text.indexOf("FR,import") === -1 &&
+      qTestCsvPair.status === 200 &&
+      String(qTestCsvPair.headers.get("x-irx-rows") || "") === "1" &&
+      qTestCsvPair.text.indexOf("FR,import,distributor in Paris") >= 0 &&
+      qTestCsvPair.text.indexOf("DE,import") === -1 &&
+      qTestCsvPair.text.indexOf("AE,export") === -1,
+      JSON.stringify([qTestCombinedBody.count, qTestOldBody.count,
+        qTestCsv.text.slice(0, 80)]).slice(0, 240));
+    const qTestDownA = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
+      body: JSON.stringify({ action: "remove", id: qTestA.id,
+        reason: "the search check is done" }) });
+    const qTestDownB = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
+      body: JSON.stringify({ action: "remove", id: qTestB.id,
+        reason: "the search check is done" }) });
+    const qTestAfter = await askC("/api/watchlist?q=distributor",
+      { headers: { cookie: cookie } });
+    const qTestAfterBody = dsvBody(qTestAfter) || {};
+    const qTestAll = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const qTestAllBody = dsvBody(qTestAll) || {};
+    ok("after the search check the two markets are off and the watch list keeps its first market with no search match",
+      qTestDownA.status === 200 && qTestDownB.status === 200 &&
+      qTestAfter.status === 200 && qTestAfterBody.ok === true &&
+      qTestAfterBody.count === 0 &&
+      qTestAll.status === 200 && qTestAllBody.ok === true &&
+      qTestAllBody.count === 1 && qTestAllBody.q === "",
+      qTestAfter.text.slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

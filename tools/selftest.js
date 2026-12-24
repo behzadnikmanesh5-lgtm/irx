@@ -13795,6 +13795,124 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 101: the search of the watch list — q is the trimmed text of at
+   most sixty characters (a longer one is 400) matched without case in the
+   note of a market and in its country and trade path; it works with the
+   gaps, country and sort parameters, the CSV of the view is built from the
+   same rows and the answer carries no identity; the page has the search box
+   beside the country filter ---- */
+(async function () {
+  let stage = "the search of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    ok("the search of the watch list is at most sixty characters, matches the note and the country and path, and the page keeps it beside the country filter",
+      wlMod.indexOf("const q = lower(body.q, 61);") > 0 &&
+      wlMod.indexOf("the search of the watch list is at most 60 characters") > 0 &&
+      wlMod.indexOf(".toLowerCase().indexOf(q) >= 0") > 0 &&
+      wlMod.indexOf("q: q, sort: sort") > 0 &&
+      wlIndex.indexOf('url.searchParams.get("q")') > 0 &&
+      wlIndex.indexOf('q: String(url.searchParams.get("q") || "").trim()') > 0 &&
+      wlPage.indexOf("wlSearchIn") > 0 &&
+      wlPage.indexOf('roomField("wlSearchIn", "wlSearch"') > 0 &&
+      wlPage.indexOf('ledgerValue("wlSearchIn")') > 0 &&
+      wlPage.indexOf('"q=" +') > 0 &&
+      wlPage.indexOf("wlSearch:") > 0,
+      JSON.stringify([wlMod.indexOf("const q = lower(body.q, 61);"),
+        wlPage.indexOf("wlSearchIn")]).slice(0, 200));
+
+    stage = "the refused search";
+    const wlLongQ = await wl.list({ q: "x".repeat(61) }, wlOwner, wlSources);
+    const wlSixtyQ = await wl.list({ q: "x".repeat(60) }, wlOwner, wlSources);
+    const wlBlankQ = await wl.list({ q: "   " }, wlOwner, wlSources);
+    ok("a search longer than sixty characters is 400 naming sixty, sixty characters pass and a blank search is no search",
+      wlLongQ.ok === false && wlLongQ.status === 400 &&
+      String(wlLongQ.error || "").indexOf("60") >= 0 &&
+      wlSixtyQ.ok === true && wlSixtyQ.q === "x".repeat(60) &&
+      wlSixtyQ.count === 0 &&
+      wlBlankQ.ok === true && wlBlankQ.q === "",
+      JSON.stringify([wlLongQ.status, wlLongQ.error]).slice(0, 200));
+
+    stage = "the matches";
+    await wl.add({ country: "DE", path: "import" }, wlOwner, wlSources);
+    await wl.add({ country: "FR", path: "export" }, wlOwner, wlSources);
+    await wl.add({ country: "AE", path: "import" }, wlOwner, wlSources);
+    const wlRows = await wl.list({}, wlOwner, wlSources);
+    const wlById = function (out, country, path) {
+      return (out.watches || []).filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    const wlDeRow = wlById(wlRows, "DE", "import");
+    const wlFrRow = wlById(wlRows, "FR", "export");
+    await wl.note({ id: wlDeRow.id, note: "urgent dates shipment" }, wlOwner);
+    await wl.note({ id: wlFrRow.id, note: "pistachio kernels" }, wlOwner);
+    const wlByNote = await wl.list({ q: "  DATES  " }, wlOwner, wlSources);
+    const wlByCountry = await wl.list({ q: "de" }, wlOwner, wlSources);
+    const wlByPath = await wl.list({ q: "IMP" }, wlOwner, wlSources);
+    const wlNone = await wl.list({ q: "zzz-no-match" }, wlOwner, wlSources);
+    const wlByNoteText = JSON.stringify(wlByNote);
+    ok("the search matches the note, the country and the path without case and trimming the text, and keeps no identity",
+      wlByNote.ok === true && wlByNote.q === "dates" && wlByNote.count === 1 &&
+      Boolean(wlById(wlByNote, "DE", "import")) &&
+      wlByCountry.ok === true && wlByCountry.q === "de" &&
+      wlByCountry.count === 1 && Boolean(wlById(wlByCountry, "DE", "import")) &&
+      wlByPath.ok === true && wlByPath.q === "imp" && wlByPath.count === 2 &&
+      Boolean(wlById(wlByPath, "DE", "import")) &&
+      Boolean(wlById(wlByPath, "AE", "import")) &&
+      wlNone.ok === true && wlNone.count === 0 &&
+      (wlNone.watches || []).length === 0 &&
+      wlByNoteText.indexOf("REQ-") === -1 &&
+      wlByNoteText.indexOf('"partyId"') === -1 &&
+      wlByNoteText.indexOf('"caseId"') === -1 &&
+      wlByNoteText.indexOf('"company"') === -1,
+      JSON.stringify([wlByNote.count, wlByCountry.count,
+        wlByPath.count]).slice(0, 200));
+
+    stage = "the combined filters and the CSV";
+    const wlDemand = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-Q1", status: "received", product: "Pistachio kernels", qty: 6,
+          destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wlCombined = await wl.list({ q: "dates", gaps: "new", country: "DE",
+      sort: "path" }, wlOwner, wlDemand);
+    const wlMissed = await wl.list({ q: "dates", country: "FR" }, wlOwner, wlDemand);
+    const wlSorted = await wl.list({ q: "import", sort: "path" }, wlOwner, wlDemand);
+    const wlCsvText = wl.csv(wlCombined.watches);
+    ok("the search works together with the gaps, country and sort parameters, keeps the order and the CSV of the view carries only the matching rows",
+      wlCombined.ok === true && wlCombined.count === 1 &&
+      wlCombined.gaps === "new" && wlCombined.country === "DE" &&
+      wlCombined.q === "dates" && wlCombined.sort === "path" &&
+      Boolean(wlById(wlCombined, "DE", "import")) &&
+      wlMissed.ok === true && wlMissed.count === 0 &&
+      wlSorted.ok === true && wlSorted.count === 2 &&
+      (wlSorted.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",") === "AE/import,DE/import" &&
+      wlCsvText.indexOf("country,path,note") >= 0 &&
+      wlCsvText.indexOf("DE,import,urgent dates shipment") >= 0 &&
+      wlCsvText.indexOf("FR,export") === -1 &&
+      wlCsvText.indexOf("AE,import") === -1,
+      JSON.stringify([wlCombined.count, wlSorted.count]).slice(0, 200));
+    wl.forget();
+  } catch (err) {
+    ok("the watch search rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

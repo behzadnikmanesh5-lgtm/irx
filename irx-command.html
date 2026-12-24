@@ -1374,6 +1374,7 @@
     wlSortOld: "Oldest first",
     wlCap: "Watch cap",
     wlCapOf: "of",
+    wlSearch: "Search note, country or path",
   });
   Object.assign(MORE.fa, {
     tickets: "تیکت‌های پشتیبانی",
@@ -1531,6 +1532,7 @@
     wlSortOld: "قدیمی‌ترین اول",
     wlCap: "سقف دیده‌بان",
     wlCapOf: "از",
+    wlSearch: "جست‌وجو در یادداشت، کشور یا مسیر",
   });
   Object.assign(MORE.en, {
     listings: "Product listings",
@@ -7864,6 +7866,7 @@
       "<input id='wlReasonIn' autocomplete='off' /></label>" +
       "<form id='wlFilterForm' class='calcgrid'>" +
       roomField("wlFilterCountryIn", "wlCountry", " placeholder='DE'") +
+      roomField("wlSearchIn", "wlSearch", " placeholder='note, DE, import'") +
       "<label class='field'><span>" + esc(t("wlSort")) + "</span><select id='wlSortIn'>" +
       ["country", "path", "new", "old"].map(function (one) {
         var key = { country: "wlSortCountry", path: "wlSortPath",
@@ -8982,11 +8985,16 @@
     if (wlFilterForm) wlFilterForm.addEventListener("submit", function (event) {
       event.preventDefault();
       var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();
+      var wlFilterQ = String(ledgerValue("wlSearchIn") || "").trim();
       var wlFilterSort = String(ledgerValue("wlSortIn") || "").trim();
       var wlFilterUrl = "/api/watchlist" + (wlFilterCountry
         ? "?country=" + encodeURIComponent(wlFilterCountry) : "");
+      if (wlFilterQ) {
+        wlFilterUrl += (wlFilterCountry ? "&" : "?") + "q=" +
+          encodeURIComponent(wlFilterQ);
+      }
       if (wlFilterSort) {
-        wlFilterUrl += (wlFilterCountry ? "&" : "?") + "sort=" +
+        wlFilterUrl += (wlFilterCountry || wlFilterQ ? "&" : "?") + "sort=" +
           encodeURIComponent(wlFilterSort);
       }
       roomLoad("watchlist", wlFilterUrl);

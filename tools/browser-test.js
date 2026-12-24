@@ -2241,6 +2241,142 @@ async function roomsScenario(page, viewport) {
     wlCapEndShape.width <= wlCapEndShape.inner + 1,
     JSON.stringify([wlCapAfterShape, wlCapApiImport, wlCapClean,
       wlCapEndShape]).slice(0, 240));
+  /* the search of the watch list: the search box beside the country filter
+     asks the server for its q with the other filters and the order the page
+     holds; the rows come back filtered on the note, the country and the path
+     without case, a country and a search together narrow to the one market,
+     the CSV of the same view carries the same rows, the answer carries no
+     identity, and the owner takes the markets off. Each viewport searches
+     its own markets. */
+  const wlSearchA = viewport.name === "phone" ? "DE" : "IT";
+  const wlSearchB = viewport.name === "phone" ? "FR" : "ES";
+  const wlSearchReady = await page.waitFor(
+    "document.getElementById('wlSearchIn') !== null", 8000);
+  const wlSearchSeed = await page.ev("(async function(){var rows=[" +
+    "{country:" + JSON.stringify(wlSearchA) + ",path:'import',note:'urgent dates shipment'}," +
+    "{country:" + JSON.stringify(wlSearchB) + ",path:'export',note:'pistachio kernels'}];" +
+    "var out=[];for(var i=0;i<rows.length;i++){" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'add',country:rows[i].country," +
+    "path:rows[i].path})});var d=await r.json();var id=String((d&&d.watch&&d.watch.id)||'');" +
+    "var nr=await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'note',id:id,note:rows[i].note})});" +
+    "var nd=await nr.json();out.push({add:r.status,note:nr.status," +
+    "ok:Boolean(nd&&nd.ok),id:id});}return out;})()");
+  if (wlSearchReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: "DATES", wlSortIn: "path" });
+  const wlSearchNoteShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==1)return false;" +
+    "var b=trs[0].querySelector('td b');" +
+    "return b && String(b.textContent||'')===" + JSON.stringify(wlSearchA) + ";})()", 8000);
+  const wlSearchShape1 = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSearchApiNote = await page.ev("(async function(){var q=String.fromCharCode(34);" +
+    "var r=await fetch('/api/watchlist?q='+encodeURIComponent('DATES')," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();var t=JSON.stringify(d);" +
+    "return {status:r.status,q:String((d&&d.q)||''),count:Number((d&&d.count)||0)," +
+    "country:((d&&d.watches)||[]).map(function(x){return String((x&&x.country)||'');}).join(',')," +
+    "identity:t.indexOf(q+'partyId'+q)>=0||t.indexOf(q+'caseId'+q)>=0||" +
+    "t.indexOf(q+'company'+q)>=0};})()");
+  ok(label + ": the watch search box beside the country filter asks the server for its q and finds the market by its note without case",
+    wlSearchReady && wlSearchSeed && wlSearchSeed.length === 2 &&
+    wlSearchSeed.every(function (one) {
+      return one && one.add === 200 && one.note === 200 && one.ok === true &&
+        one.id.indexOf("WCH-") === 0;
+    }) &&
+    wlSearchNoteShown === true && wlSearchShape1 && wlSearchShape1.err === "" &&
+    wlSearchShape1.rows === 1 &&
+    wlSearchShape1.width <= wlSearchShape1.inner + 1 &&
+    wlSearchApiNote && wlSearchApiNote.status === 200 &&
+    wlSearchApiNote.q === "dates" && wlSearchApiNote.count === 1 &&
+    wlSearchApiNote.country === wlSearchA &&
+    wlSearchApiNote.identity === false,
+    JSON.stringify([wlSearchShape1, wlSearchApiNote]).slice(0, 240));
+  if (wlSearchReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: wlSearchA.toLowerCase(), wlSortIn: "path" });
+  const wlSearchCountryShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==1)return false;" +
+    "var b=trs[0].querySelector('td b');" +
+    "return b && String(b.textContent||'')===" + JSON.stringify(wlSearchA) + ";})()", 8000);
+  if (wlSearchReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSearchIn: "export", wlSortIn: "path" });
+  const wlSearchPathShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==1)return false;" +
+    "var b=trs[0].querySelector('td b');return b && String(b.textContent||'')===" +
+    JSON.stringify(wlSearchB) + ";})()", 8000);
+  const wlSearchShape2 = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSearchApiPath = await page.ev("(async function(){var r=await fetch('/api/watchlist?q=export'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,q:String((d&&d.q)||''),count:Number((d&&d.count)||0)," +
+    "country:((d&&d.watches)||[]).map(function(x){return String((x&&x.country)||'');}).join(',')};})()");
+  ok(label + ": the watch search finds a market by its country and by its trade path from the same form",
+    wlSearchCountryShown === true && wlSearchPathShown === true &&
+    wlSearchShape2 && wlSearchShape2.err === "" && wlSearchShape2.rows === 1 &&
+    wlSearchShape2.width <= wlSearchShape2.inner + 1 &&
+    wlSearchApiPath && wlSearchApiPath.status === 200 &&
+    wlSearchApiPath.q === "export" && wlSearchApiPath.count === 1 &&
+    wlSearchApiPath.country === wlSearchB,
+    JSON.stringify([wlSearchShape2, wlSearchApiPath]).slice(0, 240));
+  if (wlSearchReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: wlSearchA, wlSearchIn: "import", wlSortIn: "new" });
+  const wlSearchCombinedShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==1)return false;" +
+    "var b=trs[0].querySelector('td b');return b && String(b.textContent||'')===" +
+    JSON.stringify(wlSearchA) + ";})()", 8000);
+  const wlSearchCombinedShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSearchApiCombined = await page.ev("(async function(){var r=await fetch('/api/watchlist?country=" +
+    encodeURIComponent(wlSearchA) + "&q=import&sort=new',{headers:{'Accept':'application/json'}});" +
+    "var d=await r.json();return {status:r.status,q:String((d&&d.q)||'')," +
+    "country:String((d&&d.country)||''),sort:String((d&&d.sort)||'')," +
+    "count:Number((d&&d.count)||0)," +
+    "paths:((d&&d.watches)||[]).map(function(x){return String((x&&x.path)||'');}).join(',')};})()");
+  const wlSearchCsv = await page.ev("(async function(){var r=await fetch('/api/watchlist?format=csv&q=export'," +
+    "{headers:{'Accept':'application/json'}});var t=await r.text();" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "has:t.indexOf(" + JSON.stringify(wlSearchB + ",export,pistachio kernels") + ")>=0," +
+    "other:t.indexOf(" + JSON.stringify(wlSearchA + ",import") + ")>=0};})()");
+  const wlSearchClean = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];for(var i=0;i<rows.length;i++){" +
+    "await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the search check is done'})});}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();return {status:r2.status,count:Number((d2&&d2.count)||0)};})()");
+  if (wlSearchReady) await page.click("[data-room-act='wl-load']");
+  const wlSearchEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlSearchEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the watch search works with the country filter and the order, the CSV of the view carries only its market, and the owner takes both markets off",
+    wlSearchCombinedShown === true && wlSearchCombinedShape &&
+    wlSearchCombinedShape.err === "" && wlSearchCombinedShape.rows === 1 &&
+    wlSearchCombinedShape.width <= wlSearchCombinedShape.inner + 1 &&
+    wlSearchApiCombined && wlSearchApiCombined.status === 200 &&
+    wlSearchApiCombined.q === "import" &&
+    wlSearchApiCombined.country === wlSearchA &&
+    wlSearchApiCombined.sort === "new" && wlSearchApiCombined.count === 1 &&
+    wlSearchApiCombined.paths === "import" &&
+    wlSearchCsv && wlSearchCsv.status === 200 && wlSearchCsv.rows === "1" &&
+    wlSearchCsv.has === true && wlSearchCsv.other === false &&
+    wlSearchClean && wlSearchClean.status === 200 && wlSearchClean.count === 0 &&
+    wlSearchEnd === true && wlSearchEndShape && wlSearchEndShape.err === "" &&
+    wlSearchEndShape.width <= wlSearchEndShape.inner + 1,
+    JSON.stringify([wlSearchCombinedShape, wlSearchApiCombined,
+      wlSearchCsv, wlSearchClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

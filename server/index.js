@@ -2946,7 +2946,10 @@ async function handler(req, res) {
      with no identity. The order is the server's too (`?sort=country`,
      `path`, `new` or `old`; by the country and the trade path when it is
      left out, any other value 400 naming the four), applied after the
-     filters. The owner also writes one short note on a watched
+     filters; the search (`?q=`, at most sixty characters, another length
+     400) keeps the markets whose note, country or trade path contains the
+     text without case and works with the filters and the CSV of the view.
+     The owner also writes one short note on a watched
      market (action `note`, at most 300 characters, no email and no case id
      in it); the note stays in the same record and comes beside the market
      in the list row and the CSV. ---- */
@@ -2972,6 +2975,7 @@ async function handler(req, res) {
           who: wlWho,
           gaps: String(url.searchParams.get("gaps") || "").trim(),
           country: String(url.searchParams.get("country") || "").trim(),
+          q: String(url.searchParams.get("q") || "").trim(),
           sort: String(url.searchParams.get("sort") || "").trim() });
         if (wlFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
