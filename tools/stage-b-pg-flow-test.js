@@ -4601,6 +4601,174 @@ async function main() {
         pgBulkBody.skipped, pgBulkAudit.rows.length,
         pgBulkAgain.body && pgBulkAgain.body.skipped]).slice(0, 240));
 
+    /* ---- 12k15. Restoring the archived markets that match the archive
+       filters on PostgreSQL: the rows of the account in the range of days come
+       back newest first with the note and account of each row and a fresh
+       previous reading, each in its own meta row with its watch.restore audit
+       row in the database; a market already on the list is skipped as
+       existing, another account's row is left out, the archive seeds stay, a
+       bad filter is 400 and a second pass restores nothing ---- */
+    const pgFiltHeaders = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.81" });
+    const pgFiltAt = Date.now();
+    const pgFiltDay = new Date(pgFiltAt).toISOString().slice(0, 10);
+    const pgFiltExisting = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgFiltHeaders,
+      body: JSON.stringify({ action: "add", country: "YF", path: "service" }) });
+    const pgFiltExistingBody = (pgFiltExisting && pgFiltExisting.body) || {};
+    const pgFiltExistingId = String((pgFiltExistingBody.watch &&
+      pgFiltExistingBody.watch.id) || "");
+    const pgFiltMeta = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgFiltSnaps = [];
+    try {
+      const pgFiltParsed =
+        JSON.parse(String((pgFiltMeta.rows[0] || {}).value || ""));
+      if (Array.isArray(pgFiltParsed)) pgFiltSnaps = pgFiltParsed;
+    } catch (err) { pgFiltSnaps = []; }
+    const pgFiltSeeds = [
+      { country: "XD", path: "export", note: "filter pg newer",
+        by: "USR-PGFILT", removedAt: pgFiltAt + 3000,
+        reason: "filter pg newer reason" },
+      { country: "XE", path: "import", note: "filter pg older",
+        by: "USR-PGFILT", removedAt: pgFiltAt + 2000,
+        reason: "filter pg older reason" },
+      { country: "YF", path: "service", note: "filter pg existing",
+        by: "USR-PGFILT", removedAt: pgFiltAt + 1000,
+        reason: "filter pg existing reason" },
+      { country: "XG", path: "domestic", note: "filter pg other account",
+        by: "USR-PGOTHER", removedAt: pgFiltAt + 4000,
+        reason: "filter pg other reason" }
+    ];
+    await pool.query(
+      "insert into meta (key, value) values ($1,$2)" +
+        " on conflict (key) do update set value = excluded.value",
+      ["irx:watcharchive",
+        JSON.stringify(pgFiltSeeds.concat(pgFiltSnaps).slice(0, 200))]);
+    const pgFiltStart = Date.now();
+    const pgFilt = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: "USR-PGFILT",
+        from: pgFiltDay, to: pgFiltDay }) });
+    const pgFiltBody = (pgFilt && pgFilt.body) || {};
+    const pgFiltIds = Array.isArray(pgFiltBody.ids) ? pgFiltBody.ids : [];
+    const pgFiltNewId = String(pgFiltIds[0] || "");
+    const pgFiltOldId = String(pgFiltIds[1] || "");
+    const pgFiltMetaRows = await pool.query(
+      "select key, value from meta where key = $1 or key = $2",
+      ["irx:watch:" + pgFiltNewId, "irx:watch:" + pgFiltOldId]);
+    const pgFiltById = {};
+    (pgFiltMetaRows.rows || []).forEach(function (row) {
+      try { pgFiltById[String(row.key)] = JSON.parse(String(row.value || "")); }
+      catch (err) { /* left out of the check */ }
+    });
+    const pgFiltNewRec = pgFiltById["irx:watch:" + pgFiltNewId] || null;
+    const pgFiltOldRec = pgFiltById["irx:watch:" + pgFiltOldId] || null;
+    const pgFiltAudit = await pool.query(
+      "select action, actor, record_table, source, record_id, role from audit_event" +
+        " where action = $1 and record_id in ($2,$3) order by id",
+      ["watch.restore", pgFiltNewId, pgFiltOldId]);
+    const pgFiltArchiveAfter = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgFiltAfterSnaps = [];
+    try {
+      const pgFiltAfterParsed =
+        JSON.parse(String((pgFiltArchiveAfter.rows[0] || {}).value || ""));
+      if (Array.isArray(pgFiltAfterParsed)) pgFiltAfterSnaps = pgFiltAfterParsed;
+    } catch (err) { pgFiltAfterSnaps = []; }
+    const pgFiltAgain = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: "USR-PGFILT",
+        from: pgFiltDay, to: pgFiltDay }) });
+    const pgFiltBad = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", country: "DEU" }) });
+    const pgFiltList = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgFiltClean = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgFiltHeaders,
+      body: JSON.stringify({ action: "clear", accountId: "USR-PGFILT",
+        reason: "the filter restore pg check is done" }) });
+    const pgFiltCleanOnList = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgFiltHeaders,
+      body: JSON.stringify({ action: "remove", id: pgFiltExistingId,
+        reason: "the filter restore pg check is done" }) });
+    ok("pg-flow: the owner restores the archived markets that match the account and days on PostgreSQL newest first with the note and account of each row, a fresh previous reading and its watch.restore audit row in the database, skipping an existing market as existing, leaving another account's row out, keeping the archive and restoring nothing on a second pass",
+      pgFiltExisting.status === 200 &&
+      pgFiltExistingId.indexOf("WCH-") === 0 &&
+      pgFilt.status === 200 && pgFiltBody.ok === true &&
+      pgFiltBody.account === "USR-PGFILT" && pgFiltBody.from === pgFiltDay &&
+      pgFiltBody.to === pgFiltDay && pgFiltBody.restored === 2 &&
+      pgFiltIds.length === 2 &&
+      pgFiltNewId.indexOf("WCH-") === 0 && pgFiltOldId.indexOf("WCH-") === 0 &&
+      Array.isArray(pgFiltBody.audit) && pgFiltBody.audit.length === 2 &&
+      pgFiltBody.audit[0] && pgFiltBody.audit[0].action === "watch.restore" &&
+      pgFiltBody.audit[0].after &&
+      pgFiltBody.audit[0].after.fromRemovedAt === pgFiltAt + 3000 &&
+      pgFiltBody.audit[0].after.account === "USR-PGFILT" &&
+      pgFiltBody.audit[1] && pgFiltBody.audit[1].after &&
+      pgFiltBody.audit[1].after.fromRemovedAt === pgFiltAt + 2000 &&
+      Array.isArray(pgFiltBody.skipped) && pgFiltBody.skipped.length === 1 &&
+      pgFiltBody.skipped[0] && pgFiltBody.skipped[0].country === "YF" &&
+      pgFiltBody.skipped[0].path === "service" &&
+      pgFiltBody.skipped[0].reason === "existing" &&
+      pgFiltBody.skipped[0].removedAt === pgFiltAt + 1000 &&
+      pgFiltMetaRows.rows.length === 2 &&
+      pgFiltNewRec && pgFiltNewRec.country === "XD" &&
+      pgFiltNewRec.path === "export" && pgFiltNewRec.note === "filter pg newer" &&
+      pgFiltNewRec.by === "USR-PGFILT" && pgFiltNewRec.reading &&
+      pgFiltNewRec.reading.at >= pgFiltStart &&
+      pgFiltOldRec && pgFiltOldRec.country === "XE" &&
+      pgFiltOldRec.path === "import" && pgFiltOldRec.note === "filter pg older" &&
+      pgFiltOldRec.by === "USR-PGFILT" && pgFiltOldRec.reading &&
+      pgFiltOldRec.reading.at >= pgFiltStart &&
+      pgFiltAudit.rows.length === 2 &&
+      pgFiltAudit.rows.every(function (row) {
+        return row.action === "watch.restore" && row.actor === "USR-OWNER" &&
+          row.record_table === "watches" && row.source === "watchlist" &&
+          row.role === "owner" &&
+          (row.record_id === pgFiltNewId || row.record_id === pgFiltOldId);
+      }) &&
+      pgFiltSeeds.every(function (seed) {
+        return pgFiltAfterSnaps.some(function (one) {
+          return one && one.country === seed.country && one.path === seed.path &&
+            one.note === seed.note && one.by === seed.by &&
+            one.removedAt === seed.removedAt;
+        });
+      }) &&
+      pgFiltAgain.status === 200 && pgFiltAgain.body &&
+      pgFiltAgain.body.ok === true && pgFiltAgain.body.restored === 0 &&
+      Array.isArray(pgFiltAgain.body.ids) && pgFiltAgain.body.ids.length === 0 &&
+      Array.isArray(pgFiltAgain.body.audit) && pgFiltAgain.body.audit.length === 0 &&
+      Array.isArray(pgFiltAgain.body.skipped) &&
+      pgFiltAgain.body.skipped.length === 3 &&
+      pgFiltAgain.body.skipped.every(function (one) {
+        return one && one.reason === "existing";
+      }) &&
+      pgFiltBad.status === 400 &&
+      pgFiltList.status === 200 && pgFiltList.body &&
+      Array.isArray(pgFiltList.body.watches) &&
+      pgFiltList.body.watches.some(function (one) {
+        return one && one.id === pgFiltNewId && one.country === "XD" &&
+          one.path === "export" && one.note === "filter pg newer" &&
+          one.by === "USR-PGFILT";
+      }) &&
+      pgFiltList.body.watches.some(function (one) {
+        return one && one.id === pgFiltOldId && one.country === "XE" &&
+          one.path === "import" && one.note === "filter pg older" &&
+          one.by === "USR-PGFILT";
+      }) &&
+      !pgFiltList.body.watches.some(function (one) {
+        return one && one.country === "XG" && one.path === "domestic";
+      }) &&
+      pgFiltClean.status === 200 && pgFiltClean.body &&
+      pgFiltClean.body.ok === true && pgFiltClean.body.removed === 2 &&
+      pgFiltCleanOnList.status === 200 && pgFiltCleanOnList.body &&
+      pgFiltCleanOnList.body.ok === true,
+      JSON.stringify([pgFilt.status, pgFiltBody.restored,
+        pgFiltBody.skipped, pgFiltAudit.rows.length,
+        pgFiltAgain.body && pgFiltAgain.body.skipped]).slice(0, 240));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

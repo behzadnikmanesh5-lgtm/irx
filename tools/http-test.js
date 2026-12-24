@@ -3833,6 +3833,195 @@ async function collectionLedgerTest() {
         waBulkExpectedSkipped.length, waBulkDone.status,
         waBulkDoneBody.restored, waBulkSkipped.slice(0, 2)]).slice(0, 240));
 
+    /* ---- restoring the archived markets that match the archive filters over
+       HTTP: POST /api/watch-archive with action restore-filter and the
+       account, country, path and from/to filters restores the matching rows
+       newest first while the market is not on the list and the account of the
+       row has room under its cap of fifty; an existing market is skipped as
+       existing, each restored market keeps the note and account of its row
+       with a fresh previous reading and a watch.restore audit, the archive
+       rows stay, a bad filter is 400 and only the owner does it ---- */
+    const waFiltHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.89" });
+    const waFiltAnon = await askC("/api/watch-archive", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ action: "restore-filter", country: "PT" }) });
+    const waFiltSales = await askC("/api/watch-archive", { method: "POST",
+      headers: Object.assign({}, salesHeaders,
+        { "x-forwarded-for": "198.51.100.90" }),
+      body: JSON.stringify({ action: "restore-filter", country: "PT" }) });
+    const waFiltBadCountry = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", country: "DEU" }) });
+    const waFiltBadCountryBody = dsvBody(waFiltBadCountry) || {};
+    const waFiltBadPath = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", path: "air" }) });
+    const waFiltBadPathBody = dsvBody(waFiltBadPath) || {};
+    const waFiltBadFrom = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", from: "2026-02-30" }) });
+    const waFiltBadOrder = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", from: waToday,
+        to: "2020-01-01" }) });
+    ok("the restore-filter action on the watch archive needs the owner and valid country, path and day filters — otherwise 401/403/400",
+      waFiltAnon.status === 401 && waFiltSales.status === 403 &&
+      waFiltBadCountry.status === 400 &&
+      String(waFiltBadCountryBody.error || "").indexOf("two letters") >= 0 &&
+      waFiltBadPath.status === 400 &&
+      String(waFiltBadPathBody.error || "").indexOf("path filter") >= 0 &&
+      waFiltBadFrom.status === 400 && waFiltBadOrder.status === 400,
+      JSON.stringify([waFiltAnon.status, waFiltSales.status,
+        waFiltBadCountry.status, waFiltBadPath.status, waFiltBadFrom.status,
+        waFiltBadOrder.status]).slice(0, 200));
+
+    const waFiltSeed = async function (country, path, note, reason) {
+      const a = await askC("/api/watchlist", { method: "POST",
+        headers: waFiltHeaders,
+        body: JSON.stringify({ action: "add", country: country, path: path }) });
+      const ab = dsvBody(a) || {};
+      const id = String((ab.watch && ab.watch.id) || "");
+      if (id) {
+        await askC("/api/watchlist", { method: "POST", headers: waFiltHeaders,
+          body: JSON.stringify({ action: "note", id: id, note: note }) });
+      }
+      if (id && reason) {
+        await askC("/api/watchlist", { method: "POST", headers: waFiltHeaders,
+          body: JSON.stringify({ action: "remove", id: id, reason: reason }) });
+      }
+      return { status: a.status, id: id,
+        by: String((ab.watch && ab.watch.by) || "") };
+    };
+    const waFiltSeedExisting = await waFiltSeed("PT", "export",
+      "filter restore existing", "filter restore existing reason");
+    const waFiltBy = waFiltSeedExisting.by || waAccount;
+    const waFiltBack = await askC("/api/watchlist", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "add", country: "PT", path: "export" }) });
+    const waFiltBackBody = dsvBody(waFiltBack) || {};
+    const waFiltSeedOne = await waFiltSeed("UY", "import",
+      "filter restore import", "filter restore import reason");
+    const waFiltSeedOther = await waFiltSeed("PY", "service",
+      "filter restore other", "filter restore other reason");
+    const waFiltBefore = await askC("/api/watch-archive",
+      { headers: { cookie: cookie } });
+    const waFiltBeforeBody = dsvBody(waFiltBefore) || {};
+    const waFiltExisting = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: waFiltBy,
+        country: "PT", path: "export", from: waToday, to: waToday }) });
+    const waFiltExistingBody = dsvBody(waFiltExisting) || {};
+    const waFiltExistingSkipped = Array.isArray(waFiltExistingBody.skipped)
+      ? waFiltExistingBody.skipped : [];
+    const waFiltStart = Date.now();
+    const waFiltDone = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: waFiltBy,
+        country: "UY", path: "import", from: waToday, to: waToday }) });
+    const waFiltDoneBody = dsvBody(waFiltDone) || {};
+    const waFiltIds = Array.isArray(waFiltDoneBody.ids) ? waFiltDoneBody.ids : [];
+    const waFiltAudit = Array.isArray(waFiltDoneBody.audit) ? waFiltDoneBody.audit : [];
+    const waFiltList = await askC("/api/watchlist",
+      { headers: { cookie: cookie } });
+    const waFiltListBody = dsvBody(waFiltList) || {};
+    const waFiltRow = (waFiltListBody.watches || []).filter(function (one) {
+      return one && one.id === waFiltIds[0];
+    })[0] || null;
+    const waFiltAfter = await askC("/api/watch-archive",
+      { headers: { cookie: cookie } });
+    const waFiltAfterBody = dsvBody(waFiltAfter) || {};
+    const waFiltAgain = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: waFiltBy,
+        country: "UY", path: "import", from: waToday, to: waToday }) });
+    const waFiltAgainBody = dsvBody(waFiltAgain) || {};
+    const waFiltAgainSkipped = Array.isArray(waFiltAgainBody.skipped)
+      ? waFiltAgainBody.skipped : [];
+    const waFiltOldDay = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: waFiltBy,
+        country: "PY", path: "service", from: "2020-01-01", to: "2020-01-02" }) });
+    const waFiltOldDayBody = dsvBody(waFiltOldDay) || {};
+    const waFiltNobody = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: "USR-NOBODY",
+        country: "PY", path: "service", from: waToday, to: waToday }) });
+    const waFiltNobodyBody = dsvBody(waFiltNobody) || {};
+    const waFiltOther = await askC("/api/watch-archive", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "restore-filter", account: waFiltBy,
+        country: "PY", path: "service", from: waToday, to: waToday }) });
+    const waFiltOtherBody = dsvBody(waFiltOther) || {};
+    const waFiltOtherAudit = Array.isArray(waFiltOtherBody.audit)
+      ? waFiltOtherBody.audit : [];
+    const waFiltClean = await askC("/api/watchlist", { method: "POST",
+      headers: waFiltHeaders,
+      body: JSON.stringify({ action: "clear", accountId: waFiltBy,
+        reason: "the filter restore check is done" }) });
+    const waFiltCleanBody = dsvBody(waFiltClean) || {};
+    ok("the owner restores the archived markets that match the account, country, path and days over HTTP newest first, skips an existing market as existing, keeps the note and account of each row with a fresh previous reading and a watch.restore audit, keeps the archive rows, applies the day and account filters and restores nothing on a second pass",
+      waFiltSeedExisting.status === 200 && waFiltBack.status === 200 &&
+      waFiltBackBody.ok === true && waFiltSeedOne.status === 200 &&
+      waFiltSeedOther.status === 200 && waFiltBy.length > 0 &&
+      waFiltBefore.status === 200 && waFiltBeforeBody.ok === true &&
+      waFiltExisting.status === 200 && waFiltExistingBody.ok === true &&
+      waFiltExistingBody.restored === 0 &&
+      Array.isArray(waFiltExistingBody.ids) && waFiltExistingBody.ids.length === 0 &&
+      Array.isArray(waFiltExistingBody.audit) && waFiltExistingBody.audit.length === 0 &&
+      waFiltExistingSkipped.length === 1 &&
+      waFiltExistingSkipped[0] && waFiltExistingSkipped[0].country === "PT" &&
+      waFiltExistingSkipped[0].path === "export" &&
+      waFiltExistingSkipped[0].reason === "existing" &&
+      waFiltExistingSkipped[0].removedAt > 0 &&
+      waFiltDone.status === 200 && waFiltDoneBody.ok === true &&
+      waFiltDoneBody.account === waFiltBy && waFiltDoneBody.country === "UY" &&
+      waFiltDoneBody.path === "import" && waFiltDoneBody.from === waToday &&
+      waFiltDoneBody.to === waToday && waFiltDoneBody.restored === 1 &&
+      waFiltIds.length === 1 && String(waFiltIds[0]).indexOf("WCH-") === 0 &&
+      waFiltAudit.length === 1 && waFiltAudit[0].action === "watch.restore" &&
+      waFiltAudit[0].recordTable === "watches" &&
+      waFiltAudit[0].source === "watchlist" &&
+      waFiltAudit[0].recordId === waFiltIds[0] &&
+      waFiltAudit[0].role === "owner" && waFiltAudit[0].after &&
+      waFiltAudit[0].after.country === "UY" &&
+      waFiltAudit[0].after.path === "import" &&
+      waFiltAudit[0].after.account === waFiltBy &&
+      waFiltAudit[0].after.fromRemovedAt > 0 &&
+      waFiltList.status === 200 && waFiltListBody.ok === true &&
+      waFiltRow && waFiltRow.country === "UY" && waFiltRow.path === "import" &&
+      waFiltRow.note === "filter restore import" && waFiltRow.by === waFiltBy &&
+      waFiltRow.previous && waFiltRow.previous.at >= waFiltStart &&
+      waFiltAfter.status === 200 && waFiltAfterBody.ok === true &&
+      waFiltAfterBody.count === waFiltBeforeBody.count &&
+      waFiltAgain.status === 200 && waFiltAgainBody.ok === true &&
+      waFiltAgainBody.restored === 0 &&
+      Array.isArray(waFiltAgainBody.ids) && waFiltAgainBody.ids.length === 0 &&
+      Array.isArray(waFiltAgainBody.audit) && waFiltAgainBody.audit.length === 0 &&
+      waFiltAgainSkipped.length === 1 &&
+      waFiltAgainSkipped[0] && waFiltAgainSkipped[0].country === "UY" &&
+      waFiltAgainSkipped[0].path === "import" &&
+      waFiltAgainSkipped[0].reason === "existing" &&
+      waFiltOldDay.status === 200 && waFiltOldDayBody.ok === true &&
+      waFiltOldDayBody.restored === 0 &&
+      Array.isArray(waFiltOldDayBody.skipped) &&
+      waFiltOldDayBody.skipped.length === 0 &&
+      waFiltNobody.status === 200 && waFiltNobodyBody.ok === true &&
+      waFiltNobodyBody.restored === 0 &&
+      Array.isArray(waFiltNobodyBody.skipped) &&
+      waFiltNobodyBody.skipped.length === 0 &&
+      waFiltOther.status === 200 && waFiltOtherBody.ok === true &&
+      waFiltOtherBody.restored === 1 && waFiltOtherAudit.length === 1 &&
+      waFiltOtherAudit[0].after &&
+      waFiltOtherAudit[0].after.country === "PY" &&
+      waFiltOtherAudit[0].after.path === "service" &&
+      waFiltOtherAudit[0].after.account === waFiltBy &&
+      waFiltClean.status === 200 && waFiltCleanBody.ok === true &&
+      waFiltCleanBody.removed >= 3,
+      JSON.stringify([waFiltExistingBody.skipped, waFiltDoneBody.restored,
+        waFiltIds, waFiltAgainBody.skipped, waFiltOldDayBody.skipped,
+        waFiltNobodyBody.skipped, waFiltOtherBody.restored]).slice(0, 240));
+
     /* ---- importing the watch list with the optional note column over HTTP:
        a line is country,path or country,path,note; a note follows the owner's
        rules (trimmed to three hundred characters, no @, no REQ-…) and a bad

@@ -1409,6 +1409,7 @@
     wlArchiveCsv: "Download the CSV",
     wlArchiveRestore: "Restore",
     wlArchiveRestoreAccount: "Restore all for this account",
+    wlArchiveRestoreFilter: "Restore these filters",
     wlArchiveCountry: "Country", wlArchivePath: "Trade path",
     wlArchiveNote: "Note", wlArchiveRemoved: "Removed at",
     wlArchiveReason: "Reason", wlArchiveAccountCol: "Account",
@@ -1605,6 +1606,7 @@
     wlArchiveCsv: "دریافت CSV",
     wlArchiveRestore: "بازگردانی",
     wlArchiveRestoreAccount: "بازگردانی همهٔ همین حساب",
+    wlArchiveRestoreFilter: "بازگردانی همین صافی‌ها",
     wlArchiveCountry: "کشور", wlArchivePath: "مسیر تجاری",
     wlArchiveNote: "یادداشت", wlArchiveRemoved: "زمان برداشتن",
     wlArchiveReason: "دلیل", wlArchiveAccountCol: "حساب",
@@ -8143,7 +8145,9 @@
       "<div class='actions'><button class='btn gold' type='submit'>" +
       esc(t("wlArchiveLoad")) + "</button>" +
       "<button class='btn' type='button' data-wacsv='1'>" +
-      esc(t("wlArchiveCsv")) + "</button></div></form>" +
+      esc(t("wlArchiveCsv")) + "</button>" +
+      "<button class='btn' type='button' data-room-act='wl-restore-filter'>" +
+      esc(t("wlArchiveRestoreFilter")) + "</button></div></form>" +
       "<div id='wlArchiveOut'>" + wlArchiveOut() + "</div></section>";
   };
 
@@ -8581,6 +8585,34 @@
         headers: { "content-type": "application/json", "x-irx-csrf": "1" },
         body: JSON.stringify({ action: "restore-account",
           account: wlRestoreAccount }) })
+        .then(readJSON).then(function (data) {
+          ROOM.busy.watchArchive = false;
+          if (data && data.ok) {
+            ROOM.error.watchArchive = "";
+            roomLoad("watchlist", "/api/watchlist");
+            roomLoad("watchArchive", wlArchiveUrl("json"));
+            return;
+          }
+          ROOM.error.watchArchive = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
+          render();
+        }).catch(function () {
+          ROOM.busy.watchArchive = false;
+          ROOM.error.watchArchive = t("notReachable");
+          render();
+        });
+      return;
+    }
+    if (bits[0] === "wl-restore-filter") {
+      ROOM.busy.watchArchive = true;
+      ROOM.error.watchArchive = "";
+      fetch("/api/watch-archive", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "restore-filter",
+          account: ledgerValue("wlArchiveAccountIn"),
+          country: ledgerValue("wlArchiveCountryIn"),
+          path: ledgerValue("wlArchivePathIn"),
+          from: ledgerValue("wlArchiveFromIn"),
+          to: ledgerValue("wlArchiveToIn") }) })
         .then(readJSON).then(function (data) {
           ROOM.busy.watchArchive = false;
           if (data && data.ok) {

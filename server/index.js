@@ -3083,8 +3083,10 @@ async function handler(req, res) {
      a CSV with the header
      country,path,note,removedAt,reason,account. The owner also restores one
      archived row with POST action restore, named by its removedAt, country
-     and path, or every row of one account with POST action restore-account;
-     each restored market writes watch.restore. ---- */
+     and path, every row of one account with POST action restore-account, or
+     every row that matches the archive filters — account, country, path and
+     from/to — with POST action restore-filter; each restored market writes
+     watch.restore. ---- */
   if (pathname === "/api/watch-archive") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3117,17 +3119,20 @@ async function handler(req, res) {
         return;
       }
       const waAction = String((waBody && waBody.action) || "").trim().toLowerCase();
-      if (waAction !== "restore" && waAction !== "restore-account") {
+      if (waAction !== "restore" && waAction !== "restore-account" &&
+        waAction !== "restore-filter") {
         sendJSON(res, 400, { ok: false,
-          error: "action must be restore or restore-account" });
+          error: "action must be restore, restore-account or restore-filter" });
         return;
       }
       try {
         const waInput = Object.assign({}, waBody, {
           action: waAction, who: personOf(req) });
-        const made = waAction === "restore-account"
-          ? await store.watchArchiveRestoreAccount(waInput)
-          : await store.watchArchiveRestore(waInput);
+        const made = waAction === "restore-filter"
+          ? await store.watchArchiveRestoreFilter(waInput)
+          : (waAction === "restore-account"
+            ? await store.watchArchiveRestoreAccount(waInput)
+            : await store.watchArchiveRestore(waInput));
         sendJSON(res, made.ok ? 200 : (made.status || 400), made);
       } catch (err) {
         console.error("[irx] the watch archive could not be restored:", err.message);

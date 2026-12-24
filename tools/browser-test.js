@@ -3834,6 +3834,131 @@ async function roomsScenario(page, viewport) {
     wlBulkClean.removed >= 1,
     JSON.stringify([wlBulkSetup, wlBulkShape, wlBulkState,
       wlBulkClean]).slice(0, 240));
+  /* the archive panel's button to restore the current filters: a removed
+     market of this viewport is archived, the archive form is set to its
+     account and country and path and day, and the button posts restore-filter;
+     the server brings the archived market back to the watch list, the panel
+     reads the watch list and the archive again with no error and no overflow,
+     the archive row stays, and the account is cleared afterwards. Each
+     viewport uses its own country and path. */
+  const wlFiltCountry = viewport.name === "phone" ? "AD" : "LI";
+  const wlFiltPath = viewport.name === "phone" ? "export" : "import";
+  const wlFiltDay = new Date().toISOString().slice(0, 10);
+  const wlFiltNote = "filter archive panel note " + viewport.name;
+  const wlFiltReason = "the filter archive panel check " + viewport.name;
+  const wlFiltSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlFiltCountry) + ";var p=" + JSON.stringify(wlFiltPath) +
+    ";var note=" + JSON.stringify(wlFiltNote) + ";var reason=" +
+    JSON.stringify(wlFiltReason) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:p})});" +
+    "var ad=await a.json();var id=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var by=String((ad&&ad.watch&&ad.watch.by)||'');" +
+    "var n=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:id,note:note})});" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'remove',id:id,reason:reason})});" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),note:n.status," +
+    "remove:r.status,id:id,by:by};})()");
+  const wlFiltBy = String((wlFiltSetup && wlFiltSetup.by) || "");
+  const wlFiltButtonReady = await page.waitFor(
+    "document.querySelector(\"[data-room-act='wl-restore-filter']\") !== null && " +
+    "document.getElementById('wlArchiveForm') !== null && " +
+    "document.getElementById('wlArchiveCountryIn') !== null", 8000);
+  if (wlFiltButtonReady && wlFiltBy.length > 0) {
+    await page.setValue("#wlArchiveAccountIn", wlFiltBy);
+    await page.setValue("#wlArchiveCountryIn", wlFiltCountry);
+    await page.setValue("#wlArchivePathIn", wlFiltPath);
+    await page.setValue("#wlArchiveSearchIn", "");
+    await page.setValue("#wlArchiveFromIn", wlFiltDay);
+    await page.setValue("#wlArchiveToIn", wlFiltDay);
+  }
+  const wlFiltShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wlArchiveForm');" +
+    "var q=document.getElementById('wlArchiveSearchIn');" +
+    "var b=document.querySelector(\"[data-room-act='wl-restore-filter']\");" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "button:Boolean(b),inForm:Boolean(form&&b&&form.contains(b))," +
+    "afterSearch:Boolean(q&&b&&(q.compareDocumentPosition(b)&4)!==0)," +
+    "label:b?String(b.textContent||''):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlFiltHook = await page.ev("(function(){var b=document.querySelector(\"[data-room-act='wl-restore-filter']\");" +
+    "if(!b)return false;window.__wfrOrigFetch=window.fetch;window.__wfrPosts=[];" +
+    "window.fetch=function(u,o){if(String(u)==='/api/watch-archive'&&o&&" +
+    "String(o.method||'').toUpperCase()==='POST'){" +
+    "window.__wfrPosts.push({url:String(u),body:String(o.body||'')});}" +
+    "return window.__wfrOrigFetch(u,o);};return true;})()");
+  if (wlFiltButtonReady && wlFiltHook && wlFiltBy.length > 0) {
+    await page.click("[data-room-act='wl-restore-filter']");
+  }
+  const wlFiltDom = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var arc=document.getElementById('wlArchiveOut');if(!out||!arc)return false;" +
+    "var rows=out.querySelectorAll('table tbody tr');var found=false;" +
+    "for(var i=0;i<rows.length;i++){var b=rows[i].querySelector('td b');" +
+    "if(b&&String(b.textContent||'')===" + JSON.stringify(wlFiltCountry) +
+    "){found=true;break;}}" +
+    "return found && String(arc.textContent||'').indexOf(" +
+    JSON.stringify(wlFiltNote) + ")>=0 && String(arc.textContent||'').indexOf(" +
+    JSON.stringify(wlFiltReason) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlFiltState = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlFiltCountry) + ";var p=" + JSON.stringify(wlFiltPath) +
+    ";var by=" + JSON.stringify(wlFiltBy) + ";var day=" +
+    JSON.stringify(wlFiltDay) + ";" +
+    "var posts=(window.__wfrPosts||[]).slice();" +
+    "if(window.__wfrOrigFetch)window.fetch=window.__wfrOrigFetch;" +
+    "var g=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var gd=await g.json();var rows=(gd&&gd.watches)||[];" +
+    "var mine=rows.filter(function(x){return x&&x.country===c&&x.path===p;})[0]||null;" +
+    "var a=await fetch('/api/watch-archive?account='+encodeURIComponent(by)+" +
+    "'&from='+day+'&to='+day,{headers:{'Accept':'application/json'}});" +
+    "var ad=await a.json();var arc=(ad&&ad.rows)||[];" +
+    "var still=arc.some(function(x){return x&&x.country===c&&x.path===p&&" +
+    "x.note===" + JSON.stringify(wlFiltNote) + "&&x.reason===" +
+    JSON.stringify(wlFiltReason) + "&&x.account===by;});" +
+    "var post=posts[0]||null;var body=null;" +
+    "try{body=post?JSON.parse(post.body):null;}catch(e){body=null;}" +
+    "return {count:posts.length,url:post?post.url:'',action:body&&body.action," +
+    "account:body&&body.account,country:body&&body.country,path:body&&body.path," +
+    "from:body&&body.from,to:body&&body.to,get:g.status,ok:Boolean(gd&&gd.ok)," +
+    "mine:mine?{note:mine.note,by:mine.by,previous:Boolean(mine.previous&&mine.previous.at)}:null," +
+    "archive:a.status,still:still};})()");
+  const wlFiltAfterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlFiltClean = await page.ev("(async function(){var by=" +
+    JSON.stringify(wlFiltBy) + ";var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'clear',accountId:by," +
+    "reason:'the filter archive panel check is done'})});" +
+    "var d=await r.json();return {status:r.status,ok:Boolean(d&&d.ok)," +
+    "removed:Number((d&&d.removed)||0)};})()");
+  ok(label + ": the archive panel's restore-filters button sits in the archive form and posts restore-filter with the account, country, path and days, brings the archived market back with its note and account and a fresh previous reading, reads the watch list and the archive again with no error or overflow, keeps the archive row and clears afterwards",
+    wlFiltButtonReady === true && wlFiltSetup &&
+    wlFiltSetup.add === 200 && wlFiltSetup.addOk === true &&
+    wlFiltSetup.note === 200 && wlFiltSetup.remove === 200 &&
+    wlFiltBy.length > 0 && wlFiltShape && wlFiltShape.err === "" &&
+    wlFiltShape.button === true && wlFiltShape.inForm === true &&
+    wlFiltShape.afterSearch === true &&
+    wlFiltShape.label.indexOf("Restore these filters") >= 0 &&
+    wlFiltShape.width <= wlFiltShape.inner + 1 &&
+    wlFiltHook === true && wlFiltDom === true && wlFiltState &&
+    wlFiltState.count === 1 && wlFiltState.url === "/api/watch-archive" &&
+    wlFiltState.action === "restore-filter" &&
+    wlFiltState.account === wlFiltBy &&
+    wlFiltState.country === wlFiltCountry && wlFiltState.path === wlFiltPath &&
+    wlFiltState.from === wlFiltDay && wlFiltState.to === wlFiltDay &&
+    wlFiltState.get === 200 && wlFiltState.ok === true && wlFiltState.mine &&
+    wlFiltState.mine.note === wlFiltNote && wlFiltState.mine.by === wlFiltBy &&
+    wlFiltState.mine.previous === true &&
+    wlFiltState.archive === 200 && wlFiltState.still === true &&
+    wlFiltAfterShape && wlFiltAfterShape.err === "" &&
+    wlFiltAfterShape.width <= wlFiltAfterShape.inner + 1 &&
+    wlFiltClean && wlFiltClean.status === 200 && wlFiltClean.ok === true &&
+    wlFiltClean.removed >= 1,
+    JSON.stringify([wlFiltSetup, wlFiltShape, wlFiltState,
+      wlFiltClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

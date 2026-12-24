@@ -105,6 +105,16 @@
      and the rows after the cap is full as `cap`, and every restored market
      is saved like one `restore` with the note and account of its row, a
      fresh previous reading and its `watch.restore` audit;
+   - the owner brings every archived market that matches the filters of the
+     archive back with the `restore-filter` action: the matching rows —
+     account, country of two letters, trade path and a range of real
+     removal days (an invalid country, path or range is 400) — are taken
+     newest first while the market is not on the list and the account of the
+     row has room under its cap of fifty; a market already on the list is
+     skipped as `existing` and the rows after the cap is full as `cap`, and
+     every restored market is saved like one `restore` with the note and
+     account of its row, a fresh previous reading and its `watch.restore`
+     audit, while the archive snapshots stay;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -813,6 +823,95 @@ async function restoreAccount(input, who, sources) {
   }
   return { ok: true, account: account, restored: ids.length, skipped: skipped,
     ids: ids, storage: mode(), audit: audit };
+}
+
+/* The owner brings every archived market that matches the archive filters
+   back, newest first: only the rows of the named account (when one is named),
+   the country of two letters, the trade path and the range of real removal
+   days match, and an invalid country, path or range is 400. A market already
+   on the list is skipped with the reason `existing` and the rows left after
+   the account of the row has filled its cap of fifty are skipped with `cap`;
+   every restored market is saved like one restore with the note and account
+   of its row, a fresh previous reading and its `watch.restore` audit, and the
+   archive snapshots stay. Only the owner restores them. */
+async function restoreFilter(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner restores a market from the watch archive" };
+  }
+  const account = text(body.account, 80);
+  const country = upper(body.country, 60);
+  if (country && !COUNTRIES.test(country)) {
+    return { ok: false, status: 400,
+      error: "the country filter is two letters: IR, DE…" };
+  }
+  const path = lower(body.path, 20);
+  if (path && PATHS.indexOf(path) === -1) {
+    return { ok: false, status: 400,
+      error: "the path filter is one of: " + PATHS.join(", ") };
+  }
+  const fromRaw = text(body.from, 10);
+  const from = fromRaw ? realDay(fromRaw) : "";
+  if (fromRaw && !from) {
+    return { ok: false, status: 400, error: "from is a real day, YYYY-MM-DD" };
+  }
+  const toRaw = text(body.to, 10);
+  const to = toRaw ? realDay(toRaw) : "";
+  if (toRaw && !to) {
+    return { ok: false, status: 400, error: "to is a real day, YYYY-MM-DD" };
+  }
+  if (from && to && from > to) {
+    return { ok: false, status: 400,
+      error: "the period starts before it ends: from is after to" };
+  }
+  const archive = await archiveLoad();
+  const rows = archive.filter(function (one) {
+    if (!one) return false;
+    if (account && (text(one.by, 80) || "owner") !== account) return false;
+    if (country && one.country !== country) return false;
+    if (path && one.path !== path) return false;
+    const day = dayOf(one.removedAt);
+    if (from && day < from) return false;
+    if (to && day > to) return false;
+    return true;
+  }).sort(function (left, right) {
+    return right.removedAt - left.removedAt;
+  });
+  const all = await every();
+  const list = all.slice();
+  const ids = [];
+  const skipped = [];
+  const audit = [];
+  for (const row of rows) {
+    const rowAccount = text(row.by, 80) || "owner";
+    const twin = list.filter(function (one) {
+      return one && one.country === row.country && one.path === row.path;
+    })[0] || null;
+    if (twin) {
+      skipped.push({ country: row.country, path: row.path,
+        removedAt: row.removedAt, reason: "existing" });
+      continue;
+    }
+    if (countOf(list, rowAccount) >= ACCOUNT_CAP) {
+      skipped.push({ country: row.country, path: row.path,
+        removedAt: row.removedAt, reason: "cap" });
+      continue;
+    }
+    const made = restoredOf(row, rowAccount, sources, actor);
+    await persist(made.record, [made.audit]);
+    list.push(made.record);
+    ids.push(made.record.id);
+    audit.push(made.audit);
+  }
+  return { ok: true, account: account, country: country, path: path,
+    from: from, to: to, restored: ids.length, skipped: skipped, ids: ids,
+    storage: mode(), audit: audit };
 }
 
 /* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
@@ -1648,6 +1747,7 @@ module.exports = {
   archiveCsv: archiveCsv,
   restore: restore,
   restoreAccount: restoreAccount,
+  restoreFilter: restoreFilter,
   keyOf: keyOf,
   refOf: refOf,
   wordsFor: wordsFor,

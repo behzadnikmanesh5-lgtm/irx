@@ -15566,7 +15566,7 @@ ok("the audit trail can be read, and only read",
       bkStore.indexOf("watchlist.restoreAccount(body, who, source)") > 0 &&
       bkIndex.indexOf('"restore-account"') > 0 &&
       bkIndex.indexOf("store.watchArchiveRestoreAccount(") > 0 &&
-      bkIndex.indexOf("action must be restore or restore-account") > 0 &&
+      bkIndex.indexOf("action must be restore, restore-account or restore-filter") > 0 &&
       bkPage.indexOf("data-room-act='wl-restore-account'") > 0 &&
       bkPage.indexOf('if (bits[0] === "wl-restore-account")') > 0 &&
       bkPage.indexOf('action: "restore-account"') > 0 &&
@@ -16202,6 +16202,216 @@ ok("the audit trail can be read, and only read",
     wl.forget();
   } catch (err) {
     ok("the watch archive search rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
+/* ---- round 119: restoring the archived markets that match the archive
+   filters — POST /api/watch-archive with action restore-filter and the
+   account, country, path and from/to filters restores the matching rows
+   newest first while the market is not on the list and the account of the row
+   has room under its cap of fifty; a market already on the list is skipped as
+   existing and the rows after the cap is full as cap; every restored market
+   keeps the note and account of its row, takes a fresh previous reading and
+   writes watch.restore; the archive snapshots stay and only the owner does
+   it; the archive panel has the button to restore the current filters ---- */
+(async function () {
+  let stage = "the archive restore-filter rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const rfFs = require("fs");
+    const rfPath = require("path");
+    const rfRead = function (name) {
+      return rfFs.readFileSync(rfPath.join(__dirname, "..", name), "utf8");
+    };
+    const rfMod = rfRead("server/watchlist.js");
+    const rfStore = rfRead("server/store.js");
+    const rfIndex = rfRead("server/index.js");
+    const rfPage = rfRead("irx-command.html");
+    ok("the archive restore-filter is a POST action on /api/watch-archive kept by the module and the store, with the restore-filters button in the archive form",
+      rfMod.indexOf("async function restoreFilter(") > 0 &&
+      rfMod.indexOf("restoreFilter: restoreFilter") > 0 &&
+      rfMod.indexOf("the country filter is two letters") > 0 &&
+      rfMod.indexOf("the period starts before it ends") > 0 &&
+      rfStore.indexOf("async function watchArchiveRestoreFilter(") > 0 &&
+      rfStore.indexOf("watchArchiveRestoreFilter: guarded(watchArchiveRestoreFilter)") > 0 &&
+      rfStore.indexOf("watchlist.restoreFilter(body, who, source)") > 0 &&
+      rfIndex.indexOf('"restore-filter"') > 0 &&
+      rfIndex.indexOf("store.watchArchiveRestoreFilter(") > 0 &&
+      rfIndex.indexOf("action must be restore, restore-account or restore-filter") > 0 &&
+      rfPage.indexOf("data-room-act='wl-restore-filter'") > 0 &&
+      rfPage.indexOf('if (bits[0] === "wl-restore-filter")') > 0 &&
+      rfPage.indexOf('action: "restore-filter"') > 0 &&
+      rfPage.indexOf("بازگردانی همین صافی‌ها") > 0 &&
+      (rfPage.match(/wlArchiveRestoreFilter:/g) || []).length === 2,
+      JSON.stringify([rfMod.indexOf("async function restoreFilter("),
+        rfStore.indexOf("watchArchiveRestoreFilter:"),
+        rfPage.indexOf("wl-restore-filter")]).slice(0, 200));
+
+    wl.forget();
+    const rfOwner = { role: "owner", id: "USR-OWNER" };
+    const rfA = "USR-FILTA";
+    const rfB = "USR-FILTB";
+    const rfEmpty = { parties: [], listings: [], markets: [], requests: [] };
+    await wl.add({ country: "FR", path: "export" },
+      { role: "owner", id: rfA }, rfEmpty);
+    const rfDay = wl.dayOf(Date.now());
+    const rfEarlierDay = wl.dayOf(Date.now() - 86400000);
+    const rfAt = Date.now();
+    await wl.archivePush([
+      { country: "ES", path: "domestic", note: "filter domestic", by: rfA,
+        removedAt: rfAt + 1000, reason: "filter one" },
+      { country: "DE", path: "import", note: "filter import older", by: rfA,
+        removedAt: rfAt + 2000, reason: "filter two" },
+      { country: "FR", path: "export", note: "filter existing", by: rfA,
+        removedAt: rfAt + 3000, reason: "filter three" },
+      { country: "AE", path: "service", note: "filter other account",
+        by: rfB, removedAt: rfAt + 4000, reason: "filter four" },
+      { country: "DE", path: "import", note: "filter import newest", by: rfA,
+        removedAt: rfAt + 5000, reason: "filter five" }
+    ]);
+    const rfAnon = await wl.restoreFilter({}, {}, rfEmpty);
+    const rfMgr = await wl.restoreFilter({}, { role: "manager", id: "USR-MGR" },
+      rfEmpty);
+    const rfSales = await wl.restoreFilter({}, { role: "sales", id: "USR-SALES" },
+      rfEmpty);
+    const rfBadCountry = await wl.restoreFilter({ country: "DEU" }, rfOwner, rfEmpty);
+    const rfBadPath = await wl.restoreFilter({ path: "air" }, rfOwner, rfEmpty);
+    const rfBadFrom = await wl.restoreFilter({ from: "2026-02-30" }, rfOwner, rfEmpty);
+    const rfBadOrder = await wl.restoreFilter({ from: rfDay, to: rfEarlierDay },
+      rfOwner, rfEmpty);
+    const rfStart = Date.now();
+    const rfCombo = await wl.restoreFilter({ account: rfA, country: "de",
+      path: "IMPORT", from: rfDay, to: rfDay }, rfOwner, rfEmpty);
+    const rfIds = Array.isArray(rfCombo.ids) ? rfCombo.ids : [];
+    const rfAudit = Array.isArray(rfCombo.audit) ? rfCombo.audit : [];
+    const rfSkipped = Array.isArray(rfCombo.skipped) ? rfCombo.skipped : [];
+    const rfList = await wl.every();
+    const rfFirst = rfList.filter(function (one) {
+      return one && one.id === rfIds[0];
+    })[0] || null;
+    const rfRest = await wl.restoreFilter({ account: rfA, from: rfDay,
+      to: rfDay }, rfOwner, rfEmpty);
+    const rfRestSkipped = Array.isArray(rfRest.skipped) ? rfRest.skipped : [];
+    const rfRestList = await wl.every();
+    const rfRestRow = rfRestList.filter(function (one) {
+      return one && one.id === (rfRest.ids || [])[0];
+    })[0] || null;
+    const rfOther = await wl.restoreFilter({ account: rfB, from: rfDay,
+      to: rfDay }, rfOwner, rfEmpty);
+    const rfAgain = await wl.restoreFilter({ account: rfA, from: rfDay,
+      to: rfDay }, rfOwner, rfEmpty);
+    const rfOtherDay = await wl.restoreFilter({ account: rfA, from: rfEarlierDay,
+      to: rfEarlierDay }, rfOwner, rfEmpty);
+    const rfNobody = await wl.restoreFilter({ account: "USR-NOBODY" },
+      rfOwner, rfEmpty);
+    const rfArchive = await wl.archiveLoad();
+    ok("the owner restores the archived markets that match account, country, path and days newest first with the note and account of each row and a fresh previous reading, skipping existing markets as existing and writing watch.restore for each while the archive stays, and refuses a bad filter or another role",
+      rfAnon.status === 403 && rfMgr.status === 403 && rfSales.status === 403 &&
+      rfBadCountry.status === 400 && String(rfBadCountry.error || "").indexOf("two letters") >= 0 &&
+      rfBadPath.status === 400 && String(rfBadPath.error || "").indexOf("path filter") >= 0 &&
+      rfBadFrom.status === 400 && String(rfBadFrom.error || "").indexOf("from is a real day") >= 0 &&
+      rfBadOrder.status === 400 && String(rfBadOrder.error || "").indexOf("starts before it ends") >= 0 &&
+      rfCombo.ok === true && rfCombo.account === rfA &&
+      rfCombo.country === "DE" && rfCombo.path === "import" &&
+      rfCombo.from === rfDay && rfCombo.to === rfDay &&
+      rfCombo.restored === 1 && rfIds.length === 1 &&
+      rfIds[0].indexOf("WCH-") === 0 &&
+      rfAudit.length === 1 && rfAudit[0].action === "watch.restore" &&
+      rfAudit[0].recordTable === "watches" && rfAudit[0].source === "watchlist" &&
+      rfAudit[0].recordId === rfIds[0] && rfAudit[0].actor === "USR-OWNER" &&
+      rfAudit[0].role === "owner" && rfAudit[0].after &&
+      rfAudit[0].after.country === "DE" && rfAudit[0].after.path === "import" &&
+      rfAudit[0].after.account === rfA &&
+      rfAudit[0].after.fromRemovedAt === rfAt + 5000 &&
+      rfSkipped.length === 1 && rfSkipped[0] &&
+      rfSkipped[0].country === "DE" && rfSkipped[0].path === "import" &&
+      rfSkipped[0].reason === "existing" &&
+      rfSkipped[0].removedAt === rfAt + 2000 &&
+      rfFirst && rfFirst.country === "DE" && rfFirst.path === "import" &&
+      rfFirst.note === "filter import newest" && rfFirst.by === rfA &&
+      rfFirst.previous && rfFirst.previous.at >= rfStart &&
+      rfRest.ok === true && rfRest.restored === 1 &&
+      rfRestRow && rfRestRow.country === "ES" && rfRestRow.path === "domestic" &&
+      rfRestRow.note === "filter domestic" && rfRestRow.by === rfA &&
+      rfRestRow.previous && rfRestRow.previous.at >= rfStart &&
+      rfRestSkipped.length === 2 &&
+      rfRestSkipped.every(function (one) { return one && one.reason === "existing"; }) &&
+      rfRestSkipped[0].country === "FR" && rfRestSkipped[0].path === "export" &&
+      rfRestSkipped[1].country === "DE" && rfRestSkipped[1].path === "import" &&
+      rfOther.ok === true && rfOther.restored === 1 &&
+      rfOther.audit && rfOther.audit[0] && rfOther.audit[0].after &&
+      rfOther.audit[0].after.account === rfB &&
+      rfOther.audit[0].after.fromRemovedAt === rfAt + 4000 &&
+      rfAgain.ok === true && rfAgain.restored === 0 &&
+      rfAgain.ids.length === 0 && rfAgain.audit.length === 0 &&
+      rfAgain.skipped.length === 4 &&
+      rfAgain.skipped.every(function (one) { return one && one.reason === "existing"; }) &&
+      rfOtherDay.ok === true && rfOtherDay.restored === 0 &&
+      rfOtherDay.skipped.length === 0 && rfOtherDay.ids.length === 0 &&
+      rfNobody.ok === true && rfNobody.restored === 0 &&
+      rfNobody.skipped.length === 0 &&
+      rfArchive.length === 5,
+      JSON.stringify([rfCombo.restored, rfSkipped, rfRest && rfRest.restored,
+        rfAgain && rfAgain.skipped.length]).slice(0, 240));
+
+    stage = "the cap of the restore-filter rows";
+    wl.forget();
+    const rfCapAccount = "USR-FILTCAP";
+    const rfCapActor = { role: "owner", id: rfCapAccount };
+    const rfPaths = ["domestic", "export", "import", "service"];
+    for (let rfJ = 0; rfJ < 49; rfJ += 1) {
+      const rfC = String.fromCharCode(65 + Math.floor(rfJ / 4)) +
+        String.fromCharCode(65 + (rfJ % 4));
+      await wl.add({ country: rfC, path: rfPaths[rfJ % 4] },
+        rfCapActor, rfEmpty);
+    }
+    const rfCapAt = Date.now();
+    const rfCapDay = wl.dayOf(rfCapAt);
+    await wl.archivePush([
+      { country: "ZD", path: "import", note: "filter cap three",
+        by: rfCapAccount, removedAt: rfCapAt + 1000, reason: "filter cap three reason" },
+      { country: "ZF", path: "domestic", note: "filter cap one",
+        by: rfCapAccount, removedAt: rfCapAt + 3000, reason: "filter cap one reason" },
+      { country: "ZE", path: "export", note: "filter cap two",
+        by: rfCapAccount, removedAt: rfCapAt + 2000, reason: "filter cap two reason" }
+    ]);
+    const rfCapDone = await wl.restoreFilter({ account: rfCapAccount,
+      from: rfCapDay, to: rfCapDay }, rfOwner, rfEmpty);
+    const rfCapList = await wl.every();
+    const rfCapRow = rfCapList.filter(function (one) {
+      return one && one.id === (rfCapDone.ids || [])[0];
+    })[0] || null;
+    const rfCapOwned = rfCapList.filter(function (one) {
+      return one && one.by === rfCapAccount;
+    });
+    ok("with one place left under the cap only the newest archived market that matches the filters is restored, the rows after the cap is full are skipped as cap, and the restored market keeps the note and account of its row with its watch.restore audit",
+      rfCapDone.ok === true && rfCapDone.restored === 1 &&
+      Array.isArray(rfCapDone.ids) && rfCapDone.ids.length === 1 &&
+      Array.isArray(rfCapDone.audit) && rfCapDone.audit.length === 1 &&
+      Array.isArray(rfCapDone.skipped) && rfCapDone.skipped.length === 2 &&
+      rfCapDone.skipped[0] && rfCapDone.skipped[0].country === "ZE" &&
+      rfCapDone.skipped[0].path === "export" &&
+      rfCapDone.skipped[0].reason === "cap" &&
+      rfCapDone.skipped[0].removedAt === rfCapAt + 2000 &&
+      rfCapDone.skipped[1] && rfCapDone.skipped[1].country === "ZD" &&
+      rfCapDone.skipped[1].path === "import" &&
+      rfCapDone.skipped[1].reason === "cap" &&
+      rfCapDone.skipped[1].removedAt === rfCapAt + 1000 &&
+      rfCapRow && rfCapRow.country === "ZF" &&
+      rfCapRow.path === "domestic" && rfCapRow.note === "filter cap one" &&
+      rfCapRow.by === rfCapAccount && rfCapRow.previous &&
+      rfCapRow.previous.at > 0 && rfCapOwned.length === 50 &&
+      rfCapDone.audit[0].action === "watch.restore" &&
+      rfCapDone.audit[0].recordId === rfCapDone.ids[0] &&
+      rfCapDone.audit[0].actor === "USR-OWNER" &&
+      rfCapDone.audit[0].after &&
+      rfCapDone.audit[0].after.fromRemovedAt === rfCapAt + 3000 &&
+      rfCapDone.audit[0].after.account === rfCapAccount,
+      JSON.stringify([rfCapDone, rfCapOwned.length]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch archive restore-filter rules failed at " + stage + " (" +
       err.message + ")", false);
   }
 })();
