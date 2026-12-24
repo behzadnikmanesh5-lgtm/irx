@@ -4824,6 +4824,196 @@ async function collectionLedgerTest() {
       ownerCloseTwoBody.ticket.status === "closed" &&
       ownerCloseTwoBody.ticket.closeReason === "closed by the first owner",
       ownerCloseTwo.text.slice(0, 160));
+
+    /* ---- the daily digest queue pass for one account over HTTP: a market
+       watched by a second account and a market of the first owner both have
+       a new case on a fresh day; POST /api/watch-daily with the account
+       trimmed queues only that account's WATCHDAY row and limits the answer's
+       accounts, markets and notifications to it, an unknown account answers
+       200 with queued 0, the day's key and the watch.daily audit line stay,
+       and the other account is not queued until its own pass ---- */
+    const wnOneDay = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const wnOneHeaders = Object.assign({}, ownerTwoHeaders,
+      { "x-forwarded-for": "198.51.100.76" });
+    const wnOneStart = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wnOneStartBody = dsvBody(wnOneStart) || {};
+    const wnOneTaken = {};
+    (wnOneStartBody.watches || []).forEach(function (one) {
+      if (one) wnOneTaken[String(one.country) + "/" + String(one.path)] = true;
+    });
+    const wnOnePairs = [];
+    ["QA", "BH", "KW", "JO", "EG", "MA", "TN", "DZ"].forEach(function (cc) {
+      ["service", "domestic", "export", "import"].forEach(function (pp) {
+        wnOnePairs.push({ country: cc, path: pp });
+      });
+    });
+    const wnOneFree = wnOnePairs.filter(function (one) {
+      return !wnOneTaken[one.country + "/" + one.path];
+    });
+    let wnOneWatch = null;
+    let wnOneMarket = wnOneFree[0] || null;
+    for (let wnOneI = 0; wnOneI < wnOneFree.length && wnOneI < 4; wnOneI += 1) {
+      const wnOneAdd = await askC("/api/watchlist", { method: "POST",
+        headers: wnOneHeaders,
+        body: JSON.stringify({ action: "add", country: wnOneFree[wnOneI].country,
+          path: wnOneFree[wnOneI].path }) });
+      const wnOneAddBody = dsvBody(wnOneAdd) || {};
+      if (wnOneAdd.status === 200 && wnOneAddBody.watch) {
+        wnOneWatch = wnOneAddBody.watch;
+        wnOneMarket = wnOneFree[wnOneI];
+        break;
+      }
+    }
+    let wnOneOther = (wnOneStartBody.watches || []).filter(function (one) {
+      return one && one.by !== ownerTwoId;
+    })[0] || null;
+    let wnOneAddedOtherId = "";
+    if (!wnOneOther) {
+      for (let wnOneJ = 5; wnOneJ < wnOneFree.length && wnOneJ < 9; wnOneJ += 1) {
+        const wnOneOtherAdd = await askC("/api/watchlist", { method: "POST",
+          headers: owner,
+          body: JSON.stringify({ action: "add", country: wnOneFree[wnOneJ].country,
+            path: wnOneFree[wnOneJ].path }) });
+        const wnOneOtherBody = dsvBody(wnOneOtherAdd) || {};
+        if (wnOneOtherAdd.status === 200 && wnOneOtherBody.watch) {
+          wnOneOther = wnOneOtherBody.watch;
+          wnOneAddedOtherId = String(wnOneOtherBody.watch.id || "");
+          break;
+        }
+      }
+    }
+    const wnOneOtherCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: wnOneOther && wnOneOther.path, destCountry: wnOneOther && wnOneOther.country }) });
+    const wnOneNewCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: wnOneMarket && wnOneMarket.path,
+        destCountry: wnOneMarket && wnOneMarket.country }) });
+    let wnOneCaseId = "";
+    try { wnOneCaseId = String(JSON.parse(wnOneNewCase.text).id || ""); } catch (err) {}
+    const wnOnePlan = await askC("/api/watch-daily?day=" + wnOneDay,
+      { headers: { cookie: cookie } });
+    const wnOnePlanBody = dsvBody(wnOnePlan) || {};
+    const wnOnePlanRows = Array.isArray(wnOnePlanBody.rows) ? wnOnePlanBody.rows : [];
+    const wnOneOtherAccount = String((wnOneOther && wnOneOther.by) || "owner");
+    const wnOnePlanOther = wnOnePlanRows.filter(function (one) {
+      return one && one.accountId === wnOneOtherAccount;
+    })[0] || null;
+    const wnOnePlanMine = wnOnePlanRows.filter(function (one) {
+      return one && one.accountId === ownerTwoId;
+    })[0] || null;
+    const wnOneRun = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wnOneDay, account: "  " + ownerTwoId + "  " }) });
+    const wnOneRan = dsvBody(wnOneRun) || {};
+    const wnOneNotes = Array.isArray(wnOneRan.notifications) ? wnOneRan.notifications : [];
+    const wnOneMade = wnOneNotes[0] || null;
+    const wnOneOutbox = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOneOutboxBody = dsvBody(wnOneOutbox) || {};
+    const wnOneDayRows = (wnOneOutboxBody.rows || []).filter(function (one) {
+      return one && String(one.idempotencyKey || "").indexOf("WATCHDAY:" + wnOneDay + ":") === 0;
+    });
+    const wnOneAudit = await askC("/api/audit?limit=200", { headers: { cookie: cookie } });
+    const wnOneTrail = (dsvBody(wnOneAudit) || {}).trail || [];
+    const wnOneAuditRow = wnOneTrail.filter(function (one) {
+      return one && one.action === "watch.daily" &&
+        one.recordId === (wnOneMade && wnOneMade.outboxId);
+    })[0] || null;
+    const wnOneOtherAfter = await askC("/api/watch-daily?day=" + wnOneDay +
+      "&account=" + encodeURIComponent(wnOneOtherAccount),
+      { headers: { cookie: cookie } });
+    const wnOneOtherAfterBody = dsvBody(wnOneOtherAfter) || {};
+    const wnOneOtherAfterRow = (wnOneOtherAfterBody.rows || []).filter(function (one) {
+      return one && one.accountId === wnOneOtherAccount;
+    })[0] || null;
+    ok("the daily digest POST filtered by account queues only that account's WATCHDAY row with the day's key, limits the answer's accounts, markets and notifications to it, leaves the other account unqueued, writes the watch.daily audit line and carries no contact or case id",
+      wnOneWatch && wnOneWatch.id && wnOneWatch.by === ownerTwoId &&
+      wnOneMarket && wnOneOther && wnOneOtherCase.status === 200 &&
+      wnOneNewCase.status === 200 && wnOneCaseId.length > 0 &&
+      wnOneOtherAccount.length > 0 && wnOneOtherAccount !== ownerTwoId &&
+      wnOnePlan.status === 200 && Boolean(wnOnePlanMine) &&
+      wnOnePlanMine.queued === false && Boolean(wnOnePlanOther) &&
+      wnOnePlanOther.queued === false &&
+      wnOneRun.status === 200 && wnOneRan.ok === true &&
+      wnOneRan.day === wnOneDay && wnOneRan.queued === 1 &&
+      wnOneRan.accounts === 1 && wnOneRan.markets === 1 &&
+      wnOneNotes.length === 1 && Boolean(wnOneMade) &&
+      wnOneMade.accountId === ownerTwoId &&
+      wnOneMade.key === "WATCHDAY:" + wnOneDay + ":" + ownerTwoId &&
+      wnOneMade.day === wnOneDay && wnOneMade.markets.length === 1 &&
+      String(wnOneMade.outboxId || "").indexOf("OUT-") === 0 &&
+      wnOneRun.text.indexOf(wnOneOtherAccount) === -1 &&
+      wnOneRun.text.indexOf("@") === -1 &&
+      wnOneRun.text.indexOf("REQ-") === -1 &&
+      wnOneRun.text.indexOf(wnOneCaseId) === -1 &&
+      wnOneDayRows.length === 1 && wnOneDayRows[0].to === ownerTwoId &&
+      wnOneDayRows[0].idempotencyKey === wnOneMade.key &&
+      wnOneDayRows[0].channel === "internal" &&
+      Boolean(wnOneAuditRow) && wnOneAuditRow.table === "outbox" &&
+      wnOneAuditRow.source === "watchlist" &&
+      wnOneOtherAfter.status === 200 && Boolean(wnOneOtherAfterRow) &&
+      wnOneOtherAfterRow.queued === false &&
+      wnOneOtherAfterBody.queuedDigests.length === 0,
+      JSON.stringify([wnOneRun.status, wnOneRan.queued, wnOneRan.accounts,
+        wnOneNotes.length, wnOneDayRows.length,
+        wnOneOtherAfterRow && wnOneOtherAfterRow.queued]).slice(0, 240));
+    const wnOneNobody = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wnOneDay, account: "  USR-NOBODY  " }) });
+    const wnOneNobodyBody = dsvBody(wnOneNobody) || {};
+    const wnOneOutboxStill = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOneOutboxStillBody = dsvBody(wnOneOutboxStill) || {};
+    const wnOneStillRows = (wnOneOutboxStillBody.rows || []).filter(function (one) {
+      return one && String(one.idempotencyKey || "").indexOf("WATCHDAY:" + wnOneDay + ":") === 0;
+    });
+    const wnOneOtherRun = await askC("/api/watch-daily", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wnOneDay, account: wnOneOtherAccount }) });
+    const wnOneOtherRan = dsvBody(wnOneOtherRun) || {};
+    const wnOneOtherNotes = Array.isArray(wnOneOtherRan.notifications)
+      ? wnOneOtherRan.notifications : [];
+    const wnOneOutboxBoth = await askC("/api/outbox", { headers: { cookie: cookie } });
+    const wnOneOutboxBothBody = dsvBody(wnOneOutboxBoth) || {};
+    const wnOneBothRows = (wnOneOutboxBothBody.rows || []).filter(function (one) {
+      return one && String(one.idempotencyKey || "").indexOf("WATCHDAY:" + wnOneDay + ":") === 0;
+    });
+    ok("the daily digest POST for an unknown account answers 200 with queued 0 and queues nobody, and a later pass for the other account queues only that account's own row",
+      wnOneNobody.status === 200 && wnOneNobodyBody.ok === true &&
+      wnOneNobodyBody.day === wnOneDay && wnOneNobodyBody.queued === 0 &&
+      wnOneNobodyBody.accounts === 0 && wnOneNobodyBody.markets === 0 &&
+      Array.isArray(wnOneNobodyBody.notifications) &&
+      wnOneNobodyBody.notifications.length === 0 &&
+      Number(wnOneNobodyBody.repeated || 0) === 0 &&
+      wnOneStillRows.length === 1 &&
+      wnOneOtherRun.status === 200 && wnOneOtherRan.ok === true &&
+      wnOneOtherRan.queued >= 1 && wnOneOtherRan.accounts === 1 &&
+      wnOneOtherRan.markets >= 1 &&
+      wnOneOtherNotes.length === wnOneOtherRan.queued &&
+      wnOneOtherNotes.every(function (one) {
+        return one && one.accountId === wnOneOtherAccount &&
+          one.key === "WATCHDAY:" + wnOneDay + ":" + wnOneOtherAccount;
+      }) &&
+      wnOneOtherRun.text.indexOf(ownerTwoId) === -1 &&
+      wnOneOtherRun.text.indexOf("@") === -1 &&
+      wnOneOtherRun.text.indexOf("REQ-") === -1 &&
+      wnOneOtherRun.text.indexOf(wnOneCaseId) === -1 &&
+      wnOneBothRows.length === 2 &&
+      wnOneBothRows.some(function (one) { return one.to === ownerTwoId; }) &&
+      wnOneBothRows.some(function (one) { return one.to === wnOneOtherAccount; }) &&
+      wnOneBothRows.map(function (one) { return one.idempotencyKey; }).sort().join("|") ===
+        ["WATCHDAY:" + wnOneDay + ":" + ownerTwoId,
+          "WATCHDAY:" + wnOneDay + ":" + wnOneOtherAccount].sort().join("|"),
+      JSON.stringify([wnOneNobody.status, wnOneNobodyBody.queued,
+        wnOneOtherRun.status, wnOneOtherRan.queued,
+        wnOneBothRows.length]).slice(0, 240));
+    if (wnOneWatch && wnOneWatch.id) {
+      await askC("/api/watchlist", { method: "POST", headers: wnOneHeaders,
+        body: JSON.stringify({ action: "remove", id: wnOneWatch.id,
+          reason: "the daily queue account check is done" }) });
+    }
+    if (wnOneAddedOtherId) {
+      await askC("/api/watchlist", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "remove", id: wnOneAddedOtherId,
+          reason: "the daily queue account check is done" }) });
+    }
+
     const twinList = await askC("/api/tickets", { headers: { cookie: twinCookie } });
     ok("two accounts with the same name read their own tickets apart",
       twinLogin.status === 200 && twinList.status === 200 &&

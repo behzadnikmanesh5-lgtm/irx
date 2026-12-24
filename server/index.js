@@ -3318,8 +3318,10 @@ async function handler(req, res) {
      and what is already queued — narrowed by `account` when one is named and
      by `from`/`to` when a range of real days is asked on the queued digests —
      or, with format=csv, the queued WATCHDAY rows as a CSV file; POST queues
-     the new rows; only a role that reads every row reaches it, and nothing
-     is sent: the row waits in the outbox for the relay. ---- */
+     the new rows — for one account when `account` names it, and nothing for
+     an account with no row of the day; only a role that reads every row
+     reaches it, and nothing is sent: the row waits in the outbox for the
+     relay. ---- */
   if (pathname === "/api/watch-daily") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3388,6 +3390,7 @@ async function handler(req, res) {
     try {
       const made = await store.watchDailyRun({
         day: String((wnBody && wnBody.day) || "").trim(),
+        account: String((wnBody && wnBody.account) || "").trim(),
         who: wnWho });
       sendJSON(res, made.ok ? 200 : (made.status || 400), made);
     } catch (err) {

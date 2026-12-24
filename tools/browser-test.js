@@ -3643,6 +3643,73 @@ async function roomsScenario(page, viewport) {
     JSON.stringify([wlDailyRangeShape, wlDailyRangeRead && wlDailyRangeRead.urls,
       wlDailyRangeCsv, wlDailyRangeFile, wlDailyRangeApi,
       wlDailyRangeEndShape]).slice(0, 240));
+  /* the queue button of the daily digest sends the typed account with its
+     POST and then reads back with the same account filter: the account is in
+     the request body and in the following GET, that account's row is shown
+     with no error or overflow. */
+  const wlDailyScopeShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlDailyScopeHook = await page.ev("(function(){if(!window.fetch)return false;" +
+    "window.__wnqOrigFetch=window.fetch;window.__wnqCalls=[];" +
+    "window.fetch=function(u,o){var s=String(u);var m=String((o&&o.method)||'GET').toUpperCase();" +
+    "var entry={url:s,method:m,body:(o&&o.body)?String(o.body):'',status:0,done:false};" +
+    "if(s.indexOf('/api/watch-daily')===0){window.__wnqCalls.push(entry);}" +
+    "var p=window.__wnqOrigFetch(u,o);" +
+    "if(s.indexOf('/api/watch-daily')===0){p.then(function(r){entry.status=r.status;entry.done=true;}," +
+    "function(){entry.done=true;});}" +
+    "return p;};return true;})()");
+  if (wlDailyScopeHook && wlDailyAccount.length > 0) {
+    await page.setValue("#wnAccountIn", wlDailyAccount);
+    await page.setValue("#wnFromIn", "");
+    await page.setValue("#wnToIn", "");
+    await page.click("[data-room-act='wn-queue']");
+  }
+  const wlDailyScopeQueued = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlDailyOut');var calls=window.__wnqCalls||[];" +
+    "var post=calls.filter(function(c){return c.method==='POST';})[0]||null;" +
+    "var get=calls.filter(function(c){return c.method==='GET'&&" +
+    "String(c.url).indexOf('/api/watch-daily?account=')===0;})[0]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "post!==null && post.done===true && post.status===200 && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "out.querySelectorAll('table tbody tr').length>=1;})()", 8000);
+  await wait(200);
+  const wlDailyScopeRead = await page.ev("(function(){var calls=(window.__wnqCalls||[]).slice();" +
+    "var post=calls.filter(function(c){return c.method==='POST';})[0]||null;" +
+    "var get=calls.filter(function(c){return c.method==='GET'&&" +
+    "String(c.url).indexOf('/api/watch-daily?account=')===0;})[0]||null;" +
+    "var out=document.getElementById('wlDailyOut');var v=document.getElementById('view');" +
+    "var t=out?String(out.textContent||''):'';" +
+    "var res={postBody:post?post.body:'',postStatus:post?post.status:0," +
+    "getUrl:get?get.url:'',getStatus:get?get.status:0," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "account:t.indexOf(" + JSON.stringify(wlDailyAccount) + ")>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};" +
+    "if(window.__wnqOrigFetch)window.fetch=window.__wnqOrigFetch;" +
+    "return res;})()");
+  const wlDailyScopePostAccount = (function () {
+    try {
+      return String((JSON.parse(wlDailyScopeRead.postBody) || {}).account || "");
+    } catch (err) { return ""; }
+  })();
+  if (wlDailyScopeHook) await page.setValue("#wnAccountIn", "");
+  ok(label + ": the watch panel's daily digest queue button sends the typed account with its POST and reads back the same account filter, showing that account's row with no error or overflow",
+    wlDailyScopeHook === true && wlDailyScopeQueued === true &&
+    wlDailyScopeShape && wlDailyScopeShape.err === "" &&
+    wlDailyScopeShape.width <= wlDailyScopeShape.inner + 1 &&
+    wlDailyScopeRead && wlDailyScopeRead.postStatus === 200 &&
+    wlDailyScopeRead.getStatus === 200 &&
+    wlDailyScopePostAccount === wlDailyAccount &&
+    wlDailyScopeRead.getUrl === "/api/watch-daily?account=" +
+      encodeURIComponent(wlDailyAccount) &&
+    wlDailyScopeRead.err === "" && wlDailyScopeRead.rows >= 1 &&
+    wlDailyScopeRead.account === true &&
+    wlDailyScopeRead.hasAt === false && wlDailyScopeRead.hasReq === false &&
+    wlDailyScopeRead.width <= wlDailyScopeRead.inner + 1,
+    JSON.stringify([wlDailyScopeShape, wlDailyScopeRead]).slice(0, 240));
   /* the removed markets archive on the watch panel: the setup adds a watched
      market with a note and takes it off with a reason; the panel's form reads
      GET /api/watch-archive with the account and the two days and shows the

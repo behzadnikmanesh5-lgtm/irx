@@ -16692,6 +16692,116 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 122: the daily digest queue pass for one account — POST
+   /api/watch-daily takes an optional account filter (trimmed to at most
+   eighty characters) and queues only that account's WATCHDAY row; the answer's
+   accounts, markets and notifications are that account's own, an unknown
+   account answers 200 with queued 0, the day's key and the watch.daily audit
+   line stay and the watch panel's queue button sends the typed account with
+   its POST and reads back with the same filter ---- */
+(async function () {
+  let stage = "the daily digest queue for one account";
+  try {
+    const dq = require("../server/watchdaily.js");
+    const dqOutbox = require("../server/outbox.js");
+    const dqFs = require("fs");
+    const dqPath = require("path");
+    const dqRead = function (name) {
+      return dqFs.readFileSync(dqPath.join(__dirname, "..", name), "utf8");
+    };
+    const dqMod = dqRead("server/watchdaily.js");
+    const dqStore = dqRead("server/store.js");
+    const dqIndex = dqRead("server/index.js");
+    const dqPage = dqRead("irx-command.html");
+    const dqRunCalls = dqStore.match(
+      /watchdaily\.read\(\{ day: body\.day, account: body\.account \}, \{/g) || [];
+    ok("the queue pass of the daily digest is kept by the store and the route for one account, and the watch panel's queue button sends the typed account and reads back with the same filter",
+      dqStore.indexOf("async function watchDailyRun(") > 0 &&
+      dqRunCalls.length === 2 &&
+      dqStore.indexOf("watchdaily.outboxOf(") > 0 &&
+      dqStore.indexOf('action: "watch.daily"') > 0 &&
+      dqIndex.indexOf('account: String((wnBody && wnBody.account) || "").trim(),') > 0 &&
+      dqIndex.indexOf("store.watchDailyRun({") > 0 &&
+      dqPage.indexOf('{ account: ledgerValue("wnAccountIn") }, wnDailyUrl())') > 0 &&
+      dqPage.indexOf('roomSend("watchDaily", "/api/watch-daily"') > 0 &&
+      dqMod.indexOf("the same optional `account` filter") > 0 &&
+      dqMod.indexOf("queues nothing and") > 0,
+      JSON.stringify([dqRunCalls.length, dqIndex.indexOf("wnBody.account"),
+        dqPage.indexOf('wnAccountIn") }, wnDailyUrl())')]).slice(0, 200));
+
+    stage = "the queue filter rules";
+    const dqWatches = [
+      { id: "WCH-Q1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-Q2", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const dqRequests = [
+      { id: "REQ-Q1", status: "received", product: "Pistachio kernels", qty: 5,
+        destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-Q2", status: "received", product: "Pistachio kernels", qty: 2,
+        destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+    ];
+    const dqSources = {
+      watches: dqWatches, parties: [], requests: dqRequests, listings: [],
+      markets: [], outbox: []
+    };
+    const dqOwner = { role: "owner", id: "USR-OWNER" };
+    const dqOne = dq.read({ day: "2026-04-20", account: "  USR-A  " }, dqSources, dqOwner);
+    const dqDoc = { alerts: [], outbox: [] };
+    const dqFresh = (dqOne.rows || []).filter(function (one) { return !one.queued; });
+    dqFresh.forEach(function (row) {
+      dqOutbox.queue(dqDoc, dq.outboxOf(row, 7000));
+    });
+    const dqAfterA = dq.read({ day: "2026-04-20", account: "USR-A" }, {
+      watches: dqWatches, parties: [], requests: dqRequests, listings: [],
+      markets: [], outbox: dqDoc.outbox
+    }, dqOwner);
+    const dqAfterB = dq.read({ day: "2026-04-20", account: "USR-B" }, {
+      watches: dqWatches, parties: [], requests: dqRequests, listings: [],
+      markets: [], outbox: dqDoc.outbox
+    }, dqOwner);
+    const dqNobody = dq.read({ day: "2026-04-20", account: "  USR-NOBODY  " }, {
+      watches: dqWatches, parties: [], requests: dqRequests, listings: [],
+      markets: [], outbox: dqDoc.outbox
+    }, dqOwner);
+    const dqLong = dq.read({ day: "2026-04-20",
+      account: "  " + "U".repeat(90) + "  " }, dqSources, dqOwner);
+    const dqOneText = JSON.stringify(dqOne);
+    ok("the reading for one account plans only that account's row with its counts, queues one WATCHDAY row with the day's key, leaves another account unqueued and answers an unknown account with an empty 200",
+      dqOne.ok === true && dqOne.account === "USR-A" &&
+      dqOne.accounts === 1 && dqOne.markets === 1 &&
+      dqOne.rows.length === 1 && dqOne.rows[0].accountId === "USR-A" &&
+      dqOne.rows[0].key === "WATCHDAY:2026-04-20:USR-A" &&
+      dqOne.counts.accounts === 1 && dqOne.counts.markets === 1 &&
+      dqOne.counts.fresh === 1 &&
+      dqFresh.length === 1 && dqDoc.outbox.length === 1 &&
+      dqDoc.outbox[0].idempotencyKey === "WATCHDAY:2026-04-20:USR-A" &&
+      dqDoc.outbox[0].to === "USR-A" &&
+      dqAfterA.ok === true && dqAfterA.rows.length === 1 &&
+      dqAfterA.rows[0].queued === true && dqAfterA.counts.queued === 1 &&
+      dqAfterA.counts.fresh === 0 && dqAfterA.queuedDigests.length === 1 &&
+      dqAfterA.queuedDigests[0].accountId === "USR-A" &&
+      dqAfterB.ok === true && dqAfterB.rows.length === 1 &&
+      dqAfterB.rows[0].accountId === "USR-B" &&
+      dqAfterB.rows[0].queued === false && dqAfterB.counts.queued === 0 &&
+      dqAfterB.queuedDigests.length === 0 &&
+      dqNobody.ok === true && dqNobody.accounts === 0 && dqNobody.markets === 0 &&
+      dqNobody.rows.length === 0 && dqNobody.counts.fresh === 0 &&
+      dqNobody.queuedDigests.length === 0 &&
+      dqLong.ok === true && dqLong.account.length === 80 &&
+      dqLong.rows.length === 0 &&
+      dqOneText.indexOf("USR-B") === -1 &&
+      dqOneText.indexOf("@") === -1 && dqOneText.indexOf("REQ-") === -1,
+      JSON.stringify([dqOne.accounts, dqOne.markets,
+        dqDoc.outbox.length, dqAfterB.rows[0] && dqAfterB.rows[0].queued,
+        dqNobody.queuedDigests.length]).slice(0, 240));
+  } catch (err) {
+    ok("the daily digest queue account filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

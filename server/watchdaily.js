@@ -35,7 +35,13 @@
      `from` and `to`, each a real day YYYY-MM-DD and the end not before the
      start (any invalid value or range is 400): only the queued digests whose
      day falls inside that range are returned, in the reading and in the CSV
-     alike, together with the account filter and the plan day. */
+     alike, together with the account filter and the plan day;
+   - the pass that queues the rows takes the same optional `account` filter
+     (trimmed to at most eighty characters): only that account's digest row is
+     queued, and the answer's accounts, markets and notifications are that
+     account's own; an account with no row of the day queues nothing and
+     answers 200 with zero, the day's key and the watch.daily audit line stay
+     as they are, and the answer still carries no contact and no case id. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");

@@ -4769,6 +4769,167 @@ async function main() {
         pgFiltBody.skipped, pgFiltAudit.rows.length,
         pgFiltAgain.body && pgFiltAgain.body.skipped]).slice(0, 240));
 
+    /* ---- 12k17. Queueing the daily digest for one account on PostgreSQL:
+       two markets of two accounts restored from the archive have a new case
+       on a fresh day; POST /api/watch-daily with the account trimmed queues
+       only that account's WATCHDAY row and limits the answer's accounts,
+       markets and notifications to it, an unknown account answers 200 with
+       queued 0, the day's key and the watch.daily audit line are rows of the
+       database, and the other account is not queued until its own pass ---- */
+    const pgQday = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+    const pgQheaders = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.77" });
+    const pgQarchiveMeta = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgQarchiveRows = [];
+    try {
+      const pgQParsed = JSON.parse(String((pgQarchiveMeta.rows[0] || {}).value || ""));
+      if (Array.isArray(pgQParsed)) pgQarchiveRows = pgQParsed;
+    } catch (err) { pgQarchiveRows = []; }
+    const pgQat = Date.now();
+    const pgQseeds = [
+      { country: "XH", path: "export", note: "pg daily queue account a",
+        by: "USR-PGWDAY-A", removedAt: pgQat + 2000,
+        reason: "pg daily queue account a reason" },
+      { country: "XI", path: "export", note: "pg daily queue account b",
+        by: "USR-PGWDAY-B", removedAt: pgQat + 1000,
+        reason: "pg daily queue account b reason" }
+    ];
+    await pool.query(
+      "insert into meta (key, value) values ($1,$2)" +
+        " on conflict (key) do update set value = excluded.value",
+      ["irx:watcharchive",
+        JSON.stringify(pgQseeds.concat(pgQarchiveRows).slice(0, 200))]);
+    const pgQrestoreA = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgQheaders,
+      body: JSON.stringify({ action: "restore-account", account: "USR-PGWDAY-A" }) });
+    const pgQrestoreB = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgQheaders,
+      body: JSON.stringify({ action: "restore-account", account: "USR-PGWDAY-B" }) });
+    const pgQreqA = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: "export", destCountry: "XH" }) });
+    const pgQreqB = await ask(port2, "/api/requests", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: "export", destCountry: "XI" }) });
+    const pgQcaseId = String((pgQreqB.body && pgQreqB.body.id) || "");
+    const pgQplan = await ask(port2, "/api/watch-daily?day=" + pgQday,
+      { headers: { cookie: owner2.cookie } });
+    const pgQplanRows = (pgQplan.body && pgQplan.body.rows) || [];
+    const pgQplanA = pgQplanRows.filter(function (one) {
+      return one && one.accountId === "USR-PGWDAY-A";
+    })[0] || null;
+    const pgQplanB = pgQplanRows.filter(function (one) {
+      return one && one.accountId === "USR-PGWDAY-B";
+    })[0] || null;
+    const pgQrunA = await ask(port2, "/api/watch-daily", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ day: pgQday, account: "  USR-PGWDAY-A  " }) });
+    const pgQrunABody = pgQrunA.body || {};
+    const pgQnotesA = Array.isArray(pgQrunABody.notifications) ? pgQrunABody.notifications : [];
+    const pgQmadeA = pgQnotesA[0] || null;
+    const pgQoutboxA = await pool.query(
+      "select id, to_ref, idempotency_key from outbox where idempotency_key like $1",
+      ["WATCHDAY:" + pgQday + ":%"]);
+    const pgQauditA = await pool.query(
+      "select action, record_table, source, record_id, role from audit_event" +
+        " where action = $1 and record_id = $2",
+      ["watch.daily", String((pgQmadeA && pgQmadeA.outboxId) || "")]);
+    const pgQreadB = await ask(port2, "/api/watch-daily?day=" + pgQday +
+      "&account=USR-PGWDAY-B", { headers: { cookie: owner2.cookie } });
+    const pgQreadBRow = ((pgQreadB.body && pgQreadB.body.rows) || []).filter(function (one) {
+      return one && one.accountId === "USR-PGWDAY-B";
+    })[0] || null;
+    ok("pg-flow: queueing the daily digest for one account on PostgreSQL queues only that account's outbox row with the day's key and its watch.daily audit row in the database, limits the answer to that account and leaves the other unqueued",
+      pgQrestoreA.status === 200 && pgQrestoreB.status === 200 &&
+      pgQreqA.status === 200 && pgQreqB.status === 200 &&
+      pgQcaseId.indexOf("REQ-") === 0 &&
+      pgQplan.status === 200 && Boolean(pgQplanA) && Boolean(pgQplanB) &&
+      pgQplanA.queued === false && pgQplanB.queued === false &&
+      pgQrunA.status === 200 && pgQrunABody.ok === true &&
+      pgQrunABody.day === pgQday && pgQrunABody.queued === 1 &&
+      pgQrunABody.accounts === 1 && pgQrunABody.markets === 1 &&
+      pgQnotesA.length === 1 && Boolean(pgQmadeA) &&
+      pgQmadeA.accountId === "USR-PGWDAY-A" &&
+      pgQmadeA.key === "WATCHDAY:" + pgQday + ":USR-PGWDAY-A" &&
+      pgQrunA.text.indexOf("USR-PGWDAY-B") === -1 &&
+      pgQrunA.text.indexOf("@") === -1 && pgQrunA.text.indexOf("REQ-") === -1 &&
+      pgQrunA.text.indexOf(pgQcaseId) === -1 &&
+      pgQoutboxA.rows.length === 1 &&
+      pgQoutboxA.rows[0].to_ref === "USR-PGWDAY-A" &&
+      pgQoutboxA.rows[0].idempotency_key === pgQmadeA.key &&
+      pgQauditA.rows.length === 1 &&
+      pgQauditA.rows[0].record_table === "outbox" &&
+      pgQauditA.rows[0].source === "watchlist" &&
+      pgQauditA.rows[0].role === "owner" &&
+      pgQreadB.status === 200 && Boolean(pgQreadBRow) &&
+      pgQreadBRow.queued === false &&
+      ((pgQreadB.body && pgQreadB.body.queuedDigests) || []).length === 0,
+      JSON.stringify([pgQrunA.status, pgQrunABody.queued, pgQrunABody.accounts,
+        pgQnotesA.length, pgQoutboxA.rows.length, pgQauditA.rows.length,
+        pgQreadBRow && pgQreadBRow.queued]).slice(0, 240));
+    const pgQnobody = await ask(port2, "/api/watch-daily", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ day: pgQday, account: "  USR-NOBODY  " }) });
+    const pgQnobodyBody = pgQnobody.body || {};
+    const pgQoutboxStill = await pool.query(
+      "select id from outbox where idempotency_key like $1",
+      ["WATCHDAY:" + pgQday + ":%"]);
+    const pgQrunB = await ask(port2, "/api/watch-daily", { method: "POST",
+      headers: headers(owner2.cookie),
+      body: JSON.stringify({ day: pgQday, account: "USR-PGWDAY-B" }) });
+    const pgQrunBBody = pgQrunB.body || {};
+    const pgQnotesB = Array.isArray(pgQrunBBody.notifications) ? pgQrunBBody.notifications : [];
+    const pgQmadeB = pgQnotesB[0] || null;
+    const pgQoutboxBoth = await pool.query(
+      "select id, to_ref, idempotency_key from outbox where idempotency_key like $1" +
+        " order by id", ["WATCHDAY:" + pgQday + ":%"]);
+    const pgQauditBoth = await pool.query(
+      "select action, record_table, source, record_id from audit_event" +
+        " where action = $1 and record_id in ($2,$3)",
+      ["watch.daily", String((pgQmadeA && pgQmadeA.outboxId) || ""),
+        String((pgQmadeB && pgQmadeB.outboxId) || "")]);
+    const pgQclean = [];
+    for (const pgQaccount of ["USR-PGWDAY-A", "USR-PGWDAY-B"]) {
+      pgQclean.push(await ask(port2, "/api/watchlist", { method: "POST",
+        headers: pgQheaders,
+        body: JSON.stringify({ action: "clear", accountId: pgQaccount,
+          reason: "the pg daily queue account check is done" }) }));
+    }
+    ok("pg-flow: the daily digest queue pass for an unknown account answers 200 with queued 0 and queues nobody, a later pass queues the other account's own row, and the day's outbox rows and watch.daily audit rows are in the database",
+      pgQnobody.status === 200 && pgQnobodyBody.ok === true &&
+      pgQnobodyBody.day === pgQday && pgQnobodyBody.queued === 0 &&
+      pgQnobodyBody.accounts === 0 && pgQnobodyBody.markets === 0 &&
+      Array.isArray(pgQnobodyBody.notifications) &&
+      pgQnobodyBody.notifications.length === 0 &&
+      pgQoutboxStill.rows.length === 1 &&
+      pgQrunB.status === 200 && pgQrunBBody.ok === true &&
+      pgQrunBBody.queued >= 1 && pgQrunBBody.accounts === 1 &&
+      pgQnotesB.length === pgQrunBBody.queued &&
+      pgQnotesB.every(function (one) {
+        return one && one.accountId === "USR-PGWDAY-B" &&
+          one.key === "WATCHDAY:" + pgQday + ":USR-PGWDAY-B";
+      }) &&
+      pgQrunB.text.indexOf("USR-PGWDAY-A") === -1 &&
+      pgQrunB.text.indexOf("@") === -1 && pgQrunB.text.indexOf("REQ-") === -1 &&
+      pgQrunB.text.indexOf(pgQcaseId) === -1 &&
+      pgQoutboxBoth.rows.length === 2 &&
+      pgQoutboxBoth.rows[0].to_ref === "USR-PGWDAY-A" &&
+      pgQoutboxBoth.rows[1].to_ref === "USR-PGWDAY-B" &&
+      pgQoutboxBoth.rows[0].idempotency_key === "WATCHDAY:" + pgQday + ":USR-PGWDAY-A" &&
+      pgQoutboxBoth.rows[1].idempotency_key === "WATCHDAY:" + pgQday + ":USR-PGWDAY-B" &&
+      pgQauditBoth.rows.length === 2 &&
+      pgQauditBoth.rows.every(function (one) {
+        return one && one.record_table === "outbox" &&
+          one.source === "watchlist";
+      }) &&
+      pgQclean.every(function (one) { return one && one.status === 200; }),
+      JSON.stringify([pgQnobody.status, pgQnobodyBody.queued,
+        pgQrunB.status, pgQrunBBody.queued, pgQoutboxBoth.rows.length,
+        pgQauditBoth.rows.length]).slice(0, 240));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

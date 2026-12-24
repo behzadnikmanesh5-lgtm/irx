@@ -2435,8 +2435,8 @@ async function watchDigestRun(input) {
    reading, one outbox row on the internal channel for that account with the
    list of that day's markets and the reason of each, once for each account in
    each day; the rows wait in the outbox for the relay and nothing is sent.
-   The reading takes the day, an optional account filter and an optional range
-   of days for the queued digests. ---- */
+   The reading and the queue pass take the day and an optional account filter,
+   and the reading takes an optional range of days for the queued digests. ---- */
 async function watchDailyRead(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
@@ -2455,8 +2455,9 @@ async function watchDailyRead(input) {
 }
 
 /* The pass that queues the rows: one outbox row for each account of that day
-   that is not queued yet, in one change with its audit line; a second pass in
-   the same day finds every account's key in the outbox and writes nothing. */
+   that is not queued yet — only the account named, when one is — in one change
+   with its audit line; a second pass in the same day finds every account's key
+   in the outbox and writes nothing. */
 async function watchDailyRun(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
@@ -2466,7 +2467,7 @@ async function watchDailyRun(input) {
   }
   const source = await watchDigestSources();
   return serializeWrite(async function () {
-    const preview = watchdaily.read({ day: body.day }, {
+    const preview = watchdaily.read({ day: body.day, account: body.account }, {
       watches: source.watches, parties: source.parties, requests: source.requests,
       listings: source.listings, markets: source.markets, outbox: outboxRows()
     }, who);
@@ -2479,7 +2480,7 @@ async function watchDailyRun(input) {
         notifications: [], counts: preview.counts, note: preview.note };
     }
     const change = await changeWith(function (draft) {
-      const plan = watchdaily.read({ day: body.day }, {
+      const plan = watchdaily.read({ day: body.day, account: body.account }, {
         watches: source.watches, parties: source.parties,
         requests: Array.isArray(draft.requests) ? draft.requests : source.requests,
         listings: source.listings, markets: source.markets,

@@ -7914,8 +7914,9 @@
 
   /* The daily digest as the panel asks for it: GET /api/watch-daily with the
      account and the from and to days the fields hold (only when one is typed)
-     and the same filter on the CSV file. The server decides the account, the
-     day and the range; the page shows the rows it answered. */
+     and the same filter on the CSV file; the queue button sends the account
+     with its POST and reads back with the same filter. The server decides the
+     account, the day and the range; the page shows the rows it answered. */
   function wnAccountQuery(first) {
     var parts = [];
     var account = ledgerValue("wnAccountIn");
@@ -8569,7 +8570,8 @@
     if (act === "wd-load") { roomLoad("watchDigest", "/api/watch-digest"); return; }
     if (act === "wn-load") { roomLoad("watchDaily", wnDailyUrl()); return; }
     if (act === "wn-queue") {
-      roomSend("watchDaily", "/api/watch-daily", {}, wnDailyUrl());
+      roomSend("watchDaily", "/api/watch-daily",
+        { account: ledgerValue("wnAccountIn") }, wnDailyUrl());
       return;
     }
     if (act === "wl-gaps") { roomLoad("watchlist", "/api/watchlist?gaps=new"); return; }
