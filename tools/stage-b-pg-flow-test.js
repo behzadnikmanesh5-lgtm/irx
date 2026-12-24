@@ -4459,6 +4459,148 @@ async function main() {
         pgR106RestoreAgain.status, pgR106RestoreUnknown.status,
         pgR106RestoreAudit.rows.length]).slice(0, 240));
 
+    /* ---- 12k14. Restoring every archived market of one account on
+       PostgreSQL: the archive rows of the account come back newest first with
+       the note and account of each row and a fresh previous reading, each in
+       its own meta row with its watch.restore audit row in the database; a
+       market already on the list is skipped as existing, the archive seeds
+       stay, and a second pass restores nothing ---- */
+    const pgBulkArchiveMeta = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgBulkSnaps = [];
+    try {
+      const pgBulkParsed = JSON.parse(String((pgBulkArchiveMeta.rows[0] || {}).value || ""));
+      if (Array.isArray(pgBulkParsed)) pgBulkSnaps = pgBulkParsed;
+    } catch (err) { pgBulkSnaps = []; }
+    const pgBulkAt = Date.now();
+    const pgBulkSeeds = [
+      { country: "XB", path: "export", note: "bulk pg newer", by: "USR-PGBULK",
+        removedAt: pgBulkAt + 3000, reason: "bulk pg newer reason" },
+      { country: "XC", path: "import", note: "bulk pg older", by: "USR-PGBULK",
+        removedAt: pgBulkAt + 2000, reason: "bulk pg older reason" },
+      { country: "YA", path: "domestic", note: "bulk pg existing",
+        by: "USR-PGBULK", removedAt: pgBulkAt + 1000,
+        reason: "bulk pg existing reason" }
+    ];
+    await pool.query(
+      "insert into meta (key, value) values ($1,$2)" +
+        " on conflict (key) do update set value = excluded.value",
+      ["irx:watcharchive",
+        JSON.stringify(pgBulkSeeds.concat(pgBulkSnaps).slice(0, 200))]);
+    const pgBulkHeaders = Object.assign({}, headers(owner2.cookie),
+      { "x-forwarded-for": "198.51.100.80" });
+    const pgBulkStart = Date.now();
+    const pgBulk = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgBulkHeaders,
+      body: JSON.stringify({ action: "restore-account",
+        account: "USR-PGBULK" }) });
+    const pgBulkBody = (pgBulk && pgBulk.body) || {};
+    const pgBulkIds = Array.isArray(pgBulkBody.ids) ? pgBulkBody.ids : [];
+    const pgBulkNewId = String(pgBulkIds[0] || "");
+    const pgBulkOldId = String(pgBulkIds[1] || "");
+    const pgBulkMeta = await pool.query(
+      "select key, value from meta where key = $1 or key = $2",
+      ["irx:watch:" + pgBulkNewId, "irx:watch:" + pgBulkOldId]);
+    const pgBulkMetaById = {};
+    (pgBulkMeta.rows || []).forEach(function (row) {
+      try {
+        pgBulkMetaById[String(row.key)] = JSON.parse(String(row.value || ""));
+      } catch (err) { /* left out of the check */ }
+    });
+    const pgBulkNewRec = pgBulkMetaById["irx:watch:" + pgBulkNewId] || null;
+    const pgBulkOldRec = pgBulkMetaById["irx:watch:" + pgBulkOldId] || null;
+    const pgBulkAudit = await pool.query(
+      "select action, actor, record_table, source, record_id, role from audit_event" +
+        " where action = $1 and record_id in ($2,$3) order by id",
+      ["watch.restore", pgBulkNewId, pgBulkOldId]);
+    const pgBulkArchiveAfter = await pool.query(
+      "select value from meta where key = $1", ["irx:watcharchive"]);
+    let pgBulkAfterSnaps = [];
+    try {
+      const pgBulkAfterParsed =
+        JSON.parse(String((pgBulkArchiveAfter.rows[0] || {}).value || ""));
+      if (Array.isArray(pgBulkAfterParsed)) pgBulkAfterSnaps = pgBulkAfterParsed;
+    } catch (err) { pgBulkAfterSnaps = []; }
+    const pgBulkAgain = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgBulkHeaders,
+      body: JSON.stringify({ action: "restore-account",
+        account: "USR-PGBULK" }) });
+    const pgBulkNoAccount = await ask(port2, "/api/watch-archive", { method: "POST",
+      headers: pgBulkHeaders, body: JSON.stringify({ action: "restore-account" }) });
+    const pgBulkList = await ask(port2, "/api/watchlist",
+      { headers: { cookie: owner2.cookie } });
+    const pgBulkClean = await ask(port2, "/api/watchlist", { method: "POST",
+      headers: pgBulkHeaders,
+      body: JSON.stringify({ action: "clear", accountId: "USR-PGBULK",
+        reason: "the bulk restore pg check is done" }) });
+    ok("pg-flow: the owner restores every archived market of one account on PostgreSQL newest first with the note and account of each row, a fresh previous reading and its watch.restore audit row in the database, skipping an existing market as existing, keeping the archive and restoring nothing on a second pass",
+      pgBulk.status === 200 && pgBulkBody.ok === true &&
+      pgBulkBody.account === "USR-PGBULK" && pgBulkBody.restored === 2 &&
+      pgBulkIds.length === 2 &&
+      pgBulkNewId.indexOf("WCH-") === 0 && pgBulkOldId.indexOf("WCH-") === 0 &&
+      Array.isArray(pgBulkBody.audit) && pgBulkBody.audit.length === 2 &&
+      pgBulkBody.audit[0] && pgBulkBody.audit[0].action === "watch.restore" &&
+      pgBulkBody.audit[0].after &&
+      pgBulkBody.audit[0].after.fromRemovedAt === pgBulkAt + 3000 &&
+      pgBulkBody.audit[0].after.account === "USR-PGBULK" &&
+      pgBulkBody.audit[1] && pgBulkBody.audit[1].after &&
+      pgBulkBody.audit[1].after.fromRemovedAt === pgBulkAt + 2000 &&
+      Array.isArray(pgBulkBody.skipped) && pgBulkBody.skipped.length === 1 &&
+      pgBulkBody.skipped[0] && pgBulkBody.skipped[0].country === "YA" &&
+      pgBulkBody.skipped[0].path === "domestic" &&
+      pgBulkBody.skipped[0].reason === "existing" &&
+      pgBulkBody.skipped[0].removedAt === pgBulkAt + 1000 &&
+      pgBulkMeta.rows.length === 2 &&
+      pgBulkNewRec && pgBulkNewRec.country === "XB" &&
+      pgBulkNewRec.path === "export" && pgBulkNewRec.note === "bulk pg newer" &&
+      pgBulkNewRec.by === "USR-PGBULK" && pgBulkNewRec.reading &&
+      pgBulkNewRec.reading.at >= pgBulkStart &&
+      pgBulkOldRec && pgBulkOldRec.country === "XC" &&
+      pgBulkOldRec.path === "import" && pgBulkOldRec.note === "bulk pg older" &&
+      pgBulkOldRec.by === "USR-PGBULK" && pgBulkOldRec.reading &&
+      pgBulkOldRec.reading.at >= pgBulkStart &&
+      pgBulkAudit.rows.length === 2 &&
+      pgBulkAudit.rows.every(function (row) {
+        return row.action === "watch.restore" && row.actor === "USR-OWNER" &&
+          row.record_table === "watches" && row.source === "watchlist" &&
+          row.role === "owner" &&
+          (row.record_id === pgBulkNewId || row.record_id === pgBulkOldId);
+      }) &&
+      pgBulkSeeds.every(function (seed) {
+        return pgBulkAfterSnaps.some(function (one) {
+          return one && one.country === seed.country && one.path === seed.path &&
+            one.note === seed.note && one.by === seed.by &&
+            one.removedAt === seed.removedAt;
+        });
+      }) &&
+      pgBulkAgain.status === 200 && pgBulkAgain.body &&
+      pgBulkAgain.body.ok === true && pgBulkAgain.body.restored === 0 &&
+      Array.isArray(pgBulkAgain.body.ids) && pgBulkAgain.body.ids.length === 0 &&
+      Array.isArray(pgBulkAgain.body.audit) && pgBulkAgain.body.audit.length === 0 &&
+      Array.isArray(pgBulkAgain.body.skipped) &&
+      pgBulkAgain.body.skipped.length === 3 &&
+      pgBulkAgain.body.skipped.every(function (one) {
+        return one && one.reason === "existing";
+      }) &&
+      pgBulkNoAccount.status === 400 &&
+      pgBulkList.status === 200 && pgBulkList.body &&
+      Array.isArray(pgBulkList.body.watches) &&
+      pgBulkList.body.watches.some(function (one) {
+        return one && one.id === pgBulkNewId && one.country === "XB" &&
+          one.path === "export" && one.note === "bulk pg newer" &&
+          one.by === "USR-PGBULK";
+      }) &&
+      pgBulkList.body.watches.some(function (one) {
+        return one && one.id === pgBulkOldId && one.country === "XC" &&
+          one.path === "import" && one.note === "bulk pg older" &&
+          one.by === "USR-PGBULK";
+      }) &&
+      pgBulkClean.status === 200 && pgBulkClean.body &&
+      pgBulkClean.body.ok === true && pgBulkClean.body.removed === 2,
+      JSON.stringify([pgBulk.status, pgBulkBody.restored,
+        pgBulkBody.skipped, pgBulkAudit.rows.length,
+        pgBulkAgain.body && pgBulkAgain.body.skipped]).slice(0, 240));
+
     /* ---- 13. The rows are in the database itself, not only in a view of it ---- */
     const stored = await pool.query(
       "select count(*)::int as n from requests where id = $1", [reqId]);

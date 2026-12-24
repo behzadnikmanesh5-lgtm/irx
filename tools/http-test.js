@@ -3456,6 +3456,143 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "remove", id: waRestoredId,
         reason: "the restore check is done" }) });
 
+    /* ---- restoring every archived market of one account over HTTP: POST
+       /api/watch-archive with action restore-account and the account restores
+       that account's archive rows newest first while the market is not on the
+       list and the account has room under its cap of fifty; an existing market
+       is skipped as existing and the rows after the cap is full as cap; every
+       restored market keeps the note and account of its row with a fresh
+       previous reading and a watch.restore audit, the archive rows stay, and
+       only the owner does it ---- */
+    const waBulkHeaders = Object.assign({}, owner,
+      { "x-forwarded-for": "198.51.100.87" });
+    const waBulkAnon = await askC("/api/watch-archive", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ action: "restore-account", account: waAccount }) });
+    const waBulkSales = await askC("/api/watch-archive", { method: "POST",
+      headers: Object.assign({}, salesHeaders,
+        { "x-forwarded-for": "198.51.100.88" }),
+      body: JSON.stringify({ action: "restore-account", account: waAccount }) });
+    const waBulkNoAccount = await askC("/api/watch-archive", { method: "POST",
+      headers: waBulkHeaders,
+      body: JSON.stringify({ action: "restore-account" }) });
+    const waBulkNoAccountBody = dsvBody(waBulkNoAccount) || {};
+    ok("restoring all archived markets of an account needs the owner and the account, otherwise 401/403/400",
+      waBulkAnon.status === 401 && waBulkSales.status === 403 &&
+      waBulkNoAccount.status === 400 &&
+      String(waBulkNoAccountBody.error || "").indexOf("names the account") >= 0,
+      JSON.stringify([waBulkAnon.status, waBulkSales.status,
+        waBulkNoAccount.status]).slice(0, 200));
+    const waBulkBefore = await askC("/api/watch-archive?account=" +
+      encodeURIComponent(waAccount), { headers: { cookie: cookie } });
+    const waBulkBeforeBody = dsvBody(waBulkBefore) || {};
+    const waBulkRows = (waBulkBeforeBody.rows || []).slice().sort(function (a, b) {
+      return b.removedAt - a.removedAt;
+    });
+    const waBulkListBefore = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const waBulkListBeforeBody = dsvBody(waBulkListBefore) || {};
+    const waBulkOnList = {};
+    (waBulkListBeforeBody.watches || []).forEach(function (one) {
+      if (one && one.country && one.path) {
+        waBulkOnList[one.country + "/" + one.path] = true;
+      }
+    });
+    let waBulkUsed = (waBulkListBeforeBody.watches || []).filter(function (one) {
+      return one && one.by === waAccount;
+    }).length;
+    const waBulkExpectedRestored = [];
+    const waBulkExpectedSkipped = [];
+    waBulkRows.forEach(function (row) {
+      const key = row.country + "/" + row.path;
+      if (waBulkOnList[key]) {
+        waBulkExpectedSkipped.push({ row: row, reason: "existing" });
+        return;
+      }
+      if (waBulkUsed >= 50) {
+        waBulkExpectedSkipped.push({ row: row, reason: "cap" });
+        return;
+      }
+      waBulkOnList[key] = true;
+      waBulkUsed += 1;
+      waBulkExpectedRestored.push(row);
+    });
+    const waBulkStart = Date.now();
+    const waBulkDone = await askC("/api/watch-archive", { method: "POST",
+      headers: waBulkHeaders,
+      body: JSON.stringify({ action: "restore-account", account: waAccount }) });
+    const waBulkDoneBody = dsvBody(waBulkDone) || {};
+    const waBulkIds = Array.isArray(waBulkDoneBody.ids) ? waBulkDoneBody.ids : [];
+    const waBulkAudit = Array.isArray(waBulkDoneBody.audit) ? waBulkDoneBody.audit : [];
+    const waBulkSkipped = Array.isArray(waBulkDoneBody.skipped) ? waBulkDoneBody.skipped : [];
+    const waBulkList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const waBulkListBody = dsvBody(waBulkList) || {};
+    const waBulkWatches = waBulkListBody.watches || [];
+    const waBulkArchiveAfter = await askC("/api/watch-archive?account=" +
+      encodeURIComponent(waAccount), { headers: { cookie: cookie } });
+    const waBulkArchiveAfterBody = dsvBody(waBulkArchiveAfter) || {};
+    const waBulkAgain = await askC("/api/watch-archive", { method: "POST",
+      headers: waBulkHeaders,
+      body: JSON.stringify({ action: "restore-account", account: waAccount }) });
+    const waBulkAgainBody = dsvBody(waBulkAgain) || {};
+    const waBulkClean = await askC("/api/watchlist", { method: "POST",
+      headers: waBulkHeaders,
+      body: JSON.stringify({ action: "clear", accountId: waAccount,
+        reason: "the bulk restore check is done" }) });
+    const waBulkCleanBody = dsvBody(waBulkClean) || {};
+    ok("the owner restores every archived market of an account newest first, skipping existing markets as existing and the rows after the cap is full as cap, with the note and account of each row, a fresh previous reading, a watch.restore audit for each, the archive rows kept and restored 0 on a second pass",
+      waBulkBefore.status === 200 && waBulkBeforeBody.ok === true &&
+      waBulkRows.length >= 1 && waBulkExpectedRestored.length >= 1 &&
+      waBulkDone.status === 200 && waBulkDoneBody.ok === true &&
+      waBulkDoneBody.account === waAccount &&
+      waBulkDoneBody.restored === waBulkExpectedRestored.length &&
+      waBulkIds.length === waBulkExpectedRestored.length &&
+      waBulkIds.every(function (one) { return String(one).indexOf("WCH-") === 0; }) &&
+      waBulkAudit.length === waBulkExpectedRestored.length &&
+      waBulkAudit.every(function (one, idx) {
+        const want = waBulkExpectedRestored[idx];
+        return want && one && one.action === "watch.restore" &&
+          one.recordTable === "watches" && one.source === "watchlist" &&
+          one.role === "owner" && one.recordId === waBulkIds[idx] &&
+          one.after && one.after.country === want.country &&
+          one.after.path === want.path &&
+          one.after.fromRemovedAt === want.removedAt &&
+          one.after.account === waAccount;
+      }) &&
+      waBulkSkipped.length === waBulkExpectedSkipped.length &&
+      waBulkSkipped.every(function (one, idx) {
+        const want = waBulkExpectedSkipped[idx];
+        return want && one && one.country === want.row.country &&
+          one.path === want.row.path &&
+          one.removedAt === want.row.removedAt && one.reason === want.reason;
+      }) &&
+      waBulkList.status === 200 && waBulkListBody.ok === true &&
+      waBulkWatches.filter(function (one) {
+        return one && one.by === waAccount;
+      }).length === waBulkUsed &&
+      waBulkExpectedRestored.every(function (row) {
+        const found = waBulkWatches.filter(function (one) {
+          return one && one.country === row.country && one.path === row.path;
+        })[0] || null;
+        return found && found.by === waAccount && found.note === row.note &&
+          found.previous && found.previous.at >= waBulkStart;
+      }) &&
+      waBulkArchiveAfter.status === 200 && waBulkArchiveAfterBody.ok === true &&
+      waBulkArchiveAfterBody.count === waBulkBeforeBody.count &&
+      waBulkAgain.status === 200 && waBulkAgainBody.ok === true &&
+      waBulkAgainBody.restored === 0 &&
+      Array.isArray(waBulkAgainBody.ids) && waBulkAgainBody.ids.length === 0 &&
+      Array.isArray(waBulkAgainBody.audit) && waBulkAgainBody.audit.length === 0 &&
+      Array.isArray(waBulkAgainBody.skipped) &&
+      waBulkAgainBody.skipped.length === waBulkRows.length &&
+      waBulkAgainBody.skipped.every(function (one) {
+        return one && (one.reason === "existing" || one.reason === "cap");
+      }) &&
+      waBulkClean.status === 200 && waBulkCleanBody.ok === true &&
+      waBulkCleanBody.removed === waBulkUsed,
+      JSON.stringify([waBulkRows.length, waBulkExpectedRestored.length,
+        waBulkExpectedSkipped.length, waBulkDone.status,
+        waBulkDoneBody.restored, waBulkSkipped.slice(0, 2)]).slice(0, 240));
+
     /* ---- importing the watch list with the optional note column over HTTP:
        a line is country,path or country,path,note; a note follows the owner's
        rules (trimmed to three hundred characters, no @, no REQ-…) and a bad

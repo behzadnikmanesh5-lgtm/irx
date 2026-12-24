@@ -15535,6 +15535,209 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 113: restoring every archived market of one account — POST
+   /api/watch-archive with action restore-account and an account restores the
+   account's archive rows newest first while the market is not on the list and
+   the account has room under its cap of fifty; a market already on the list
+   is skipped as existing and the rows after the cap is full as cap; every
+   restored market keeps the note and account of its row, takes a fresh
+   previous reading and writes watch.restore; the archive snapshots stay and
+   only the owner does it; the archive panel has the restore-all button by
+   the account filter ---- */
+(async function () {
+  let stage = "the archive restore-account rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const bkFs = require("fs");
+    const bkPath = require("path");
+    const bkRead = function (name) {
+      return bkFs.readFileSync(bkPath.join(__dirname, "..", name), "utf8");
+    };
+    const bkMod = bkRead("server/watchlist.js");
+    const bkStore = bkRead("server/store.js");
+    const bkIndex = bkRead("server/index.js");
+    const bkPage = bkRead("irx-command.html");
+    ok("the archive restore-account is a POST action on /api/watch-archive kept by the module and the store, with the restore-all button by the account filter",
+      bkMod.indexOf("async function restoreAccount(") > 0 &&
+      bkMod.indexOf("restoreAccount: restoreAccount") > 0 &&
+      bkMod.indexOf("a restore-account names the account to restore") > 0 &&
+      bkStore.indexOf("async function watchArchiveRestoreAccount(") > 0 &&
+      bkStore.indexOf("watchArchiveRestoreAccount: guarded(watchArchiveRestoreAccount)") > 0 &&
+      bkStore.indexOf("watchlist.restoreAccount(body, who, source)") > 0 &&
+      bkIndex.indexOf('"restore-account"') > 0 &&
+      bkIndex.indexOf("store.watchArchiveRestoreAccount(") > 0 &&
+      bkIndex.indexOf("action must be restore or restore-account") > 0 &&
+      bkPage.indexOf("data-room-act='wl-restore-account'") > 0 &&
+      bkPage.indexOf('if (bits[0] === "wl-restore-account")') > 0 &&
+      bkPage.indexOf('action: "restore-account"') > 0 &&
+      bkPage.indexOf("بازگردانی همهٔ همین حساب") > 0 &&
+      (bkPage.match(/wlArchiveRestoreAccount:/g) || []).length === 2,
+      JSON.stringify([bkMod.indexOf("async function restoreAccount("),
+        bkStore.indexOf("watchArchiveRestoreAccount:"),
+        bkPage.indexOf("wl-restore-account")]).slice(0, 200));
+
+    wl.forget();
+    const bkOwner = { role: "owner", id: "USR-OWNER" };
+    const bkAccount = "USR-BULK";
+    const bkOther = "USR-OTHER";
+    const bkEmpty = { parties: [], listings: [], markets: [], requests: [] };
+    const bkAt = Date.now();
+    const bkExisting = await wl.add({ country: "FR", path: "export" },
+      { role: "owner", id: bkOther }, bkEmpty);
+    await wl.archivePush([
+      { country: "ZZ", path: "service", note: "bulk oldest", by: bkAccount,
+        removedAt: bkAt + 3000, reason: "bulk oldest reason" },
+      { country: "DE", path: "import", note: "bulk older dup", by: bkAccount,
+        removedAt: bkAt + 2000, reason: "bulk older dup reason" },
+      { country: "FR", path: "export", note: "bulk existing row", by: bkAccount,
+        removedAt: bkAt + 4000, reason: "bulk existing reason" },
+      { country: "ES", path: "domestic", note: "bulk other account",
+        by: bkOther, removedAt: bkAt + 6000, reason: "bulk other reason" },
+      { country: "DE", path: "import", note: "bulk newest", by: bkAccount,
+        removedAt: bkAt + 5000, reason: "bulk newest reason" }
+    ]);
+    const bkAnon = await wl.restoreAccount({ account: bkAccount },
+      {}, bkEmpty);
+    const bkMgr = await wl.restoreAccount({ account: bkAccount },
+      { role: "manager", id: "USR-MGR" }, bkEmpty);
+    const bkSales = await wl.restoreAccount({ account: bkAccount },
+      { role: "sales", id: "USR-SALES" }, bkEmpty);
+    const bkMissing = await wl.restoreAccount({}, bkOwner, bkEmpty);
+    const bkSources = { parties: [], listings: [], markets: [], requests: [
+      { id: "REQ-BK1", status: "received", product: "Pistachio kernels",
+        qty: 7, destCountry: "DE", path: "import", createdAt: 5000,
+        updatedAt: 5000 }
+    ] };
+    const bkStart = Date.now();
+    const bkDone = await wl.restoreAccount({ account: bkAccount },
+      bkOwner, bkSources);
+    const bkIds = Array.isArray(bkDone.ids) ? bkDone.ids : [];
+    const bkAudit = Array.isArray(bkDone.audit) ? bkDone.audit : [];
+    const bkSkipped = Array.isArray(bkDone.skipped) ? bkDone.skipped : [];
+    const bkList = await wl.every();
+    const bkFirst = bkList.filter(function (one) {
+      return one && one.id === bkIds[0];
+    })[0] || null;
+    const bkSecond = bkList.filter(function (one) {
+      return one && one.id === bkIds[1];
+    })[0] || null;
+    const bkArchive = await wl.archiveLoad();
+    const bkAgain = await wl.restoreAccount({ account: bkAccount },
+      bkOwner, bkSources);
+    const bkNone = await wl.restoreAccount({ account: "USR-NOBODY" },
+      bkOwner, bkEmpty);
+    ok("the owner restores every archived market of one account newest first with the note and account of each row and a fresh previous reading, skipping existing markets as existing and writing watch.restore for each while the archive stays",
+      bkExisting.ok === true && bkAnon.status === 403 && bkMgr.status === 403 &&
+      bkSales.status === 403 && bkMissing.status === 400 &&
+      String(bkMissing.error || "").indexOf("names the account") >= 0 &&
+      bkDone.ok === true && bkDone.account === bkAccount &&
+      bkDone.restored === 2 && bkIds.length === 2 &&
+      bkIds[0].indexOf("WCH-") === 0 && bkIds[1].indexOf("WCH-") === 0 &&
+      bkIds[0] !== bkIds[1] && bkAudit.length === 2 &&
+      bkSkipped.length === 2 &&
+      bkSkipped[0] && bkSkipped[0].country === "FR" &&
+      bkSkipped[0].path === "export" && bkSkipped[0].reason === "existing" &&
+      bkSkipped[0].removedAt === bkAt + 4000 &&
+      bkSkipped[1] && bkSkipped[1].country === "DE" &&
+      bkSkipped[1].path === "import" && bkSkipped[1].reason === "existing" &&
+      bkSkipped[1].removedAt === bkAt + 2000 &&
+      bkFirst && bkFirst.country === "DE" && bkFirst.path === "import" &&
+      bkFirst.note === "bulk newest" && bkFirst.by === bkAccount &&
+      bkFirst.previous && bkFirst.previous.cases === 1 &&
+      bkFirst.previous.qty === 7 && bkFirst.previous.at >= bkStart &&
+      bkSecond && bkSecond.country === "ZZ" && bkSecond.path === "service" &&
+      bkSecond.note === "bulk oldest" && bkSecond.by === bkAccount &&
+      bkSecond.previous && bkSecond.previous.at >= bkStart &&
+      bkAudit[0].action === "watch.restore" &&
+      bkAudit[0].recordTable === "watches" &&
+      bkAudit[0].source === "watchlist" &&
+      bkAudit[0].recordId === bkIds[0] &&
+      bkAudit[0].actor === "USR-OWNER" && bkAudit[0].role === "owner" &&
+      bkAudit[0].after && bkAudit[0].after.fromRemovedAt === bkAt + 5000 &&
+      bkAudit[0].after.account === bkAccount &&
+      bkAudit[1].action === "watch.restore" &&
+      bkAudit[1].recordId === bkIds[1] &&
+      bkAudit[1].after && bkAudit[1].after.fromRemovedAt === bkAt + 3000 &&
+      bkAudit[1].after.account === bkAccount &&
+      bkArchive.some(function (one) {
+        return one && one.removedAt === bkAt + 5000 && one.country === "DE" &&
+          one.path === "import" && one.by === bkAccount;
+      }) &&
+      bkArchive.some(function (one) {
+        return one && one.removedAt === bkAt + 3000 && one.country === "ZZ";
+      }) &&
+      bkAgain.ok === true && bkAgain.restored === 0 &&
+      bkAgain.ids.length === 0 && bkAgain.audit.length === 0 &&
+      bkAgain.skipped.length === 4 &&
+      bkAgain.skipped.every(function (one) {
+        return one && one.reason === "existing";
+      }) &&
+      bkNone.ok === true && bkNone.restored === 0 &&
+      bkNone.skipped.length === 0 && bkNone.ids.length === 0 &&
+      bkNone.audit.length === 0,
+      JSON.stringify([bkDone, bkSkipped, bkAgain && bkAgain.skipped]).slice(0, 240));
+
+    stage = "the cap of the restored account rows";
+    wl.forget();
+    const bkCapAccount = "USR-BULKCAP";
+    const bkCapActor = { role: "owner", id: bkCapAccount };
+    const bkPaths = ["domestic", "export", "import", "service"];
+    for (let bkJ = 0; bkJ < 49; bkJ += 1) {
+      const bkC = String.fromCharCode(65 + Math.floor(bkJ / 4)) +
+        String.fromCharCode(65 + (bkJ % 4));
+      await wl.add({ country: bkC, path: bkPaths[bkJ % 4] },
+        bkCapActor, bkEmpty);
+    }
+    const bkCapAt = Date.now();
+    await wl.archivePush([
+      { country: "ZC", path: "import", note: "cap three", by: bkCapAccount,
+        removedAt: bkCapAt + 1000, reason: "cap three reason" },
+      { country: "ZA", path: "domestic", note: "cap one", by: bkCapAccount,
+        removedAt: bkCapAt + 3000, reason: "cap one reason" },
+      { country: "ZB", path: "export", note: "cap two", by: bkCapAccount,
+        removedAt: bkCapAt + 2000, reason: "cap two reason" }
+    ]);
+    const bkCapDone = await wl.restoreAccount({ account: bkCapAccount },
+      bkOwner, bkEmpty);
+    const bkCapList = await wl.every();
+    const bkCapRow = bkCapList.filter(function (one) {
+      return one && one.id === (bkCapDone.ids || [])[0];
+    })[0] || null;
+    const bkCapOwned = bkCapList.filter(function (one) {
+      return one && one.by === bkCapAccount;
+    });
+    ok("with one place left under the cap only the newest archived market of the account is restored, the rows after the cap is full are skipped as cap, and the restored market keeps the note and account of its row with its watch.restore audit",
+      bkCapDone.ok === true && bkCapDone.account === bkCapAccount &&
+      bkCapDone.restored === 1 &&
+      Array.isArray(bkCapDone.ids) && bkCapDone.ids.length === 1 &&
+      Array.isArray(bkCapDone.audit) && bkCapDone.audit.length === 1 &&
+      Array.isArray(bkCapDone.skipped) && bkCapDone.skipped.length === 2 &&
+      bkCapDone.skipped[0] && bkCapDone.skipped[0].country === "ZB" &&
+      bkCapDone.skipped[0].path === "export" &&
+      bkCapDone.skipped[0].reason === "cap" &&
+      bkCapDone.skipped[0].removedAt === bkCapAt + 2000 &&
+      bkCapDone.skipped[1] && bkCapDone.skipped[1].country === "ZC" &&
+      bkCapDone.skipped[1].path === "import" &&
+      bkCapDone.skipped[1].reason === "cap" &&
+      bkCapDone.skipped[1].removedAt === bkCapAt + 1000 &&
+      bkCapRow && bkCapRow.country === "ZA" &&
+      bkCapRow.path === "domestic" && bkCapRow.note === "cap one" &&
+      bkCapRow.by === bkCapAccount && bkCapRow.previous &&
+      bkCapRow.previous.at > 0 && bkCapOwned.length === 50 &&
+      bkCapDone.audit[0].action === "watch.restore" &&
+      bkCapDone.audit[0].recordId === bkCapDone.ids[0] &&
+      bkCapDone.audit[0].actor === "USR-OWNER" &&
+      bkCapDone.audit[0].after &&
+      bkCapDone.audit[0].after.fromRemovedAt === bkCapAt + 3000 &&
+      bkCapDone.audit[0].after.account === bkCapAccount,
+      JSON.stringify([bkCapDone, bkCapOwned.length]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch archive restore-account rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

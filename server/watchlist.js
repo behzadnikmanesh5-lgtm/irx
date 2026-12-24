@@ -98,6 +98,13 @@
      market keeps the note and the account of the archive row and takes a
      fresh previous reading now, and the restore is written as `watch.restore`
      in the audit; only the owner restores it;
+   - the owner brings every archived market of one account back with the
+     `restore-account` action: the rows of that account are taken newest
+     first while the market is not on the list and the account has room under
+     its cap of fifty; a market already on the list is skipped as `existing`
+     and the rows after the cap is full as `cap`, and every restored market
+     is saved like one `restore` with the note and account of its row, a
+     fresh previous reading and its `watch.restore` audit;
    - the list takes its order from the server: `sort=country` (the default,
      the country and then the trade path), `sort=path` (the trade path and
      then the country), `sort=new` (newest first) or `sort=old` (oldest
@@ -651,6 +658,27 @@ function archiveCsv(report) {
   }).join("\n") + "\n";
 }
 
+/* One archived market brought back as a fresh watched market: a new id,
+   the note and account of the archive row, a fresh previous reading now and
+   its `watch.restore` audit line. Both the single restore and the restore of
+   one account write it the same way. */
+function restoredOf(row, account, sources, actor) {
+  const at = nowMs();
+  const reading = baseline(sources, row.country, row.path, at);
+  const note = text(row.note, NOTE_MAX);
+  const record = { id: idOf("WCH"), country: row.country, path: row.path,
+    note: note, by: account, created: at, updated: at,
+    status: "watching", reading: reading };
+  const audit = entry("watch.restore", record, actor, {
+    after: { country: row.country, path: row.path, at: reading.at,
+      cases: reading.cases, qty: reading.qty,
+      gap: reading.gap ? reading.gap.side : "",
+      fromRemovedAt: row.removedAt, account: account },
+    note: "watch " + record.id + " restored: " + row.country + "/" +
+      row.path + " from archive " + row.removedAt });
+  return { record: record, audit: audit };
+}
+
 /* The owner brings one archived market back to the watch list: the row is
    named by the time it was removed, its country and its path; a row that is
    not in the archive is 404, a market already on the list is 409, and an
@@ -696,23 +724,69 @@ async function restore(input, who, sources) {
   }
   const account = text(row.by, 80) || "owner";
   if (countOf(all, account) >= ACCOUNT_CAP) return capError("restore");
-  const at = nowMs();
-  const reading = baseline(sources, country, path, at);
-  const note = text(row.note, NOTE_MAX);
-  const record = { id: idOf("WCH"), country: country, path: path,
-    note: note, by: account, created: at, updated: at,
-    status: "watching", reading: reading };
-  const audit = [entry("watch.restore", record, actor, {
-    after: { country: country, path: path, at: reading.at, cases: reading.cases,
-      qty: reading.qty, gap: reading.gap ? reading.gap.side : "",
-      fromRemovedAt: row.removedAt, account: account },
-    note: "watch " + record.id + " restored: " + country + "/" + path +
-      " from archive " + row.removedAt })];
-  await persist(record, audit);
-  return { ok: true, watch: view(record), restored: {
-    country: country, path: path, removedAt: row.removedAt,
-    reason: row.reason, account: account, note: note },
-    storage: mode(), audit: audit };
+  const made = restoredOf(row, account, sources, actor);
+  await persist(made.record, [made.audit]);
+  return { ok: true, watch: view(made.record), restored: {
+    country: row.country, path: row.path, removedAt: row.removedAt,
+    reason: row.reason, account: account, note: text(row.note, NOTE_MAX) },
+    storage: mode(), audit: [made.audit] };
+}
+
+/* The owner brings every archived market of one account back, newest first:
+   a market already on the list is skipped with the reason `existing` and the
+   rows left after the account's cap of fifty is full are skipped with `cap`;
+   every restored market is saved like one restore with the note and account
+   of its row, a fresh previous reading and its `watch.restore` audit, and
+   the archive snapshots stay. Only the owner restores them. */
+async function restoreAccount(input, who, sources) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "this role may not read the local market watch list" };
+  }
+  if (lower(actor.role, 20) !== "owner") {
+    return { ok: false, status: 403, permission: "state:read",
+      error: "only the owner restores a market from the watch archive" };
+  }
+  const account = text(body.account, 80);
+  if (!account) {
+    return { ok: false, status: 400,
+      error: "a restore-account names the account to restore" };
+  }
+  const archive = await archiveLoad();
+  const rows = archive.filter(function (one) {
+    return one && (text(one.by, 80) || "owner") === account;
+  }).sort(function (left, right) {
+    return right.removedAt - left.removedAt;
+  });
+  const all = await every();
+  const list = all.slice();
+  const ids = [];
+  const skipped = [];
+  const audit = [];
+  for (const row of rows) {
+    const twin = list.filter(function (one) {
+      return one && one.country === row.country && one.path === row.path;
+    })[0] || null;
+    if (twin) {
+      skipped.push({ country: row.country, path: row.path,
+        removedAt: row.removedAt, reason: "existing" });
+      continue;
+    }
+    if (countOf(list, account) >= ACCOUNT_CAP) {
+      skipped.push({ country: row.country, path: row.path,
+        removedAt: row.removedAt, reason: "cap" });
+      continue;
+    }
+    const made = restoredOf(row, account, sources, actor);
+    await persist(made.record, [made.audit]);
+    list.push(made.record);
+    ids.push(made.record.id);
+    audit.push(made.audit);
+  }
+  return { ok: true, account: account, restored: ids.length, skipped: skipped,
+    ids: ids, storage: mode(), audit: audit };
 }
 
 /* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
@@ -1533,6 +1607,7 @@ module.exports = {
   archiveRead: archiveRead,
   archiveCsv: archiveCsv,
   restore: restore,
+  restoreAccount: restoreAccount,
   keyOf: keyOf,
   refOf: refOf,
   wordsFor: wordsFor,

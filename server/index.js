@@ -3077,7 +3077,8 @@ async function handler(req, res) {
      400, a scoped account 403), as JSON or a CSV with the header
      country,path,note,removedAt,reason,account. The owner also restores one
      archived row with POST action restore, named by its removedAt, country
-     and path, which writes watch.restore. ---- */
+     and path, or every row of one account with POST action restore-account;
+     each restored market writes watch.restore. ---- */
   if (pathname === "/api/watch-archive") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3110,13 +3111,17 @@ async function handler(req, res) {
         return;
       }
       const waAction = String((waBody && waBody.action) || "").trim().toLowerCase();
-      if (waAction !== "restore") {
-        sendJSON(res, 400, { ok: false, error: "action must be restore" });
+      if (waAction !== "restore" && waAction !== "restore-account") {
+        sendJSON(res, 400, { ok: false,
+          error: "action must be restore or restore-account" });
         return;
       }
       try {
-        const made = await store.watchArchiveRestore(Object.assign({}, waBody, {
-          action: waAction, who: personOf(req) }));
+        const waInput = Object.assign({}, waBody, {
+          action: waAction, who: personOf(req) });
+        const made = waAction === "restore-account"
+          ? await store.watchArchiveRestoreAccount(waInput)
+          : await store.watchArchiveRestore(waInput);
         sendJSON(res, made.ok ? 200 : (made.status || 400), made);
       } catch (err) {
         console.error("[irx] the watch archive could not be restored:", err.message);

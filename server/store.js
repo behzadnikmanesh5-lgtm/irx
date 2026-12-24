@@ -2267,7 +2267,8 @@ async function watchReading(input) {
 /* ---- the archive of removed watched markets: the snapshots kept by
    server/watchlist.js under `irx:watcharchive` in meta, read back after a
    restart; only the owner reads it, filtered by account and days, and brings
-   one archived row back with the restore action. ---- */
+   one archived row back with the restore action or every row of one account
+   with restore-account. ---- */
 async function watchArchiveRead(input) {
   const body = input && typeof input === "object" ? input : {};
   return watchlist.archiveRead(body, body.who || body);
@@ -2282,6 +2283,18 @@ async function watchArchiveRestore(input) {
   return serializeWrite(async function () {
     const source = await watchSources();
     return watchDone(await watchlist.restore(body, who, source));
+  });
+}
+
+/* The owner restores every archived market of one account to the watch list,
+   newest first, under the account's cap; every restored market is saved like
+   one restore, in one serialized write. */
+async function watchArchiveRestoreAccount(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || body;
+  return serializeWrite(async function () {
+    const source = await watchSources();
+    return watchDone(await watchlist.restoreAccount(body, who, source));
   });
 }
 
@@ -4083,6 +4096,7 @@ module.exports = {
   watchReading: guarded(watchReading),
   watchArchiveRead: watchArchiveRead,
   watchArchiveRestore: guarded(watchArchiveRestore),
+  watchArchiveRestoreAccount: guarded(watchArchiveRestoreAccount),
   watchSummaryRead: watchSummaryRead,
   watchDigestRead: watchDigestRead,
   watchDigestRun: guarded(watchDigestRun),

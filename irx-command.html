@@ -1401,6 +1401,7 @@
     wlArchiveLoad: "Read the archive",
     wlArchiveCsv: "Download the CSV",
     wlArchiveRestore: "Restore",
+    wlArchiveRestoreAccount: "Restore all for this account",
     wlArchiveCountry: "Country", wlArchivePath: "Trade path",
     wlArchiveNote: "Note", wlArchiveRemoved: "Removed at",
     wlArchiveReason: "Reason", wlArchiveAccountCol: "Account",
@@ -1589,6 +1590,7 @@
     wlArchiveLoad: "خواندن بایگانی",
     wlArchiveCsv: "دریافت CSV",
     wlArchiveRestore: "بازگردانی",
+    wlArchiveRestoreAccount: "بازگردانی همهٔ همین حساب",
     wlArchiveCountry: "کشور", wlArchivePath: "مسیر تجاری",
     wlArchiveNote: "یادداشت", wlArchiveRemoved: "زمان برداشتن",
     wlArchiveReason: "دلیل", wlArchiveAccountCol: "حساب",
@@ -8066,6 +8068,8 @@
       roomNote("watchArchive") +
       "<form id='wlArchiveForm' class='calcgrid'>" +
       roomField("wlArchiveAccountIn", "wlArchiveAccount", " placeholder='USR-…'") +
+      "<div class='actions'><button class='btn' type='button' data-room-act='wl-restore-account'>" +
+      esc(t("wlArchiveRestoreAccount")) + "</button></div>" +
       roomField("wlArchiveFromIn", "wlArchiveFrom", " placeholder='2026-01-01'") +
       roomField("wlArchiveToIn", "wlArchiveTo", " placeholder='2026-01-31'") +
       "<div class='actions'><button class='btn gold' type='submit'>" +
@@ -8499,6 +8503,31 @@
     if (bits[0] === "wl-remove") {
       roomSend("watchlist", "/api/watchlist", { action: "remove", id: bits[1],
         reason: ledgerValue("wlReasonIn") }, "/api/watchlist");
+      return;
+    }
+    if (bits[0] === "wl-restore-account") {
+      ROOM.busy.watchArchive = true;
+      ROOM.error.watchArchive = "";
+      var wlRestoreAccount = ledgerValue("wlArchiveAccountIn");
+      fetch("/api/watch-archive", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ action: "restore-account",
+          account: wlRestoreAccount }) })
+        .then(readJSON).then(function (data) {
+          ROOM.busy.watchArchive = false;
+          if (data && data.ok) {
+            ROOM.error.watchArchive = "";
+            roomLoad("watchlist", "/api/watchlist");
+            roomLoad("watchArchive", wlArchiveUrl("json"));
+            return;
+          }
+          ROOM.error.watchArchive = String(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && (data.error || data.why)) || t("notReachable")));
+          render();
+        }).catch(function () {
+          ROOM.busy.watchArchive = false;
+          ROOM.error.watchArchive = t("notReachable");
+          render();
+        });
       return;
     }
     if (bits[0] === "wl-restore") {

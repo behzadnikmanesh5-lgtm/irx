@@ -3135,6 +3135,111 @@ async function roomsScenario(page, viewport) {
     wlArchiveCleared === true,
     JSON.stringify([wlArchiveSetup, wlArchiveShape, wlArchiveCsvUrl,
       wlArchiveErrShape]).slice(0, 240));
+  /* the archive panel's restore-all button beside the account filter: a
+     removed market of this viewport is archived, the account filter is set to
+     its account and the button posts restore-account; the server brings the
+     archived markets of that account back to the watch list, the panel reads
+     the watch list and the archive again with no error and no overflow, the
+     archive row stays, and the account is cleared afterwards. Each viewport
+     uses its own country and path. */
+  const wlBulkCountry = viewport.name === "phone" ? "IS" : "NO";
+  const wlBulkPath = viewport.name === "phone" ? "service" : "domestic";
+  const wlBulkDay = new Date().toISOString().slice(0, 10);
+  const wlBulkNote = "bulk archive panel note " + viewport.name;
+  const wlBulkReason = "the bulk archive panel check " + viewport.name;
+  const wlBulkSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlBulkCountry) + ";var p=" + JSON.stringify(wlBulkPath) +
+    ";var note=" + JSON.stringify(wlBulkNote) + ";var reason=" +
+    JSON.stringify(wlBulkReason) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:p})});" +
+    "var ad=await a.json();var id=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var by=String((ad&&ad.watch&&ad.watch.by)||'');" +
+    "var n=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:id,note:note})});" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'remove',id:id,reason:reason})});" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),note:n.status," +
+    "remove:r.status,id:id,by:by};})()");
+  const wlBulkBy = String((wlBulkSetup && wlBulkSetup.by) || "");
+  const wlBulkButtonReady = await page.waitFor(
+    "document.querySelector(\"[data-room-act='wl-restore-account']\") !== null && " +
+    "document.getElementById('wlArchiveAccountIn') !== null", 8000);
+  if (wlBulkButtonReady && wlBulkBy.length > 0) {
+    await page.setValue("#wlArchiveAccountIn", wlBulkBy);
+    await page.setValue("#wlArchiveFromIn", wlBulkDay);
+    await page.setValue("#wlArchiveToIn", wlBulkDay);
+  }
+  const wlBulkShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wlArchiveForm');" +
+    "var acc=document.getElementById('wlArchiveAccountIn');" +
+    "var b=document.querySelector(\"[data-room-act='wl-restore-account']\");" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "button:Boolean(b),inForm:Boolean(form&&b&&form.contains(b))," +
+    "afterAccount:Boolean(acc&&b&&(acc.compareDocumentPosition(b)&4)!==0)," +
+    "label:b?String(b.textContent||''):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlBulkButtonReady && wlBulkBy.length > 0) {
+    await page.click("[data-room-act='wl-restore-account']");
+  }
+  const wlBulkDom = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "var arc=document.getElementById('wlArchiveOut');if(!out||!arc)return false;" +
+    "var rows=out.querySelectorAll('table tbody tr');var found=false;" +
+    "for(var i=0;i<rows.length;i++){var b=rows[i].querySelector('td b');" +
+    "if(b&&String(b.textContent||'')===" + JSON.stringify(wlBulkCountry) +
+    "){found=true;break;}}" +
+    "return found && String(arc.textContent||'').indexOf(" +
+    JSON.stringify(wlBulkNote) + ")>=0 && String(arc.textContent||'').indexOf(" +
+    JSON.stringify(wlBulkReason) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlBulkState = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlBulkCountry) + ";var p=" + JSON.stringify(wlBulkPath) +
+    ";var by=" + JSON.stringify(wlBulkBy) + ";var day=" +
+    JSON.stringify(wlBulkDay) + ";" +
+    "var g=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var gd=await g.json();var rows=(gd&&gd.watches)||[];" +
+    "var mine=rows.filter(function(x){return x&&x.country===c&&x.path===p;})[0]||null;" +
+    "var a=await fetch('/api/watch-archive?account='+encodeURIComponent(by) +" +
+    "'&from='+day+'&to='+day,{headers:{'Accept':'application/json'}});" +
+    "var ad=await a.json();var arc=(ad&&ad.rows)||[];" +
+    "var still=arc.some(function(x){return x&&x.country===c&&x.path===p&&" +
+    "x.note===" + JSON.stringify(wlBulkNote) + "&&x.reason===" +
+    JSON.stringify(wlBulkReason) + "&&x.account===by;});" +
+    "return {get:g.status,ok:Boolean(gd&&gd.ok)," +
+    "mine:mine?{note:mine.note,by:mine.by,previous:Boolean(mine.previous&&mine.previous.at)}:null," +
+    "archive:a.status,still:still};})()");
+  const wlBulkAfterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlBulkClean = await page.ev("(async function(){var by=" +
+    JSON.stringify(wlBulkBy) + ";var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'clear',accountId:by," +
+    "reason:'the bulk archive panel check is done'})});" +
+    "var d=await r.json();return {status:r.status,ok:Boolean(d&&d.ok)," +
+    "removed:Number((d&&d.removed)||0)};})()");
+  ok(label + ": the archive panel's restore-all button sits by the account filter, posts restore-account for the typed account, brings the archived market back with its note and account, reads the watch list and the archive again with no error or overflow, keeps the archive row and clears afterwards",
+    wlBulkButtonReady === true && wlBulkSetup &&
+    wlBulkSetup.add === 200 && wlBulkSetup.addOk === true &&
+    wlBulkSetup.note === 200 && wlBulkSetup.remove === 200 &&
+    wlBulkBy.length > 0 && wlBulkShape && wlBulkShape.err === "" &&
+    wlBulkShape.button === true && wlBulkShape.inForm === true &&
+    wlBulkShape.afterAccount === true &&
+    wlBulkShape.label.indexOf("Restore all for this account") >= 0 &&
+    wlBulkShape.width <= wlBulkShape.inner + 1 &&
+    wlBulkDom === true && wlBulkState && wlBulkState.get === 200 &&
+    wlBulkState.ok === true && wlBulkState.mine &&
+    wlBulkState.mine.note === wlBulkNote &&
+    wlBulkState.mine.by === wlBulkBy &&
+    wlBulkState.mine.previous === true &&
+    wlBulkState.archive === 200 && wlBulkState.still === true &&
+    wlBulkAfterShape && wlBulkAfterShape.err === "" &&
+    wlBulkAfterShape.width <= wlBulkAfterShape.inner + 1 &&
+    wlBulkClean && wlBulkClean.status === 200 && wlBulkClean.ok === true &&
+    wlBulkClean.removed >= 1,
+    JSON.stringify([wlBulkSetup, wlBulkShape, wlBulkState,
+      wlBulkClean]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,
