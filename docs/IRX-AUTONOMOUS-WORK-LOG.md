@@ -3256,3 +3256,45 @@ Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واق�
 - `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
 - تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
 - دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
+
+
+
+## ۱۰۲. دور ۱۱۱ — خلاصهٔ روزانهٔ دیده‌بان در صندوق خروجی (ویژگی تازهٔ نقشهٔ کار؛ نه ردیفی از ۳۲۱)
+
+### انتخاب مجموعه و دلیل آن
+
+خلاصهٔ هفتگی دیده‌بان در صندوق خروجی و پنل دیده‌بان آماده بود، ولی خلاصهٔ روزانهٔ همان بازارها ساخته نمی‌شد. بند تازهٔ نقشهٔ کار: برای هر حساب دارای بازار زیر نظر که در یک روز شکاف تازه یا تقاضای تازه دارد، یک ردیف صندوق خروجی روی کانال internal با کلید `WATCHDAY:<day>:<account>` و فهرست بازارهای همان روز با دلیل هر کدام ساخته شود؛ `POST /api/watch-daily` صف کند و `GET` آن ردیف‌ها و برنامهٔ روز را فقط با حق `records:all` و بی‌تماس و بی‌شناسهٔ پرونده برگرداند؛ هر حساب در هر روز یک‌بار و اجرای دوم چیزی نمی‌افزاید و چیزی ارسال نمی‌شود؛ در پنل دیده‌بان دکمه‌های خواندن و صف‌کردن خلاصهٔ روزانه باشد؛ آزمون قواعد، HTTP/PG و مرورگر.
+
+### پیاده‌سازی (Code)
+
+- `server/watchdaily.js` (جدید، ۲۷۶ سطر): `CHANNEL = "internal"`، `KEY_PREFIX = "WATCHDAY:"`، `KEEP = 200` و `NOTE`؛ `dayOf`/`today` روز واقعی UTC؛ `keyOf(day, accountId)` کلید `WATCHDAY:<day>:<account>`؛ `reasonOf`/`lineOf`/`wordsFor`/`outboxOf`؛ `dayOfKey`/`marketsFromBody`؛ `queuedDigestOf`/`queuedDigestsOf` فقط ردیف‌های `WATCHDAY:` تازه‌ترین‌اول حداکثر ۲۰۰؛ `read(input, sources, who)` با `records:all` (۴۰۳)، روز نامعتبر ۴۰۰، گروه‌بندی بازارهای دارای شکاف/تقاضای تازه از `watchlist.rowOf` بر حساب و کلید روز و `queued`/`outboxId` از ردیف هم‌کلید و پاسخ `{ok, engine, channel, day, accounts, markets, rows, queuedDigests, counts, note}`؛ صادرات تازه.
+- `server/store.js` (۴۰۳۸ → ۴۱۲۷ سطر): `const watchdaily = require("./watchdaily.js")`؛ `watchDailyRead` با منابع `watchDigestSources` و `outboxRows()` و `storage`؛ `watchDailyRun` در `serializeWrite` با `preview` و اجرای دوم بدون ردیف تازه `queued: 0`/`repeated`، و در `changeWith` صف با `outbox.queue(draft, watchdaily.outboxOf(row, at))` و Audit `watch.daily` با `recordTable: "outbox"`، `source: "watchlist"` و `after` روز/حساب/شمار بازارها/کلید؛ صادرات `watchDailyRead` و `watchDailyRun: guarded(watchDailyRun)`.
+- `server/index.js` (۵۶۱۲ → ۵۶۷۵ سطر): مسیر `GET/POST /api/watch-daily` با ۴۰۵ متد دیگر، ۴۰۱ بی‌نشانی، ۴۰۳ `refuses(req, res, "records:all")`، `GET` با `store.watchDailyRead`، `POST` با `authorized`/`sameOrigin`/سقف نوشتن/JSON معتبر/`store.watchDailyRun` و خطای ۵۰۰؛ چیزی ارسال نمی‌شود.
+- `server/rbac.js` (۳۶۹ → ۳۷۵ سطر): `GET /api/watch-daily` و `POST /api/watch-daily` با `records:all`.
+- `irx-command.html` (۱۰۴۶۰ → ۱۰۵۱۴ سطر): ۹ واژهٔ دوزبانهٔ `wlDailyTitle`/`Hint`/`Load`/`Queue`/`Day`/`Account`/`Markets`/`Queued`/`None`؛ `wlDailyOut()` جدول روز/حساب/بازارها و دلیل‌ها/زمان صف‌شدن از `ROOM.data.watchDaily.queuedDigests` با حالت خالی؛ بخش خلاصهٔ روزانه در پنل دیده‌بان با `roomLoadButton("wn-load", "wlDailyLoad")` و دکمهٔ `data-room-act='wn-queue'` و `roomNote("watchDaily")` و `div#wlDailyOut`؛ `wn-load` در `roomClick` مسیر `/api/watch-daily` را می‌خواند و `wn-queue` با `roomSend("watchDaily", "/api/watch-daily", {}, "/api/watch-daily")` صف و سپس می‌خواند.
+
+### آزمون‌ها (Test)
+
+- `tools/selftest.js` **۱۱۹۸** چاپی (۱۱۹۰ + ۸ بررسی همگام تازه — شمارشی ۱۲۲۰): روز/کلید/`dayOfKey`/رد `WATCHWEEK`؛ ۴۰۳ حساب scoped و ۴۰۰ روز بد؛ برنامهٔ دو حساب با بازارها و دلیل‌ها و بی‌تماس/بی‌شناسه؛ تغییر سمت شکاف و بیرون‌ماندن بازار بی‌تازه؛ واژه‌های دوزبانه و اسکن bypass؛ ردیف outbox و کانال internal و یک‌ردیفی و خوانش بازارها از واژه‌ها؛ خوانش دوباره با `queued`/`queuedDigests` فقط `WATCHDAY:` و ردیف حساب دیگر و روز بعد؛ بررسی ایستای مسیر/store/rbac/دکمه‌های `wn-load`/`wn-queue`/`#wlDailyOut` و هر ۹ واژه در هر دو فرهنگ.
+- `tools/http-test.js` **۱۱۴۰** (۱۱۳۴ + ۶: ۴۰۱/۴۰۳/۴۰۰ دسترسی و روز بد، برنامهٔ روز، صف و ردیف outbox با کلید `WATCHDAY:` و متن بی‌تماس/بی‌شناسه، اجرای دوم `queued: 0`، روز بعد کلید تازه، GET ردیف‌های هر دو روز و `queued: true` در برنامه).
+- `tools/browser-test.js` **۶۷۸** (۶۷۶ + ۱ بررسی تازه در هر اندازه: هر دو اندازه با یک روز و حساب؛ افزودن بازار PT/import و پروندهٔ تازه؛ دکمهٔ خواندن جدول را از سرور می‌آورد، دکمهٔ صف‌کردن POST می‌کند و جدول روز/حساب/بازار/دلیل/زمان را بی‌خطا و بی‌سرریز نشان می‌دهد؛ GET برنامه و یک ردیف `WATCHDAY:` با `queued: true` و بی‌تماس/بی‌شناسه؛ اجرای دوم `queued: 0`؛ برداشتن بازار).
+- `tools/stage-b-pg-flow-test.js` **۱۶۱** (۱۶۰ + ۱ پس از Restart واقعی روی PostgreSQL: GET برنامهٔ روز، POST ردیف `WATCHDAY:` در جدول outbox با `to_ref` حساب و متن بی‌تماس/بی‌شناسه، Audit `watch.daily`، اجرای دوم بی‌افزایش و GET ردیف صف‌شده و برنامهٔ `queued: true`).
+- `tools/store-test.js` سبز، `tools/stage-a-gap-test.js` ۱۵، `tools/outbox-test.js` ۱۵، `tools/offline-test.js` ۱۴، `tools/stage-b-pg-test.js` ۱۷۲، `tools/backup-pg-test.js` ۱۵، `tools/firefox-test.js` ۹۲.
+
+### CI
+
+- `cc8a21f` (job `159635205900`، run `51644561504`) **success** (2m 51s) در اجرای نخست: `stage-b-pg` ۱۷۲، `backup-pg` ۱۵، `stage-b-pg-flow` ۱۶۱، `browser-test` ۶۷۸ (Chrome/159.0.8154.58، تلفن 430×932 و دسکتاپ 1280×800)، `firefox-test` ۹۲، `outbox-test` ۱۵، `offline-test` ۱۴؛ Stage A هر چهار سوئیت با کد خروج ۰ (`selftest` ۱۱۹۸ چاپی، `http-test` ۱۱۴۰، `stage-a-gap` ۱۵، `store-test` سبز)؛ artifact `browser-shots` 8,505,418 بایت (ID `17792202894`، SHA256 `40b643a41a417a77c93059bd47f89cca790f21ac8b1f9591819c97a953dd2c91`).
+
+### جدول ۳۲۱ و نقشهٔ کار
+
+**۳۰۲ کامل (۹۴٫۱٪)، ۴ جزئی (۱٫۲٪)، ۱۲ نیست (۳٫۷٪)، ۳ مالک (۰٫۹٪)** — جمع ۳۲۱، جمع دقیق ۱۰۰٫۰ و جمع یک‌رقمی گردشده ۹۹٫۹. این دور ویژگی تازه‌ای از نقشهٔ کار بست و هیچ ردیفی از ۳۲۱ تغییر وضعیت نداد؛ نقشهٔ باقی‌مانده‌ها **۱۵ ردیف** (۰+۰+۶+۹) بی‌تغییر. نقشهٔ کار **۴۶ از ۴۷**؛ یک بند بعدی باز: بازگردانی بازار از بایگانی به فهرست دیده‌بان؛ صفحهٔ تازه‌ای نمی‌خواهد.
+
+### آنچه انجام نشد
+
+Merge، Deploy، انتشار Preview، تغییر Secret، مهاجرت واقعی، پیام واقعی و پرداخت انجام نشد؛ Acquisition متوقف و پرداخت/اشتراک خاموش است و MFA/محرمانگی/عملیات حساس دست‌نخورده‌اند؛ دو فایل untracked (`IRX_Master_Policy_Product_Architecture_Blueprint_FA.pdf` و `stage-a-package/`) و مخزن `../irx` دست‌نخورده‌اند. خلاصهٔ روزانه فقط یک ردیف برای هر حساب در هر روز UTC می‌سازد و همان ۲۰۰ ردیف تازه‌ترین `WATCHDAY:` را برمی‌گرداند؛ خروجی CSV روزانه در این بند نخواسته شده و ساخته نشد؛ چیزی ارسال نمی‌شود و ردیف برای رله در صندوق خروجی می‌ماند؛ Safari/WebKit و Android در این محیط در دسترس نیست؛ Firefox سناریوی چیدمان را اجرا نمی‌کند (۹۲ بررسی بی‌تغییر).
+
+### کارهای مالک (کمینه)
+
+- `OWNER_MFA_SECRET` برای ردیف‌های ۸۰، ۲۵۳ و ۲۵۴.
+- تصمیم‌های مالک: ۳۰/۲۱۴/۲۱۵ (هویت بصری کشور)، ۴۶ (متن حقوقی محرمانگی)، ۱۴۵ (تسویه)، ۱۷۷ (مترجم زنده).
+- دسترسی/فنی: ۲۲۴/۲۷۹ (Safari/Android واقعی)، ۲۳۵ (منبع رسمی تحریم‌ها)، ۲۶۱ (اجرای مهاجرت واقعی)، ۲۶۳ (قفل نسخه)، ۲۶۴ (گواهی TLS/استقرار).
