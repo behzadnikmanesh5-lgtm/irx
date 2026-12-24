@@ -3301,7 +3301,8 @@ async function handler(req, res) {
      reading, one outbox row on the internal channel for that account, once in
      each day, with the list of that day's markets and the reason of each and
      no contact or case id in the words. GET reads what the day would queue
-     and what is already queued; POST queues the new rows; only a role that
+     and what is already queued (or, with format=csv, the queued WATCHDAY rows
+     as a CSV file); POST queues the new rows; only a role that
      reads every row reaches it, and nothing is sent: the row waits in the
      outbox for the relay. ---- */
   if (pathname === "/api/watch-daily") {
@@ -3316,11 +3317,30 @@ async function handler(req, res) {
     if (refuses(req, res, "records:all")) return;
     const wnWho = personOf(req);
     if (req.method === "GET") {
+      const wnFormat = url.searchParams.get("format") || "json";
+      if (wnFormat !== "json" && wnFormat !== "csv") {
+        sendJSON(res, 400, { ok: false, error: "format must be json or csv" });
+        return;
+      }
       try {
         const listed = await store.watchDailyRead({
           day: String(url.searchParams.get("day") || "").trim(),
           who: wnWho });
-        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+        if (wnFormat === "json" || !listed.ok) {
+          sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+          return;
+        }
+        const wnRules = require("./watchdaily.js");
+        const wnLines = wnRules.rows(listed);
+        const wnText = wnRules.csv(listed);
+        res.writeHead(200, {
+          "content-type": "text/csv; charset=utf-8",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=irx-watch-daily.csv",
+          "x-irx-rows": String(Math.max(0, wnLines.length - 1)),
+          "content-length": Buffer.byteLength(wnText)
+        });
+        res.end(wnText);
       } catch (err) {
         console.error("[irx] the daily watch digest could not be read:", err.message);
         sendJSON(res, 500, { ok: false, error: "the daily watch digest could not be read" });

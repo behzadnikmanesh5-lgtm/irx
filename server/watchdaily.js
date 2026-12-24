@@ -22,7 +22,10 @@
      and a reading writes nothing. A reading also returns the digest rows
      already queued in the outbox with the `WATCHDAY:` key — the day, the
      account, that day's markets with the reason of each and the time it was
-     queued, with no contact and no case id. */
+     queued, with no contact and no case id. The CSV is the same queued rows,
+     one line per market, with the header day,account,country,path,reasons,
+     queuedAt, defused so a spreadsheet reads words and numbers and never a
+     program. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");
@@ -30,6 +33,7 @@ const rbac = require("./rbac.js");
 const CHANNEL = "internal";
 const KEY_PREFIX = "WATCHDAY:";
 const KEEP = 200;
+const CSV_HEAD = ["day", "account", "country", "path", "reasons", "queuedAt"];
 const BODY_HEAD = "Your watch list for the day ";
 const BODY_TAIL = ". These watched markets have a new gap or new demand since the " +
   "previous reading. The watch list is read on the command page.";
@@ -268,9 +272,65 @@ function read(input, sources, who) {
       fresh: kept.length - already }, note: NOTE };
 }
 
+/* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
+   cell that starts with a tab or a carriage return can hide one. Such a value
+   is prefixed with a quote, so the file stays a list of words. */
+function defuse(value) {
+  const out = String(value === null || value === undefined ? "" : value);
+  if (/^[=+\-@\t\r]/.test(out)) return "'" + out;
+  return out;
+}
+
+/* A cell that holds a comma or a quote is quoted, so a spreadsheet reads one
+   value per column and not two. */
+function cell(value) {
+  const out = defuse(value);
+  if (/[",\n]/.test(out)) return '"' + out.replace(/"/g, '""') + '"';
+  return out;
+}
+
+/* The queued WATCHDAY rows as CSV rows: the header and one line for each
+   market of each queued digest — the day, the account, the country, the trade
+   path, the reasons joined by a semicolon and the time queued. A queued digest
+   with no readable market keeps its day and account with empty market cells. */
+function rows(report) {
+  const out = [CSV_HEAD.slice()];
+  const queued = report && Array.isArray(report.queuedDigests)
+    ? report.queuedDigests : [];
+  queued.forEach(function (one) {
+    const day = text(one && one.day, 10);
+    const account = text(one && (one.accountId || one.account), 80);
+    const queuedAt = String(Number(one && one.queuedAt !== undefined
+      ? one.queuedAt : one && one.at) || 0);
+    const markets = Array.isArray(one && one.markets) ? one.markets : [];
+    if (!markets.length) {
+      out.push([day, account, "", "", "", queuedAt]);
+      return;
+    }
+    markets.forEach(function (market) {
+      const country = text(market && market.country, 60).toUpperCase();
+      const path = text(market && market.path, 20).toLowerCase();
+      const reasons = (Array.isArray(market && market.reasons)
+        ? market.reasons : []).map(function (why) {
+        return text(why, 300);
+      }).filter(Boolean).join("; ");
+      out.push([day, account, country, path, reasons, queuedAt]);
+    });
+  });
+  return out;
+}
+
+/* The queued daily digests as a CSV file: a byte-order mark, the header and
+   the rows, with cells defused and quoted. */
+function csv(report) {
+  return "\uFEFF" + rows(report).map(function (row) {
+    return row.map(cell).join(",");
+  }).join("\n") + "\n";
+}
+
 module.exports = { CHANNEL: CHANNEL, KEY_PREFIX: KEY_PREFIX, KEEP: KEEP,
-  PATH_FA: PATH_FA, NOTE: NOTE, dayOf: dayOf, today: today, keyOf: keyOf,
-  reasonOf: reasonOf, wordsFor: wordsFor, outboxOf: outboxOf,
-  dayOfKey: dayOfKey, marketsFromBody: marketsFromBody,
+  CSV_HEAD: CSV_HEAD, PATH_FA: PATH_FA, NOTE: NOTE, dayOf: dayOf,
+  today: today, keyOf: keyOf, reasonOf: reasonOf, wordsFor: wordsFor,
+  outboxOf: outboxOf, dayOfKey: dayOfKey, marketsFromBody: marketsFromBody,
   queuedDigestOf: queuedDigestOf, queuedDigestsOf: queuedDigestsOf,
-  read: read };
+  rows: rows, csv: csv, read: read };

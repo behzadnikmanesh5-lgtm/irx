@@ -2283,6 +2283,31 @@ async function collectionLedgerTest() {
       JSON.stringify([wnQueuedList.length, wnQueuedFirst,
         wnQueuedMarket]).slice(0, 240));
 
+    const wnBadFormat = await askC("/api/watch-daily?format=xml&day=" + wnDay,
+      { headers: { cookie: cookie } });
+    const wnCsvGet = await askC("/api/watch-daily?format=csv&day=" + wnDay,
+      { headers: { cookie: cookie } });
+    const wnCsvLines = wnCsvGet.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wnCsvBadDay = await askC("/api/watch-daily?format=csv&day=2026-02-30",
+      { headers: { cookie: cookie } });
+    ok("the daily digest CSV is a file with the header day,account,country,path,reasons,queuedAt and one line per queued market with no contact or case id, and an unknown format is 400",
+      wnBadFormat.status === 400 && wnCsvBadDay.status === 400 &&
+      wnCsvGet.status === 200 &&
+      String(wnCsvGet.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wnCsvGet.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(wnCsvGet.headers.get("content-disposition") || "").indexOf("irx-watch-daily.csv") >= 0 &&
+      String(wnCsvGet.headers.get("x-irx-rows") || "") === String(wnCsvLines.length - 1) &&
+      wnCsvGet.text.indexOf("day,account,country,path,reasons,queuedAt") === 0 &&
+      wnCsvGet.text.indexOf(wnDay + "," + wlHistImport.by + ",DE,import,") >= 0 &&
+      wnCsvGet.text.indexOf("missing side of the gap changed") >= 0 &&
+      wnCsvGet.text.indexOf(wnNextDay + "," + wlHistImport.by + ",DE,import,") >= 0 &&
+      wnCsvGet.text.indexOf("@") === -1 &&
+      wnCsvGet.text.indexOf("REQ-") === -1 &&
+      wnCsvGet.text.indexOf(caseId) === -1,
+      wnCsvGet.text.slice(0, 240));
+
     /* ---- the near-cap alert of the watch list over HTTP: when an import
        brings an account's watched markets to forty (eighty percent of the cap
        of fifty), one internal alert and one outbox row on the internal channel

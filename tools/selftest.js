@@ -15738,6 +15738,79 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 114: the daily digest CSV — GET /api/watch-daily with
+   format=csv returns the queued WATCHDAY rows as a file with the header
+   day,account,country,path,reasons,queuedAt, one line per market and no
+   contact or case id; the watch panel has a CSV button beside the daily
+   digest list that asks the server for that file; an unknown format is 400 ---- */
+(function () {
+  let stage = "the daily digest csv";
+  try {
+    const dn = require("../server/watchdaily.js");
+    const dnFs = require("fs");
+    const dnPath = require("path");
+    const dnRead = function (name) {
+      return dnFs.readFileSync(dnPath.join(__dirname, "..", name), "utf8");
+    };
+    const dnMod = dnRead("server/watchdaily.js");
+    const dnIndex = dnRead("server/index.js");
+    const dnPage = dnRead("irx-command.html");
+    const dnReport = {
+      queuedDigests: [
+        { day: "2026-12-24", accountId: "USR-B", queuedAt: 7000,
+          markets: [{ country: "OM", path: "export",
+            reasons: ["1 new case asks in this market since the previous reading"] }] },
+        { day: "2026-12-23", accountId: "USR-A", queuedAt: 5000,
+          markets: [
+            { country: "DE", path: "export",
+              reasons: [
+                "1 new case asks in this market since the previous reading",
+                "the missing side of the gap changed since the previous reading (buyer, listing)"
+              ] },
+            { country: "DE", path: "import",
+              reasons: ["4 more quantity is asked in this market since the previous reading"] }
+          ] },
+        { day: "2026-12-22", accountId: "USR-C", queuedAt: 3000, markets: [] }
+      ]
+    };
+    const dnRows = dn.rows(dnReport);
+    const dnCsv = dn.csv(dnReport);
+    const dnLines = dnCsv.split("\n").filter(function (one) { return one.length > 0; });
+    ok("the daily digest CSV carries the header day,account,country,path,reasons,queuedAt and one line per market of each queued digest, defused and quoted, with no contact or case id",
+      dn.CSV_HEAD.join(",") === "day,account,country,path,reasons,queuedAt" &&
+      dnRows.length === 5 &&
+      dnRows[0].join(",") === "day,account,country,path,reasons,queuedAt" &&
+      dnLines.length === 5 &&
+      dnCsv.charCodeAt(0) === 0xFEFF &&
+      dnCsv.indexOf("\uFEFFday,account,country,path,reasons,queuedAt") === 0 &&
+      dnLines[1] === "2026-12-24,USR-B,OM,export,1 new case asks in this market since the previous reading,7000" &&
+      dnCsv.indexOf('2026-12-23,USR-A,DE,export,"1 new case asks in this market since the previous reading; the missing side of the gap changed since the previous reading (buyer, listing)",5000') >= 0 &&
+      dnCsv.indexOf("2026-12-23,USR-A,DE,import,4 more quantity is asked in this market since the previous reading,5000") >= 0 &&
+      dnCsv.indexOf("2026-12-22,USR-C,,,,3000") >= 0 &&
+      dnCsv.indexOf("@") === -1 && dnCsv.indexOf("REQ-") === -1 &&
+      dnCsv.indexOf('"email"') === -1 && dnCsv.indexOf('"phone"') === -1 &&
+      dnMod.indexOf("function csv(") > 0 &&
+      dnMod.indexOf('const CSV_HEAD = ["day", "account", "country", "path", "reasons", "queuedAt"];') > 0,
+      JSON.stringify(dnLines.slice(0, 3)).slice(0, 240));
+
+    stage = "the daily digest csv route and button";
+    ok("the daily digest route answers format=csv with the queued WATCHDAY rows as a file, an unknown format is 400, and the watch panel has the CSV button beside the daily digest list",
+      dnIndex.indexOf('const wnFormat = url.searchParams.get("format") || "json";') > 0 &&
+      dnIndex.indexOf("wnRules.csv(listed)") > 0 &&
+      dnIndex.indexOf("filename=irx-watch-daily.csv") > 0 &&
+      dnIndex.indexOf("store.watchDailyRead(") > 0 &&
+      dnPage.indexOf("data-wndcsv='1'") > 0 &&
+      dnPage.indexOf('fetch("/api/watch-daily?format=csv"') > 0 &&
+      dnPage.indexOf('download("irx-watch-daily.csv"') > 0 &&
+      dnPage.indexOf('target.hasAttribute("data-wndcsv")') > 0 &&
+      (dnPage.match(/wlDailyCsv:/g) || []).length === 2,
+      JSON.stringify([dnPage.indexOf("data-wndcsv='1'"),
+        dnIndex.indexOf("filename=irx-watch-daily.csv")]).slice(0, 200));
+  } catch (err) {
+    ok("the daily digest CSV rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

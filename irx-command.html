@@ -1393,6 +1393,7 @@
     wlDailyDay: "Day", wlDailyAccount: "Account",
     wlDailyMarkets: "Markets and reasons", wlDailyQueued: "Queued at",
     wlDailyNone: "No daily digest is queued yet.",
+    wlDailyCsv: "Download the daily CSV",
     wlArchiveTitle: "Removed market archive",
     wlArchiveHint: "The markets taken off the watch list with their country, path, note, removal time, reason and account; only the owner restores a row to the watch list. Narrow by account or by from and to days; the CSV is the same filter.",
     wlArchiveAccount: "Account filter (USR-…)",
@@ -1582,6 +1583,7 @@
     wlDailyDay: "روز", wlDailyAccount: "حساب",
     wlDailyMarkets: "بازارها و دلیل هر کدام", wlDailyQueued: "زمان صف‌شدن",
     wlDailyNone: "هنوز هیچ خلاصهٔ روزانه‌ای در صف نیست.",
+    wlDailyCsv: "دریافت CSV روزانه",
     wlArchiveTitle: "بایگانی بازارهای برداشته‌شده",
     wlArchiveHint: "بازارهایی که از فهرست دیده‌بان برداشته شده‌اند با کشور، مسیر، یادداشت، زمان برداشتن، دلیل و حساب؛ مالک می‌تواند ردیفی را به فهرست برگرداند. با حساب یا از روز و تا روز محدود کنید؛ CSV همان صافی است.",
     wlArchiveAccount: "صافی حساب (USR-…)",
@@ -8059,7 +8061,9 @@
       "<div class='head'><h2>" + esc(t("wlDailyTitle")) +
       "</h2>" + roomLoadButton("wn-load", "wlDailyLoad") +
       "<button class='btn' type='button' data-room-act='wn-queue'>" +
-      esc(t("wlDailyQueue")) + "</button></div>" +
+      esc(t("wlDailyQueue")) + "</button>" +
+      "<button class='btn' type='button' data-wndcsv='1'>" +
+      esc(t("wlDailyCsv")) + "</button></div>" +
       "<p class='mut'>" + esc(t("wlDailyHint")) + "</p>" +
       roomNote("watchDaily") +
       "<div id='wlDailyOut'>" + wlDailyOut() + "</div>" +
@@ -9891,7 +9895,7 @@
       "[data-openchat],[data-accountadd],[data-accountdel]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-drcsv],[data-wdcsv],[data-wacsv],[data-workspace]") : null;
+      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-drcsv],[data-wdcsv],[data-wacsv],[data-wndcsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -10080,6 +10084,24 @@
         })
         .then(function (text) {
           download("irx-discovery-report-" + (drFrom || "range") + "-" + (drTo || "range") + ".csv", text);
+          toast(t("saved"));
+        })
+        .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
+    if (target.hasAttribute("data-wndcsv")) {
+      /* The daily digest CSV is the queued WATCHDAY rows from the same
+         reading, read from the server with format=csv; the server keeps the
+         rule. */
+      fetch("/api/watch-daily?format=csv", { headers: { "x-irx-csrf": "1" } })
+        .then(function (res) {
+          if (!res.ok) return res.json().then(function (data) {
+            throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
+          });
+          return res.text();
+        })
+        .then(function (text) {
+          download("irx-watch-daily.csv", text);
           toast(t("saved"));
         })
         .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
