@@ -15018,9 +15018,9 @@ ok("the audit trail can be read, and only read",
       waList.indexOf("async function archiveRead(") > 0 &&
       waList.indexOf("function archiveCsv(") > 0 &&
       waPage.indexOf("id='wlArchiveForm'") > 0 &&
-      waPage.indexOf("id='wlArchiveAccountIn'") > 0 &&
-      waPage.indexOf("id='wlArchiveFromIn'") > 0 &&
-      waPage.indexOf("id='wlArchiveToIn'") > 0 &&
+      waPage.indexOf('roomField("wlArchiveAccountIn"') > 0 &&
+      waPage.indexOf('roomField("wlArchiveFromIn"') > 0 &&
+      waPage.indexOf('roomField("wlArchiveToIn"') > 0 &&
       waPage.indexOf("id='wlArchiveOut'") > 0 &&
       waPage.indexOf("data-wacsv='1'") > 0 &&
       waPage.indexOf('roomLoad("watchArchive", wlArchiveUrl("json"))') > 0 &&

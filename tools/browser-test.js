@@ -2904,6 +2904,13 @@ async function roomsScenario(page, viewport) {
     "return {text:e?String(e.textContent||''):''," +
     "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
   page.errors.length = wlArchiveErrBase;
+  if (wlArchiveReady) await page.fillAndSubmit("#wlArchiveForm", {
+    wlArchiveAccountIn: "USR-NOBODY", wlArchiveFromIn: wlArchiveDay,
+    wlArchiveToIn: wlArchiveDay });
+  const wlArchiveCleared = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlArchiveOut');" +
+    "return v!==null && v.querySelector('.err')===null && " +
+    "out!==null && out.querySelector('.empty')!==null;})()", 8000);
   ok(label + ": the watch panel's archive reads the removed markets from the server with the form's account and days, shows the rows and the empty state, the CSV button asks the same filter with format=csv, and an invalid day shows the server's line with no overflow",
     wlArchiveReady === true && wlArchiveSetup &&
     wlArchiveSetup.add === 200 && wlArchiveSetup.addOk === true &&
@@ -2943,7 +2950,8 @@ async function roomsScenario(page, viewport) {
     wlArchiveCsvUrl.download === "irx-watch-archive.csv" &&
     wlArchiveErrShown === true && wlArchiveErrShape &&
     wlArchiveErrShape.text.indexOf("from is a real day") >= 0 &&
-    wlArchiveErrShape.width <= wlArchiveErrShape.inner + 1,
+    wlArchiveErrShape.width <= wlArchiveErrShape.inner + 1 &&
+    wlArchiveCleared === true,
     JSON.stringify([wlArchiveSetup, wlArchiveShape, wlArchiveCsvUrl,
       wlArchiveErrShape]).slice(0, 240));
   /* the one disclosure ladder: the written policy is read from the server on the
