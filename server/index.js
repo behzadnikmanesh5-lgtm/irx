@@ -2943,7 +2943,10 @@ async function handler(req, res) {
      or whose missing side changed, and the country view (`?country=DE`)
      keeps only the markets of that two-letter country; the two filters
      work together — filtered in the server, never in a page, and still
-     with no identity. The owner also writes one short note on a watched
+     with no identity. The order is the server's too (`?sort=country`,
+     `path`, `new` or `old`; by the country and the trade path when it is
+     left out, any other value 400 naming the four), applied after the
+     filters. The owner also writes one short note on a watched
      market (action `note`, at most 300 characters, no email and no case id
      in it); the note stays in the same record and comes beside the market
      in the list row and the CSV. ---- */
@@ -2968,7 +2971,8 @@ async function handler(req, res) {
         const listed = await store.watchList({
           who: wlWho,
           gaps: String(url.searchParams.get("gaps") || "").trim(),
-          country: String(url.searchParams.get("country") || "").trim() });
+          country: String(url.searchParams.get("country") || "").trim(),
+          sort: String(url.searchParams.get("sort") || "").trim() });
         if (wlFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
           return;

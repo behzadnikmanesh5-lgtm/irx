@@ -1948,6 +1948,173 @@ async function roomsScenario(page, viewport) {
     wlFilterEnd,
     JSON.stringify([wlFilterEmptyShape, wlFilterNoneApi, wlFilterClearedShape,
       wlFilterAllApi, wlFilterClean]).slice(0, 240));
+  /* the sort of the watch list: the sort select beside the country filter asks
+     the server for the order it names — country and trade path by default,
+     path, newest or oldest — the rows come back in that order, the order
+     works with the country filter, a sort outside the four is refused 400
+     naming them from the server, the answer carries no identity, and the
+     owner takes the markets off. Each viewport sorts its own markets. */
+  const wlSortA = viewport.name === "phone" ? "DE" : "IT";
+  const wlSortB = viewport.name === "phone" ? "FR" : "ES";
+  const wlSortC = viewport.name === "phone" ? "AE" : "OM";
+  const wlSortPairs = [
+    { country: wlSortB, path: "export" },
+    { country: wlSortA, path: "service" },
+    { country: wlSortC, path: "import" },
+    { country: wlSortA, path: "domestic" }
+  ];
+  const wlSortCountries = function (list) {
+    return list.map(function (one) { return one.country; }).join(",");
+  };
+  const wlSortByCountry = wlSortPairs.slice().sort(function (left, right) {
+    if (left.country !== right.country) return left.country < right.country ? -1 : 1;
+    return left.path < right.path ? -1 : (left.path > right.path ? 1 : 0);
+  });
+  const wlSortByPath = wlSortPairs.slice().sort(function (left, right) {
+    if (left.path !== right.path) return left.path < right.path ? -1 : 1;
+    return left.country < right.country ? -1 : (left.country > right.country ? 1 : 0);
+  });
+  const wlSortCountryOrder = wlSortCountries(wlSortByCountry);
+  const wlSortPathOrder = wlSortCountries(wlSortByPath);
+  const wlSortNewOrder = wlSortCountries(wlSortPairs.slice().reverse());
+  const wlSortOldOrder = wlSortCountries(wlSortPairs);
+  const wlSortReady = await page.waitFor("document.getElementById('wlSortIn') !== null", 8000);
+  const wlSortDefault = await page.ev("(function(){var sel=document.getElementById('wlSortIn');" +
+    "return {value:sel?String(sel.value||''):''," +
+    "opts:sel?[].map.call(sel.options,function(o){return o.value;}).join(','):''};})()");
+  const wlSortSeed = await page.ev("(async function(){var pairs=" + JSON.stringify(wlSortPairs) + ";" +
+    "var out=[];for(var i=0;i<pairs.length;i++){" +
+    "if(i>0)await new Promise(function(r){setTimeout(r,15);});" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'add',country:pairs[i].country," +
+    "path:pairs[i].path})});var d=await r.json();out.push({status:r.status," +
+    "id:String((d&&d.watch&&d.watch.id)||'')});}return out;})()");
+  if (wlSortReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSortIn: "path" });
+  const wlSortPathShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==4)return false;" +
+    "var cs=[].map.call(trs,function(tr){var b=tr.querySelector('td b');" +
+    "return b?String(b.textContent||''):'';}).join(',');" +
+    "return cs===" + JSON.stringify(wlSortPathOrder) + ";})()", 8000);
+  const wlSortShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "var sel=document.getElementById('wlSortIn');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "opts:sel?[].map.call(sel.options,function(o){return o.value;}).join(','):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSortApi = await page.ev("(async function(){var q=String.fromCharCode(34);" +
+    "var a=await fetch('/api/watchlist?sort=path',{headers:{'Accept':'application/json'}});" +
+    "var da=await a.json();var ta=JSON.stringify(da);" +
+    "var b=await fetch('/api/watchlist?sort=cheap',{headers:{'Accept':'application/json'}});" +
+    "var db=await b.json();" +
+    "var c=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var dc=await c.json();" +
+    "var cs=function(d){return ((d&&d.watches)||[]).map(function(x){return String((x&&x.country)||'');}).join(',');};" +
+    "return {st:a.status,sort:String((da&&da.sort)||''),rows:cs(da)," +
+    "st2:b.status,err:String((db&&db.error)||'')," +
+    "defaultSort:String((dc&&dc.sort)||''),defaultRows:cs(dc)," +
+    "identity:ta.indexOf(q+'partyId'+q)>=0||ta.indexOf(q+'caseId'+q)>=0||" +
+    "ta.indexOf(q+'company'+q)>=0};})()");
+  ok(label + ": the watch sort select asks the server for the path order with its four values and no identity",
+    wlSortReady && wlSortSeed && wlSortSeed.length === 4 &&
+    wlSortSeed.every(function (one) {
+      return one && one.status === 200 && one.id.indexOf("WCH-") === 0;
+    }) &&
+    wlSortPathShown === true && wlSortShape && wlSortShape.err === "" &&
+    wlSortShape.rows === 4 &&
+    wlSortDefault && wlSortDefault.value === "country" &&
+    wlSortDefault.opts === "country,path,new,old" &&
+    wlSortShape.opts === "country,path,new,old" &&
+    wlSortShape.width <= wlSortShape.inner + 1 &&
+    wlSortApi && wlSortApi.st === 200 && wlSortApi.sort === "path" &&
+    wlSortApi.rows === wlSortPathOrder && wlSortApi.st2 === 400 &&
+    ["country", "path", "new", "old"].every(function (one) {
+      return wlSortApi.err.indexOf(one) >= 0;
+    }) &&
+    wlSortApi.defaultSort === "" &&
+    wlSortApi.defaultRows === wlSortCountryOrder &&
+    wlSortApi.identity === false,
+    JSON.stringify([wlSortShape, wlSortApi]).slice(0, 240));
+  if (wlSortReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSortIn: "new" });
+  const wlSortNewShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==4)return false;" +
+    "var cs=[].map.call(trs,function(tr){var b=tr.querySelector('td b');" +
+    "return b?String(b.textContent||''):'';}).join(',');" +
+    "return cs===" + JSON.stringify(wlSortNewOrder) + ";})()", 8000);
+  const wlSortNewShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlSortReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: wlSortA, wlSortIn: "new" });
+  const wlSortPartyShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==2)return false;" +
+    "var cs=[].map.call(trs,function(tr){var b=tr.querySelector('td b');" +
+    "return b?String(b.textContent||''):'';}).join(',');" +
+    "return cs===" + JSON.stringify([wlSortA, wlSortA].join(",")) + ";})()", 8000);
+  const wlSortPartyShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "first:out?String((out.querySelector('table tbody tr td:nth-child(2)')||{}).textContent||''):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlSortReady) await page.fillAndSubmit("#wlFilterForm",
+    { wlFilterCountryIn: "", wlSortIn: "old" });
+  const wlSortOldShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var trs=out.querySelectorAll('table tbody tr');if(trs.length!==4)return false;" +
+    "var cs=[].map.call(trs,function(tr){var b=tr.querySelector('td b');" +
+    "return b?String(b.textContent||''):'';}).join(',');" +
+    "return cs===" + JSON.stringify(wlSortOldOrder) + ";})()", 8000);
+  const wlSortOldShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=v?v.querySelector('#wlOut'):null;" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSortApi2 = await page.ev("(async function(){var r=await fetch('/api/watchlist?country=" +
+    encodeURIComponent(wlSortA) + "&sort=old'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "return {status:r.status,country:String((d&&d.country)||''),sort:String((d&&d.sort)||'')," +
+    "paths:((d&&d.watches)||[]).map(function(x){return String((x&&x.path)||'');}).join(',')};})()");
+  ok(label + ": the sort select orders the watch list by newest and oldest, and the country filter with a sort keeps only that country",
+    wlSortNewShown === true && wlSortNewShape && wlSortNewShape.err === "" &&
+    wlSortNewShape.rows === 4 &&
+    wlSortNewShape.width <= wlSortNewShape.inner + 1 &&
+    wlSortPartyShown === true && wlSortPartyShape && wlSortPartyShape.err === "" &&
+    wlSortPartyShape.rows === 2 && wlSortPartyShape.first.indexOf("Domestic") >= 0 &&
+    wlSortPartyShape.width <= wlSortPartyShape.inner + 1 &&
+    wlSortOldShown === true && wlSortOldShape && wlSortOldShape.err === "" &&
+    wlSortOldShape.rows === 4 &&
+    wlSortOldShape.width <= wlSortOldShape.inner + 1 &&
+    wlSortApi2 && wlSortApi2.status === 200 &&
+    wlSortApi2.country === wlSortA && wlSortApi2.sort === "old" &&
+    wlSortApi2.paths === "service,domestic",
+    JSON.stringify([wlSortNewShape, wlSortPartyShape, wlSortOldShape,
+      wlSortApi2]).slice(0, 240));
+  const wlSortIds = (wlSortSeed || []).map(function (one) {
+    return String((one && one.id) || "");
+  });
+  const wlSortClean = await page.ev("(async function(){var ids=" + JSON.stringify(wlSortIds) +
+    ";for(var i=0;i<ids.length;i++){await fetch('/api/watchlist',{method:'POST'," +
+    "headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'remove',id:ids[i],reason:'the sort check is done'})});}" +
+    "var r=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d=await r.json();return {status:r.status,count:Number((d&&d.count)||0)};})()");
+  if (wlSortReady) await page.click("[data-room-act='wl-load']");
+  const wlSortEnd = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "return out && out.querySelector('.empty') !== null && " +
+    "out.textContent.indexOf('No market is on the watch list yet.') >= 0;})()", 8000);
+  const wlSortEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  ok(label + ": the sort check leaves the watch list empty again with no error and no overflow",
+    wlSortReady && wlSortClean && wlSortClean.status === 200 &&
+    wlSortClean.count === 0 && wlSortEnd === true &&
+    wlSortEndShape && wlSortEndShape.err === "" &&
+    wlSortEndShape.width <= wlSortEndShape.inner + 1,
+    JSON.stringify([wlSortClean, wlSortEndShape]).slice(0, 200));
   /* the one disclosure ladder: the written policy is read from the server on the
      disclosure page, and the table the page draws is the server's — the four
      levels and what each allows, the steps of a case with the level each proves,

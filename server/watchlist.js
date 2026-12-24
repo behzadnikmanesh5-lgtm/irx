@@ -50,6 +50,12 @@
    - an account keeps at most fifty watched markets: adding one more is 409
      with a written error, an import that would go over the cap imports
      nothing, and taking a market off frees a place;
+   - the list takes its order from the server: `sort=country` (the default,
+     the country and then the trade path), `sort=path` (the trade path and
+     then the country), `sort=new` (newest first) or `sort=old` (oldest
+     first); any other value is 400 naming the four, the order is applied
+     after the gaps and country filters on the rows they return, and the
+     answer still carries no identity;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -64,6 +70,7 @@ const outbox = require("./outbox.js");
 const PREFIX = "irx:watch:";
 const PATHS = requestRules.PATHS;
 const COUNTRIES = /^[A-Z]{2}$/;
+const SORTS = ["country", "path", "new", "old"];
 const KEEP = 200;
 const ACCOUNT_CAP = 50;
 const REASON_MIN = 2;
@@ -522,8 +529,8 @@ async function importText(input, who, sources) {
 
 /* The list every signed-in account reads: each market on the watch list with
    the engine's gap now, the demand that is new since the previous reading,
-   the written reasons and the previous reading — newest first, and no
-   identity in the answer.
+   the written reasons and the previous reading — by the country and the
+   trade path by default, and no identity in the answer.
 
    The gaps filter: `gaps=new` keeps only the markets whose gap is new or
    whose missing side changed since the previous reading (the rows `rowOf`
@@ -532,7 +539,44 @@ async function importText(input, who, sources) {
    filter value other than `new` is 400. The country filter: `country=DE`
    keeps only the markets of that two-letter country, a country that is not
    two letters is 400, and the two filters work together — both run here,
-   in the server, and not in a page, and the answer carries no identity. */
+   in the server, and not in a page, and the answer carries no identity.
+
+   The order is the server's too: `sort=country` (the default) is the country
+   and then the trade path, `sort=path` is the trade path and then the
+   country, `sort=new` is newest first and `sort=old` oldest first; any
+   other value is 400 naming the four. The order is applied after the gaps
+   and country filters on the rows they return. */
+function orderOf(sort) {
+  if (sort === "new") {
+    return function (left, right) {
+      if (Number(left.created) !== Number(right.created)) {
+        return Number(right.created) - Number(left.created);
+      }
+      return left.id < right.id ? 1 : (left.id > right.id ? -1 : 0);
+    };
+  }
+  if (sort === "old") {
+    return function (left, right) {
+      if (Number(left.created) !== Number(right.created)) {
+        return Number(left.created) - Number(right.created);
+      }
+      return left.id < right.id ? -1 : (left.id > right.id ? 1 : 0);
+    };
+  }
+  if (sort === "path") {
+    return function (left, right) {
+      if (left.path !== right.path) return left.path < right.path ? -1 : 1;
+      if (left.country !== right.country) return left.country < right.country ? -1 : 1;
+      return left.id < right.id ? -1 : (left.id > right.id ? 1 : 0);
+    };
+  }
+  return function (left, right) {
+    if (left.country !== right.country) return left.country < right.country ? -1 : 1;
+    if (left.path !== right.path) return left.path < right.path ? -1 : (left.path > right.path ? 1 : 0);
+    return left.id < right.id ? -1 : (left.id > right.id ? 1 : 0);
+  };
+}
+
 async function list(input, who, sources) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || body.who || {};
@@ -549,13 +593,14 @@ async function list(input, who, sources) {
     return { ok: false, status: 400,
       error: "the country filter is two letters: IR, DE…" };
   }
+  const sort = lower(body.sort, 20);
+  if (sort && SORTS.indexOf(sort) === -1) {
+    return { ok: false, status: 400,
+      error: "the sort of the watch list is one of: " + SORTS.join(", ") };
+  }
+  const order = orderOf(sort);
   const all = await every();
-  const rows = all.slice().sort(function (left, right) {
-    if (Number(left.created) !== Number(right.created)) {
-      return Number(right.created) - Number(left.created);
-    }
-    return left.id < right.id ? 1 : (left.id > right.id ? -1 : 0);
-  });
+  const rows = all.slice().sort(order);
   let kept = rows.slice(0, KEEP).map(function (one) { return rowOf(one, sources); });
   let count = rows.length;
   if (gaps === "new") {
@@ -566,8 +611,9 @@ async function list(input, who, sources) {
     kept = kept.filter(function (one) { return one.country === country; });
     count = kept.length;
   }
+  kept.sort(order);
   return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
-    watches: kept, note: NOTE };
+    sort: sort, watches: kept, note: NOTE };
 }
 
 /* The watched markets one account holds: the markets that account put on the
@@ -796,6 +842,7 @@ module.exports = {
   PREFIX: PREFIX,
   PATHS: PATHS,
   COUNTRIES: COUNTRIES,
+  SORTS: SORTS,
   KEEP: KEEP,
   ACCOUNT_CAP: ACCOUNT_CAP,
   REASON_MIN: REASON_MIN,

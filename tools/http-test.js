@@ -2162,6 +2162,112 @@ async function collectionLedgerTest() {
       }),
       capAfter.text.slice(0, 200));
 
+    /* ---- the sort of the watch list over HTTP: the server orders the list by
+       the country and the trade path by default and by country, path, newest
+       or oldest when asked, a sort outside the four is 400 naming them, the
+       order comes after the country and gaps filters on the rows they return,
+       and the answer carries no identity ---- */
+    const sortHeaders = Object.assign({}, owner, { "x-forwarded-for": "198.51.100.96" });
+    const sortWait = function () {
+      return new Promise(function (resolve) { setTimeout(resolve, 10); });
+    };
+    const sortMade = [];
+    const sortSeed = [["DE", "service"], ["FR", "import"], ["AE", "export"]];
+    for (const sortOne of sortSeed) {
+      const sortAdd = await askC("/api/watchlist", { method: "POST", headers: sortHeaders,
+        body: JSON.stringify({ action: "add", country: sortOne[0], path: sortOne[1] }) });
+      const sortAddBody = dsvBody(sortAdd) || {};
+      if (sortAdd.status === 200 && sortAddBody.watch && sortAddBody.watch.id) {
+        sortMade.push(String(sortAddBody.watch.id));
+      }
+      await sortWait();
+    }
+    const sortPairs = function (one) {
+      const body = dsvBody(one) || {};
+      return (body.watches || []).map(function (row) {
+        return row && row.country && row.path ? row.country + "/" + row.path : "";
+      }).join(",");
+    };
+    const sortBad = await askC("/api/watchlist?sort=cheap", { headers: { cookie: cookie } });
+    const sortBadBody = dsvBody(sortBad) || {};
+    const sortBadPair = await askC("/api/watchlist?country=DE&sort=cheap",
+      { headers: { cookie: cookie } });
+    ok("a sort other than country, path, new or old is 400 naming the four",
+      sortBad.status === 400 && sortBadBody.ok === false &&
+      ["country", "path", "new", "old"].every(function (one) {
+        return String(sortBadBody.error || "").indexOf(one) >= 0;
+      }) &&
+      sortBadPair.status === 400,
+      sortBad.text.slice(0, 200));
+    const sortDefault = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const sortDefaultBody = dsvBody(sortDefault) || {};
+    const sortCountry = await askC("/api/watchlist?sort=country", { headers: { cookie: cookie } });
+    const sortCountryBody = dsvBody(sortCountry) || {};
+    ok("the watch list is by the country and the trade path by default and with sort=country",
+      sortMade.length === 3 &&
+      sortDefault.status === 200 && sortDefaultBody.ok === true &&
+      sortDefaultBody.count === 4 && sortDefaultBody.sort === "" &&
+      sortPairs(sortDefault) === "AE/export,DE/import,DE/service,FR/import" &&
+      sortCountry.status === 200 && sortCountryBody.ok === true &&
+      sortCountryBody.sort === "country" &&
+      sortPairs(sortCountry) === "AE/export,DE/import,DE/service,FR/import",
+      JSON.stringify([sortPairs(sortDefault), sortCountryBody.sort]).slice(0, 200));
+    const sortPath = await askC("/api/watchlist?sort=path", { headers: { cookie: cookie } });
+    const sortPathBody = dsvBody(sortPath) || {};
+    const sortNew = await askC("/api/watchlist?sort=new", { headers: { cookie: cookie } });
+    const sortNewBody = dsvBody(sortNew) || {};
+    const sortOld = await askC("/api/watchlist?sort=old", { headers: { cookie: cookie } });
+    const sortOldBody = dsvBody(sortOld) || {};
+    ok("sort=path, sort=new and sort=old put the watch list in their own order with no identity in the answer",
+      sortPath.status === 200 && sortPathBody.ok === true && sortPathBody.sort === "path" &&
+      sortPairs(sortPath) === "AE/export,DE/import,FR/import,DE/service" &&
+      sortNew.status === 200 && sortNewBody.ok === true && sortNewBody.sort === "new" &&
+      sortPairs(sortNew) === "AE/export,FR/import,DE/service,DE/import" &&
+      sortOld.status === 200 && sortOldBody.ok === true && sortOldBody.sort === "old" &&
+      sortPairs(sortOld) === "DE/import,DE/service,FR/import,AE/export" &&
+      sortNew.text.indexOf('"partyId"') === -1 && sortNew.text.indexOf('"caseId"') === -1 &&
+      sortNew.text.indexOf('"company"') === -1,
+      JSON.stringify([sortPairs(sortPath), sortPairs(sortNew), sortPairs(sortOld)]).slice(0, 240));
+    const sortCountryNew = await askC("/api/watchlist?country=DE&sort=new",
+      { headers: { cookie: cookie } });
+    const sortCountryNewBody = dsvBody(sortCountryNew) || {};
+    const sortCountryOld = await askC("/api/watchlist?country=DE&sort=old",
+      { headers: { cookie: cookie } });
+    const sortCountryOldBody = dsvBody(sortCountryOld) || {};
+    const sortGaps = await askC("/api/watchlist?gaps=new&country=DE&sort=path",
+      { headers: { cookie: cookie } });
+    const sortGapsBody = dsvBody(sortGaps) || {};
+    ok("the order comes after the country and gaps filters on the rows they return",
+      sortCountryNew.status === 200 && sortCountryNewBody.ok === true &&
+      sortCountryNewBody.count === 2 && sortCountryNewBody.country === "DE" &&
+      sortCountryNewBody.sort === "new" &&
+      sortPairs(sortCountryNew) === "DE/service,DE/import" &&
+      sortCountryOld.status === 200 && sortCountryOldBody.ok === true &&
+      sortCountryOldBody.sort === "old" &&
+      sortPairs(sortCountryOld) === "DE/import,DE/service" &&
+      sortGaps.status === 200 && sortGapsBody.ok === true &&
+      sortGapsBody.count === 1 && sortGapsBody.gaps === "new" &&
+      sortGapsBody.country === "DE" && sortGapsBody.sort === "path" &&
+      sortPairs(sortGaps) === "DE/import" &&
+      (sortGapsBody.watches || []).every(function (one) {
+        return one && one.country === "DE" && one.gapNew === true;
+      }),
+      JSON.stringify([sortPairs(sortCountryNew), sortPairs(sortGaps)]).slice(0, 200));
+    for (const sortOne of sortMade) {
+      await askC("/api/watchlist", { method: "POST", headers: sortHeaders,
+        body: JSON.stringify({ action: "remove", id: sortOne,
+          reason: "the sort check is done" }) });
+    }
+    const sortAfter = await askC("/api/watchlist?sort=old", { headers: { cookie: cookie } });
+    const sortAfterBody = dsvBody(sortAfter) || {};
+    ok("after the sort check the watch list keeps its first market",
+      sortAfter.status === 200 && sortAfterBody.ok === true &&
+      sortAfterBody.count === 1 && sortAfterBody.sort === "old" &&
+      sortAfterBody.watches && sortAfterBody.watches[0] &&
+      sortAfterBody.watches[0].country === "DE" &&
+      sortAfterBody.watches[0].path === "import",
+      sortAfter.text.slice(0, 200));
+
     const lead = await askC("/api/acquisition", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "discover", kind: "supplier", company: "Anadolu Nuts",
         country: "TR", product: "Pistachio kernels", source: "a public trade directory",

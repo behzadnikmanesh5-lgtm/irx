@@ -13560,6 +13560,125 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 99: the sort of the watch list — the server orders the list by
+   the country and the trade path by default, and by country, path, newest or
+   oldest when asked; any other sort is 400 naming the four, the order comes
+   after the gaps and country filters on the rows they return, and the answer
+   carries no identity; the page has the sort select beside its filters ---- */
+(async function () {
+  let stage = "the sort of the module";
+  try {
+    const wl = require("../server/watchlist.js");
+    const wlFs = require("fs");
+    const wlPath = require("path");
+    const wlRead = function (name) {
+      return wlFs.readFileSync(wlPath.join(__dirname, "..", name), "utf8");
+    };
+    const wlMod = wlRead("server/watchlist.js");
+    const wlIndex = wlRead("server/index.js");
+    const wlPage = wlRead("irx-command.html");
+    wl.forget();
+    const wlOwner = { role: "owner", id: "USR-OWNER" };
+    const wlSources = { parties: [], listings: [], markets: [], requests: [] };
+    ok("the watch list takes its order from the server — country, path, new or old — and the rule is kept in the server and the page",
+      wl.SORTS.length === 4 && wl.SORTS.indexOf("country") >= 0 &&
+      wl.SORTS.indexOf("path") >= 0 && wl.SORTS.indexOf("new") >= 0 &&
+      wl.SORTS.indexOf("old") >= 0 &&
+      wlMod.indexOf('const SORTS = ["country", "path", "new", "old"];') > 0 &&
+      wlMod.indexOf("function orderOf(") > 0 &&
+      wlMod.indexOf('"the sort of the watch list is one of: " + SORTS.join(", ")') > 0 &&
+      wlIndex.indexOf('url.searchParams.get("sort")') > 0 &&
+      wlIndex.indexOf('sort: String(url.searchParams.get("sort") || "").trim()') > 0 &&
+      wlPage.indexOf("id='wlSortIn'") > 0 &&
+      wlPage.indexOf('"sort=" +') > 0 &&
+      wlPage.indexOf("wlSortCountry:") > 0 && wlPage.indexOf("wlSortPath:") > 0 &&
+      wlPage.indexOf("wlSortNew:") > 0 && wlPage.indexOf("wlSortOld:") > 0,
+      JSON.stringify([wl.SORTS, wlMod.indexOf("function orderOf(")]).slice(0, 200));
+
+    stage = "the refused sort";
+    const wlBadSort = await wl.list({ sort: "cheap" }, wlOwner, wlSources);
+    const wlUpperSort = await wl.list({ sort: "PATH" }, wlOwner, wlSources);
+    ok("a sort other than country, path, new or old is 400 naming the four and the sort is read without case",
+      wlBadSort.ok === false && wlBadSort.status === 400 &&
+      ["country", "path", "new", "old"].every(function (one) {
+        return String(wlBadSort.error || "").indexOf(one) >= 0;
+      }) &&
+      wlUpperSort.ok === true && wlUpperSort.sort === "path",
+      String(wlBadSort.error || "").slice(0, 200));
+
+    stage = "the orders";
+    const wlWait = function () {
+      return new Promise(function (resolve) { setTimeout(resolve, 5); });
+    };
+    const wlSeed = [["FR", "import"], ["DE", "service"], ["AE", "export"], ["DE", "import"]];
+    for (const wlOne of wlSeed) {
+      await wl.add({ country: wlOne[0], path: wlOne[1] }, wlOwner, wlSources);
+      await wlWait();
+    }
+    const wlPairs = function (out) {
+      return (out.watches || []).map(function (one) {
+        return one.country + "/" + one.path;
+      }).join(",");
+    };
+    const wlDefault = await wl.list({}, wlOwner, wlSources);
+    const wlCountrySort = await wl.list({ sort: "country" }, wlOwner, wlSources);
+    const wlPathSort = await wl.list({ sort: "path" }, wlOwner, wlSources);
+    const wlNewSort = await wl.list({ sort: "new" }, wlOwner, wlSources);
+    const wlOldSort = await wl.list({ sort: "old" }, wlOwner, wlSources);
+    const wlCountryExpected = "AE/export,DE/import,DE/service,FR/import";
+    const wlPathExpected = "AE/export,DE/import,FR/import,DE/service";
+    ok("the watch list is by the country and the trade path by default and by country, path, newest or oldest when asked",
+      wlDefault.ok === true && wlDefault.count === 4 && wlDefault.sort === "" &&
+      wlPairs(wlDefault) === wlCountryExpected &&
+      wlCountrySort.ok === true && wlCountrySort.sort === "country" &&
+      wlPairs(wlCountrySort) === wlCountryExpected &&
+      wlPathSort.ok === true && wlPathSort.sort === "path" &&
+      wlPairs(wlPathSort) === wlPathExpected &&
+      wlNewSort.ok === true && wlNewSort.sort === "new" &&
+      wlPairs(wlNewSort) === "DE/import,AE/export,DE/service,FR/import" &&
+      wlOldSort.ok === true && wlOldSort.sort === "old" &&
+      wlPairs(wlOldSort) === "FR/import,DE/service,AE/export,DE/import",
+      JSON.stringify([wlPairs(wlDefault), wlPairs(wlPathSort),
+        wlPairs(wlNewSort), wlPairs(wlOldSort)]).slice(0, 240));
+
+    stage = "the order after the filters";
+    const wlDemand = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-S1", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 },
+        { id: "REQ-S2", status: "received", product: "Pistachio kernels", qty: 4,
+          destCountry: "FR", path: "import", createdAt: 5000, updatedAt: 5000 }
+      ]
+    };
+    const wlGapSorted = await wl.list({ gaps: "new", sort: "path" }, wlOwner, wlDemand);
+    const wlCountryNewSort = await wl.list({ country: "DE", sort: "new" }, wlOwner, wlDemand);
+    const wlCountryOldSort = await wl.list({ country: "DE", sort: "old" }, wlOwner, wlDemand);
+    const wlBadPair = await wl.list({ country: "DE", sort: "cheap" }, wlOwner, wlDemand);
+    const wlText = JSON.stringify(wlGapSorted) + JSON.stringify(wlCountryNewSort);
+    ok("the order comes after the gaps and country filters on the rows they return and the answer carries no identity",
+      wlGapSorted.ok === true && wlGapSorted.gaps === "new" &&
+      wlGapSorted.sort === "path" && wlGapSorted.count === 2 &&
+      wlPairs(wlGapSorted) === "DE/import,FR/import" &&
+      (wlGapSorted.watches || []).every(function (one) {
+        return one && one.gapNew === true;
+      }) &&
+      wlCountryNewSort.ok === true && wlCountryNewSort.country === "DE" &&
+      wlCountryNewSort.sort === "new" && wlCountryNewSort.count === 2 &&
+      wlPairs(wlCountryNewSort) === "DE/import,DE/service" &&
+      wlCountryOldSort.ok === true && wlCountryOldSort.sort === "old" &&
+      wlPairs(wlCountryOldSort) === "DE/service,DE/import" &&
+      wlBadPair.ok === false && wlBadPair.status === 400 &&
+      wlText.indexOf("REQ-S1") === -1 && wlText.indexOf("REQ-S2") === -1 &&
+      wlText.indexOf('"partyId"') === -1 && wlText.indexOf('"caseId"') === -1 &&
+      wlText.indexOf('"company"') === -1,
+      JSON.stringify([wlPairs(wlGapSorted), wlPairs(wlCountryNewSort)]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch sort rules failed at " + stage + " (" + err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
