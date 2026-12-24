@@ -1379,6 +1379,8 @@
     wlClear: "Take this account's markets off",
     wlReplace: "Replace",
     wlAccountFilter: "Account filter (whose markets)",
+    wlPathFilter: "Trade path filter",
+    wlPathAll: "All trade paths",
     wlListCsv: "Download the watch list CSV",
     wlDigestTitle: "Weekly watch digests",
     wlDigestHint: "The weekly digests queued in the outbox for each account: the week, the account, that week's watched markets with the reason of each and the time queued — with no contact and no case id. Nothing is sent: the row waits in the outbox for the relay.",
@@ -1572,6 +1574,8 @@
     wlClear: "برداشتن بازارهای این حساب",
     wlReplace: "جایگزینی",
     wlAccountFilter: "صافی حساب (بازارهای همین حساب)",
+    wlPathFilter: "صافی مسیر تجاری",
+    wlPathAll: "همهٔ مسیرها",
     wlListCsv: "دریافت CSV فهرست دیده‌بان",
     wlDigestTitle: "خلاصه‌های هفتگی دیده‌بان",
     wlDigestHint: "خلاصه‌های هفتگی صف‌شده در صندوق خروجی برای هر حساب: هفته، حساب، بازارهای زیر نظر همان هفته با دلیل هر کدام و زمان صف‌شدن — بی‌تماس و بی‌شناسهٔ پرونده. چیزی ارسال نمی‌شود: ردیف در صندوق خروجی برای رله می‌ماند.",
@@ -7793,16 +7797,22 @@
       num(d.cap.used) + " " + esc(t("wlCapOf")) + " " + num(d.cap.limit) + "</b></span>";
   }
 
-  /* The watch list as the filter form asks it: the country, the search q, the
-     account and the sort the fields hold (only what was typed), with
-     format=csv for the download. The server decides every filter. */
+  /* The watch list as the filter form asks it: the country, the trade path,
+     the search q, the account and the sort the fields hold (only what was
+     typed), with format=csv for the download. The server decides every
+     filter. */
   function wlFilterUrl(format) {
     var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();
+    var wlFilterPath = String(ledgerValue("wlFilterPathIn") || "").trim();
     var wlFilterQ = String(ledgerValue("wlSearchIn") || "").trim();
     var wlFilterAccount = String(ledgerValue("wlAccountFilterIn") || "").trim();
     var wlFilterSort = String(ledgerValue("wlSortIn") || "").trim();
     var out = "/api/watchlist" + (wlFilterCountry
       ? "?country=" + encodeURIComponent(wlFilterCountry) : "");
+    if (wlFilterPath) {
+      out += (out.indexOf("?") >= 0 ? "&" : "?") + "path=" +
+        encodeURIComponent(wlFilterPath);
+    }
     if (wlFilterQ) {
       out += (out.indexOf("?") >= 0 ? "&" : "?") + "q=" +
         encodeURIComponent(wlFilterQ);
@@ -8079,6 +8089,12 @@
       esc(t("wlClear")) + "</button></div></form>" +
       "<form id='wlFilterForm' class='calcgrid'>" +
       roomField("wlFilterCountryIn", "wlCountry", " placeholder='DE'") +
+      "<label class='field'><span>" + esc(t("wlPathFilter")) + "</span>" +
+      "<select id='wlFilterPathIn'><option value=''>" +
+      esc(t("wlPathAll")) + "</option>" +
+      ["domestic", "export", "import", "service"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(engPathName(one)) + "</option>";
+      }).join("") + "</select></label>" +
       roomField("wlSearchIn", "wlSearch", " placeholder='note, DE, import'") +
       roomField("wlAccountFilterIn", "wlAccountFilter", " placeholder='USR-…'") +
       "<label class='field'><span>" + esc(t("wlSort")) + "</span><select id='wlSortIn'>" +

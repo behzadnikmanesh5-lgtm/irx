@@ -15999,6 +15999,124 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 117: the trade path filter of the watch list — GET
+   /api/watchlist accepts path (one of the four trade paths) beside gaps,
+   country, q, account and sort, refuses another value with 400 naming the
+   four, applies it to the CSV of the view, and the watch panel's filter form
+   has the path select beside the country field ---- */
+(async function () {
+  let stage = "the watch list path filter rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const lpFs = require("fs");
+    const lpPathLib = require("path");
+    const lpRead = function (name) {
+      return lpFs.readFileSync(lpPathLib.join(__dirname, "..", name), "utf8");
+    };
+    const lpMod = lpRead("server/watchlist.js");
+    const lpIndex = lpRead("server/index.js");
+    const lpPage = lpRead("irx-command.html");
+    ok("the path filter of the watch list is validated in the module and passed by the route, with its select in the panel and both cultures",
+      lpMod.indexOf("the path filter is one of:") > 0 &&
+      lpMod.indexOf("PATHS.indexOf(path) === -1") > 0 &&
+      lpMod.indexOf("one.path === path") > 0 &&
+      lpIndex.indexOf('path: String(url.searchParams.get("path") || "").trim(),') > 0 &&
+      lpPage.indexOf("id='wlFilterPathIn'") > 0 &&
+      lpPage.indexOf('var wlFilterPath = String(ledgerValue("wlFilterPathIn") || "").trim();') > 0 &&
+      lpPage.indexOf('"path=" +') > 0 &&
+      lpPage.indexOf("encodeURIComponent(wlFilterPath)") > 0 &&
+      (lpPage.match(/wlPathFilter:/g) || []).length === 2 &&
+      (lpPage.match(/wlPathAll:/g) || []).length === 2,
+      JSON.stringify([lpMod.indexOf("the path filter is one of:"),
+        lpIndex.indexOf('url.searchParams.get("path")'),
+        lpPage.indexOf("wlFilterPathIn")]).slice(0, 200));
+
+    wl.forget();
+    const lpOwner = { role: "owner", id: "USR-OWNER" };
+    const lpOther = { role: "owner", id: "USR-OTHER" };
+    const lpBase = {
+      parties: [], listings: [], markets: [],
+      requests: [
+        { id: "REQ-LP1", status: "received", product: "Pistachio kernels",
+          qty: 5, destCountry: "DE", path: "import", createdAt: 5000,
+          updatedAt: 5000 },
+        { id: "REQ-LP2", status: "received", product: "Pistachio kernels",
+          qty: 4, destCountry: "DE", path: "export", createdAt: 5000,
+          updatedAt: 5000 }
+      ]
+    };
+    await wl.add({ country: "DE", path: "import" }, lpOwner, lpBase);
+    await wl.add({ country: "DE", path: "export" }, lpOwner, lpBase);
+    const lpShelf = Object.assign({}, lpBase, {
+      listings: [
+        { id: "LST-LP1", status: "published", country: "DE", path: "import",
+          product: "Pistachio kernels" },
+        { id: "LST-LP2", status: "published", country: "DE", path: "export",
+          product: "Pistachio kernels" }
+      ]
+    });
+    const lpGapsAll = await wl.list({ gaps: "new" }, lpOwner, lpShelf);
+    const lpGapsImport = await wl.list({ gaps: "new", path: "IMPORT" },
+      lpOwner, lpShelf);
+    const lpGapsExport = await wl.list({ gaps: "new", path: "export",
+      country: "DE" }, lpOwner, lpShelf);
+    const lpOwnerMarket = (lpGapsAll.watches || []).filter(function (one) {
+      return one && one.country === "DE" && one.path === "import";
+    })[0] || null;
+    const lpOwnerId = String((lpOwnerMarket && lpOwnerMarket.id) || "");
+    await wl.note({ id: lpOwnerId, note: "path filter note" }, lpOwner);
+    await wl.add({ country: "FR", path: "import" }, lpOther, lpBase);
+    const lpOtherRow = (await wl.list({ country: "FR", path: "import" },
+      lpOwner, lpBase)).watches[0] || null;
+    await wl.note({ id: String((lpOtherRow && lpOtherRow.id) || ""),
+      note: "path filter other" }, lpOwner);
+    const lpCombined = await wl.list({ path: "import", q: "path filter",
+      account: "USR-OWNER", sort: "new", country: "DE" }, lpOwner, lpShelf);
+    const lpCsv = wl.csv(lpCombined.watches);
+    const lpCsvLines = lpCsv.split("\n").filter(function (one) {
+      return one.length > 0;
+    });
+    const lpDomestic = await wl.list({ path: "domestic" }, lpOwner, lpShelf);
+    const lpBad = await wl.list({ path: "air" }, lpOwner, lpShelf);
+    ok("the watch list filters by trade path alone and with gaps, country, search, account and sort, refuses another path with 400 naming the four, and the CSV carries only the filtered path row",
+      lpGapsAll.ok === true && lpGapsAll.count === 2 &&
+      lpGapsImport.ok === true && lpGapsImport.path === "import" &&
+      lpGapsImport.count === 1 && lpGapsImport.watches[0] &&
+      lpGapsImport.watches[0].country === "DE" &&
+      lpGapsImport.watches[0].path === "import" &&
+      lpGapsImport.watches[0].gapNew === true &&
+      lpGapsExport.ok === true && lpGapsExport.path === "export" &&
+      lpGapsExport.country === "DE" && lpGapsExport.count === 1 &&
+      lpGapsExport.watches[0] && lpGapsExport.watches[0].path === "export" &&
+      lpCombined.ok === true && lpCombined.count === 1 &&
+      lpCombined.path === "import" && lpCombined.country === "DE" &&
+      lpCombined.q === "path filter" && lpCombined.account === "USR-OWNER" &&
+      lpCombined.sort === "new" &&
+      lpCombined.watches[0] && lpCombined.watches[0].country === "DE" &&
+      lpCombined.watches[0].path === "import" &&
+      lpCombined.watches[0].note === "path filter note" &&
+      lpCsv.charCodeAt(0) === 0xFEFF &&
+      lpCsv.indexOf("\uFEFFcountry,path,note") === 0 &&
+      lpCsvLines.length === 2 &&
+      lpCsvLines[1] === "DE,import,path filter note" &&
+      lpCsv.indexOf("FR,import") === -1 &&
+      lpCsv.indexOf("DE,export") === -1 &&
+      lpDomestic.ok === true && lpDomestic.path === "domestic" &&
+      lpDomestic.count === 0 &&
+      lpBad.ok === false && lpBad.status === 400 &&
+      String(lpBad.error || "").indexOf("path filter") >= 0 &&
+      String(lpBad.error || "").indexOf("domestic") >= 0 &&
+      String(lpBad.error || "").indexOf("import") >= 0 &&
+      String(lpBad.error || "").indexOf("service") >= 0,
+      JSON.stringify([lpGapsAll.count, lpGapsImport.count,
+        lpCombined.count, lpBad.error]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch list path filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

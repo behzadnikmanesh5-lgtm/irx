@@ -2868,6 +2868,45 @@ async function collectionLedgerTest() {
       JSON.stringify([qTestBy, qTestCsvAll.status,
         qTestCsvAll.headers.get("x-irx-rows"),
         qTestCsvOld.text.slice(0, 120)]).slice(0, 240));
+    const qTestPath = await askC("/api/watchlist?path=IMPORT&sort=path",
+      { headers: { cookie: cookie } });
+    const qTestPathBody = dsvBody(qTestPath) || {};
+    const qTestPathExpected = (qTestBlankBody.watches || []).filter(function (one) {
+      return one && one.path === "import";
+    }).length;
+    const qTestPathCsv = await askC("/api/watchlist?format=csv&path=export" +
+      "&country=AE&q=export&account=" + encodeURIComponent(qTestBy) + "&sort=path",
+      { headers: { cookie: cookie } });
+    const qTestPathBad = await askC("/api/watchlist?path=air",
+      { headers: { cookie: cookie } });
+    const qTestPathBadBody = dsvBody(qTestPathBad) || {};
+    ok("the path filter of the watch list keeps only the markets of that trade path, works with the other filters and the CSV, and an unknown path is 400 naming the four",
+      qTestPath.status === 200 && qTestPathBody.ok === true &&
+      qTestPathBody.path === "import" && qTestPathBody.sort === "path" &&
+      qTestPathExpected >= 1 && qTestPathBody.count === qTestPathExpected &&
+      (qTestPathBody.watches || []).length === qTestPathExpected &&
+      (qTestPathBody.watches || []).every(function (one) {
+        return one && one.path === "import";
+      }) &&
+      qTestPath.text.indexOf('"partyId"') === -1 &&
+      qTestPath.text.indexOf('"company"') === -1 &&
+      qTestPathCsv.status === 200 &&
+      String(qTestPathCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(qTestPathCsv.headers.get("content-disposition") || "")
+        .indexOf("irx-watch-list.csv") >= 0 &&
+      String(qTestPathCsv.headers.get("x-irx-rows") || "") === "1" &&
+      qTestPathCsv.text.indexOf("country,path,note") === 0 &&
+      qTestPathCsv.text.indexOf("\nAE,export,pistachio buyer") >= 0 &&
+      qTestPathCsv.text.indexOf("FR,import") === -1 &&
+      qTestPathCsv.text.indexOf("DE,import") === -1 &&
+      qTestPathBad.status === 400 && qTestPathBadBody.ok === false &&
+      String(qTestPathBadBody.error || "").indexOf("path filter") >= 0 &&
+      String(qTestPathBadBody.error || "").indexOf("domestic") >= 0 &&
+      String(qTestPathBadBody.error || "").indexOf("import") >= 0 &&
+      String(qTestPathBadBody.error || "").indexOf("service") >= 0,
+      JSON.stringify([qTestPathBody.count, qTestPathExpected,
+        qTestPathCsv.headers.get("x-irx-rows"),
+        qTestPathBad.status]).slice(0, 240));
     const qTestDownA = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
       body: JSON.stringify({ action: "remove", id: qTestA.id,
         reason: "the search check is done" }) });

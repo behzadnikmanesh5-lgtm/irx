@@ -2953,7 +2953,9 @@ async function handler(req, res) {
      text without case and works with the filters and the CSV of the view;
      the account filter (`?account=`, trimmed to eighty characters) keeps
      only the markets whose `by` is that account, an account with no market
-     being an empty list, and works with them all.
+     being an empty list, and works with them all; the trade path filter
+     (`?path=`, one of the four paths, any other value 400 naming them) keeps
+     only the markets of that path and works with them all and the CSV.
      The owner also writes one short note on a watched
      market (action `note`, at most 300 characters, no email and no case id
      in it); the note stays in the same record and comes beside the market
@@ -2980,6 +2982,7 @@ async function handler(req, res) {
           who: wlWho,
           gaps: String(url.searchParams.get("gaps") || "").trim(),
           country: String(url.searchParams.get("country") || "").trim(),
+          path: String(url.searchParams.get("path") || "").trim(),
           q: String(url.searchParams.get("q") || "").trim(),
           account: String(url.searchParams.get("account") || "").trim(),
           sort: String(url.searchParams.get("sort") || "").trim() });

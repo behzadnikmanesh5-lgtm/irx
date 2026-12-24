@@ -122,6 +122,10 @@
      country, search and sort parameters, an account with no market is an
      empty list and never 400, and the CSV of the view is built from the same
      filtered rows;
+   - the list takes a trade path filter too: `path` is one of the four paths
+     (domestic, export, import, service), any other value is 400 naming the
+     four, it keeps only the markets of that path and works with the gaps,
+     country, search, account and sort parameters and the CSV of the view;
    - nothing here calls a model, a network or a paid service, and nothing is
      sent. */
 
@@ -1095,6 +1099,11 @@ async function importText(input, who, sources) {
    parameters, an account with no market is an empty list and never 400, and
    the answer carries the account it filtered by.
 
+   The trade path filter: `path` is one of the four trade paths and keeps
+   only the markets of that path, any other value is 400 naming the four, it
+   works with the gaps, country, search, account and sort parameters, and the
+   CSV of the view is built from the same filtered rows.
+
    The answer also carries the signed-in account's own cap (`cap`): the
    limit of fifty, how many markets of that account (`by`) are on the list
    and how many places are left, never below zero — counted by the same
@@ -1146,6 +1155,11 @@ async function list(input, who, sources) {
     return { ok: false, status: 400,
       error: "the country filter is two letters: IR, DE…" };
   }
+  const path = lower(body.path, 20);
+  if (path && PATHS.indexOf(path) === -1) {
+    return { ok: false, status: 400,
+      error: "the path filter is one of: " + PATHS.join(", ") };
+  }
   const sort = lower(body.sort, 20);
   if (sort && SORTS.indexOf(sort) === -1) {
     return { ok: false, status: 400,
@@ -1183,10 +1197,14 @@ async function list(input, who, sources) {
     });
     count = kept.length;
   }
+  if (path) {
+    kept = kept.filter(function (one) { return one && one.path === path; });
+    count = kept.length;
+  }
   kept.sort(order);
   return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
-    account: account, q: q, sort: sort, cap: capOf(all, actor.id), watches: kept,
-    note: NOTE };
+    path: path, account: account, q: q, sort: sort, cap: capOf(all, actor.id),
+    watches: kept, note: NOTE };
 }
 
 /* The watched markets one account holds: the markets that account put on the

@@ -2684,6 +2684,146 @@ async function roomsScenario(page, viewport) {
     wlAcctEndShape.width <= wlAcctEndShape.inner + 1,
     JSON.stringify([wlAcctCombinedShape, wlAcctCombinedApi,
       wlAcctCsv, wlAcctClean]).slice(0, 240));
+  /* the trade path filter of the watch list: two markets of this viewport's
+     country are added, the path select beside the country filter shows the
+     four paths and all paths, reading with import shows only the import
+     market, reading with export shows only the export market, and the CSV
+     button sends the same path with format=csv and the file carries only that
+     row; the markets are taken off and the fields cleared. Each viewport
+     uses its own country. */
+  const wlPfCountry = viewport.name === "phone" ? "EE" : "FI";
+  const wlPfNote = "path filter note " + viewport.name;
+  const wlPfOtherNote = "path filter other " + viewport.name;
+  const wlPfReady = await page.waitFor(
+    "document.getElementById('wlFilterForm') !== null && " +
+    "document.getElementById('wlFilterCountryIn') !== null && " +
+    "document.getElementById('wlFilterPathIn') !== null && " +
+    "document.getElementById('wlSearchIn') !== null && " +
+    "document.getElementById('wlAccountFilterIn') !== null && " +
+    "document.getElementById('wlSortIn') !== null", 8000);
+  const wlPfSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlPfCountry) + ";var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'import'})});" +
+    "var ad=await a.json();var idA=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var b=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'export'})});" +
+    "var bd=await b.json();var idB=String((bd&&bd.watch&&bd.watch.id)||'');" +
+    "var na=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:idA,note:" + JSON.stringify(wlPfNote) + "})});" +
+    "var nb=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:idB,note:" + JSON.stringify(wlPfOtherNote) + "})});" +
+    "return {addA:a.status,addB:b.status,ok:Boolean(ad&&ad.ok&&bd&&bd.ok)," +
+    "noteA:na.status,noteB:nb.status,idA:idA,idB:idB};})()");
+  const wlPfIdA = String((wlPfSetup && wlPfSetup.idA) || "");
+  const wlPfIdB = String((wlPfSetup && wlPfSetup.idB) || "");
+  const wlPfShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wlFilterForm');" +
+    "var c=document.getElementById('wlFilterCountryIn');" +
+    "var p=document.getElementById('wlFilterPathIn');" +
+    "var opts=p?Array.prototype.map.call(p.options,function(o){return String(o.value||'');}):[];" +
+    "return {select:Boolean(p&&form&&form.contains(p))," +
+    "afterCountry:Boolean(c&&p&&(c.compareDocumentPosition(p)&4)!==0)," +
+    "options:opts.length,values:opts.join(',')," +
+    "label:Boolean(p&&p.parentNode&&String(p.parentNode.textContent||'').indexOf('Trade path filter')>=0)," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlPfReady) {
+    await page.fillAndSubmit("#wlFilterForm", {
+      wlFilterCountryIn: wlPfCountry, wlFilterPathIn: "import",
+      wlSearchIn: "", wlAccountFilterIn: "", wlSortIn: "country" });
+  }
+  const wlPfImportShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var rows=out.querySelectorAll('table tbody tr');" +
+    "if(rows.length!==1)return false;var tds=rows[0].querySelectorAll('td');" +
+    "return tds[0]&&String(tds[0].textContent||'')===" + JSON.stringify(wlPfCountry) +
+    "&&tds[1]&&String(tds[1].textContent||'').indexOf('Import')>=0;})()", 8000);
+  const wlPfImportShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlPfReady) {
+    await page.fillAndSubmit("#wlFilterForm", {
+      wlFilterCountryIn: wlPfCountry, wlFilterPathIn: "export",
+      wlSearchIn: "", wlAccountFilterIn: "", wlSortIn: "country" });
+  }
+  const wlPfExportShown = await page.waitFor("(function(){var out=document.getElementById('wlOut');" +
+    "if(!out)return false;var rows=out.querySelectorAll('table tbody tr');" +
+    "if(rows.length!==1)return false;var tds=rows[0].querySelectorAll('td');" +
+    "return tds[0]&&String(tds[0].textContent||'')===" + JSON.stringify(wlPfCountry) +
+    "&&tds[1]&&String(tds[1].textContent||'').indexOf('Export')>=0;})()", 8000);
+  if (wlPfReady) {
+    await page.setValue("#wlFilterCountryIn", wlPfCountry);
+    await page.setValue("#wlFilterPathIn", "export");
+    await page.setValue("#wlSearchIn", "");
+    await page.setValue("#wlAccountFilterIn", "");
+    await page.setValue("#wlSortIn", "country");
+  }
+  const wlPfCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wlcsv]\");if(!b)return false;" +
+    "window.__wpOrigFetch=window.fetch;" +
+    "window.__wpOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wpReqs=[];window.__wpDownloads=[];" +
+    "window.fetch=function(u,o){return window.__wpOrigFetch(u,o).then(function(r){" +
+    "window.__wpReqs.push({url:String(u),status:r.status});return r;});};" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wpDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlPfCsvWait = await page.waitFor("window.__wpReqs && window.__wpReqs.length >= 1 && " +
+    "window.__wpDownloads && window.__wpDownloads.length >= 1", 8000);
+  const wlPfCsvButton = await page.ev("(function(){" +
+    "var req=(window.__wpReqs||[])[0]||{};" +
+    "var out={url:String(req.url||''),status:Number(req.status||0)," +
+    "download:String((window.__wpDownloads||[])[0]||'')};" +
+    "if(window.__wpOrigFetch)window.fetch=window.__wpOrigFetch;" +
+    "if(window.__wpOrigClick)HTMLAnchorElement.prototype.click=window.__wpOrigClick;" +
+    "return out;})()");
+  const wlPfCsvFile = await page.ev("(async function(){var u=" +
+    JSON.stringify(wlPfCsvButton && wlPfCsvButton.url) + ";if(!u)return {status:0};" +
+    "var r=await fetch(u,{headers:{'Accept':'application/json'}});var t=await r.text();" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "head:t.indexOf('country,path,note')===0," +
+    "row:t.indexOf(" + JSON.stringify(wlPfCountry + ",export," + wlPfOtherNote) + ")>=0," +
+    "imported:t.indexOf(" + JSON.stringify(wlPfCountry + ",import") + ")>=0};})()");
+  if (wlPfReady) {
+    await page.setValue("#wlFilterCountryIn", "");
+    await page.setValue("#wlFilterPathIn", "");
+    await page.setValue("#wlSearchIn", "");
+    await page.setValue("#wlAccountFilterIn", "");
+    await page.setValue("#wlSortIn", "country");
+  }
+  const wlPfClean = await page.ev("(async function(){var ids=" +
+    JSON.stringify([wlPfIdA, wlPfIdB]) + ";var out={status:200,removed:0};" +
+    "for(var i=0;i<ids.length;i++){if(!ids[i])continue;" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:ids[i]," +
+    "reason:'the path filter check is done'})});out.status=r.status;" +
+    "var d=await r.json();if(d&&d.ok)out.removed++;}return out;})()");
+  ok(label + ": the watch list path select beside the country filter shows all paths and the four paths, reading with import keeps only the import market and with export only the export market, and the CSV button sends the same path with format=csv and gets only that row",
+    wlPfReady === true && wlPfSetup && wlPfSetup.addA === 200 &&
+    wlPfSetup.addB === 200 && wlPfSetup.ok === true &&
+    wlPfSetup.noteA === 200 && wlPfSetup.noteB === 200 &&
+    wlPfIdA.length > 0 && wlPfIdB.length > 0 && wlPfShape &&
+    wlPfShape.select === true && wlPfShape.afterCountry === true &&
+    wlPfShape.options === 5 &&
+    wlPfShape.values === ",domestic,export,import,service" &&
+    wlPfShape.label === true && wlPfShape.err === "" &&
+    wlPfShape.width <= wlPfShape.inner + 1 &&
+    wlPfImportShown === true && wlPfImportShape &&
+    wlPfImportShape.err === "" &&
+    wlPfImportShape.width <= wlPfImportShape.inner + 1 &&
+    wlPfExportShown === true && wlPfCsvClick === true &&
+    wlPfCsvWait === true && wlPfCsvButton &&
+    wlPfCsvButton.url.indexOf("/api/watchlist?") === 0 &&
+    wlPfCsvButton.url.indexOf("country=" + encodeURIComponent(wlPfCountry)) >= 0 &&
+    wlPfCsvButton.url.indexOf("path=export") >= 0 &&
+    wlPfCsvButton.url.indexOf("format=csv") >= 0 &&
+    wlPfCsvButton.status === 200 &&
+    wlPfCsvButton.download === "irx-watch-list.csv" &&
+    wlPfCsvFile && wlPfCsvFile.status === 200 &&
+    wlPfCsvFile.rows === "1" && wlPfCsvFile.head === true &&
+    wlPfCsvFile.row === true && wlPfCsvFile.imported === false &&
+    wlPfClean && wlPfClean.removed === 2,
+    JSON.stringify([wlPfShape, wlPfCsvButton, wlPfCsvFile,
+      wlPfClean]).slice(0, 240));
   /* the watch list CSV button beside the filter form: two markets with notes
      are added for this viewport, the country, search, account and sort fields
      are set to narrow to one of them, and the button asks
