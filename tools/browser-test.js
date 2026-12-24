@@ -2684,6 +2684,151 @@ async function roomsScenario(page, viewport) {
     wlAcctEndShape.width <= wlAcctEndShape.inner + 1,
     JSON.stringify([wlAcctCombinedShape, wlAcctCombinedApi,
       wlAcctCsv, wlAcctClean]).slice(0, 240));
+  /* the watch list CSV button beside the filter form: two markets with notes
+     are added for this viewport, the country, search, account and sort fields
+     are set to narrow to one of them, and the button asks
+     /api/watchlist?format=csv with the same filters and downloads
+     irx-watch-list.csv; the file carries the header and only the matching row
+     with its note; an invalid country shows the server's line in the toast
+     and downloads nothing; the markets are taken off and the fields cleared. */
+  const wlCsvCountry = viewport.name === "phone" ? "LT" : "LV";
+  const wlCsvNote = "csv list note " + viewport.name;
+  const wlCsvOtherNote = "csv other note " + viewport.name;
+  const wlCsvReady = await page.waitFor(
+    "document.getElementById('wlFilterForm') !== null && " +
+    "document.getElementById('wlFilterCountryIn') !== null && " +
+    "document.getElementById('wlSearchIn') !== null && " +
+    "document.getElementById('wlAccountFilterIn') !== null && " +
+    "document.getElementById('wlSortIn') !== null && " +
+    "document.querySelector(\"[data-wlcsv]\") !== null", 8000);
+  const wlCsvSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlCsvCountry) + ";var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'import'})});" +
+    "var ad=await a.json();var idA=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var by=String((ad&&ad.watch&&ad.watch.by)||'');" +
+    "var b=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'export'})});" +
+    "var bd=await b.json();var idB=String((bd&&bd.watch&&bd.watch.id)||'');" +
+    "var na=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:idA,note:" + JSON.stringify(wlCsvNote) + "})});" +
+    "var nb=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'note',id:idB,note:" + JSON.stringify(wlCsvOtherNote) + "})});" +
+    "return {addA:a.status,addB:b.status,ok:Boolean(ad&&ad.ok&&bd&&bd.ok)," +
+    "noteA:na.status,noteB:nb.status,idA:idA,idB:idB,by:by};})()");
+  const wlCsvBy = String((wlCsvSetup && wlCsvSetup.by) || "");
+  const wlCsvIdA = String((wlCsvSetup && wlCsvSetup.idA) || "");
+  const wlCsvIdB = String((wlCsvSetup && wlCsvSetup.idB) || "");
+  const wlCsvShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wlFilterForm');" +
+    "var b=document.querySelector(\"[data-wlcsv]\");" +
+    "return {button:Boolean(b),inForm:Boolean(form&&b&&form.contains(b))," +
+    "label:b?String(b.textContent||''):''," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlCsvReady) {
+    await page.setValue("#wlFilterCountryIn", wlCsvCountry);
+    await page.setValue("#wlSearchIn", "csv list note");
+    await page.setValue("#wlAccountFilterIn", wlCsvBy);
+    await page.setValue("#wlSortIn", "path");
+  }
+  const wlCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wlcsv]\");if(!b)return false;" +
+    "window.__wlCsvOrigFetch=window.fetch;" +
+    "window.__wlCsvOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wlCsvReqs=[];window.__wlCsvDownloads=[];" +
+    "window.fetch=function(u,o){return window.__wlCsvOrigFetch(u,o).then(function(r){" +
+    "window.__wlCsvReqs.push({url:String(u),status:r.status});return r;});};" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wlCsvDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlCsvWait = await page.waitFor("window.__wlCsvReqs && window.__wlCsvReqs.length >= 1 && " +
+    "window.__wlCsvDownloads && window.__wlCsvDownloads.length >= 1", 8000);
+  const wlCsvButton = await page.ev("(function(){" +
+    "var req=(window.__wlCsvReqs||[])[0]||{};" +
+    "var out={url:String(req.url||''),status:Number(req.status||0)," +
+    "download:String((window.__wlCsvDownloads||[])[0]||'')};" +
+    "if(window.__wlCsvOrigFetch)window.fetch=window.__wlCsvOrigFetch;" +
+    "if(window.__wlCsvOrigClick)HTMLAnchorElement.prototype.click=window.__wlCsvOrigClick;" +
+    "return out;})()");
+  const wlCsvFile = await page.ev("(async function(){var u=" +
+    JSON.stringify(wlCsvButton && wlCsvButton.url) + ";if(!u)return {status:0};" +
+    "var r=await fetch(u,{headers:{'Accept':'application/json'}});var t=await r.text();" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "disp:String(r.headers.get('content-disposition')||'')," +
+    "head:t.indexOf('country,path,note')===0," +
+    "row:t.indexOf(" + JSON.stringify(wlCsvCountry + ",import," + wlCsvNote) + ")>=0," +
+    "other:t.indexOf(" + JSON.stringify(wlCsvCountry + ",export") + ")>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0};})()");
+  const wlCsvErrBase = page.errors.length;
+  if (wlCsvReady) await page.setValue("#wlFilterCountryIn", "ZZZ");
+  const wlCsvErrClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wlcsv]\");if(!b)return false;" +
+    "window.__wlCsvErrOrigFetch=window.fetch;" +
+    "window.__wlCsvErrOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wlCsvErrReqs=[];window.__wlCsvErrDownloads=[];" +
+    "window.fetch=function(u,o){return window.__wlCsvErrOrigFetch(u,o).then(function(r){" +
+    "window.__wlCsvErrReqs.push({url:String(u),status:r.status});return r;});};" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wlCsvErrDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlCsvErrShown = await page.waitFor("window.__wlCsvErrReqs && " +
+    "window.__wlCsvErrReqs.length >= 1 && window.__wlCsvErrReqs[0].status === 400 && " +
+    "document.getElementById('toast') && " +
+    "document.getElementById('toast').classList.contains('open') && " +
+    "String(document.getElementById('toastText').textContent||'').indexOf('two letters')>=0", 8000);
+  const wlCsvErr = await page.ev("(function(){var req=(window.__wlCsvErrReqs||[])[0]||{};" +
+    "var out={url:String(req.url||''),status:Number(req.status||0)," +
+    "downloads:(window.__wlCsvErrDownloads||[]).length," +
+    "toast:String((document.getElementById('toastText')||{}).textContent||'')};" +
+    "if(window.__wlCsvErrOrigFetch)window.fetch=window.__wlCsvErrOrigFetch;" +
+    "if(window.__wlCsvErrOrigClick)HTMLAnchorElement.prototype.click=window.__wlCsvErrOrigClick;" +
+    "return out;})()");
+  page.errors.length = wlCsvErrBase;
+  if (wlCsvReady) {
+    await page.setValue("#wlFilterCountryIn", "");
+    await page.setValue("#wlSearchIn", "");
+    await page.setValue("#wlAccountFilterIn", "");
+    await page.setValue("#wlSortIn", "country");
+  }
+  const wlCsvClean = await page.ev("(async function(){var ids=" +
+    JSON.stringify([wlCsvIdA, wlCsvIdB]) + ";var out={status:200,removed:0};" +
+    "for(var i=0;i<ids.length;i++){if(!ids[i])continue;" +
+    "var r=await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:ids[i]," +
+    "reason:'the watch list CSV check is done'})});out.status=r.status;" +
+    "var d=await r.json();if(d&&d.ok)out.removed++;}return out;})()");
+  ok(label + ": the watch list filter form's CSV button asks /api/watchlist?format=csv with the country, search, account and sort, downloads irx-watch-list.csv with only the matching row and its note, shows the server's error for a bad country without downloading, and the markets are taken off",
+    wlCsvReady === true && wlCsvSetup && wlCsvSetup.addA === 200 &&
+    wlCsvSetup.addB === 200 && wlCsvSetup.ok === true &&
+    wlCsvSetup.noteA === 200 && wlCsvSetup.noteB === 200 &&
+    wlCsvBy.length > 0 && wlCsvIdA.length > 0 && wlCsvIdB.length > 0 &&
+    wlCsvShape && wlCsvShape.button === true && wlCsvShape.inForm === true &&
+    wlCsvShape.label.indexOf("Download the watch list CSV") >= 0 &&
+    wlCsvShape.err === "" && wlCsvShape.width <= wlCsvShape.inner + 1 &&
+    wlCsvClick === true && wlCsvWait === true && wlCsvButton &&
+    wlCsvButton.url.indexOf("/api/watchlist?") === 0 &&
+    wlCsvButton.url.indexOf("country=" + encodeURIComponent(wlCsvCountry)) >= 0 &&
+    wlCsvButton.url.indexOf("q=" + encodeURIComponent("csv list note")) >= 0 &&
+    wlCsvButton.url.indexOf("account=" + encodeURIComponent(wlCsvBy)) >= 0 &&
+    wlCsvButton.url.indexOf("sort=path") >= 0 &&
+    wlCsvButton.url.indexOf("format=csv") >= 0 &&
+    wlCsvButton.status === 200 &&
+    wlCsvButton.download === "irx-watch-list.csv" &&
+    wlCsvFile && wlCsvFile.status === 200 &&
+    wlCsvFile.type.indexOf("text/csv") === 0 &&
+    wlCsvFile.disp.indexOf("attachment") === 0 &&
+    wlCsvFile.disp.indexOf("irx-watch-list.csv") >= 0 &&
+    wlCsvFile.rows === "1" && wlCsvFile.head === true &&
+    wlCsvFile.row === true && wlCsvFile.other === false &&
+    wlCsvFile.hasAt === false && wlCsvFile.hasReq === false &&
+    wlCsvErrClick === true && wlCsvErrShown === true && wlCsvErr &&
+    wlCsvErr.status === 400 && wlCsvErr.downloads === 0 &&
+    wlCsvErr.url.indexOf("country=ZZZ") >= 0 &&
+    wlCsvErr.url.indexOf("format=csv") >= 0 &&
+    wlCsvErr.toast.indexOf("two letters") >= 0 &&
+    wlCsvClean && wlCsvClean.removed === 2,
+    JSON.stringify([wlCsvShape, wlCsvButton, wlCsvFile, wlCsvErr,
+      wlCsvClean]).slice(0, 240));
   /* the weekly digests of the watch list: the watch panel has the read
      button for the queued weekly digests; a watched market with a new case
      is digested (POST keeps its behaviour), the GET returns the queued

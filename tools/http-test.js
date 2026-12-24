@@ -2742,7 +2742,8 @@ async function collectionLedgerTest() {
       const made = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
         body: JSON.stringify({ action: "add", country: country, path: path }) });
       const body = dsvBody(made) || {};
-      return { status: made.status, id: String((body.watch && body.watch.id) || "") };
+      return { status: made.status, id: String((body.watch && body.watch.id) || ""),
+        by: String((body.watch && body.watch.by) || "") };
     };
     const qTestNote = async function (id, note) {
       const done = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
@@ -2842,6 +2843,31 @@ async function collectionLedgerTest() {
       qTestCsvPair.text.indexOf("AE,export") === -1,
       JSON.stringify([qTestCombinedBody.count, qTestOldBody.count,
         qTestCsv.text.slice(0, 80)]).slice(0, 240));
+    const qTestBy = String(qTestA.by || "");
+    const qTestCsvAll = await askC("/api/watchlist?format=csv&country=FR" +
+      "&q=import&account=" + encodeURIComponent(qTestBy) + "&sort=new",
+      { headers: { cookie: cookie } });
+    const qTestCsvOld = await askC("/api/watchlist?format=csv&q=import&sort=old",
+      { headers: { cookie: cookie } });
+    ok("the watch list CSV answers the same country, search, account and sort filters as the list, with the header, the note and the file name irx-watch-list.csv",
+      qTestBy.length > 0 && qTestCsvAll.status === 200 &&
+      String(qTestCsvAll.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(qTestCsvAll.headers.get("content-disposition") || "").indexOf("attachment") === 0 &&
+      String(qTestCsvAll.headers.get("content-disposition") || "").indexOf("irx-watch-list.csv") >= 0 &&
+      String(qTestCsvAll.headers.get("x-irx-rows") || "") === "1" &&
+      qTestCsvAll.text.indexOf("country,path,note") === 0 &&
+      qTestCsvAll.text.indexOf("\nFR,import,distributor in Paris") >= 0 &&
+      qTestCsvAll.text.indexOf("AE,export") === -1 &&
+      qTestCsvAll.text.indexOf("DE,import") === -1 &&
+      qTestCsvOld.status === 200 &&
+      String(qTestCsvOld.headers.get("x-irx-rows") || "") === "2" &&
+      qTestCsvOld.text.indexOf("\nDE,import") >= 0 &&
+      qTestCsvOld.text.indexOf("\nFR,import") > qTestCsvOld.text.indexOf("\nDE,import") &&
+      qTestCsvOld.text.indexOf("@") === -1 &&
+      qTestCsvOld.text.indexOf("REQ-") === -1,
+      JSON.stringify([qTestBy, qTestCsvAll.status,
+        qTestCsvAll.headers.get("x-irx-rows"),
+        qTestCsvOld.text.slice(0, 120)]).slice(0, 240));
     const qTestDownA = await askC("/api/watchlist", { method: "POST", headers: qTestHeaders,
       body: JSON.stringify({ action: "remove", id: qTestA.id,
         reason: "the search check is done" }) });

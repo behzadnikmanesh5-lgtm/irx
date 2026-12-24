@@ -1379,6 +1379,7 @@
     wlClear: "Take this account's markets off",
     wlReplace: "Replace",
     wlAccountFilter: "Account filter (whose markets)",
+    wlListCsv: "Download the watch list CSV",
     wlDigestTitle: "Weekly watch digests",
     wlDigestHint: "The weekly digests queued in the outbox for each account: the week, the account, that week's watched markets with the reason of each and the time queued — with no contact and no case id. Nothing is sent: the row waits in the outbox for the relay.",
     wlDigestLoad: "Read weekly digests",
@@ -1571,6 +1572,7 @@
     wlClear: "برداشتن بازارهای این حساب",
     wlReplace: "جایگزینی",
     wlAccountFilter: "صافی حساب (بازارهای همین حساب)",
+    wlListCsv: "دریافت CSV فهرست دیده‌بان",
     wlDigestTitle: "خلاصه‌های هفتگی دیده‌بان",
     wlDigestHint: "خلاصه‌های هفتگی صف‌شده در صندوق خروجی برای هر حساب: هفته، حساب، بازارهای زیر نظر همان هفته با دلیل هر کدام و زمان صف‌شدن — بی‌تماس و بی‌شناسهٔ پرونده. چیزی ارسال نمی‌شود: ردیف در صندوق خروجی برای رله می‌ماند.",
     wlDigestLoad: "خواندن خلاصه‌های هفتگی",
@@ -7791,6 +7793,34 @@
       num(d.cap.used) + " " + esc(t("wlCapOf")) + " " + num(d.cap.limit) + "</b></span>";
   }
 
+  /* The watch list as the filter form asks it: the country, the search q, the
+     account and the sort the fields hold (only what was typed), with
+     format=csv for the download. The server decides every filter. */
+  function wlFilterUrl(format) {
+    var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();
+    var wlFilterQ = String(ledgerValue("wlSearchIn") || "").trim();
+    var wlFilterAccount = String(ledgerValue("wlAccountFilterIn") || "").trim();
+    var wlFilterSort = String(ledgerValue("wlSortIn") || "").trim();
+    var out = "/api/watchlist" + (wlFilterCountry
+      ? "?country=" + encodeURIComponent(wlFilterCountry) : "");
+    if (wlFilterQ) {
+      out += (out.indexOf("?") >= 0 ? "&" : "?") + "q=" +
+        encodeURIComponent(wlFilterQ);
+    }
+    if (wlFilterAccount) {
+      out += (out.indexOf("?") >= 0 ? "&" : "?") + "account=" +
+        encodeURIComponent(wlFilterAccount);
+    }
+    if (wlFilterSort) {
+      out += (out.indexOf("?") >= 0 ? "&" : "?") + "sort=" +
+        encodeURIComponent(wlFilterSort);
+    }
+    if (format === "csv") {
+      out += (out.indexOf("?") >= 0 ? "&" : "?") + "format=csv";
+    }
+    return out;
+  }
+
   function wlOut() {
     var d = ROOM.data.watchlist;
     if (!d || !d.ok) return "";
@@ -8058,7 +8088,9 @@
         return "<option value='" + one + "'>" + esc(t(key)) + "</option>";
       }).join("") + "</select></label>" +
       "<div class='actions'><button class='btn' type='submit'>" +
-      esc(t("wlCountryShow")) + "</button></div></form>" +
+      esc(t("wlCountryShow")) + "</button>" +
+      "<button class='btn' type='button' data-wlcsv='1'>" +
+      esc(t("wlListCsv")) + "</button></div></form>" +
       "<div id='wlOut'>" + wlOut() + "</div>" +
       "<div class='head'><h2>" + esc(t("wlDigestTitle")) +
       "</h2>" + roomLoadButton("wd-load", "wlDigestLoad") +
@@ -9267,25 +9299,7 @@
     var wlFilterForm = document.getElementById("wlFilterForm");
     if (wlFilterForm) wlFilterForm.addEventListener("submit", function (event) {
       event.preventDefault();
-      var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();
-      var wlFilterQ = String(ledgerValue("wlSearchIn") || "").trim();
-      var wlFilterAccount = String(ledgerValue("wlAccountFilterIn") || "").trim();
-      var wlFilterSort = String(ledgerValue("wlSortIn") || "").trim();
-      var wlFilterUrl = "/api/watchlist" + (wlFilterCountry
-        ? "?country=" + encodeURIComponent(wlFilterCountry) : "");
-      if (wlFilterQ) {
-        wlFilterUrl += (wlFilterUrl.indexOf("?") >= 0 ? "&" : "?") + "q=" +
-          encodeURIComponent(wlFilterQ);
-      }
-      if (wlFilterAccount) {
-        wlFilterUrl += (wlFilterUrl.indexOf("?") >= 0 ? "&" : "?") + "account=" +
-          encodeURIComponent(wlFilterAccount);
-      }
-      if (wlFilterSort) {
-        wlFilterUrl += (wlFilterUrl.indexOf("?") >= 0 ? "&" : "?") + "sort=" +
-          encodeURIComponent(wlFilterSort);
-      }
-      roomLoad("watchlist", wlFilterUrl);
+      roomLoad("watchlist", wlFilterUrl("json"));
     });
     var wlArchiveForm = document.getElementById("wlArchiveForm");
     if (wlArchiveForm) wlArchiveForm.addEventListener("submit", function (event) {
@@ -9906,7 +9920,7 @@
       "[data-openchat],[data-accountadd],[data-accountdel]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-drcsv],[data-wdcsv],[data-wacsv],[data-wndcsv],[data-workspace]") : null;
+      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-drcsv],[data-wdcsv],[data-wacsv],[data-wndcsv],[data-wlcsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -10095,6 +10109,24 @@
         })
         .then(function (text) {
           download("irx-discovery-report-" + (drFrom || "range") + "-" + (drTo || "range") + ".csv", text);
+          toast(t("saved"));
+        })
+        .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
+    if (target.hasAttribute("data-wlcsv")) {
+      /* The watch list CSV is the same filter the filter form holds, read from
+         the same route with format=csv; the server keeps every filter and the
+         owner rule of the export. */
+      fetch(wlFilterUrl("csv"), { headers: { "x-irx-csrf": "1" } })
+        .then(function (res) {
+          if (!res.ok) return res.json().then(function (data) {
+            throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
+          });
+          return res.text();
+        })
+        .then(function (text) {
+          download("irx-watch-list.csv", text);
           toast(t("saved"));
         })
         .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });

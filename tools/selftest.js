@@ -15917,6 +15917,88 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 116: the watch list CSV button — the watch list filter form
+   reads /api/watchlist?format=csv with the country, q, account and sort the
+   fields hold and downloads irx-watch-list.csv, showing the server error; the
+   route already answers the CSV of the filtered list ---- */
+(async function () {
+  let stage = "the watch list csv rules";
+  try {
+    const wl = require("../server/watchlist.js");
+    const lcFs = require("fs");
+    const lcPath = require("path");
+    const lcRead = function (name) {
+      return lcFs.readFileSync(lcPath.join(__dirname, "..", name), "utf8");
+    };
+    const lcPage = lcRead("irx-command.html");
+    const lcIndex = lcRead("server/index.js");
+    ok("the watch list panel has the CSV button and builds its URL from the country, search, account and sort fields with format=csv",
+      lcPage.indexOf("function wlFilterUrl(format)") > 0 &&
+      lcPage.indexOf('var wlFilterCountry = String(ledgerValue("wlFilterCountryIn") || "").trim();') > 0 &&
+      lcPage.indexOf('var wlFilterQ = String(ledgerValue("wlSearchIn") || "").trim();') > 0 &&
+      lcPage.indexOf('var wlFilterAccount = String(ledgerValue("wlAccountFilterIn") || "").trim();') > 0 &&
+      lcPage.indexOf('var wlFilterSort = String(ledgerValue("wlSortIn") || "").trim();') > 0 &&
+      lcPage.indexOf('if (format === "csv")') > 0 &&
+      lcPage.indexOf('"format=csv"') > 0 &&
+      lcPage.indexOf("data-wlcsv='1'") > 0 &&
+      lcPage.indexOf('target.hasAttribute("data-wlcsv")') > 0 &&
+      lcPage.indexOf('fetch(wlFilterUrl("csv")') > 0 &&
+      lcPage.indexOf('download("irx-watch-list.csv"') > 0 &&
+      lcPage.indexOf('roomLoad("watchlist", wlFilterUrl("json"))') > 0 &&
+      (lcPage.match(/wlListCsv:/g) || []).length === 2 &&
+      lcIndex.indexOf("irx-watch-list.csv") > 0 &&
+      lcIndex.indexOf('wlFormat !== "json" && wlFormat !== "csv"') > 0 &&
+      lcIndex.indexOf("wlRules.csv(listed.watches)") > 0,
+      JSON.stringify([lcPage.indexOf("function wlFilterUrl(format)"),
+        lcPage.indexOf("data-wlcsv='1'"),
+        lcPage.indexOf("irx-watch-list.csv")]).slice(0, 200));
+
+    wl.forget();
+    const lcOwner = { role: "owner", id: "USR-OWNER" };
+    const lcOther = { role: "owner", id: "USR-OTHER" };
+    const lcSources = { parties: [], listings: [], markets: [], requests: [] };
+    const lcAddedA = await wl.add({ country: "FR", path: "import" }, lcOwner, lcSources);
+    const lcAddedB = await wl.add({ country: "AE", path: "export" }, lcOwner, lcSources);
+    const lcAddedC = await wl.add({ country: "DE", path: "import" }, lcOther, lcSources);
+    const lcIdA = String((lcAddedA.watch && lcAddedA.watch.id) || "");
+    await wl.note({ id: lcIdA, note: "watch list csv note" }, lcOwner);
+    const lcIdB = String((lcAddedB.watch && lcAddedB.watch.id) || "");
+    await wl.note({ id: lcIdB, note: "other export note" }, lcOwner);
+    const lcIdC = String((lcAddedC.watch && lcAddedC.watch.id) || "");
+    await wl.note({ id: lcIdC, note: "other account note" }, lcOwner);
+    const lcList = await wl.list({ country: "FR", q: "csv note",
+      account: "USR-OWNER", sort: "new" }, lcOwner, lcSources);
+    const lcCsv = wl.csv(lcList.watches);
+    const lcLines = lcCsv.split("\n").filter(function (one) { return one.length > 0; });
+    const lcOtherList = await wl.list({ account: "USR-OTHER", sort: "path" },
+      lcOwner, lcSources);
+    ok("the watch list keeps every filter together over the module and its CSV carries only the filtered row with its note and the header",
+      lcAddedA.ok === true && lcAddedB.ok === true && lcAddedC.ok === true &&
+      lcOwner.id === "USR-OWNER" && lcOther.id === "USR-OTHER" &&
+      lcList.ok === true && lcList.count === 1 &&
+      lcList.country === "FR" && lcList.q === "csv note" &&
+      lcList.account === "USR-OWNER" && lcList.sort === "new" &&
+      lcList.watches[0] && lcList.watches[0].country === "FR" &&
+      lcList.watches[0].path === "import" &&
+      lcList.watches[0].note === "watch list csv note" &&
+      lcCsv.charCodeAt(0) === 0xFEFF &&
+      lcCsv.indexOf("\uFEFFcountry,path,note") === 0 &&
+      lcLines.length === 2 &&
+      lcLines[1] === "FR,import,watch list csv note" &&
+      lcCsv.indexOf("AE,export") === -1 &&
+      lcCsv.indexOf("DE,import") === -1 &&
+      lcOtherList.ok === true && lcOtherList.count === 1 &&
+      lcOtherList.watches[0] && lcOtherList.watches[0].country === "DE" &&
+      lcOtherList.account === "USR-OTHER" && lcOtherList.sort === "path",
+      JSON.stringify([lcList.count, lcCsv.slice(0, 120),
+        lcOtherList.count]).slice(0, 240));
+    wl.forget();
+  } catch (err) {
+    ok("the watch list CSV rules failed at " + stage + " (" + err.message + ")",
+      false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
