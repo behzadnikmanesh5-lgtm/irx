@@ -13835,7 +13835,7 @@ ok("the audit trail can be read, and only read",
     ok("the search of the watch list is at most sixty characters, matches the note and the country and path, and the page keeps it beside the country filter",
       wlMod.indexOf("const q = lower(body.q, 61);") > 0 &&
       wlMod.indexOf("the search of the watch list is at most 60 characters") > 0 &&
-      wlMod.indexOf(".toLowerCase().indexOf(q) >= 0") > 0 &&
+      wlMod.indexOf(".toLowerCase().indexOf(f.q) >= 0") > 0 &&
       wlMod.indexOf("q: q, sort: sort") > 0 &&
       wlIndex.indexOf('url.searchParams.get("q")') > 0 &&
       wlIndex.indexOf('q: String(url.searchParams.get("q") || "").trim()') > 0 &&

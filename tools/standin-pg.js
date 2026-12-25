@@ -182,22 +182,33 @@ function open(file, options) {
       return out([{ m: most }]);
     }
 
-    match = /^select \* from (\w+)(?: order by (\w+)( desc)?)?(?: limit (\d+))?$/i.exec(text);
+    match = /^select \* from (\w+)(?: order by (\w+)( desc)?(?:,\s*(\w+)( desc)?)?)?(?: limit (\d+))?$/i.exec(text);
     if (match) {
       const table = match[1];
       const orderCol = match[2] || "";
       const desc = Boolean(match[3]);
-      const limit = match[4] ? Number(match[4]) : null;
+      const tieCol = match[4] || "";
+      const tieDesc = Boolean(match[5]);
+      const limit = match[6] ? Number(match[6]) : null;
       let rows = rowsOf(table).slice();
       if (orderCol) {
+        const compare = function (left, right, column, descending) {
+          const one = left[column];
+          const two = right[column];
+          let result;
+          if (typeof one === "number" && typeof two === "number") {
+            result = one - two;
+          } else {
+            const first = String(one === null || one === undefined ? "" : one);
+            const second = String(two === null || two === undefined ? "" : two);
+            result = first < second ? -1 : (first > second ? 1 : 0);
+          }
+          return descending ? -result : result;
+        };
         rows.sort(function (left, right) {
-          const one = left[orderCol];
-          const two = right[orderCol];
-          if (typeof one === "number" && typeof two === "number") return one - two;
-          return String(one === null || one === undefined ? "" : one) <
-            String(two === null || two === undefined ? "" : two) ? -1 : 1;
+          const primary = compare(left, right, orderCol, desc);
+          return primary || (tieCol ? compare(left, right, tieCol, tieDesc) : 0);
         });
-        if (desc) rows.reverse();
       }
       if (limit !== null) rows = rows.slice(0, limit);
       return out(rows.map(copy));

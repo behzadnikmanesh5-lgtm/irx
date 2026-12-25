@@ -19,6 +19,7 @@ const OWNER = { email: "owner@example.com", password: "stage-b-pg-owner-pass-9" 
 const PASS = "stage-b-pg-account-9";
 const failures = [];
 let passed = 0;
+let stageBStep = "startup";
 
 function ok(name, condition, detail) {
   if (condition) {
@@ -2814,6 +2815,7 @@ async function main() {
        rows outside the window, their cards/reviews and other accounts' rows.
        An update inside the window changes only that row, an allowed message
        delete removes only its own row, and its restore brings it back ---- */
+    stageBStep = "P1 cap fixture: prerequisite RFQ and suppliers";
     const capAt = Date.now() + 3600000;
     const capTrashAt = capAt - 3600000 - 130000;
     await pool.query(
@@ -2823,6 +2825,7 @@ async function main() {
       "insert into suppliers (id, name) " +
       "select 'CAP-SUP-' || lpad(g::text, 3, '0'), 'Cap Supplier ' || g " +
       "from generate_series(1, 410) g on conflict (id) do nothing");
+    stageBStep = "P1 cap fixture: messages and contacts";
     await pool.query(
       "insert into messages (id, dir, at_ms, fa, en, buyer, read) " +
       "select 'CAP-MSG-' || lpad(g::text, 3, '0'), 'in', $1, 'cap', 'cap', '', false " +
@@ -2834,13 +2837,14 @@ async function main() {
     await pool.query(
       "insert into meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
       ["irx:contactcard:CAP-CNT-001", JSON.stringify({ note: "older capped contact card" })]);
+    stageBStep = "P1 cap fixture: supplier intake and trash";
     await pool.query(
       "insert into suppliers_intake (id, code, product, country, at_ms) " +
       "select 'CAP-INT-' || lpad(g::text, 3, '0'), 'CAP-INT-CODE-' || g, 'Pistachio kernels', 'IR', $1 " +
       "from generate_series(1, 510) g", [capAt]);
     await pool.query(
       "insert into trash (id, kind, at_ms, body) " +
-      "select 'CAP-TR-' || lpad(g::text, 3, '0'), 'message', $1 + g * 1000, '{}' " +
+      "select 'CAP-TR-' || lpad(g::text, 3, '0'), 'message', $1::bigint + g::bigint * 1000, '{}' " +
       "from generate_series(1, 130) g", [capTrashAt]);
     await pool.query(
       "insert into requests (id, code, product, status, note, updated_ms) " +
@@ -2849,6 +2853,7 @@ async function main() {
     await pool.query(
       "update requests set owner_id = case id when 'CAP-REQ-501' then $1 else $2 end " +
       "where id in ('CAP-REQ-501', 'CAP-REQ-502')", [b.id, c.id]);
+    stageBStep = "P1 cap fixture: offers and auctions";
     await pool.query(
       "insert into offers (id, offer_no, request_id, side, price, currency, qty, status, version, updated_ms) " +
       "select 'CAP-OFF-' || lpad(g::text, 3, '0'), 'CAP-OFF-NO-' || g, 'CAP-REQ-001', 'supplier', 10, 'USD', '1', 'received', 1, $1 " +
@@ -2857,6 +2862,7 @@ async function main() {
       "insert into auctions (id, code, rfq_id, product, qty, currency, opens_at_ms, closes_at_ms, updated_ms) " +
       "select 'CAP-AUC-' || lpad(g::text, 3, '0'), 'CAP-AUC-CODE-' || g, 'CAP-RFQ-001', 'Pistachio kernels', 1, 'USD', 1, 2, $1 " +
       "from generate_series(1, 210) g", [capAt]);
+    stageBStep = "P1 cap fixture: participants and bids";
     await pool.query(
       "insert into auction_participants (id, auction_id, supplier_id, status, invited_at_ms, updated_ms) " +
       "select 'CAP-PART-' || lpad(g::text, 3, '0'), " +
@@ -2877,6 +2883,7 @@ async function main() {
     await pool.query(
       "insert into meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
       ["irx:msgreview:CAP-MSG-001", JSON.stringify({ held: true, flags: { email: true } })]);
+    stageBStep = "P1 cap fixture: review metadata and row counts";
     const capTables = [["messages", "CAP-MSG-"], ["contacts", "CAP-CNT-"],
       ["suppliers_intake", "CAP-INT-"], ["trash", "CAP-TR-"],
       ["requests", "CAP-REQ-"], ["offers", "CAP-OFF-"],
@@ -2906,6 +2913,7 @@ async function main() {
       capBefore.auctions === 210 && capBefore.auction_participants === 2010 &&
       capBefore.auction_bids === 1010,
       JSON.stringify(capBefore));
+    stageBStep = "P1 cap fixture: restart and account isolation";
     const capPort = 8138;
     capServer = await startServer(capPort, URL_);
     ok("the server restarts to read the capped windows from Postgres",
@@ -2930,6 +2938,7 @@ async function main() {
       capRequestsC.status === 200 && capRequestIdsC.indexOf("CAP-REQ-502") >= 0 &&
       capRequestIdsC.indexOf("CAP-REQ-501") === -1,
       JSON.stringify([capRequestsC.status, capRequestIdsC.slice(0, 5)]));
+    stageBStep = "P1 capped write and full-row retention check";
     const capTotalsBefore = await capTotals();
     const capWrite = await ask(capPort, "/api/action", { method: "POST",
       headers: headers(capOwner.cookie),
@@ -2968,6 +2977,7 @@ async function main() {
       capOld.capCaseB && capOld.capCaseB.owner_id === b.id &&
       capOld.capCaseC && capOld.capCaseC.owner_id === c.id,
       JSON.stringify([capBefore, capAfter, capTotalsBefore, capTotalsAfter, capOld]).slice(0, 320));
+    stageBStep = "P1 authorized message deletion and recovery";
     const capDel = await ask(capPort, "/api/action", { method: "POST",
       headers: headers(capOwner.cookie),
       body: JSON.stringify({ type: "message-delete", id: "CAP-MSG-090",
@@ -2989,6 +2999,7 @@ async function main() {
       Boolean(capOldStill) && Boolean(capTrash.id) &&
       capBack.status === 200 && Boolean(capBackRow) && Number(capAfterBack.n) === 90,
       JSON.stringify([capDel.status, capAfterDel, capDelRow, capBack.status, capAfterBack]).slice(0, 200));
+    stageBStep = "P1 contact edit without loss of capped rows";
     const capEdit = await ask(capPort, "/api/action", { method: "POST",
       headers: headers(capOwner.cookie),
       body: JSON.stringify({ type: "contact-edit", id: "CAP-CNT-510",
@@ -3056,7 +3067,8 @@ async function main() {
       failedProvider.status !== 200 && providersAfter === providersBefore,
       failedProvider.status + " / " + providersBefore + " to " + providersAfter);
   } catch (err) {
-    ok("the Stage B Postgres test completes", false, (err && err.stack) || err);
+    ok("the Stage B Postgres test completes", false,
+      stageBStep + ": " + ((err && err.stack) || err));
   } finally {
     await stopServer(server);
     await stopServer(server2);
