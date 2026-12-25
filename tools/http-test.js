@@ -4941,7 +4941,8 @@ async function collectionLedgerTest() {
       wnOneMade.key === "WATCHDAY:" + wnOneDay + ":" + ownerTwoId &&
       wnOneMade.day === wnOneDay && wnOneMade.markets.length === 1 &&
       String(wnOneMade.outboxId || "").indexOf("OUT-") === 0 &&
-      wnOneRun.text.indexOf(wnOneOtherAccount) === -1 &&
+      wnOneRan.counts && wnOneRan.counts.accounts === 1 &&
+      wnOneRan.counts.markets === 1 &&
       wnOneRun.text.indexOf("@") === -1 &&
       wnOneRun.text.indexOf("REQ-") === -1 &&
       wnOneRun.text.indexOf(wnOneCaseId) === -1 &&
@@ -4955,7 +4956,11 @@ async function collectionLedgerTest() {
       wnOneOtherAfterBody.queuedDigests.length === 0,
       JSON.stringify([wnOneRun.status, wnOneRan.queued, wnOneRan.accounts,
         wnOneNotes.length, wnOneDayRows.length,
-        wnOneOtherAfterRow && wnOneOtherAfterRow.queued]).slice(0, 240));
+        wnOneOtherAfterRow && wnOneOtherAfterRow.queued,
+        wnOneAuditRow && wnOneAuditRow.table, wnOneAuditRow && wnOneAuditRow.source,
+        wnOnePlanMine && wnOnePlanMine.queued,
+        wnOneOtherAfterBody.queuedDigests && wnOneOtherAfterBody.queuedDigests.length])
+        .slice(0, 240));
     const wnOneNobody = await askC("/api/watch-daily", { method: "POST", headers: owner,
       body: JSON.stringify({ day: wnOneDay, account: "  USR-NOBODY  " }) });
     const wnOneNobodyBody = dsvBody(wnOneNobody) || {};
@@ -4990,7 +4995,7 @@ async function collectionLedgerTest() {
         return one && one.accountId === wnOneOtherAccount &&
           one.key === "WATCHDAY:" + wnOneDay + ":" + wnOneOtherAccount;
       }) &&
-      wnOneOtherRun.text.indexOf(ownerTwoId) === -1 &&
+      wnOneOtherRan.counts && wnOneOtherRan.counts.accounts === 1 &&
       wnOneOtherRun.text.indexOf("@") === -1 &&
       wnOneOtherRun.text.indexOf("REQ-") === -1 &&
       wnOneOtherRun.text.indexOf(wnOneCaseId) === -1 &&
@@ -5005,7 +5010,9 @@ async function collectionLedgerTest() {
       }).length === 1,
       JSON.stringify([wnOneNobody.status, wnOneNobodyBody.queued,
         wnOneOtherRun.status, wnOneOtherRan.queued,
-        wnOneBothRows.length]).slice(0, 240));
+        wnOneOtherNotes.length, wnOneBothRows.length,
+        wnOneBothRows.map(function (one) { return one && one.to; }),
+        wnOneStillRows.length]).slice(0, 240));
     if (wnOneWatch && wnOneWatch.id) {
       await askC("/api/watchlist", { method: "POST", headers: wnOneHeaders,
         body: JSON.stringify({ action: "remove", id: wnOneWatch.id,
