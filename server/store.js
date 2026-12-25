@@ -2341,7 +2341,7 @@ async function watchSummaryRead(input) {
    reading, one outbox row on the internal channel for that account with the
    list of that week's markets and the reason of each, once for each account
    in each ISO week; the rows wait in the outbox for the relay and nothing is
-   sent. ---- */
+   sent. The reading takes the day and an optional account filter. ---- */
 async function watchDigestSources() {
   const source = await watchSources();
   source.watches = await watchlist.every();
@@ -2356,7 +2356,7 @@ async function watchDigestRead(input) {
       error: "the weekly watch digest is the company's own reading of its records" };
   }
   const source = await watchDigestSources();
-  const out = watchdigest.read({ day: body.day }, {
+  const out = watchdigest.read({ day: body.day, account: body.account }, {
     watches: source.watches, parties: source.parties, requests: source.requests,
     listings: source.listings, markets: source.markets, outbox: outboxRows()
   }, who);

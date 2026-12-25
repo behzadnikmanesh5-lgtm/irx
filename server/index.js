@@ -3231,11 +3231,11 @@ async function handler(req, res) {
      reading, one outbox row on the internal channel for that account, once in
      each ISO week, with the list of that week's markets and the reason of
      each and no contact or case id in the words. GET reads what the week
-     would queue and what is already queued (or, with format=csv, the queued
-     WATCHWEEK rows as a CSV file with the header week,account,country,path,
-     reasons,queuedAt); POST queues the new rows; only a role that reads every
-     row reaches it, and nothing is sent: the row waits in the outbox for the
-     relay. ---- */
+     would queue and what is already queued — narrowed by `account` when one
+     is named — or, with format=csv, the queued WATCHWEEK rows as a CSV file
+     with the header week,account,country,path,reasons,queuedAt; POST queues
+     the new rows; only a role that reads every row reaches it, and nothing
+     is sent: the row waits in the outbox for the relay. ---- */
   if (pathname === "/api/watch-digest") {
     if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3256,6 +3256,7 @@ async function handler(req, res) {
       try {
         const listed = await store.watchDigestRead({
           day: String(url.searchParams.get("day") || "").trim(),
+          account: String(url.searchParams.get("account") || "").trim(),
           who: wdWho });
         if (wdFormat === "json" || !listed.ok) {
           sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);

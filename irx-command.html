@@ -1389,6 +1389,7 @@
     wlDigestMarkets: "Markets and reasons", wlDigestQueued: "Queued at",
     wlDigestNone: "No weekly digest is queued yet.",
     wlDigestCsv: "Download the digest CSV",
+    wlDigestAccountFilter: "Account filter (USR-…)",
     wlDailyTitle: "Daily watch digests",
     wlDailyHint: "The daily digests queued in the outbox for each account: the day, the account, that day's watched markets with the reason of each and the time queued — with no contact and no case id. Nothing is sent: the row waits in the outbox for the relay.",
     wlDailyLoad: "Read daily digests",
@@ -1589,6 +1590,7 @@
     wlDigestMarkets: "بازارها و دلیل هر کدام", wlDigestQueued: "زمان صف‌شدن",
     wlDigestNone: "هنوز هیچ خلاصهٔ هفتگی در صف نیست.",
     wlDigestCsv: "دریافت CSV خلاصه‌ها",
+    wlDigestAccountFilter: "صافی حساب (USR-…)",
     wlDailyTitle: "خلاصه‌های روزانهٔ دیده‌بان",
     wlDailyHint: "خلاصه‌های روزانهٔ صف‌شده در صندوق خروجی برای هر حساب: روز، حساب، بازارهای زیر نظر همان روز با دلیل هر کدام و زمان صف‌شدن — بی‌تماس و بی‌شناسهٔ پرونده. چیزی ارسال نمی‌شود: ردیف در صندوق خروجی برای رله می‌ماند.",
     wlDailyLoad: "خواندن خلاصه‌های روزانه",
@@ -7884,6 +7886,20 @@
     catch (err) { return "—"; }
   }
 
+  /* The weekly digest as the panel asks for it: GET /api/watch-digest with the
+     account the field holds (only when one is typed) and the same filter on
+     the CSV file. The server decides the account and the day; the page shows
+     the rows it answered. */
+  function wdAccountQuery(first) {
+    var account = ledgerValue("wdAccountIn");
+    if (!account) return "";
+    return (first || "?") + "account=" + encodeURIComponent(account);
+  }
+
+  function wdDigestUrl() {
+    return "/api/watch-digest" + wdAccountQuery("?");
+  }
+
   /* The weekly digests queued in the outbox: week, account, that week's
      markets with the reason of each and the time queued — what GET
      /api/watch-digest answered; the page prints it and decides no rule. */
@@ -8141,12 +8157,14 @@
       "<button class='btn' type='button' data-wlcsv='1'>" +
       esc(t("wlListCsv")) + "</button></div></form>" +
       "<div id='wlOut'>" + wlOut() + "</div>" +
-      "<div class='head'><h2>" + esc(t("wlDigestTitle")) +
-      "</h2>" + roomLoadButton("wd-load", "wlDigestLoad") +
-      "<button class='btn' type='button' data-wdcsv='1'>" +
-      esc(t("wlDigestCsv")) + "</button></div>" +
+      "<div class='head'><h2>" + esc(t("wlDigestTitle")) + "</h2></div>" +
       "<p class='mut'>" + esc(t("wlDigestHint")) + "</p>" +
       roomNote("watchDigest") +
+      "<form id='wdFilterForm' class='calcgrid'>" +
+      roomField("wdAccountIn", "wlDigestAccountFilter", " placeholder='USR-…'") +
+      "<div class='actions'>" + roomLoadButton("wd-load", "wlDigestLoad") +
+      "<button class='btn' type='button' data-wdcsv='1'>" +
+      esc(t("wlDigestCsv")) + "</button></div></form>" +
       "<div id='wlDigestOut'>" + wlDigestOut() + "</div>" +
       "<div class='head'><h2>" + esc(t("wlDailyTitle")) + "</h2></div>" +
       "<p class='mut'>" + esc(t("wlDailyHint")) + "</p>" +
@@ -8567,7 +8585,7 @@
     if (act === "dsv-load") { roomLoad("discoverySaves", "/api/discovery-saves"); return; }
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
-    if (act === "wd-load") { roomLoad("watchDigest", "/api/watch-digest"); return; }
+    if (act === "wd-load") { roomLoad("watchDigest", wdDigestUrl()); return; }
     if (act === "wn-load") { roomLoad("watchDaily", wnDailyUrl()); return; }
     if (act === "wn-queue") {
       roomSend("watchDaily", "/api/watch-daily",
@@ -10238,7 +10256,7 @@
     if (target.hasAttribute("data-wdcsv")) {
       /* The digest CSV is the queued WATCHWEEK rows from the same reading,
          read from the server with format=csv; the server keeps the rule. */
-      fetch("/api/watch-digest?format=csv", { headers: { "x-irx-csrf": "1" } })
+      fetch("/api/watch-digest?format=csv" + wdAccountQuery("&"), { headers: { "x-irx-csrf": "1" } })
         .then(function (res) {
           if (!res.ok) return res.json().then(function (data) {
             throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));

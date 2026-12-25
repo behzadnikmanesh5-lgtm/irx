@@ -14973,7 +14973,7 @@ ok("the audit trail can be read, and only read",
     ok("the digest panel of the command page shows the weekly digests list with a read button that asks the server, the route and store keep records:all, and POST is unchanged",
       wqMod.indexOf("function queuedDigestOf(") > 0 &&
       wqMod.indexOf("function marketsFromBody(") > 0 &&
-      wqMod.indexOf("queuedDigests: queuedDigestsOf(queuedRows)") > 0 &&
+      wqMod.indexOf("queuedDigests: queuedDigestsOf(queuedRows, account)") > 0 &&
       wqStore.indexOf("watchdigest.read(") > 0 &&
       wqStore.indexOf("outboxRows()") > 0 &&
       wqIndex.indexOf('pathname === "/api/watch-digest"') > 0 &&
@@ -14988,7 +14988,7 @@ ok("the audit trail can be read, and only read",
       (wqPage.match(/wlDigestTitle:/g) || []).length === 2 &&
       (wqPage.match(/wlDigestLoad:/g) || []).length === 2 &&
       (wqPage.match(/wlDigestNone:/g) || []).length === 2,
-      JSON.stringify([wqMod.indexOf("queuedDigestsOf(queuedRows)"),
+      JSON.stringify([wqMod.indexOf("queuedDigestsOf(queuedRows, account)"),
         wqPage.indexOf("id='wlDigestOut'"),
         wqIndex.indexOf('store.watchDigestRead(')]).slice(0, 200));
   } catch (err) {
@@ -16799,6 +16799,126 @@ ok("the audit trail can be read, and only read",
         dqNobody.queuedDigests.length]).slice(0, 240));
   } catch (err) {
     ok("the daily digest queue account filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
+/* ---- round 123: the weekly digest account filter — GET /api/watch-digest
+   takes an optional account filter (trimmed to at most eighty characters):
+   only that account's plan rows and queued WATCHWEEK rows come back, in the
+   reading and in the CSV alike; an account with no row answers an empty 200,
+   and the watch panel's weekly digest section has the account field beside its
+   read and CSV buttons and both send it ---- */
+(async function () {
+  let stage = "the weekly digest account filter";
+  try {
+    const wf = require("../server/watchdigest.js");
+    const wfFs = require("fs");
+    const wfPath = require("path");
+    const wfRead = function (name) {
+      return wfFs.readFileSync(wfPath.join(__dirname, "..", name), "utf8");
+    };
+    const wfMod = wfRead("server/watchdigest.js");
+    const wfStore = wfRead("server/store.js");
+    const wfIndex = wfRead("server/index.js");
+    const wfPage = wfRead("irx-command.html");
+    ok("the weekly digest account filter is kept by the module, the store and the route, and the watch panel has the account field beside the weekly digest buttons in both cultures",
+      wfMod.indexOf("const account = text(body.account, 80);") > 0 &&
+      wfMod.indexOf("queuedDigestsOf(queuedRows, account)") > 0 &&
+      wfMod.indexOf("const matched = account ? out.filter(function (one) {") > 0 &&
+      wfMod.indexOf("week: week, account: account,") > 0 &&
+      wfStore.indexOf("watchdigest.read({ day: body.day, account: body.account }") > 0 &&
+      wfIndex.indexOf('account: String(url.searchParams.get("account") || "").trim(),') > 0 &&
+      wfPage.indexOf('roomField("wdAccountIn", "wlDigestAccountFilter"') > 0 &&
+      wfPage.indexOf("function wdAccountQuery(first)") > 0 &&
+      wfPage.indexOf("function wdDigestUrl()") > 0 &&
+      wfPage.indexOf('roomLoad("watchDigest", wdDigestUrl())') > 0 &&
+      wfPage.indexOf('/api/watch-digest?format=csv" + wdAccountQuery("&")') > 0 &&
+      (wfPage.match(/wlDigestAccountFilter:/g) || []).length === 2 &&
+      wfPage.indexOf("صافی حساب (USR-…)") > 0,
+      JSON.stringify([wfMod.indexOf("text(body.account, 80)"),
+        wfStore.indexOf("account: body.account"),
+        wfPage.indexOf('roomField("wdAccountIn"')]).slice(0, 200));
+
+    stage = "the weekly account rules";
+    const wfOwner = { role: "owner", id: "USR-OWNER" };
+    const wfWatches = [
+      { id: "WCH-F1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-F2", country: "DE", path: "import", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } },
+      { id: "WCH-F3", country: "OM", path: "export", by: "USR-B",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }
+    ];
+    const wfRequests = [
+      { id: "REQ-F1", status: "received", product: "Pistachio kernels", qty: 5,
+        destCountry: "DE", path: "export", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-F2", status: "received", product: "Pistachio kernels", qty: 4,
+        destCountry: "DE", path: "import", createdAt: 5000, updatedAt: 5000 },
+      { id: "REQ-F3", status: "received", product: "Pistachio kernels", qty: 2,
+        destCountry: "OM", path: "export", createdAt: 5000, updatedAt: 5000 }
+    ];
+    const wfBase = { parties: [], listings: [], markets: [],
+      requests: wfRequests, watches: wfWatches };
+    const wfPlan = wf.read({ day: "2026-04-10" }, wfBase, wfOwner);
+    const wfRowA = (wfPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-A";
+    })[0] || null;
+    const wfRowB = (wfPlan.rows || []).filter(function (one) {
+      return one && one.accountId === "USR-B";
+    })[0] || null;
+    const wfOutbox = [
+      { id: "OUT-F1", at: 5000, channel: "internal", to: "USR-A",
+        idempotencyKey: "WATCHWEEK:2026-W15:USR-A", status: "queued",
+        body: wfRowA ? wf.outboxOf(wfRowA, 5000).body : "" },
+      { id: "OUT-F2", at: 7000, channel: "internal", to: "USR-B",
+        idempotencyKey: "WATCHWEEK:2026-W15:USR-B", status: "queued",
+        body: wfRowB ? wf.outboxOf(wfRowB, 7000).body : "" }
+    ];
+    const wfAll = wf.read({ day: "2026-04-10" },
+      Object.assign({}, wfBase, { outbox: wfOutbox }), wfOwner);
+    const wfAcc = wf.read({ day: "2026-04-10", account: "  USR-A  " },
+      Object.assign({}, wfBase, { outbox: wfOutbox }), wfOwner);
+    const wfNobody = wf.read({ day: "2026-04-10", account: "  USR-NOBODY  " },
+      Object.assign({}, wfBase, { outbox: wfOutbox }), wfOwner);
+    const wfLong = wf.read({ day: "2026-04-10",
+      account: "  " + "W".repeat(90) + "  " },
+      Object.assign({}, wfBase, { outbox: wfOutbox }), wfOwner);
+    const wfCsv = wf.csv(wfAcc);
+    const wfCsvLines = wfCsv.split("\n").filter(function (one) { return one.length > 0; });
+    const wfText = JSON.stringify(wfAcc);
+    ok("the weekly reading for one account returns only that account's plan rows and queued WATCHWEEK rows with its counts and CSV, leaves another account in its own read and answers an unknown account with an empty 200",
+      wfAll.ok === true && wfAll.rows.length === 2 &&
+      wfAll.queuedDigests.length === 2 && wfAll.account === "" &&
+      wfAcc.ok === true && wfAcc.account === "USR-A" &&
+      wfAcc.week === "2026-W15" &&
+      wfAcc.accounts === 1 && wfAcc.markets === 2 &&
+      wfAcc.rows.length === 1 && wfAcc.rows[0].accountId === "USR-A" &&
+      wfAcc.rows[0].key === "WATCHWEEK:2026-W15:USR-A" &&
+      wfAcc.rows[0].markets.length === 2 &&
+      wfAcc.counts.accounts === 1 && wfAcc.counts.markets === 2 &&
+      wfAcc.queuedDigests.length === 1 &&
+      wfAcc.queuedDigests[0].accountId === "USR-A" &&
+      wfAcc.queuedDigests[0].key === "WATCHWEEK:2026-W15:USR-A" &&
+      wfNobody.ok === true && wfNobody.account === "USR-NOBODY" &&
+      wfNobody.rows.length === 0 && wfNobody.accounts === 0 &&
+      wfNobody.markets === 0 && wfNobody.queuedDigests.length === 0 &&
+      wfNobody.counts.accounts === 0 && wfNobody.counts.markets === 0 &&
+      wfLong.ok === true && wfLong.account.length === 80 &&
+      wfLong.rows.length === 0 &&
+      wfCsv.charCodeAt(0) === 0xFEFF &&
+      wfCsv.indexOf("\uFEFFweek,account,country,path,reasons,queuedAt") === 0 &&
+      wfCsvLines.length === 3 &&
+      wfCsvLines[1].indexOf("2026-W15,USR-A,DE,export,") === 0 &&
+      wfCsvLines[2].indexOf("2026-W15,USR-A,DE,import,") === 0 &&
+      wfCsv.indexOf("USR-B") === -1 && wfText.indexOf("USR-B") === -1 &&
+      wfText.indexOf("@") === -1 && wfText.indexOf("REQ-") === -1 &&
+      wfCsv.indexOf("@") === -1 && wfCsv.indexOf("REQ-") === -1,
+      JSON.stringify([wfAcc.rows.length, wfAcc.queuedDigests.length,
+        wfNobody.rows.length, wfCsvLines.length,
+        wfLong.account.length]).slice(0, 240));
+  } catch (err) {
+    ok("the weekly digest account filter rules failed at " + stage + " (" +
       err.message + ")", false);
   }
 })();

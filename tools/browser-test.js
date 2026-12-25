@@ -3119,6 +3119,153 @@ async function roomsScenario(page, viewport) {
     wlDigestCsvFile.hasAt === false && wlDigestCsvFile.hasReq === false &&
     wlDigestCsvFile.hasCase === false,
     JSON.stringify([wlDigestCsvButton, wlDigestCsvFile]).slice(0, 240));
+  /* the weekly digest account filter on the panel: the weekly section has an
+     account field beside its read and CSV buttons; reading asks GET
+     /api/watch-digest with the account and shows that account's row; another
+     account with no row shows the empty list; the CSV button asks the same
+     account filter with format=csv and downloads the file; the field is then
+     cleared and the panel reads again with no error or overflow. */
+  const wlDigestFilterShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wdFilterForm');" +
+    "var a=document.getElementById('wdAccountIn');" +
+    "var load=document.querySelector(\"[data-room-act='wd-load']\");" +
+    "var csv=document.querySelector(\"[data-wdcsv]\");" +
+    "return {input:Boolean(a&&form&&form.contains(a))," +
+    "buttons:Boolean(load&&csv&&form&&form.contains(load)&&form.contains(csv))," +
+    "beforeLoad:Boolean(a&&load&&(a.compareDocumentPosition(load)&4)!==0)," +
+    "beforeCsv:Boolean(a&&csv&&(a.compareDocumentPosition(csv)&4)!==0)," +
+    "label:Boolean(a&&a.parentNode&&" +
+    "String(a.parentNode.textContent||'').indexOf('Account filter')>=0)," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlDigestFilterHook = await page.ev("(function(){if(!window.fetch)return false;" +
+    "window.__wdfOrigFetch=window.fetch;window.__wdfCalls=[];" +
+    "window.fetch=function(u,o){var s=String(u);var m=String((o&&o.method)||'GET').toUpperCase();" +
+    "var entry={url:s,method:m,status:0,done:false};" +
+    "if(s.indexOf('/api/watch-digest')===0){window.__wdfCalls.push(entry);}" +
+    "var p=window.__wdfOrigFetch(u,o);" +
+    "if(s.indexOf('/api/watch-digest')===0){p.then(function(r){entry.status=r.status;entry.done=true;}," +
+    "function(){entry.done=true;});}" +
+    "return p;};return true;})()");
+  if (wlDigestFilterHook && wlDigestAccount.length > 0) {
+    await page.setValue("#wdAccountIn", wlDigestAccount);
+    await page.click("[data-room-act='wd-load']");
+  }
+  const wlDigestFilterFound = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlDigestOut');var calls=window.__wdfCalls||[];" +
+    "var get=calls.filter(function(c){return c.method==='GET'&&" +
+    "String(c.url).indexOf('/api/watch-digest?account=')===0;})[0]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "out.querySelectorAll('table tbody tr').length>=1 && " +
+    "String(out.textContent||'').indexOf(" + JSON.stringify(wlDigestAccount) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlDigestFilterRead = await page.ev("(function(){var calls=(window.__wdfCalls||[]).slice();" +
+    "var get=calls.filter(function(c){return c.method==='GET'&&" +
+    "String(c.url).indexOf('/api/watch-digest?account=')===0;})[0]||null;" +
+    "var out=document.getElementById('wlDigestOut');var v=document.getElementById('view');" +
+    "var t=out?String(out.textContent||''):'';" +
+    "return {url:get?get.url:'',status:get?get.status:0," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0," +
+    "account:t.indexOf(" + JSON.stringify(wlDigestAccount) + ")>=0," +
+    "week:t.indexOf(" + JSON.stringify(wlDigestWeek) + ")>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlDigestFilterHook) {
+    await page.setValue("#wdAccountIn", "USR-NOBODY");
+    await page.click("[data-room-act='wd-load']");
+  }
+  const wlDigestFilterEmpty = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlDigestOut');var calls=window.__wdfCalls||[];" +
+    "var get=calls.filter(function(c){return c.method==='GET'&&" +
+    "String(c.url)==='/api/watch-digest?account=USR-NOBODY';})[0]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "out.querySelector('.empty')!==null;})()", 8000);
+  await wait(150);
+  if (wlDigestFilterHook && wlDigestAccount.length > 0) {
+    await page.setValue("#wdAccountIn", wlDigestAccount);
+  }
+  const wlDigestFilterCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wdcsv]\");if(!b)return false;" +
+    "window.__wdfOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wdfDownloads=[];" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wdfDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlDigestFilterCsvWait = await page.waitFor("(function(){var u=(window.__wdfCalls||[]).filter(function(c){return String(c.url).indexOf('/api/watch-digest?format=csv')===0;});" +
+    "return u.length>=1 && u[0].done===true && u[0].status===200 && " +
+    "window.__wdfDownloads && window.__wdfDownloads.length>=1;})()", 8000);
+  const wlDigestFilterCsv = await page.ev("(function(){var calls=(window.__wdfCalls||[]).slice();" +
+    "var csv=calls.filter(function(c){return String(c.url).indexOf('/api/watch-digest?format=csv')===0;})[0]||null;" +
+    "var out={url:csv?csv.url:'',status:csv?csv.status:0," +
+    "download:String((window.__wdfDownloads||[])[0]||'')};" +
+    "if(window.__wdfOrigClick)HTMLAnchorElement.prototype.click=window.__wdfOrigClick;" +
+    "return out;})()");
+  const wlDigestFilterFile = await page.ev("(async function(){var u=" +
+    JSON.stringify(wlDigestFilterCsv && wlDigestFilterCsv.url) + ";" +
+    "if(!u)return {status:0};var r=await fetch(u,{headers:{'Accept':'application/json'}});" +
+    "var t=await r.text();var lines=t.split('\\n').filter(function(x){return x.length>0;});" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "head:t.indexOf('week,account,country,path,reasons,queuedAt')===0," +
+    "lines:lines.length," +
+    "acct:lines.slice(1).every(function(x){return x.indexOf(','+" +
+    JSON.stringify(wlDigestAccount) + "+',')>=0;})," +
+    "week:lines.slice(1).some(function(x){return x.indexOf(" +
+    JSON.stringify(wlDigestWeek) + "+',')===0;})," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "hasNobody:t.indexOf('USR-NOBODY')>=0};})()");
+  if (wlDigestFilterHook) {
+    await page.setValue("#wdAccountIn", "");
+    await page.click("[data-room-act='wd-load']");
+  }
+  const wlDigestFilterCleared = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlDigestOut');var calls=window.__wdfCalls||[];" +
+    "var get=calls.filter(function(c){return c.method==='GET'&&c.url==='/api/watch-digest';})[0]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "out.querySelector('table')!==null;})()", 8000);
+  const wlDigestFilterEnd = await page.ev("(function(){" +
+    "var v=document.getElementById('view');" +
+    "var res={err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};" +
+    "if(window.__wdfOrigFetch)window.fetch=window.__wdfOrigFetch;" +
+    "return res;})()");
+  ok(label + ": the watch panel's weekly digest account field sits beside the read and CSV buttons, the read and CSV send the typed account, an unknown account shows the empty list, the CSV file carries only that account's rows with the header and the field then clears and the panel reads again with no error or overflow",
+    wlDigestFilterShape && wlDigestFilterShape.input === true &&
+    wlDigestFilterShape.buttons === true &&
+    wlDigestFilterShape.beforeLoad === true &&
+    wlDigestFilterShape.beforeCsv === true &&
+    wlDigestFilterShape.label === true && wlDigestFilterShape.err === "" &&
+    wlDigestFilterShape.width <= wlDigestFilterShape.inner + 1 &&
+    wlDigestFilterHook === true && wlDigestFilterFound === true &&
+    wlDigestFilterRead && wlDigestFilterRead.status === 200 &&
+    wlDigestFilterRead.err === "" && wlDigestFilterRead.rows >= 1 &&
+    wlDigestFilterRead.account === true && wlDigestFilterRead.week === true &&
+    wlDigestFilterRead.hasAt === false && wlDigestFilterRead.hasReq === false &&
+    wlDigestFilterRead.width <= wlDigestFilterRead.inner + 1 &&
+    wlDigestFilterRead.url === "/api/watch-digest?account=" +
+      encodeURIComponent(wlDigestAccount) &&
+    wlDigestFilterEmpty === true &&
+    wlDigestFilterCsvClick === true && wlDigestFilterCsvWait === true &&
+    wlDigestFilterCsv && wlDigestFilterCsv.status === 200 &&
+    wlDigestFilterCsv.url === "/api/watch-digest?format=csv&account=" +
+      encodeURIComponent(wlDigestAccount) &&
+    wlDigestFilterCsv.download === "irx-watch-digest.csv" &&
+    wlDigestFilterFile && wlDigestFilterFile.status === 200 &&
+    wlDigestFilterFile.type.indexOf("text/csv") === 0 &&
+    wlDigestFilterFile.head === true &&
+    wlDigestFilterFile.lines >= 2 &&
+    Number(wlDigestFilterFile.rows) === wlDigestFilterFile.lines - 1 &&
+    wlDigestFilterFile.acct === true && wlDigestFilterFile.week === true &&
+    wlDigestFilterFile.hasAt === false && wlDigestFilterFile.hasReq === false &&
+    wlDigestFilterFile.hasNobody === false &&
+    wlDigestFilterCleared === true && wlDigestFilterEnd &&
+    wlDigestFilterEnd.err === "" &&
+    wlDigestFilterEnd.width <= wlDigestFilterEnd.inner + 1,
+    JSON.stringify([wlDigestFilterShape, wlDigestFilterRead,
+      wlDigestFilterCsv, wlDigestFilterFile]).slice(0, 240));
   /* the daily digests of the watch list: the watch panel has the read and
      queue buttons; a watched market with a new case is in the day's plan; the
      read button asks GET /api/watch-daily and shows the list; the queue

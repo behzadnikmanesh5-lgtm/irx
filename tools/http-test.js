@@ -5027,6 +5027,176 @@ async function collectionLedgerTest() {
           reason: "the daily queue account check is done" }) });
     }
 
+    /* ---- the weekly digest GET filtered by account over HTTP: two accounts
+       with a fresh watched market in a fresh week; the pass queues both
+       WATCHWEEK rows; GET with the account trimmed returns only that account's
+       plan rows and queued digests, an unknown account answers an empty 200,
+       the CSV keeps the same filter and the answer carries no contact or case
+       id ---- */
+    const wdFDay = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+    const wdFWeek = wdRules.weekOf(wdFDay);
+    const wdFHeaders = Object.assign({}, ownerTwoHeaders,
+      { "x-forwarded-for": "198.51.100.74" });
+    let wdFWatch = null;
+    let wdFMarket = wnOneFree[4] || wnOneFree[0] || null;
+    for (let wdFI = 4; wdFI < wnOneFree.length && wdFI < 8; wdFI += 1) {
+      const wdFAdd = await askC("/api/watchlist", { method: "POST",
+        headers: wdFHeaders,
+        body: JSON.stringify({ action: "add", country: wnOneFree[wdFI].country,
+          path: wnOneFree[wdFI].path }) });
+      const wdFAddBody = dsvBody(wdFAdd) || {};
+      if (wdFAdd.status === 200 && wdFAddBody.watch) {
+        wdFWatch = wdFAddBody.watch;
+        wdFMarket = wnOneFree[wdFI];
+        break;
+      }
+    }
+    const wdFList = await askC("/api/watchlist", { headers: { cookie: cookie } });
+    const wdFListBody = dsvBody(wdFList) || {};
+    let wdFOther = (wdFListBody.watches || []).filter(function (one) {
+      return one && one.by !== ownerTwoId;
+    })[0] || null;
+    let wdFOtherAddedId = "";
+    if (!wdFOther) {
+      for (let wdFJ = 8; wdFJ < wnOneFree.length && wdFJ < 12; wdFJ += 1) {
+        const wdFOtherAdd = await askC("/api/watchlist", { method: "POST",
+          headers: owner,
+          body: JSON.stringify({ action: "add", country: wnOneFree[wdFJ].country,
+            path: wnOneFree[wdFJ].path }) });
+        const wdFOtherBody = dsvBody(wdFOtherAdd) || {};
+        if (wdFOtherAdd.status === 200 && wdFOtherBody.watch) {
+          wdFOther = wdFOtherBody.watch;
+          wdFOtherAddedId = String(wdFOtherBody.watch.id || "");
+          break;
+        }
+      }
+    }
+    const wdFOtherAccount = String((wdFOther && wdFOther.by) || "owner");
+    const wdFOtherCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: wdFOther && wdFOther.path,
+        destCountry: wdFOther && wdFOther.country }) });
+    const wdFCase = await askC("/api/requests", { method: "POST", headers: owner,
+      body: JSON.stringify({ product: "Pistachio kernels", qty: 1, unit: "t",
+        path: wdFMarket && wdFMarket.path,
+        destCountry: wdFMarket && wdFMarket.country }) });
+    let wdFCaseId = "";
+    try { wdFCaseId = String(JSON.parse(wdFCase.text).id || ""); } catch (err) {}
+    const wdFRun = await askC("/api/watch-digest", { method: "POST", headers: owner,
+      body: JSON.stringify({ day: wdFDay }) });
+    const wdFRan = dsvBody(wdFRun) || {};
+    const wdFNotes = Array.isArray(wdFRan.notifications) ? wdFRan.notifications : [];
+    const wdFGetMine = await askC("/api/watch-digest?day=" + wdFDay +
+      "&account=" + encodeURIComponent("  " + ownerTwoId + "  "),
+      { headers: { cookie: cookie } });
+    const wdFGetMineBody = dsvBody(wdFGetMine) || {};
+    const wdFGetOther = await askC("/api/watch-digest?day=" + wdFDay +
+      "&account=" + encodeURIComponent(wdFOtherAccount),
+      { headers: { cookie: cookie } });
+    const wdFGetOtherBody = dsvBody(wdFGetOther) || {};
+    const wdFEmpty = await askC("/api/watch-digest?day=" + wdFDay +
+      "&account=USR-NOBODY", { headers: { cookie: cookie } });
+    const wdFEmptyBody = dsvBody(wdFEmpty) || {};
+    const wdFOtherQueued = (wdFGetOtherBody.queuedDigests || []).filter(function (one) {
+      return one && one.accountId === wdFOtherAccount &&
+        one.week === wdFWeek;
+    })[0] || null;
+    ok("the weekly digest GET filtered by account returns only that account's plan rows and queued WATCHWEEK rows, leaves the other account's rows to its own filter and answers an unknown account with an empty 200 and no contact or case id",
+      wdFWatch && wdFWatch.id && wdFWatch.by === ownerTwoId &&
+      wdFMarket && wdFOther && wdFCase.status === 200 &&
+      wdFOtherCase.status === 200 && wdFCaseId.length > 0 &&
+      wdFOtherAccount.length > 0 && wdFOtherAccount !== ownerTwoId &&
+      wdFRun.status === 200 && wdFRan.ok === true &&
+      wdFRan.week === wdFWeek && wdFRan.queued >= 2 &&
+      wdFNotes.some(function (one) {
+        return one && one.accountId === ownerTwoId &&
+          one.key === "WATCHWEEK:" + wdFWeek + ":" + ownerTwoId;
+      }) &&
+      wdFNotes.some(function (one) {
+        return one && one.accountId === wdFOtherAccount;
+      }) &&
+      wdFGetMine.status === 200 && wdFGetMineBody.ok === true &&
+      wdFGetMineBody.account === ownerTwoId && wdFGetMineBody.week === wdFWeek &&
+      wdFGetMineBody.accounts === 1 && wdFGetMineBody.markets >= 1 &&
+      Array.isArray(wdFGetMineBody.rows) && wdFGetMineBody.rows.length === 1 &&
+      wdFGetMineBody.rows[0].accountId === ownerTwoId &&
+      wdFGetMineBody.rows[0].key === "WATCHWEEK:" + wdFWeek + ":" + ownerTwoId &&
+      wdFGetMineBody.rows[0].queued === true &&
+      Array.isArray(wdFGetMineBody.queuedDigests) &&
+      wdFGetMineBody.queuedDigests.length === 1 &&
+      wdFGetMineBody.queuedDigests[0].accountId === ownerTwoId &&
+      wdFGetMineBody.queuedDigests[0].key === "WATCHWEEK:" + wdFWeek + ":" + ownerTwoId &&
+      wdFGetMineBody.counts && wdFGetMineBody.counts.accounts === 1 &&
+      wdFGetMineBody.counts.markets >= 1 &&
+      wdFGetMine.text.indexOf("@") === -1 &&
+      wdFGetMine.text.indexOf("REQ-") === -1 &&
+      wdFGetMine.text.indexOf(wdFCaseId) === -1 &&
+      wdFGetOther.status === 200 && wdFGetOtherBody.ok === true &&
+      wdFGetOtherBody.account === wdFOtherAccount &&
+      wdFGetOtherBody.accounts === 1 &&
+      Array.isArray(wdFGetOtherBody.rows) && wdFGetOtherBody.rows.length === 1 &&
+      wdFGetOtherBody.rows[0].accountId === wdFOtherAccount &&
+      Array.isArray(wdFGetOtherBody.queuedDigests) &&
+      wdFGetOtherBody.queuedDigests.every(function (one) {
+        return one && one.accountId === wdFOtherAccount;
+      }) &&
+      Boolean(wdFOtherQueued) && wdFOtherQueued.week === wdFWeek &&
+      wdFEmpty.status === 200 && wdFEmptyBody.ok === true &&
+      wdFEmptyBody.account === "USR-NOBODY" && wdFEmptyBody.week === wdFWeek &&
+      Array.isArray(wdFEmptyBody.rows) && wdFEmptyBody.rows.length === 0 &&
+      Array.isArray(wdFEmptyBody.queuedDigests) &&
+      wdFEmptyBody.queuedDigests.length === 0 &&
+      wdFEmptyBody.accounts === 0 && wdFEmptyBody.markets === 0 &&
+      wdFEmptyBody.counts && wdFEmptyBody.counts.accounts === 0 &&
+      wdFEmptyBody.counts.markets === 0,
+      JSON.stringify([wdFRun.status, wdFRan.queued, wdFNotes.length,
+        wdFGetMineBody.rows && wdFGetMineBody.rows.length,
+        wdFGetMineBody.queuedDigests && wdFGetMineBody.queuedDigests.length,
+        wdFGetOtherBody.rows && wdFGetOtherBody.rows.length,
+        wdFEmptyBody.rows && wdFEmptyBody.rows.length]).slice(0, 240));
+    const wdFCsv = await askC("/api/watch-digest?format=csv&day=" + wdFDay +
+      "&account=" + encodeURIComponent(ownerTwoId),
+      { headers: { cookie: cookie } });
+    const wdFCsvLines = wdFCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wdFCsvEmpty = await askC("/api/watch-digest?format=csv&day=" + wdFDay +
+      "&account=USR-NOBODY", { headers: { cookie: cookie } });
+    const wdFCsvEmptyLines = wdFCsvEmpty.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    ok("the weekly digest CSV applies the account filter: it carries the header and only that account's queued rows with the filtered row count, an unknown account is the header alone, and no contact or case id",
+      wdFCsv.status === 200 &&
+      String(wdFCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wdFCsv.headers.get("content-disposition") || "").indexOf("irx-watch-digest.csv") >= 0 &&
+      wdFCsvLines.length >= 2 &&
+      String(wdFCsv.headers.get("x-irx-rows") || "") === String(wdFCsvLines.length - 1) &&
+      wdFCsv.text.indexOf("week,account,country,path,reasons,queuedAt") === 0 &&
+      wdFCsvLines.slice(1).every(function (line) {
+        return line.indexOf(wdFWeek + "," + ownerTwoId + ",") === 0;
+      }) &&
+      wdFCsv.text.indexOf("," + wdFOtherAccount + ",") === -1 &&
+      wdFCsv.text.indexOf("@") === -1 && wdFCsv.text.indexOf("REQ-") === -1 &&
+      wdFCsv.text.indexOf(wdFCaseId) === -1 &&
+      wdFCsvEmpty.status === 200 &&
+      String(wdFCsvEmpty.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      wdFCsvEmpty.text.indexOf("week,account,country,path,reasons,queuedAt") === 0 &&
+      wdFCsvEmptyLines.length === 1 &&
+      String(wdFCsvEmpty.headers.get("x-irx-rows") || "") === "0",
+      JSON.stringify([wdFCsv.status, wdFCsv.headers.get("x-irx-rows"),
+        wdFCsvLines.length, wdFCsvEmpty.status,
+        wdFCsvEmpty.headers.get("x-irx-rows")]).slice(0, 240));
+    if (wdFWatch && wdFWatch.id) {
+      await askC("/api/watchlist", { method: "POST", headers: wdFHeaders,
+        body: JSON.stringify({ action: "remove", id: wdFWatch.id,
+          reason: "the weekly digest account check is done" }) });
+    }
+    if (wdFOtherAddedId) {
+      await askC("/api/watchlist", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "remove", id: wdFOtherAddedId,
+          reason: "the weekly digest account check is done" }) });
+    }
+
     const twinList = await askC("/api/tickets", { headers: { cookie: twinCookie } });
     ok("two accounts with the same name read their own tickets apart",
       twinLogin.status === 200 && twinList.status === 200 &&
