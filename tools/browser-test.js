@@ -3266,6 +3266,212 @@ async function roomsScenario(page, viewport) {
     wlDigestFilterEnd.width <= wlDigestFilterEnd.inner + 1,
     JSON.stringify([wlDigestFilterShape, wlDigestFilterRead,
       wlDigestFilterCsv, wlDigestFilterFile]).slice(0, 240));
+  /* the periodic watch summary on the watch panel: the section has from and
+     to day fields and the read and CSV buttons; reading asks
+     GET /api/watch-summary with the range and shows the rows of country,
+     path, new cases, new quantity, gap and written reasons with the totals,
+     or the empty line when no market is on the list; the CSV button asks the
+     same range with format=csv and downloads the file named after the range;
+     a reversed range shows the server's line; the market is taken off and the
+     panel reads again with no error or overflow. */
+  const wlSumCountry = viewport.name === "phone" ? "CO" : "PE";
+  const wlSumDay = new Date().toISOString().slice(0, 10);
+  const wlSumNext = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const wlSumReady = await page.waitFor(
+    "document.querySelector(\"[data-room-act='ws-load']\") !== null && " +
+    "document.querySelector(\"[data-wscsv]\") !== null && " +
+    "document.getElementById('wsFromIn') !== null && " +
+    "document.getElementById('wsToIn') !== null && " +
+    "document.getElementById('wlSummaryOut') !== null", 8000);
+  const wlSumStart = await page.ev("(async function(){var r=await fetch('/api/watchlist'," +
+    "{headers:{'Accept':'application/json'}});var d=await r.json();" +
+    "var rows=(d&&d.watches)||[];" +
+    "for(var i=0;i<rows.length;i++){if(!rows[i]||!rows[i].id)continue;" +
+    "await fetch('/api/watchlist',{method:'POST',headers:{'content-type':'application/json'," +
+    "'x-irx-csrf':'1'},body:JSON.stringify({action:'remove',id:rows[i].id," +
+    "reason:'the summary panel check starts empty'})});}" +
+    "var r2=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d2=await r2.json();return {status:r2.status,count:Number((d2&&d2.count)||0)};})()");
+  const wlSumShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wsFilterForm');" +
+    "var f=document.getElementById('wsFromIn');var t=document.getElementById('wsToIn');" +
+    "var load=document.querySelector(\"[data-room-act='ws-load']\");" +
+    "var csv=document.querySelector(\"[data-wscsv]\");" +
+    "return {inputs:Boolean(f&&t&&form&&form.contains(f)&&form.contains(t))," +
+    "buttons:Boolean(load&&csv&&form&&form.contains(load)&&form.contains(csv))," +
+    "afterFrom:Boolean(f&&t&&(f.compareDocumentPosition(t)&4)!==0)," +
+    "beforeLoad:Boolean(t&&load&&(t.compareDocumentPosition(load)&4)!==0)," +
+    "labels:Boolean(f&&t&&f.parentNode&&t.parentNode&&" +
+    "String(f.parentNode.textContent||'').indexOf('From day')>=0&&" +
+    "String(t.parentNode.textContent||'').indexOf('To day')>=0)," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSumHook = await page.ev("(function(){if(!window.fetch)return false;" +
+    "window.__wsmOrigFetch=window.fetch;window.__wsmCalls=[];" +
+    "window.fetch=function(u,o){var s=String(u);var m=String((o&&o.method)||'GET').toUpperCase();" +
+    "var entry={url:s,method:m,status:0,done:false};" +
+    "if(s.indexOf('/api/watch-summary')===0){window.__wsmCalls.push(entry);}" +
+    "var p=window.__wsmOrigFetch(u,o);" +
+    "if(s.indexOf('/api/watch-summary')===0){p.then(function(r){entry.status=r.status;entry.done=true;}," +
+    "function(){entry.done=true;});}" +
+    "return p;};return true;})()");
+  const wlSumRangeUrl = "/api/watch-summary?from=" + wlSumDay + "&to=" + wlSumDay;
+  if (wlSumHook) {
+    await page.setValue("#wsFromIn", wlSumDay);
+    await page.setValue("#wsToIn", wlSumDay);
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlSumEmpty = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');var calls=window.__wsmCalls||[];" +
+    "var hits=calls.filter(function(c){return c.method==='GET'&&String(c.url)===" +
+    JSON.stringify(wlSumRangeUrl) + ";});" +
+    "var get=hits[hits.length-1]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "out.querySelector('.empty')!==null;})()", 8000);
+  await wait(150);
+  const wlSumSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlSumCountry) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'import'})});" +
+    "var ad=await a.json();var id=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var q=await fetch('/api/requests',{method:'POST',headers:h," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:1,path:'import',destCountry:c})});" +
+    "var qd=await q.json();var caseId=String((qd&&qd.id)||'');" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),id:id,caseId:caseId," +
+    "caseStatus:q.status};})()");
+  if (wlSumHook) await page.click("[data-room-act='ws-load']");
+  const wlSumShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');var calls=window.__wsmCalls||[];" +
+    "var hits=calls.filter(function(c){return c.method==='GET'&&String(c.url)===" +
+    JSON.stringify(wlSumRangeUrl) + ";});" +
+    "var get=hits[hits.length-1]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "hits.length>=2 && get!==null && get.done===true && get.status===200 && " +
+    "out.querySelector('.empty')===null && " +
+    "String(out.textContent||'').indexOf(" + JSON.stringify(wlSumCountry) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlSumRead = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');" +
+    "var t=out?String(out.textContent||''):'';" +
+    "var heads=out?Array.prototype.map.call(out.querySelectorAll('table thead th')," +
+    "function(x){return String(x.textContent||'');}).join('|'):'';" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:out?out.querySelectorAll('table tbody tr').length:0,heads:heads," +
+    "country:t.indexOf(" + JSON.stringify(wlSumCountry) + ")>=0," +
+    "cases:heads.indexOf('New cases')>=0&&heads.indexOf('New quantity')>=0," +
+    "gap:heads.indexOf('Gap now')>=0,reasons:heads.indexOf('Written reasons')>=0&&" +
+    "t.indexOf('in this market in the range')>=0," +
+    "totals:t.indexOf('Totals')>=0&&t.indexOf('New cases 1')>=0&&" +
+    "t.indexOf('New quantity 1')>=0&&t.indexOf('Markets 1')>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlSumCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wscsv]\");if(!b)return false;" +
+    "window.__wsmOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wsmDownloads=[];" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wsmDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlSumCsvWait = await page.waitFor("(function(){var u=(window.__wsmCalls||[]).filter(function(c){return String(c.url)===" +
+    JSON.stringify("/api/watch-summary?from=" + wlSumDay + "&to=" + wlSumDay + "&format=csv") +
+    ";});return u.length>=1 && u[0].done===true && u[0].status===200 && " +
+    "window.__wsmDownloads && window.__wsmDownloads.length>=1;})()", 8000);
+  const wlSumCsv = await page.ev("(function(){var calls=(window.__wsmCalls||[]).slice();" +
+    "var csv=calls.filter(function(c){return String(c.url).indexOf('/api/watch-summary?')===0&&" +
+    "String(c.url).indexOf('format=csv')>=0;})[0]||null;" +
+    "var out={url:csv?csv.url:'',status:csv?csv.status:0," +
+    "download:String((window.__wsmDownloads||[])[0]||'')};" +
+    "if(window.__wsmOrigClick)HTMLAnchorElement.prototype.click=window.__wsmOrigClick;" +
+    "return out;})()");
+  const wlSumCsvFile = await page.ev("(async function(){var u=" +
+    JSON.stringify(wlSumCsv && wlSumCsv.url) + ";" +
+    "if(!u)return {status:0};var r=await fetch(u,{headers:{'Accept':'application/json'}});" +
+    "var t=await r.text();var lines=t.split('\\n').filter(function(x){return x.length>0;});" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "head:t.indexOf('country,path,newCases,newQty,gap,missing')===0," +
+    "lines:lines.length," +
+    "row:t.indexOf(" + JSON.stringify(wlSumCountry + ",import,1,1,") + ")>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "hasCase:" + JSON.stringify(String((wlSumSetup && wlSumSetup.caseId) || "")) + ".length>0&&" +
+    "t.indexOf(" + JSON.stringify(String((wlSumSetup && wlSumSetup.caseId) || "")) + ")>=0};})()");
+  const wlSumErrBase = page.errors.length;
+  if (wlSumReady) {
+    await page.setValue("#wsFromIn", wlSumNext);
+    await page.setValue("#wsToIn", wlSumDay);
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlSumErr = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var e=v.querySelector('.err');" +
+    "return e!==null && String(e.textContent||'').indexOf('not before its start')>=0;})()", 8000);
+  const wlSumErrShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var e=v?v.querySelector('.err'):null;return {err:e?String(e.textContent||''):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  await wait(250);
+  page.errors.length = wlSumErrBase;
+  if (wlSumReady) {
+    await page.setValue("#wsFromIn", wlSumDay);
+    await page.setValue("#wsToIn", wlSumDay);
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlSumCleared = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');return v!==null && out!==null && " +
+    "v.querySelector('.err')===null && " +
+    "String(out.textContent||'').indexOf(" + JSON.stringify(wlSumCountry) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlSumClean = await page.ev("(async function(){var id=" +
+    JSON.stringify(String((wlSumSetup && wlSumSetup.id) || "")) + ";" +
+    "if(!id)return {status:0,count:-1};var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'remove',id:id," +
+    "reason:'the summary panel check is done'})});" +
+    "var g=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d=await g.json();return {status:r.status,count:Number((d&&d.count)||0)};})()");
+  if (wlSumReady) {
+    await page.setValue("#wsFromIn", "");
+    await page.setValue("#wsToIn", "");
+  }
+  const wlSumEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var res={err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};" +
+    "if(window.__wsmOrigFetch)window.fetch=window.__wsmOrigFetch;" +
+    "return res;})()");
+  ok(label + ": the watch panel's periodic summary section has the from and to day fields and the read and CSV buttons, reads GET /api/watch-summary with the range and shows the rows and totals or the empty line, downloads irx-watch-summary-<from>-<to>.csv with the header and row, shows the server's line for a reversed range and takes the market off with no error or overflow",
+    wlSumReady === true && wlSumStart && wlSumStart.status === 200 &&
+    wlSumStart.count === 0 && wlSumShape && wlSumShape.inputs === true &&
+    wlSumShape.buttons === true && wlSumShape.afterFrom === true &&
+    wlSumShape.beforeLoad === true && wlSumShape.labels === true &&
+    wlSumShape.err === "" && wlSumShape.width <= wlSumShape.inner + 1 &&
+    wlSumHook === true && wlSumEmpty === true &&
+    wlSumSetup && wlSumSetup.add === 200 && wlSumSetup.addOk === true &&
+    wlSumSetup.id.length > 0 && wlSumSetup.caseStatus === 200 &&
+    wlSumSetup.caseId.length > 0 && wlSumShown === true &&
+    wlSumRead && wlSumRead.err === "" && wlSumRead.rows >= 1 &&
+    wlSumRead.country === true && wlSumRead.cases === true &&
+    wlSumRead.gap === true && wlSumRead.reasons === true &&
+    wlSumRead.totals === true && wlSumRead.hasAt === false &&
+    wlSumRead.hasReq === false &&
+    wlSumRead.width <= wlSumRead.inner + 1 &&
+    wlSumCsvClick === true && wlSumCsvWait === true && wlSumCsv &&
+    wlSumCsv.status === 200 &&
+    wlSumCsv.url === "/api/watch-summary?from=" + wlSumDay + "&to=" +
+      wlSumDay + "&format=csv" &&
+    wlSumCsv.download === "irx-watch-summary-" + wlSumDay + "-" + wlSumDay + ".csv" &&
+    wlSumCsvFile && wlSumCsvFile.status === 200 &&
+    wlSumCsvFile.type.indexOf("text/csv") === 0 &&
+    wlSumCsvFile.head === true && wlSumCsvFile.lines >= 2 &&
+    Number(wlSumCsvFile.rows) === wlSumCsvFile.lines - 1 &&
+    wlSumCsvFile.row === true && wlSumCsvFile.hasAt === false &&
+    wlSumCsvFile.hasReq === false && wlSumCsvFile.hasCase === false &&
+    wlSumErr === true && wlSumErrShape &&
+    wlSumErrShape.err.indexOf("not before its start") >= 0 &&
+    wlSumErrShape.width <= wlSumErrShape.inner + 1 &&
+    wlSumCleared === true && wlSumClean && wlSumClean.status === 200 &&
+    wlSumClean.count === 0 && wlSumEndShape && wlSumEndShape.err === "" &&
+    wlSumEndShape.width <= wlSumEndShape.inner + 1,
+    JSON.stringify([wlSumShape, wlSumRead, wlSumCsv, wlSumCsvFile,
+      wlSumErrShape]).slice(0, 240));
   /* the daily digests of the watch list: the watch panel has the read and
      queue buttons; a watched market with a new case is in the day's plan; the
      read button asks GET /api/watch-daily and shows the list; the queue

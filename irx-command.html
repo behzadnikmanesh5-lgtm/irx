@@ -1390,6 +1390,18 @@
     wlDigestNone: "No weekly digest is queued yet.",
     wlDigestCsv: "Download the digest CSV",
     wlDigestAccountFilter: "Account filter (USR-…)",
+    wlSummaryTitle: "Periodic watch summary",
+    wlSummaryHint: "A reading of every watched market for a range of days: the cases of the range that ask there, their quantity, the gap now with its written reasons and the totals — with no buyer, company, account or case id.",
+    wlSummaryFrom: "From day (YYYY-MM-DD)",
+    wlSummaryTo: "To day (YYYY-MM-DD)",
+    wlSummaryLoad: "Read the summary",
+    wlSummaryCsv: "Download the summary CSV",
+    wlSummaryCountry: "Country", wlSummaryPath: "Trade path",
+    wlSummaryNewCases: "New cases", wlSummaryNewQty: "New quantity",
+    wlSummaryGap: "Gap now", wlSummaryReasons: "Written reasons",
+    wlSummaryTotals: "Totals", wlSummaryDays: "Days",
+    wlSummaryRows: "Markets", wlSummaryGaps: "Gaps",
+    wlSummaryNone: "No market is on the watch list for this range.",
     wlDailyTitle: "Daily watch digests",
     wlDailyHint: "The daily digests queued in the outbox for each account: the day, the account, that day's watched markets with the reason of each and the time queued — with no contact and no case id. Nothing is sent: the row waits in the outbox for the relay.",
     wlDailyLoad: "Read daily digests",
@@ -1591,6 +1603,18 @@
     wlDigestNone: "هنوز هیچ خلاصهٔ هفتگی در صف نیست.",
     wlDigestCsv: "دریافت CSV خلاصه‌ها",
     wlDigestAccountFilter: "صافی حساب (USR-…)",
+    wlSummaryTitle: "خلاصهٔ دوره‌ای دیده‌بان",
+    wlSummaryHint: "خوانشی از همهٔ بازارهای زیر نظر برای یک بازهٔ روز: پرونده‌های آن بازه که در هر بازار می‌پرسند، مقدارشان، شکاف کنونی با دلیل‌های نوشته و جمع‌ها — بی هیچ نام خریدار، شرکت، حساب یا شناسهٔ پرونده.",
+    wlSummaryFrom: "از روز (YYYY-MM-DD)",
+    wlSummaryTo: "تا روز (YYYY-MM-DD)",
+    wlSummaryLoad: "خواندن خلاصه",
+    wlSummaryCsv: "دریافت CSV خلاصه",
+    wlSummaryCountry: "کشور", wlSummaryPath: "مسیر تجاری",
+    wlSummaryNewCases: "پروندهٔ تازه", wlSummaryNewQty: "مقدار تازه",
+    wlSummaryGap: "شکاف کنونی", wlSummaryReasons: "دلیل‌های نوشته",
+    wlSummaryTotals: "جمع‌ها", wlSummaryDays: "روز",
+    wlSummaryRows: "بازار", wlSummaryGaps: "شکاف",
+    wlSummaryNone: "هیچ بازاری روی فهرست دیده‌بان برای این بازه نیست.",
     wlDailyTitle: "خلاصه‌های روزانهٔ دیده‌بان",
     wlDailyHint: "خلاصه‌های روزانهٔ صف‌شده در صندوق خروجی برای هر حساب: روز، حساب، بازارهای زیر نظر همان روز با دلیل هر کدام و زمان صف‌شدن — بی‌تماس و بی‌شناسهٔ پرونده. چیزی ارسال نمی‌شود: ردیف در صندوق خروجی برای رله می‌ماند.",
     wlDailyLoad: "خواندن خلاصه‌های روزانه",
@@ -7900,6 +7924,50 @@
     return "/api/watch-digest" + wdAccountQuery("?");
   }
 
+  /* The periodic watch summary as the panel asks for it: GET
+     /api/watch-summary with the from and to days the form holds, and the same
+     range as a CSV file. The server decides the range and the rows; the page
+     prints the rows and the totals it answered. */
+  function wlSummaryUrl(format) {
+    var query = "from=" + encodeURIComponent(ledgerValue("wsFromIn")) +
+      "&to=" + encodeURIComponent(ledgerValue("wsToIn"));
+    if (format === "csv") query += "&format=csv";
+    return "/api/watch-summary?" + query;
+  }
+
+  function wlSummaryGap(gap) {
+    if (!gap || !gap.side) return "—";
+    var missing = Array.isArray(gap.missing) && gap.missing.length
+      ? " (" + gap.missing.join(", ") + ")" : "";
+    return String(gap.side) + missing;
+  }
+
+  function wlSummaryOut() {
+    var d = ROOM.data.watchSummary;
+    if (!d || !d.ok) return "";
+    var rows = Array.isArray(d.rows) ? d.rows : [];
+    var totals = d.totals || {};
+    var body = rows.map(function (one) {
+      return "<tr><td><b>" + esc(String(one.country || "—")) + "</b></td><td>" +
+        esc(engPathName(one.path)) + "</td><td>" + num(one.newCases) + "</td><td>" +
+        num(one.newQty) + "</td><td>" + esc(wlSummaryGap(one.gap)) + "</td><td><small>" +
+        esc((Array.isArray(one.reasons) ? one.reasons : []).join(" · ")) + "</small></td></tr>";
+    }).join("");
+    return "<p class='mut'><b>" + esc(t("wlSummaryTotals")) + ":</b> " +
+      esc(t("wlSummaryNewCases")) + " " + num(totals.newCases) + " · " +
+      esc(t("wlSummaryNewQty")) + " " + num(totals.newQty) + " · " +
+      esc(t("wlSummaryGaps")) + " " + num(totals.gaps) + " · " +
+      esc(t("wlSummaryRows")) + " " + num(totals.rows) + " · " +
+      esc(t("wlSummaryDays")) + " " + num(d.days) + "</p>" +
+      "<div class='scroll'><table class='table'><thead><tr><th>" +
+      esc(t("wlSummaryCountry")) + "</th><th>" + esc(t("wlSummaryPath")) + "</th><th>" +
+      esc(t("wlSummaryNewCases")) + "</th><th>" + esc(t("wlSummaryNewQty")) + "</th><th>" +
+      esc(t("wlSummaryGap")) + "</th><th>" + esc(t("wlSummaryReasons")) +
+      "</th></tr></thead><tbody>" +
+      (body || "<tr><td colspan='6'><div class='empty'>" + esc(t("wlSummaryNone")) +
+        "</div></td></tr>") + "</tbody></table></div>";
+  }
+
   /* The weekly digests queued in the outbox: week, account, that week's
      markets with the reason of each and the time queued — what GET
      /api/watch-digest answered; the page prints it and decides no rule. */
@@ -8197,7 +8265,17 @@
       esc(t("wlArchiveCsv")) + "</button>" +
       "<button class='btn' type='button' data-room-act='wl-restore-filter'>" +
       esc(t("wlArchiveRestoreFilter")) + "</button></div></form>" +
-      "<div id='wlArchiveOut'>" + wlArchiveOut() + "</div></section>";
+      "<div id='wlArchiveOut'>" + wlArchiveOut() + "</div>" +
+      "<div class='head'><h2>" + esc(t("wlSummaryTitle")) + "</h2></div>" +
+      "<p class='mut'>" + esc(t("wlSummaryHint")) + "</p>" +
+      roomNote("watchSummary") +
+      "<form id='wsFilterForm' class='calcgrid'>" +
+      roomField("wsFromIn", "wlSummaryFrom", " placeholder='2026-01-01'") +
+      roomField("wsToIn", "wlSummaryTo", " placeholder='2026-01-31'") +
+      "<div class='actions'>" + roomLoadButton("ws-load", "wlSummaryLoad") +
+      "<button class='btn' type='button' data-wscsv='1'>" +
+      esc(t("wlSummaryCsv")) + "</button></div></form>" +
+      "<div id='wlSummaryOut'>" + wlSummaryOut() + "</div></section>";
   };
 
   /* The product listings and My Lists: a supplier's own list of its products
@@ -8586,6 +8664,7 @@
     if (act === "dr-load") { roomLoad("discoveryReport", "/api/discovery-report"); return; }
     if (act === "wl-load") { roomLoad("watchlist", "/api/watchlist"); return; }
     if (act === "wd-load") { roomLoad("watchDigest", wdDigestUrl()); return; }
+    if (act === "ws-load") { roomLoad("watchSummary", wlSummaryUrl("json")); return; }
     if (act === "wn-load") { roomLoad("watchDaily", wnDailyUrl()); return; }
     if (act === "wn-queue") {
       roomSend("watchDaily", "/api/watch-daily",
@@ -10023,7 +10102,7 @@
       "[data-openchat],[data-accountadd],[data-accountdel]," +
       "[data-mreply],[data-mfwd],[data-reply],[data-device-set],[data-selftest]," +
       "[data-devconnect],[data-plan],[data-audit],[data-security],[data-cyber],[data-gap]," +
-      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-drcsv],[data-wdcsv],[data-wacsv],[data-wndcsv],[data-wlcsv],[data-workspace]") : null;
+      "[data-migration],[data-readiness],[data-p1c],[data-incident],[data-surfaces],[data-allowlist],[data-tworepo],[data-validation],[data-environment],[data-auditrun],[data-envreview],[data-network],[data-serviceintel],[data-traffic],[data-statusaudit],[data-recovery],[data-ownership],[data-operational],[data-register],[data-features],[data-evidence],[data-launch],[data-postfix],[data-runresult],[data-techstatus],[data-p1final],[data-intake],[data-signcheck],[data-reportcsv],[data-drcsv],[data-wdcsv],[data-wacsv],[data-wndcsv],[data-wlcsv],[data-wscsv],[data-workspace]") : null;
     if (!target) return;
 
     if (target.hasAttribute("data-lang")) { setLang(target.getAttribute("data-lang")); return; }
@@ -10265,6 +10344,27 @@
         })
         .then(function (text) {
           download("irx-watch-digest.csv", text);
+          toast(t("saved"));
+        })
+        .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });
+      return;
+    }
+    if (target.hasAttribute("data-wscsv")) {
+      /* The summary CSV is the same range the summary form holds, read from
+         the same route with format=csv; the server keeps the range rule and
+         the file is named after the range. */
+      var wsFrom = ledgerValue("wsFromIn");
+      var wsTo = ledgerValue("wsToIn");
+      fetch(wlSummaryUrl("csv"), { headers: { "x-irx-csrf": "1" } })
+        .then(function (res) {
+          if (!res.ok) return res.json().then(function (data) {
+            throw new Error(window.IRX_ERROR ? IRX_ERROR.text(data, t("notReachable")) : ((data && data.error) || t("notReachable")));
+          });
+          return res.text();
+        })
+        .then(function (text) {
+          download("irx-watch-summary-" + (wsFrom || "range") + "-" +
+            (wsTo || "range") + ".csv", text);
           toast(t("saved"));
         })
         .catch(function (err) { toast(String((err && err.message) || t("notReachable"))); });

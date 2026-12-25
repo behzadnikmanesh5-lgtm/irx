@@ -1483,6 +1483,23 @@ async function collectionLedgerTest() {
       (await askC("/api/watch-summary?format=xml&from=" + wsDay + "&to=" + wsDay,
         { headers: { cookie: cookie } })).status === 400 &&
       (await askC("/api/watch-summary?from=" + wsDay + "&to=" + wsDay)).status === 401);
+    const wsNamedCsv = await askC("/api/watch-summary?format=csv&from=" + wsDay +
+      "&to=" + wsDay, { headers: { cookie: cookie } });
+    const wsBadOrder = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=2026-01-01", { headers: { cookie: cookie } });
+    const wsBadOrderBody = dsvBody(wsBadOrder) || {};
+    const wsBadDaysBody = dsvBody(await askC("/api/watch-summary?from=" + wsDay,
+      { headers: { cookie: cookie } })) || {};
+    ok("the summary CSV names its file after the range and an invalid range answers 400 with the server's written line",
+      wsNamedCsv.status === 200 &&
+      String(wsNamedCsv.headers.get("content-disposition") || "").indexOf(
+        "attachment; filename=irx-watch-summary-" + wsDay + "-" + wsDay + ".csv") >= 0 &&
+      wsBadOrder.status === 400 &&
+      String(wsBadOrderBody.error || "").indexOf("not before its start") >= 0 &&
+      String(wsBadDaysBody.error || "").indexOf("two days") >= 0,
+      JSON.stringify([wsNamedCsv.status,
+        wsNamedCsv.headers.get("content-disposition"),
+        wsBadOrder.status, wsBadOrderBody.error]).slice(0, 220));
     const wlReadUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "read", id: "WCH-NOPE" }) });
     const wlNoReason = await askC("/api/watchlist", { method: "POST", headers: owner,

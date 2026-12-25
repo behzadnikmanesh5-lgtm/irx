@@ -16923,6 +16923,104 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 124: the periodic watch summary on the watch panel — a section
+   with from and to days and the read and CSV buttons over
+   GET /api/watch-summary: the rows of country, path, new cases, new quantity,
+   gap now and written reasons with the totals, the same range as a CSV file
+   named irx-watch-summary-<from>-<to>.csv, the server's 400 line for an
+   invalid range and the empty state ---- */
+(async function () {
+  let stage = "the watch summary panel";
+  try {
+    const wsm = require("../server/watchsummary.js");
+    const wsmFs = require("fs");
+    const wsmPath = require("path");
+    const wsmRead = function (name) {
+      return wsmFs.readFileSync(wsmPath.join(__dirname, "..", name), "utf8");
+    };
+    const wsmPage = wsmRead("irx-command.html");
+    ok("the watch panel has the periodic summary section with from and to days, the read and CSV buttons, the rows and totals printer and the CSV named after the range",
+      wsmPage.indexOf("id='wsFilterForm'") > 0 &&
+      wsmPage.indexOf('roomField("wsFromIn", "wlSummaryFrom"') > 0 &&
+      wsmPage.indexOf('roomField("wsToIn", "wlSummaryTo"') > 0 &&
+      wsmPage.indexOf('roomLoadButton("ws-load", "wlSummaryLoad")') > 0 &&
+      wsmPage.indexOf("data-wscsv='1'") > 0 &&
+      wsmPage.indexOf("id='wlSummaryOut'") > 0 &&
+      wsmPage.indexOf('roomLoad("watchSummary", wlSummaryUrl("json"))') > 0 &&
+      wsmPage.indexOf('if (act === "ws-load")') > 0 &&
+      wsmPage.indexOf("function wlSummaryUrl(format)") > 0 &&
+      wsmPage.indexOf('if (format === "csv") query += "&format=csv";') > 0 &&
+      wsmPage.indexOf('fetch(wlSummaryUrl("csv")') > 0 &&
+      wsmPage.indexOf('download("irx-watch-summary-"') > 0 &&
+      wsmPage.indexOf("[data-wscsv]") > 0 &&
+      wsmPage.indexOf("ROOM.data.watchSummary") > 0 &&
+      wsmPage.indexOf("totals.newCases") > 0 &&
+      wsmPage.indexOf("wlSummaryGap(one.gap)") > 0 &&
+      (wsmPage.match(/wlSummaryTitle:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryHint:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryFrom:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryTo:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryLoad:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryCsv:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryNewCases:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryGap:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryReasons:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryTotals:/g) || []).length === 2 &&
+      (wsmPage.match(/wlSummaryNone:/g) || []).length === 2 &&
+      wsmPage.indexOf("خلاصهٔ دوره‌ای دیده‌بان") > 0 &&
+      wsmPage.indexOf("جمع‌ها") > 0,
+      JSON.stringify([wsmPage.indexOf("id='wsFilterForm'"),
+        wsmPage.indexOf("data-wscsv='1'"),
+        wsmPage.indexOf("wlSummaryUrl")]).slice(0, 200));
+
+    stage = "the summary rows the panel prints";
+    const wsmOwner = { role: "owner", id: "USR-OWNER" };
+    const wsmStart = Date.parse("2026-04-10T00:00:00.000Z") + 3600000;
+    const wsmSources = {
+      parties: [], listings: [], markets: [],
+      watches: [{ id: "WCH-S1", country: "DE", path: "export", by: "USR-A",
+        reading: { at: 1, cases: 0, qty: 0, gap: null } }],
+      requests: [{ id: "REQ-S1", status: "received", product: "Pistachio kernels",
+        qty: 5, destCountry: "DE", path: "export",
+        createdAt: wsmStart, updatedAt: wsmStart }]
+    };
+    const wsmReadOut = wsm.read({ from: "2026-04-10", to: "2026-04-10" },
+      wsmSources, wsmOwner);
+    const wsmEmptyOut = wsm.read({ from: "2026-04-10", to: "2026-04-10" },
+      Object.assign({}, wsmSources, { watches: [] }), wsmOwner);
+    const wsmRow = (wsmReadOut.rows || [])[0] || null;
+    const wsmBadRange = wsm.read({ from: "2026-04-11", to: "2026-04-10" },
+      wsmSources, wsmOwner);
+    const wsmBadDays = wsm.read({ from: "2026-04-10", to: "" },
+      wsmSources, wsmOwner);
+    const wsmCsv = wsm.csv(wsmReadOut);
+    ok("the summary reading fills the rows and totals the panel prints, answers an empty market list with zero totals and gives the server's 400 line for an invalid range",
+      wsmReadOut.ok === true && wsmReadOut.report === "watch-period" &&
+      wsmReadOut.rows.length === 1 && Boolean(wsmRow) &&
+      wsmRow.country === "DE" && wsmRow.path === "export" &&
+      wsmRow.newCases === 1 && wsmRow.newQty === 5 &&
+      Array.isArray(wsmRow.reasons) &&
+      wsmRow.reasons.some(function (one) {
+        return one.indexOf("1 new case asks in this market in the range") >= 0;
+      }) &&
+      wsmReadOut.totals.newCases === 1 && wsmReadOut.totals.newQty === 5 &&
+      wsmReadOut.totals.rows === 1 && wsmReadOut.days === 1 &&
+      wsmEmptyOut.ok === true && wsmEmptyOut.rows.length === 0 &&
+      wsmEmptyOut.totals.newCases === 0 && wsmEmptyOut.totals.rows === 0 &&
+      wsmCsv.indexOf("\uFEFFcountry,path,newCases,newQty,gap,missing") === 0 &&
+      wsmCsv.indexOf("\nDE,export,1,5,") >= 0 &&
+      wsmBadRange.ok === false && wsmBadRange.status === 400 &&
+      String(wsmBadRange.error || "").indexOf("not before its start") >= 0 &&
+      wsmBadDays.ok === false && wsmBadDays.status === 400 &&
+      String(wsmBadDays.error || "").indexOf("two days") >= 0,
+      JSON.stringify([wsmReadOut.totals, wsmBadRange.error,
+        wsmBadDays.error]).slice(0, 240));
+  } catch (err) {
+    ok("the watch summary panel rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);
