@@ -341,29 +341,47 @@ function view(record) {
         missing: (reading.gap.missing || []).slice() } : null } };
 }
 
+/* The gap of a reading as it is kept in the history: a side and its missing
+   sides, or null. A history row written before this rule has no gap property,
+   so it is read as unknown rather than as "no gap". */
+function historyGap(value) {
+  if (!value || typeof value !== "object" || !text(value.side, 20)) return null;
+  return { side: text(value.side, 20),
+    missing: (Array.isArray(value.missing) ? value.missing : []).map(function (one) {
+      return text(one, 40);
+    }).filter(Boolean) };
+}
+
 /* The history of one market: the previous readings that a newer reading
-   replaced, newest first and at most ten — the day, the cases and the
-   quantity of each, and no identity of any buyer or company. */
+   replaced, newest first and at most ten — the day, the cases, the quantity and
+   the gap of each, and no identity of any buyer or company. A legacy row
+   without a gap keeps no gap property, which callers read as unknown. */
 function historyOf(record) {
   const rows = record && Array.isArray(record.history) ? record.history : [];
   return rows.filter(function (one) {
     return one && typeof one === "object";
   }).map(function (one) {
     const at = Number(one.at) || 0;
-    return { at: at, day: at ? dayOf(at) : text(one.day, 10),
+    const kept = { at: at, day: at ? dayOf(at) : text(one.day, 10),
       cases: Number(one.cases) || 0, qty: Number(one.qty) || 0 };
+    if (Object.prototype.hasOwnProperty.call(one, "gap")) {
+      kept.gap = historyGap(one.gap);
+    }
+    return kept;
   }).slice(0, HISTORY);
 }
 
 /* A new reading replaces the previous one: the previous reading is put in
    front of the history (at most ten are kept), and the newest reading takes
-   its place as the previous reading. */
+   its place as the previous reading. The gap of the previous reading travels
+   with it, so a later report can compare two ranges instead of copying today's
+   gap onto both. */
 function pushHistory(record, reading) {
   const at = Number(reading && reading.at) || 0;
   const list = historyOf(record);
   if (!at) return list;
   list.unshift({ at: at, day: dayOf(at), cases: Number(reading.cases) || 0,
-    qty: Number(reading.qty) || 0 });
+    qty: Number(reading.qty) || 0, gap: historyGap(reading && reading.gap) });
   return list.slice(0, HISTORY);
 }
 
@@ -1279,40 +1297,45 @@ async function list(input, who, sources) {
       error: "the search of the watch list is at most 60 characters" };
   }
   const account = text(body.account, 80);
-  const order = orderOf(sort);
   const all = await every();
-  const rows = all.slice().sort(order);
-  let kept = rows.slice(0, KEEP).map(function (one) { return rowOf(one, sources); });
-  let count = rows.length;
-  if (gaps === "new") {
+  const selected = selectRows(all, { gaps: gaps, country: country, path: path,
+    q: q, account: account, sort: sort }, sources);
+  return { ok: true, storage: mode(), count: selected.count, gaps: gaps, country: country,
+    path: path, account: account, q: q, sort: sort, cap: capOf(all, actor.id),
+    watches: selected.watches, note: NOTE };
+}
+
+/* The filtered, ordered and bounded rows of the watch list: the filters run
+   over the whole list before the bounded response is cut, so a matching market
+   beyond the first KEEP rows is still found and the count is the count of the
+   filtered list. The final order is applied after filtering. */
+function selectRows(all, filters, sources) {
+  const f = filters && typeof filters === "object" ? filters : {};
+  const order = orderOf(f.sort);
+  const rows = (Array.isArray(all) ? all.slice() : []).sort(order);
+  let kept = rows.map(function (one) { return rowOf(one, sources); });
+  if (f.gaps === "new") {
     kept = kept.filter(function (one) { return one.gapNew === true; });
-    count = kept.length;
   }
-  if (country) {
-    kept = kept.filter(function (one) { return one.country === country; });
-    count = kept.length;
+  if (f.country) {
+    kept = kept.filter(function (one) { return one.country === f.country; });
   }
-  if (q) {
+  if (f.q) {
     kept = kept.filter(function (one) {
       return one && (text(one.note, NOTE_MAX) + " " + one.country + " " + one.path)
-        .toLowerCase().indexOf(q) >= 0;
+        .toLowerCase().indexOf(f.q) >= 0;
     });
-    count = kept.length;
   }
-  if (account) {
+  if (f.account) {
     kept = kept.filter(function (one) {
-      return one && (text(one.by, 80) || "owner") === account;
+      return one && (text(one.by, 80) || "owner") === f.account;
     });
-    count = kept.length;
   }
-  if (path) {
-    kept = kept.filter(function (one) { return one && one.path === path; });
-    count = kept.length;
+  if (f.path) {
+    kept = kept.filter(function (one) { return one && one.path === f.path; });
   }
   kept.sort(order);
-  return { ok: true, storage: mode(), count: count, gaps: gaps, country: country,
-    path: path, account: account, q: q, sort: sort, cap: capOf(all, actor.id),
-    watches: kept, note: NOTE };
+  return { count: kept.length, watches: kept.slice(0, KEEP) };
 }
 
 /* The watched markets one account holds: the markets that account put on the
@@ -1759,6 +1782,7 @@ module.exports = {
   linesOf: linesOf,
   importText: importText,
   list: list,
+  selectRows: selectRows,
   add: add,
   remove: remove,
   clear: clear,

@@ -1401,7 +1401,8 @@
     wlSummaryCsv: "Download the summary CSV",
     wlSummaryCountry: "Country", wlSummaryPath: "Trade path",
     wlSummaryNewCases: "New cases", wlSummaryNewQty: "New quantity",
-    wlSummaryGap: "Gap now", wlSummaryReasons: "Written reasons",
+    wlSummaryGap: "Gap now", wlSummaryRangeGap: "Gap of the summary range",
+    wlSummaryReasons: "Written reasons",
     wlSummaryTotals: "Totals", wlSummaryDays: "Days",
     wlSummaryRows: "Markets", wlSummaryGaps: "Gaps",
     wlSummaryNone: "No market is on the watch list for this range.",
@@ -1630,7 +1631,8 @@
     wlSummaryCsv: "دریافت CSV خلاصه",
     wlSummaryCountry: "کشور", wlSummaryPath: "مسیر تجاری",
     wlSummaryNewCases: "پروندهٔ تازه", wlSummaryNewQty: "مقدار تازه",
-    wlSummaryGap: "شکاف کنونی", wlSummaryReasons: "دلیل‌های نوشته",
+    wlSummaryGap: "شکاف کنونی", wlSummaryRangeGap: "شکاف بازهٔ اصلی",
+    wlSummaryReasons: "دلیل‌های نوشته",
     wlSummaryTotals: "جمع‌ها", wlSummaryDays: "روز",
     wlSummaryRows: "بازار", wlSummaryGaps: "شکاف",
     wlSummaryNone: "هیچ بازاری روی فهرست دیده‌بان برای این بازه نیست.",
@@ -8037,7 +8039,7 @@
         "</th><th>" + esc(t("wlSummaryCaseDiff")) + "</th><th>" +
         esc(t("wlSummaryNewQty")) + "</th><th>" + esc(t("wlSummaryCompareNewQty")) +
         "</th><th>" + esc(t("wlSummaryQtyDiff")) + "</th><th>" +
-        esc(t("wlSummaryGap")) + "</th><th>" + esc(t("wlSummaryCompareGap")) +
+        esc(t("wlSummaryRangeGap")) + "</th><th>" + esc(t("wlSummaryCompareGap")) +
         "</th><th>" + esc(t("wlSummaryChange")) + "</th></tr></thead><tbody>" +
         (cmpBody || "<tr><td colspan='11'><div class='empty'>" +
           esc(t("wlSummaryNone")) + "</div></td></tr>") + "</tbody></table></div>";

@@ -1802,7 +1802,9 @@ ok("every seeded product and channel carries an id",
 ok("a capped list is read inside its window and kept past it",
   dbText.indexOf("const WINDOW = { messages:") > 0 &&
   dbText.indexOf("never cuts at the read window") === -1 &&
-  dbText.indexOf("where \" + KEY[table] + \" <> all($1::text[])") > 0);
+  dbText.indexOf("where \" + KEY[table] + \" <> all($1::text[])") > 0 &&
+  dbText.indexOf("\" in (select \" + key + \" from \" + sqlTable + \" order by \" + on + \" desc, \" + key") > 0 &&
+  dbText.indexOf("\" desc limit \" + cap + \")\"") > 0);
 ok("writes are queued one after another",
   storeText.indexOf("queue.then(") > 0);
 
@@ -12760,6 +12762,20 @@ ok("the audit trail can be read, and only read",
       wlPage.indexOf("wlTrend(one)") > 0 &&
       wlPage.indexOf("one.history") > 0,
       JSON.stringify(wlNorm.slice(0, 2)).slice(0, 200));
+    const wlGapHist = wl.historyOf({ history: [{ at: Date.parse("2026-04-02T00:00:00.000Z"),
+      cases: 2, qty: 9, gap: { side: "buyer", missing: ["buyer"] } }] });
+    const wlLegacyHist = wl.historyOf({ history: [{ at: Date.parse("2026-04-02T00:00:00.000Z"),
+      cases: 2, qty: 9 }] });
+    const wlPushedGap = wl.pushHistory({ history: [] }, {
+      at: Date.parse("2026-04-03T00:00:00.000Z"), cases: 1, qty: 4,
+      gap: { side: "supplier", missing: ["supplier"] } });
+    ok("the history keeps the gap of every new reading and leaves a legacy row without a gap unknown",
+      wlGapHist.length === 1 && wlGapHist[0].gap &&
+      wlGapHist[0].gap.side === "buyer" && wlGapHist[0].gap.missing.indexOf("buyer") >= 0 &&
+      wlLegacyHist.length === 1 && !Object.prototype.hasOwnProperty.call(wlLegacyHist[0], "gap") &&
+      wlPushedGap.length === 1 && wlPushedGap[0].gap &&
+      wlPushedGap[0].gap.side === "supplier",
+      JSON.stringify([wlGapHist, wlLegacyHist, wlPushedGap]).slice(0, 200));
 
     stage = "the reading";
     const wlOwner = { role: "owner", id: "USR-OWNER" };
@@ -17155,7 +17171,10 @@ ok("the audit trail can be read, and only read",
       wsmcMod.indexOf('error: "the comparison names its two days: compareFrom and compareTo, each a real date YYYY-MM-DD"') > 0 &&
       wsmcMod.indexOf('error: "the end of the comparison is not before its start"') > 0 &&
       wsmcMod.indexOf('const CSV_COMPARE_HEAD = ["country", "path", "newCases", "compareNewCases",') > 0 &&
-      wsmcMod.indexOf("gapKeyOf(gap) !== gapKeyOf(cmpGap)") > 0 &&
+      wsmcMod.indexOf("gapKeyOf(primaryRange.gap) !== gapKeyOf(compareRange.gap)") > 0 &&
+      wsmcMod.indexOf("const primaryRange = rangeGap(record, from, to);") > 0 &&
+      wsmcMod.indexOf("const compareRange = rangeGap(record, compareFrom, compareTo);") > 0 &&
+      wsmcMod.indexOf("gapChanged: bothKnown ?") > 0 &&
       wsmcMod.indexOf("isNew: primaryHas && !compareHas") > 0 &&
       wsmcMod.indexOf("isReduced: compareHas &&") > 0 &&
       wsmcMod.indexOf("answer.compare = {") > 0 &&
@@ -17211,8 +17230,13 @@ ok("the audit trail can be read, and only read",
     const wsmcSources = {
       parties: [], listings: [], markets: [],
       watches: [
-        { id: "WCH-C1", country: "DE", path: "export" },
-        { id: "WCH-C2", country: "FR", path: "import" },
+        { id: "WCH-C1", country: "DE", path: "export",
+          reading: { at: wsmcAt, cases: 0, qty: 0, gap: { side: "buyer", missing: ["buyer"] } },
+          history: [{ at: wsmcCmpAt, day: "2026-04-09", cases: 0, qty: 0,
+            gap: { side: "supplier", missing: ["supplier"] } }] },
+        { id: "WCH-C2", country: "FR", path: "import",
+          reading: { at: wsmcAt, cases: 0, qty: 0, gap: null },
+          history: [{ at: wsmcCmpAt, day: "2026-04-09", cases: 0, qty: 0, gap: null }] },
         { id: "WCH-C3", country: "IT", path: "service" }
       ],
       requests: [
@@ -17271,22 +17295,31 @@ ok("the audit trail can be read, and only read",
       wsmcDE.caseDiff === 2 && wsmcDE.newQty === 11 &&
       wsmcDE.compareNewQty === 0 && wsmcDE.qtyDiff === 11 &&
       wsmcDE.isNew === true && wsmcDE.isReduced === false &&
-      wsmcDE.gapChanged === false &&
-      JSON.stringify(wsmcDE.gap) === JSON.stringify(wsmcDE.compareGap) &&
+      wsmcDE.gapChanged === true &&
+      wsmcDE.gap && wsmcDE.compareGap &&
+      wsmcDE.gap.side === "buyer" && wsmcDE.compareGap.side === "supplier" &&
+      wsmcDE.gapNow && wsmcDE.gapNow.side === "buyer" &&
+      wsmcDE.gapKnown.primary === true && wsmcDE.gapKnown.compare === true &&
       Boolean(wsmcFR) && wsmcFR.newCases === 1 && wsmcFR.compareNewCases === 3 &&
       wsmcFR.caseDiff === -2 && wsmcFR.newQty === 4 &&
       wsmcFR.compareNewQty === 12 && wsmcFR.qtyDiff === -8 &&
       wsmcFR.isNew === false && wsmcFR.isReduced === true &&
+      wsmcFR.gap === null && wsmcFR.compareGap === null &&
+      wsmcFR.gapChanged === false &&
       Boolean(wsmcIT) && wsmcIT.newCases === 1 && wsmcIT.compareNewCases === 1 &&
       wsmcIT.caseDiff === 0 && wsmcIT.qtyDiff === 0 &&
       wsmcIT.isNew === false && wsmcIT.isReduced === false &&
+      wsmcIT.gapChanged === null && wsmcIT.gapKnown.primary === false &&
+      wsmcIT.gapKnown.compare === false &&
       wsmcOut.totals.newCases === 4 && wsmcOut.totals.newQty === 20 &&
-      wsmcOut.totals.rows === 3 &&
+      wsmcOut.totals.gaps === 1 && wsmcOut.totals.rows === 3 &&
       wsmcCmp.totals.newCases === 4 && wsmcCmp.totals.newQty === 17 &&
       wsmcCmp.totals.rows === 3 &&
-      wsmcCmp.totals.gaps === wsmcOut.totals.gaps &&
+      wsmcCmp.totals.gaps === 1 &&
       wsmcCmp.delta.newCases === 0 && wsmcCmp.delta.newQty === 3 &&
-      wsmcCmp.delta.gaps === 0 && wsmcCmp.delta.rows === 0 &&
+      wsmcCmp.delta.gaps === 0 &&
+      wsmcCmp.delta.gaps === wsmcOut.totals.gaps - wsmcCmp.totals.gaps &&
+      wsmcCmp.delta.rows === 0 &&
       wsmcPlain.compare === undefined &&
       wsmcFiltered.ok === true && wsmcFiltered.country === "FR" &&
       Array.isArray(wsmcFiltered.compare.rows) &&
@@ -17302,11 +17335,12 @@ ok("the audit trail can be read, and only read",
       wsmcCmpCsv.indexOf("\uFEFFcountry,path,newCases,compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,gapChanged,isNew,isReduced") === 0 &&
       wsmcLines.length === 4 &&
       wsmcCellDE.slice(0, 8).join(",") === "DE,export,2,0,2,11,0,11" &&
-      wsmcCellDE.slice(10, 13).join(",") === "no,yes,no" &&
+      wsmcCellDE.slice(8, 10).join(",") === "buyer,supplier" &&
+      wsmcCellDE.slice(10, 13).join(",") === "yes,yes,no" &&
       wsmcCellFR.slice(0, 8).join(",") === "FR,import,1,3,'-2,4,12,'-8" &&
       wsmcCellFR.slice(10, 13).join(",") === "no,no,yes" &&
       wsmcCellIT.slice(0, 8).join(",") === "IT,service,1,1,0,5,5,0" &&
-      wsmcCellIT.slice(10, 13).join(",") === "no,no,no" &&
+      wsmcCellIT.slice(10, 13).join(",") === ",no,no" &&
       wsmcJson.indexOf("@") === -1 && wsmcJson.indexOf("REQ-") === -1 &&
       wsmcJson.indexOf("REQ-") === -1 && wsmcCmpCsv.indexOf("@") === -1 &&
       wsmcCmpCsv.indexOf("REQ-") === -1 &&
@@ -17319,10 +17353,51 @@ ok("the audit trail can be read, and only read",
       String(wsmcBadDay.error || "").indexOf("two days") >= 0,
       JSON.stringify([wsmcCmp.totals, wsmcCmp.delta, wsmcCellDE,
         wsmcCellFR, wsmcReversed.error]).slice(0, 240));
+    const wsmcMoved = { id: "REQ-MOVED", product: "Pistachio kernels", qty: 5,
+      destCountry: "DE", path: "export", createdAt: wsmcCmpAt, updatedAt: wsmcAt };
+    const wsmcOldDemand = wsmc.demandOf([wsmcMoved], "DE", "export",
+      wsmcCmpAt, Date.parse("2026-04-09T23:59:59.999Z"));
+    const wsmcNewDemand = wsmc.demandOf([wsmcMoved], "DE", "export",
+      wsmcAt, Date.parse("2026-04-10T23:59:59.999Z"));
+    const wsmcLegacyGap = wsmc.rangeGap({ history: [{ at: wsmcCmpAt, cases: 0, qty: 0 }] },
+      "2026-04-09", "2026-04-09");
+    ok("a case opened in the old range and edited later stays in the old range, and a legacy history reading without a gap is unknown rather than no gap",
+      wsmc.whenOf(wsmcMoved) === wsmcCmpAt &&
+      wsmcOldDemand.cases === 1 && wsmcOldDemand.qty === 5 &&
+      wsmcNewDemand.cases === 0 && wsmcNewDemand.qty === 0 &&
+      wsmcLegacyGap.known === false && wsmcLegacyGap.gap === null);
   } catch (err) {
     ok("the watch summary comparison rules failed at " + stage + " (" +
       err.message + ")", false);
   }
+})();
+
+/* ---- repair: the watch list filters the whole list before the 200-row
+   response is cut; a matching market outside the first window is still found
+   and counted, and older rows are never removed by a filter. ---- */
+(function () {
+  const wlSel = require("../server/watchlist.js");
+  const wlSelSrc = { parties: [], listings: [], markets: [], requests: [] };
+  const wlSelRows = [];
+  for (let i = 0; i < 200; i += 1) {
+    wlSelRows.push({ id: "W-SEL-" + String(i).padStart(3, "0"), country: "AA",
+      path: ["domestic", "export", "import", "service"][i % 4], by: "USR-A",
+      created: i + 1, updated: i + 1,
+      reading: { at: 0, cases: 0, qty: 0, gap: null }, history: [] });
+  }
+  wlSelRows.push({ id: "W-SEL-ZZ", country: "ZZ", path: "import", by: "USR-E",
+    created: 201, updated: 201,
+    reading: { at: 0, cases: 0, qty: 0, gap: null }, history: [] });
+  const wlSelAll = wlSel.selectRows(wlSelRows, {}, wlSelSrc);
+  const wlSelCountry = wlSel.selectRows(wlSelRows, { country: "ZZ" }, wlSelSrc);
+  const wlSelAccount = wlSel.selectRows(wlSelRows, { account: "USR-E" }, wlSelSrc);
+  ok("the watch list applies country, account and path filters to the whole list before the 200-row response cap, and counts the filtered rows",
+    wlSelAll.count === 201 && wlSelAll.watches.length === 200 &&
+    wlSelCountry.count === 1 && wlSelCountry.watches.length === 1 &&
+    wlSelCountry.watches[0].id === "W-SEL-ZZ" &&
+    wlSelAccount.count === 1 && wlSelAccount.watches[0].id === "W-SEL-ZZ",
+    JSON.stringify([wlSelAll.count, wlSelAll.watches.length, wlSelCountry.count,
+      wlSelAccount.count]).slice(0, 200));
 })();
 
 if (failures.length) {

@@ -107,11 +107,54 @@ STATUSES.forEach(function (status) {
 });
 
 const tested = counts["IMPLEMENTED & TESTED"];
-
-/* The only percentage this project states: a row whose own test ran and passed.
-   A green build is not that test, so a row stays IMPLEMENTED NOT TESTED until its
-   assertion is named in the review. */
 const percent = total ? Math.round((tested / total) * 1000) / 10 : 0;
+
+/* ---- the 321-row reconciliation: its summary must be the count of its own
+   rows. The previous header drifted from the rows (302/4/12/3 against
+   303/9/6/3), so the build reads the rows and compares the four summary
+   numbers with them. It also counts the rows whose evidence is documented
+   only, so a document count is never printed as an execution proof. ---- */
+const ROWS321 = path.join(__dirname, "..", "docs", "IRX-ROUND-43-RECONCILIATION-321.md");
+const DOCUMENTED_ONLY_WANTED = 161;
+const persianNumber = function (value) {
+  const digits = "۰۱۲۳۴۵۶۷۸۹";
+  const latin = String(value || "").replace(/[۰-۹]/g, function (one) { return String(digits.indexOf(one)); });
+  return /^\d+$/.test(latin) ? Number(latin) : NaN;
+};
+const rows321 = { total: 0, "کامل": 0, "جزئی": 0, "نیست": 0, "مالک": 0, documented: 0 };
+const summary321 = {};
+fs.readFileSync(ROWS321, "utf8").split(/\r?\n/).forEach(function (line) {
+  const parts = cells(line);
+  if (!parts) return;
+  if (/^\d+$/.test(parts[0] || "") && parts.length >= 4) {
+    const status = String(parts[2] || "").trim();
+    if (["کامل", "جزئی", "نیست", "مالک"].indexOf(status) === -1 &&
+        !/^کامل/.test(status)) return;
+    rows321.total += 1;
+    if (/^کامل/.test(status)) rows321["کامل"] += 1;
+    else rows321[status] += 1;
+    if (String(parts[3] || "").indexOf("فاقد شاهد اجرایی نام‌برده") >= 0) rows321.documented += 1;
+    return;
+  }
+  if (parts.length === 3 && rows321[parts[0]] !== undefined &&
+      ["کامل", "جزئی", "نیست", "مالک"].indexOf(parts[0]) !== -1) {
+    const n = persianNumber(parts[1]);
+    if (isFinite(n)) summary321[parts[0]] = n;
+  }
+});
+if (rows321.total !== 321) {
+  failures.push("the 321 table has " + rows321.total + " rows, not 321");
+}
+["کامل", "جزئی", "نیست", "مالک"].forEach(function (status) {
+  if (summary321[status] !== rows321[status]) {
+    failures.push("321 summary " + status + " says " + summary321[status] +
+      ", the rows say " + rows321[status]);
+  }
+});
+if (rows321.documented !== DOCUMENTED_ONLY_WANTED) {
+  failures.push("321 documented-only complete rows: expected " + DOCUMENTED_ONLY_WANTED +
+    ", found " + rows321.documented);
+}
 
 if (failures.length) {
   console.error("[irx] matrix count FAILED: " + failures.join(" | "));
@@ -124,3 +167,7 @@ STATUSES.forEach(function (status) {
   console.log("  " + status + ": " + counts[status]);
 });
 console.log("  rows with a named test: " + tested + "/" + total + " (" + percent + "%)");
+console.log("  321 reconciliation: " + rows321.total + " rows (" +
+  rows321["کامل"] + " complete, " + rows321["جزئی"] + " partial, " +
+  rows321["نیست"] + " not done, " + rows321["مالک"] + " owner; " +
+  rows321.documented + " complete rows documented only)");

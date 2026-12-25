@@ -1115,20 +1115,23 @@ async function main() {
 
   /* The document's short names must resolve to real trade tables on every write.
      Capture SQL without opening a database or executing a DELETE. A row outside
-     the read window is kept (D3-02): only the row the document no longer holds
-     is deleted. */
+     the read window is kept (D3-02): the prune is limited to the rows the window
+     itself can see, so an older row is never compared with the capped copy. */
   const statements = [];
   const recorder = { query: async function (sql) { statements.push(sql); } };
   await db.dropMissing(recorder, "participants", ["PART-test"]);
   await db.dropMissing(recorder, "bids", ["BID-test"]);
+  await db.dropMissing(recorder, "buyers", ["BUY-test"]);
   assert.ok(statements[0].startsWith("delete from auction_participants where id"));
   assert.ok(statements[0].includes("<> all($1::text[])"));
-  assert.ok(statements[0].indexOf("order by updated_ms") === -1,
-    "the prune never cuts at the read window");
+  assert.ok(statements[0].includes("id in (select id from auction_participants order by updated_ms desc, id desc limit 2000)"),
+    "the prune only looks inside the capped window and never deletes older rows");
   assert.ok(statements[1].startsWith("delete from auction_bids where id"));
   assert.ok(statements[1].includes("<> all($1::text[])"));
-  assert.ok(statements[1].indexOf("order by at_ms") === -1,
-    "the prune never cuts at the read window");
+  assert.ok(statements[1].includes("id in (select id from auction_bids order by at_ms desc, id desc limit 1000)"),
+    "the prune only looks inside the capped window and never deletes older rows");
+  assert.strictEqual(statements[2], "delete from buyers where id <> all($1::text[])",
+    "a list without a cap keeps the full delete of rows removed from the document");
 
   /* Session reads use a metadata stand-in: no database connection is opened. It lets
      the test rehydrate a session, simulate a second instance ending it or changing its

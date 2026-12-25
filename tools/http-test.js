@@ -1621,6 +1621,7 @@ async function collectionLedgerTest() {
       wsCmpSameBody.compare.totals.newCases === wsBody.totals.newCases &&
       wsCmpSameBody.compare.totals.newQty === wsBody.totals.newQty &&
       wsCmpSameBody.compare.totals.rows === wsBody.totals.rows &&
+      wsCmpSameBody.totals.gaps === wsCmpSameBody.compare.totals.gaps &&
       wsCmpSameBody.compare.delta.newCases === 0 &&
       wsCmpSameBody.compare.delta.newQty === 0 &&
       wsCmpSameBody.compare.delta.gaps === 0 &&
@@ -1635,13 +1636,18 @@ async function collectionLedgerTest() {
       wsCmpNewRow.compareNewCases === 0 && wsCmpNewRow.caseDiff === 3 &&
       wsCmpNewRow.newQty === 28 && wsCmpNewRow.compareNewQty === 0 &&
       wsCmpNewRow.qtyDiff === 28 && wsCmpNewRow.isNew === true &&
-      wsCmpNewRow.isReduced === false && wsCmpNewRow.gapChanged === false &&
+      wsCmpNewRow.isReduced === false && wsCmpNewRow.gapChanged === null &&
+      wsCmpNewRow.compareGap === null &&
+      wsCmpNewRow.gapKnown && wsCmpNewRow.gapKnown.primary === true &&
+      wsCmpNewRow.gapKnown.compare === false &&
       wsCmpNewBody.compare.totals.newCases === 0 &&
       wsCmpNewBody.compare.totals.newQty === 0 &&
+      wsCmpNewBody.compare.totals.gaps === 0 &&
+      wsCmpNewBody.totals.gaps === 1 &&
       wsCmpNewBody.compare.totals.rows === 2 &&
       wsCmpNewBody.compare.delta.newCases === 3 &&
       wsCmpNewBody.compare.delta.newQty === 28 &&
-      wsCmpNewBody.compare.delta.gaps === 0 &&
+      wsCmpNewBody.compare.delta.gaps === 1 &&
       wsCmpReduced.status === 200 && wsCmpReducedBody.ok === true &&
       Boolean(wsCmpReducedRow) && wsCmpReducedRow.newCases === 0 &&
       wsCmpReducedRow.compareNewCases === 3 &&
@@ -1650,6 +1656,9 @@ async function collectionLedgerTest() {
       wsCmpReducedRow.qtyDiff === -28 && wsCmpReducedRow.isNew === false &&
       wsCmpReducedRow.isReduced === true &&
       wsCmpReducedBody.compare.totals.newCases === 3 &&
+      wsCmpReducedBody.totals.gaps === 0 &&
+      wsCmpReducedBody.compare.totals.gaps === 1 &&
+      wsCmpReducedBody.compare.delta.gaps === -1 &&
       wsCmpReducedBody.compare.delta.newCases === -3 &&
       wsCmpReducedBody.compare.delta.newQty === -28 &&
       wsCmpFilter.status === 200 && wsCmpFilterBody.ok === true &&
@@ -1694,10 +1703,10 @@ async function collectionLedgerTest() {
       wsCmpCsv.text.indexOf("country,path,newCases,compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,gapChanged,isNew,isReduced") === 0 &&
       wsCmpCsvLines.length === 3 &&
       wsCmpCsvRow.slice(0, 8).join(",") === "DE,export,3,0,3,28,0,28" &&
-      wsCmpCsvRow.slice(8, 10).join(",") === "buyer,buyer" &&
-      wsCmpCsvRow.slice(10, 13).join(",") === "no,yes,no" &&
+      wsCmpCsvRow.slice(8, 10).join(",") === "buyer," &&
+      wsCmpCsvRow.slice(10, 13).join(",") === ",yes,no" &&
       wsCmpCsvRow2.slice(0, 8).join(",") === "DE,import,0,0,0,0,0,0" &&
-      wsCmpCsvRow2.slice(10, 13).join(",") === "no,no,no" &&
+      wsCmpCsvRow2.slice(10, 13).join(",") === ",no,no" &&
       wsCmpCsv.text.indexOf(caseId) === -1 &&
       wsCmpCsv.text.indexOf("@") === -1 &&
       wsCmpCsv.text.indexOf("REQ-") === -1 &&

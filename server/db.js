@@ -411,7 +411,7 @@ const HOLD = {
 
 /* The trade core tables, written and pruned only where the migration has made
    them. A list is capped like the others: the page is shown the newest rows, and
-   the delete looks at the same window, so a row nobody could see is kept. */
+   the delete looks at the same window, so a row outside the window is kept. */
 const TRADE = { requests: { on: "updated_ms", cap: 500 },
   offers: { on: "updated_ms", cap: 500 },
   auctions: { on: "updated_ms", cap: 200 },
@@ -427,11 +427,12 @@ const WINDOW = { messages: { on: "at_ms", cap: 80 }, contacts: { on: "at_ms", ca
   participants: TRADE.participants, bids: TRADE.bids };
 
 /* The rows this change no longer holds: removed after the writes, inside the
-   same transaction, so a row still in the document keeps its id, its created_at
-   and its revision, and a row that is gone is the only one deleted. On a list
-   the document only carries the newest of, only that window is pruned: a row
-   older than every row the document holds was never shown, and it is kept
-   rather than deleted because a copy could not see it. */
+   same transaction. A row that is still in the document keeps its id, its
+   created_at and its revision, and a row that is gone is the only one deleted.
+   On a list the document only carries the newest cap rows; the database picks
+   that window with the same order as the read, and only a row missing from the
+   document inside the window is deleted. A row older than the window was never
+   shown in the document, so it is kept rather than deleted. */
 /* The two document names that are not physical PostgreSQL table names. Keep
    the document keys for HOLD and WINDOW, and use the physical names in SQL. */
 const TRADE_SQL_TABLE = { participants: "auction_participants", bids: "auction_bids" };
@@ -444,12 +445,18 @@ async function dropMissing(client, table, keys) {
     await client.query("delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[])", held);
     return;
   }
-  /* Only a row the document no longer holds is deleted: a capped list keeps the
-     rows older than its read window but inside the cap, so a write never prunes
-     a row nobody asked to remove. A list past its cap is named as truncated by
-     the read, not emptied by the next write. */
+  /* A capped list is pruned only inside its current read window: the newest
+     `cap` rows are chosen by the database with the same order the read uses,
+     and only a row missing from the document and still inside that window can
+     be removed. Rows older than the window are never touched. */
+  const key = KEY[table];
+  const on = window.on;
+  const cap = Number(window.cap) || 0;
   await client.query(
-    "delete from " + sqlTable + " where " + KEY[table] + " <> all($1::text[])", held);
+    "delete from " + sqlTable + " where " + key + " <> all($1::text[]) and " + key +
+    " in (select " + key + " from " + sqlTable + " order by " + on + " desc, " + key +
+    " desc limit " + cap + ")",
+    held);
 }
 
 /* The cost lines beside a price, as one plain object: a line that is a number is
@@ -909,7 +916,6 @@ async function write(client, doc, full, audit) {
     }
   }
 
-  const heldReviews = [];
   for (const message of doc.messages || []) {
     await client.query(
       "insert into messages (id, dir, at_ms, fa, en, buyer, read) values ($1,$2,$3,$4,$5,$6,$7)" +
@@ -939,7 +945,6 @@ async function write(client, doc, full, audit) {
     const hasReview = review.held || review.flags || review.to || review.channel ||
       review.reviewedBy || review.reviewedAt || review.reviewDecision || review.rejected;
     if (hasReview) {
-      heldReviews.push(MESSAGE_REVIEW_PREFIX + String(message.id));
       await client.query(
         "insert into meta (key, value) values ($1,$2) on conflict (key) do update set value = excluded.value",
         [MESSAGE_REVIEW_PREFIX + String(message.id), JSON.stringify(review)]
@@ -947,21 +952,18 @@ async function write(client, doc, full, audit) {
     }
     await writeOwner(client, "messages", message);
   }
-  const staleReviews = await client.query(
-    "select key, value from meta where key like $1", [MESSAGE_REVIEW_PREFIX + "%"]);
-  for (const row of (staleReviews.rows || [])) {
-    const key = String(row.key || "");
-    if (key && heldReviews.indexOf(key) === -1) {
-      await client.query("delete from meta where key = $1", [key]);
-    }
-  }
+  /* A review row goes only when its message row is really gone (or was already
+     removed by the capped prune): a message older than the read window still
+     keeps its held flags and review, instead of losing them on the next write. */
+  await client.query(
+    "delete from meta where key like ($1 || '%') and substring(key from char_length($1) + 1) " +
+    "not in (select id from messages)", [MESSAGE_REVIEW_PREFIX]);
 
   /* The address book: each name with its short title and the way to reach it.
      The whole card is kept in `meta` under `irx:contactcard:<id>` in the same
      transaction as the row, and the normalised email is written in its own
      column where migration 001 made it, so the unique index there is the one
      that refuses a second contact with the same address. */
-  const heldCards = [];
   for (const contact of (doc.contacts || []).slice(0, 500)) {
     const contactId = String(contact.id || "C-" + String(contact.name || "").slice(0, 20));
     const email = contact.email
@@ -985,7 +987,6 @@ async function write(client, doc, full, audit) {
           label: String(account.label || "").slice(0, 80), at: Number(account.at) || 0 };
       }) : []
     };
-    heldCards.push(CONTACT_CARD_PREFIX + contactId);
     if (contactEmailReady) {
       await client.query(
         "insert into contacts (id, name, title, channel, at_ms, email) values ($1,$2,$3,$4,$5,$6)" +
@@ -1021,17 +1022,11 @@ async function write(client, doc, full, audit) {
     );
     await writeOwner(client, "contacts", contact);
   }
-  /* A card whose contact has left the book goes with its row, in the same
-     transaction: a contact restored from the trash brings its own card back
-     from the record it was trashed as, and no stale card is left in `meta`. */
-  const staleCards = await client.query(
-    "select key, value from meta where key like $1", [CONTACT_CARD_PREFIX + "%"]);
-  for (const row of (staleCards.rows || [])) {
-    const key = String(row.key || "");
-    if (key && heldCards.indexOf(key) === -1) {
-      await client.query("delete from meta where key = $1", [key]);
-    }
-  }
+  /* Cards for contacts that no longer have a row are removed in this
+     transaction; a contact restored from trash writes its card with its row. */
+  await client.query(
+    "delete from meta where key like ($1 || '%') and substring(key from char_length($1) + 1) " +
+    "not in (select id from contacts)", [CONTACT_CARD_PREFIX]);
 
   /* The supplier intake: the two answers a supplier gives, its own private
      details beside them, and the status that decides whether the product may
@@ -1271,17 +1266,17 @@ async function read(pool) {
     pool.query("select * from buyers order by id"),
     pool.query("select * from suppliers order by id"),
     pool.query("select * from rfqs order by id"),
-    pool.query("select * from messages order by at_ms desc limit " + over("messages")),
+    pool.query("select * from messages order by at_ms desc, id desc limit " + over("messages")),
     pool.query("select * from deals order by id"),
     pool.query("select * from tasks order by id"),
     pool.query("select * from alerts order by id"),
     pool.query("select * from products order by ord"),
     pool.query("select * from channels order by id"),
     pool.query("select * from activity order by at_ms desc limit 201"),
-    pool.query("select * from trash order by at_ms desc limit " + over("trash")),
+    pool.query("select * from trash order by at_ms desc, id desc limit " + over("trash")),
     pool.query("select * from seq"),
-    pool.query("select * from contacts order by at_ms desc limit " + over("contacts")),
-    pool.query("select * from suppliers_intake order by at_ms desc limit " + over("suppliers_intake"))
+    pool.query("select * from contacts order by at_ms desc, id desc limit " + over("contacts")),
+    pool.query("select * from suppliers_intake order by at_ms desc, id desc limit " + over("suppliers_intake"))
   ]);
 
   const mapped = readResultSets(results);
@@ -1337,11 +1332,11 @@ async function read(pool) {
   let trade = null;
   if (tradeReady) {
     trade = await Promise.all([
-      pool.query("select * from requests order by updated_ms desc limit " + (TRADE.requests.cap + 1)),
-      pool.query("select * from offers order by updated_ms desc limit " + (TRADE.offers.cap + 1)),
-      pool.query("select * from auctions order by updated_ms desc limit " + (TRADE.auctions.cap + 1)),
-      pool.query("select * from auction_participants order by updated_ms desc limit " + (TRADE.participants.cap + 1)),
-      pool.query("select * from auction_bids order by at_ms desc limit " + (TRADE.bids.cap + 1)),
+      pool.query("select * from requests order by updated_ms desc, id desc limit " + (TRADE.requests.cap + 1)),
+      pool.query("select * from offers order by updated_ms desc, id desc limit " + (TRADE.offers.cap + 1)),
+      pool.query("select * from auctions order by updated_ms desc, id desc limit " + (TRADE.auctions.cap + 1)),
+      pool.query("select * from auction_participants order by updated_ms desc, id desc limit " + (TRADE.participants.cap + 1)),
+      pool.query("select * from auction_bids order by at_ms desc, id desc limit " + (TRADE.bids.cap + 1)),
       /* The newest of the outbox, with the status of each: the queue the owner
          reads and the relay works from. An older row is still in the table. */
       pool.query("select * from outbox order by at_ms desc limit 201")

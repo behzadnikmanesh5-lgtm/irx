@@ -268,7 +268,7 @@ function open(file, options) {
       return out([], 1);
     }
 
-    match = /^delete from (\w+) where (\w+) <> all\(\$1::text\[\]\) and (\w+) >= \(select .* limit (\d+)\) w\)$/i.exec(text);
+    match = /^delete from (\w+) where (\w+) <> all\(\$1::text\[\]\) and \w+ in \(select \w+ from \w+ order by (\w+) desc, \w+ desc limit (\d+)\)$/i.exec(text);
     if (match) {
       const table = match[1];
       const key = match[2];
@@ -277,13 +277,13 @@ function open(file, options) {
       const keep = Array.isArray(args[0]) ? args[0].map(String) : [];
       const list = rowsOf(table);
       const newest = list.slice().sort(function (left, right) {
-        return (Number(right[onCol]) || 0) - (Number(left[onCol]) || 0);
+        return ((Number(right[onCol]) || 0) - (Number(left[onCol]) || 0)) ||
+          (String(right[key]) > String(left[key]) ? 1 : (String(right[key]) < String(left[key]) ? -1 : 0));
       }).slice(0, cap);
-      const floor = newest.length ? Math.min.apply(null, newest.map(function (row) {
-        return Number(row[onCol]) || 0;
-      })) : 0;
+      const inWindow = {};
+      newest.forEach(function (row) { inWindow[String(row[key])] = true; });
       data.rows[table] = list.filter(function (row) {
-        return keep.indexOf(String(row[key])) !== -1 || (Number(row[onCol]) || 0) < floor;
+        return keep.indexOf(String(row[key])) !== -1 || !inWindow[String(row[key])];
       });
       return out([], 0);
     }
@@ -302,6 +302,21 @@ function open(file, options) {
     if (/^delete from activity$/i.test(text)) {
       data.rows.activity = [];
       return out([], null);
+    }
+    match = /^delete from meta where key like \(\$1 \|\| '%'\) and substring\(key from char_length\(\$1\) \+ 1\) not in \(select id from (\w+)\)$/i.exec(text);
+    if (match) {
+      const prefix = String(args[0] || "").replace(/%$/, "");
+      const ids = {};
+      rowsOf(match[1]).forEach(function (row) { ids[String(row.id)] = true; });
+      const kept = [];
+      let removed = 0;
+      rowsOf("meta").forEach(function (row) {
+        const key = String(row.key || "");
+        if (key.indexOf(prefix) === 0 && !ids[key.slice(prefix.length)]) { removed += 1; return; }
+        kept.push(row);
+      });
+      data.rows.meta = kept;
+      return out([], removed);
     }
     if (/^delete from meta where key = \$1$/i.test(text)) {
       const list = rowsOf("meta");

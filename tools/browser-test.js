@@ -3878,7 +3878,7 @@ async function roomsScenario(page, viewport) {
     "lines:lines.length," +
     "mine:cells[0]===" + JSON.stringify(wlCmpCountry) + "&&cells[1]==='import'&&" +
     "cells[2]==='1'&&cells[3]==='0'&&cells[4]==='1'&&cells[5]==='2'&&cells[6]==='0'&&cells[7]==='2'&&" +
-    "cells[10]==='no'&&cells[11]==='yes'&&cells[12]==='no'," +
+    "cells[10]===''&&cells[11]==='yes'&&cells[12]==='no'," +
     "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
     "hasCase:" + JSON.stringify(String((wlCmpSetup && wlCmpSetup.caseId) || "")) +
     ".length>0&&t.indexOf(" + JSON.stringify(String((wlCmpSetup && wlCmpSetup.caseId) || "")) + ")>=0};})()");

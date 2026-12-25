@@ -15,10 +15,10 @@
      before the start: a range that is not is 400;
    - only a role with `state:read` reads the summary — the same right the
      watch list asks — and no session reads nothing;
-   - a new case of the range is a case whose last date (the last change, or
-     the day it was opened when it was never changed) falls inside the range
-     and that asks in that country on that trade path — the same demand key
-     of server/watchlist.js;
+   - a new case of the range is a case whose opening date (createdAt, or its
+     own at/updatedAt for a legacy record) falls inside the range and that asks
+     in that country on that trade path — the same demand key of
+     server/watchlist.js; editing an old case does not move it into a later range;
    - the answer carries no buyer, no company, no account and no case id:
      each row is a market of the watch list — a country and a trade path —
      with the new cases, the new quantity, the gap now and the written
@@ -71,16 +71,59 @@ function dayOf(value) {
   return day;
 }
 
-/* The date a case is counted on: the last change of the case, or the day it
-   was opened when it was never changed — the same order the records use. */
+/* The date a case is counted on: the day it was opened, not the day it was
+   last edited. Editing an old case must not move it into a later range. A legacy
+   record without createdAt falls back to its own at/updatedAt. */
 function whenOf(record) {
-  const n = Number(record && (record.updatedAt || record.createdAt || record.at));
+  const n = Number(record && (record.createdAt || record.at || record.updatedAt));
   return isFinite(n) && n > 0 ? n : 0;
+}
+
+/* A gap value as a comparable object: side and missing sides, or null. */
+function gapValue(gap) {
+  if (!gap || typeof gap !== "object" || !text(gap.side, 20)) return null;
+  return { side: text(gap.side, 20),
+    missing: (Array.isArray(gap.missing) ? gap.missing : []).map(function (one) {
+      return text(one, 40);
+    }).filter(Boolean) };
+}
+
+/* The gap snapshots a watched market carries: its previous readings (when the
+   row has a gap property — a legacy row without it is unknown) and its current
+   reading. Nothing is estimated. */
+function gapSnapshots(record) {
+  const out = [];
+  const history = record && Array.isArray(record.history) ? record.history : [];
+  history.forEach(function (one) {
+    if (!one || typeof one !== "object" || !Object.prototype.hasOwnProperty.call(one, "gap")) return;
+    const at = Number(one.at) || 0;
+    const day = one.day ? dayOf(one.day) : (at ? new Date(at).toISOString().slice(0, 10) : "");
+    if (day) out.push({ at: at, day: day, gap: gapValue(one.gap) });
+  });
+  const reading = record && record.reading;
+  if (reading && typeof reading === "object" &&
+      Object.prototype.hasOwnProperty.call(reading, "gap")) {
+    const at = Number(reading.at) || 0;
+    const day = at ? new Date(at).toISOString().slice(0, 10) : "";
+    if (day) out.push({ at: at, day: day, gap: gapValue(reading.gap) });
+  }
+  return out;
+}
+
+/* The latest recorded gap of a market inside one range, or unknown. A range
+   with no reading cannot be given today's gap as its own. */
+function rangeGap(record, from, to) {
+  const found = gapSnapshots(record).filter(function (one) {
+    return one.day >= from && one.day <= to;
+  }).sort(function (left, right) { return left.at - right.at; });
+  if (!found.length) return { known: false, gap: null, at: 0, day: "" };
+  const last = found[found.length - 1];
+  return { known: true, gap: last.gap, at: last.at, day: last.day };
 }
 
 /* The cases of the range that ask in one market: the same demand key of the
    watch list — the taxonomy country and the trade path — counted only when
-   the last date of the case falls inside the range. */
+   the case was opened inside the range (its opening date, not its last edit). */
 function demandOf(requests, country, path, startMs, toMs) {
   const rows = Array.isArray(requests) ? requests : [];
   const cases = rows.filter(function (one) {
@@ -189,25 +232,31 @@ function read(input, sources, who) {
       gap: gap, reasons: reasons });
     total.newCases += demand.cases;
     total.newQty += demand.qty;
-    if (gap) total.gaps += 1;
     if (wantsCompare) {
       const cmp = demandOf(requests, country, path, compareStartMs, compareToMs);
-      const cmpGap = gap;
+      const primaryRange = rangeGap(record, from, to);
+      const compareRange = rangeGap(record, compareFrom, compareTo);
+      const bothKnown = primaryRange.known && compareRange.known;
       const primaryHas = demand.cases > 0 || demand.qty > 0;
       const compareHas = cmp.cases > 0 || cmp.qty > 0;
+      if (primaryRange.known && primaryRange.gap) total.gaps += 1;
+      if (compareRange.known && compareRange.gap) cmpTotal.gaps += 1;
       cmpOut.push({ country: country, path: path,
         newCases: demand.cases, compareNewCases: cmp.cases,
         caseDiff: demand.cases - cmp.cases,
         newQty: demand.qty, compareNewQty: cmp.qty,
         qtyDiff: demand.qty - cmp.qty,
-        gap: gap, compareGap: cmpGap,
-        gapChanged: gapKeyOf(gap) !== gapKeyOf(cmpGap),
+        gap: primaryRange.gap, compareGap: compareRange.gap,
+        gapKnown: { primary: primaryRange.known, compare: compareRange.known },
+        gapNow: gap,
+        gapChanged: bothKnown ? gapKeyOf(primaryRange.gap) !== gapKeyOf(compareRange.gap) : null,
         isNew: primaryHas && !compareHas,
         isReduced: compareHas &&
           (cmp.cases > demand.cases || cmp.qty > demand.qty) });
       cmpTotal.newCases += cmp.cases;
       cmpTotal.newQty += cmp.qty;
-      if (cmpGap) cmpTotal.gaps += 1;
+    } else if (gap) {
+      total.gaps += 1;
     }
   });
   const byMarket = function (left, right) {
@@ -225,11 +274,10 @@ function read(input, sources, who) {
     rows: kept, totals: { newCases: total.newCases, newQty: total.newQty,
       gaps: total.gaps, rows: kept.length },
     note: "a reading of the markets on the local market watch list for a range " +
-      "of days: the cases whose last date falls in the range and that ask in " +
-      "that country on that trade path, the quantity they ask for, and the " +
-      "discovery engine's gap for the market as it stands now with its written " +
-      "reasons. Each row is a country and a trade path, and no buyer, no " +
-      "company, no account and no case id is in this answer." };
+      "of days: the cases opened in the range that ask in that country on that " +
+      "trade path, the quantity they ask for, and the discovery engine's gap " +
+      "for the market as it stands now with its written reasons. Each row is a " +
+      "country and a trade path, and no buyer, no company, no account and no case id is in this answer." };
   if (wantsCompare) {
     answer.compare = { from: compareFrom, to: compareTo, days: compareDays,
       rows: keptCompare,
@@ -238,7 +286,11 @@ function read(input, sources, who) {
       delta: { newCases: total.newCases - cmpTotal.newCases,
         newQty: total.newQty - cmpTotal.newQty,
         gaps: total.gaps - cmpTotal.gaps,
-        rows: kept.length - keptCompare.length } };
+        rows: kept.length - keptCompare.length },
+      note: "each range's gap is the latest gap recorded by a reading of that " +
+        "market inside the range; when a range has no recorded reading its gap " +
+        "is unknown and gapChanged is null. The summary range may carry a gap " +
+        "only from its own readings, never today's gap copied onto another range." };
   }
   return answer;
 }
@@ -301,7 +353,8 @@ function compareRows(report) {
       String(Number(one && one.qtyDiff) || 0),
       gap ? String(gap.side || "") : "",
       cmpGap ? String(cmpGap.side || "") : "",
-      one && one.gapChanged === true ? "yes" : "no",
+      one && one.gapChanged === true ? "yes"
+        : (one && one.gapChanged === false ? "no" : ""),
       one && one.isNew === true ? "yes" : "no",
       one && one.isReduced === true ? "yes" : "no"
     ]);
@@ -317,5 +370,6 @@ function compareCsv(report) {
 
 module.exports = { REPORT: REPORT, GROUP: GROUP, CSV_HEAD: CSV_HEAD,
   CSV_COMPARE_HEAD: CSV_COMPARE_HEAD, KEEP: KEEP,
-  dayOf: dayOf, whenOf: whenOf, demandOf: demandOf, read: read, rows: rows,
+  dayOf: dayOf, whenOf: whenOf, demandOf: demandOf, gapSnapshots: gapSnapshots,
+  rangeGap: rangeGap, read: read, rows: rows,
   csv: csv, compareRows: compareRows, compareCsv: compareCsv };

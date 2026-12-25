@@ -148,6 +148,7 @@ async function main() {
   let server2 = null;
   let server3 = null;
   let raceServer = null;
+  let capServer = null;
 
   async function reset() {
     const client = new Client({ connectionString: URL_, ssl: false });
@@ -2805,6 +2806,202 @@ async function main() {
       String(legacyDb.note).indexOf("IRX_REQUEST_V1:") === 0,
       JSON.stringify(legacyAgain).slice(0, 160));
 
+    /* ---- 9c. Capped lists keep every row outside their read window: more
+       records than each of the nine caps (messages 80, contacts 500,
+       suppliers_intake 500, trash 120, requests/offers 500, auctions 200,
+       participants 2000, bids 1000), then a restart and a real write through
+       the server. Every row before the write must still be there after it:
+       rows outside the window, their cards/reviews and other accounts' rows.
+       An update inside the window changes only that row, an allowed message
+       delete removes only its own row, and its restore brings it back ---- */
+    const capAt = Date.now() + 3600000;
+    const capTrashAt = capAt - 3600000 - 130000;
+    await pool.query(
+      "insert into rfqs (id, product) values ('CAP-RFQ-001', 'Pistachio kernels')" +
+      " on conflict (id) do nothing");
+    await pool.query(
+      "insert into suppliers (id, name) " +
+      "select 'CAP-SUP-' || lpad(g::text, 3, '0'), 'Cap Supplier ' || g " +
+      "from generate_series(1, 410) g on conflict (id) do nothing");
+    await pool.query(
+      "insert into messages (id, dir, at_ms, fa, en, buyer, read) " +
+      "select 'CAP-MSG-' || lpad(g::text, 3, '0'), 'in', $1, 'cap', 'cap', '', false " +
+      "from generate_series(1, 90) g", [capAt]);
+    await pool.query(
+      "insert into contacts (id, name, title, channel, at_ms) " +
+      "select 'CAP-CNT-' || lpad(g::text, 3, '0'), 'Cap Contact ' || g, '', '', $1 " +
+      "from generate_series(1, 510) g", [capAt]);
+    await pool.query(
+      "insert into meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
+      ["irx:contactcard:CAP-CNT-001", JSON.stringify({ note: "older capped contact card" })]);
+    await pool.query(
+      "insert into suppliers_intake (id, code, product, country, at_ms) " +
+      "select 'CAP-INT-' || lpad(g::text, 3, '0'), 'CAP-INT-CODE-' || g, 'Pistachio kernels', 'IR', $1 " +
+      "from generate_series(1, 510) g", [capAt]);
+    await pool.query(
+      "insert into trash (id, kind, at_ms, body) " +
+      "select 'CAP-TR-' || lpad(g::text, 3, '0'), 'message', $1 + g * 1000, '{}' " +
+      "from generate_series(1, 130) g", [capTrashAt]);
+    await pool.query(
+      "insert into requests (id, code, product, status, note, updated_ms) " +
+      "select 'CAP-REQ-' || lpad(g::text, 3, '0'), 'CAP-CODE-' || g, 'Pistachio kernels', 'received', 'IRX_REQUEST_V1:{}', $1 " +
+      "from generate_series(1, 510) g", [capAt]);
+    await pool.query(
+      "update requests set owner_id = case id when 'CAP-REQ-501' then $1 else $2 end " +
+      "where id in ('CAP-REQ-501', 'CAP-REQ-502')", [b.id, c.id]);
+    await pool.query(
+      "insert into offers (id, offer_no, request_id, side, price, currency, qty, status, version, updated_ms) " +
+      "select 'CAP-OFF-' || lpad(g::text, 3, '0'), 'CAP-OFF-NO-' || g, 'CAP-REQ-001', 'supplier', 10, 'USD', '1', 'received', 1, $1 " +
+      "from generate_series(1, 510) g", [capAt]);
+    await pool.query(
+      "insert into auctions (id, code, rfq_id, product, qty, currency, opens_at_ms, closes_at_ms, updated_ms) " +
+      "select 'CAP-AUC-' || lpad(g::text, 3, '0'), 'CAP-AUC-CODE-' || g, 'CAP-RFQ-001', 'Pistachio kernels', 1, 'USD', 1, 2, $1 " +
+      "from generate_series(1, 210) g", [capAt]);
+    await pool.query(
+      "insert into auction_participants (id, auction_id, supplier_id, status, invited_at_ms, updated_ms) " +
+      "select 'CAP-PART-' || lpad(g::text, 3, '0'), " +
+      "case when g <= 100 then 'CAP-AUC-011' when g <= 510 then 'CAP-AUC-001' " +
+      "when g <= 910 then 'CAP-AUC-002' when g <= 1310 then 'CAP-AUC-003' " +
+      "when g <= 1710 then 'CAP-AUC-004' else 'CAP-AUC-005' end, " +
+      "'CAP-SUP-' || lpad((case when g <= 100 then g when g <= 510 then g - 100 " +
+      "when g <= 910 then g - 510 when g <= 1310 then g - 910 " +
+      "when g <= 1710 then g - 1310 else g - 1710 end)::text, 3, '0'), " +
+      "'invited', $1, $1 from generate_series(1, 2010) g", [capAt]);
+    await pool.query(
+      "insert into auction_bids (id, auction_id, supplier_id, participant_id, version, at_ms, price, currency, qty, status, updated_ms) " +
+      "select 'CAP-BID-' || lpad(g::text, 4, '0'), 'CAP-AUC-011', " +
+      "'CAP-SUP-' || lpad((1 + ((g - 1) % 100))::text, 3, '0'), " +
+      "'CAP-PART-' || lpad((1 + ((g - 1) % 100))::text, 3, '0'), " +
+      "1 + ((g - 1) / 100), $1, 10, 'USD', 1, 'received', $1 " +
+      "from generate_series(1, 1010) g", [capAt]);
+    await pool.query(
+      "insert into meta (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
+      ["irx:msgreview:CAP-MSG-001", JSON.stringify({ held: true, flags: { email: true } })]);
+    const capTables = [["messages", "CAP-MSG-"], ["contacts", "CAP-CNT-"],
+      ["suppliers_intake", "CAP-INT-"], ["trash", "CAP-TR-"],
+      ["requests", "CAP-REQ-"], ["offers", "CAP-OFF-"],
+      ["auctions", "CAP-AUC-"], ["auction_participants", "CAP-PART-"],
+      ["auction_bids", "CAP-BID-"]];
+    const capCounts = async function () {
+      const out = {};
+      for (const pair of capTables) {
+        const row = await one("select count(*)::int as n from " + pair[0] + " where id like $1", [pair[1] + "%"]);
+        out[pair[0]] = Number(row && row.n);
+      }
+      return out;
+    };
+    const capTotals = async function () {
+      const out = {};
+      for (const pair of capTables) {
+        const row = await one("select count(*)::int as n from " + pair[0]);
+        out[pair[0]] = Number(row && row.n);
+      }
+      return out;
+    };
+    const capBefore = await capCounts();
+    ok("the PostgreSQL fixture holds more rows than every capped window before the write",
+      capBefore.messages === 90 && capBefore.contacts === 510 &&
+      capBefore.suppliers_intake === 510 && capBefore.trash === 130 &&
+      capBefore.requests === 510 && capBefore.offers === 510 &&
+      capBefore.auctions === 210 && capBefore.auction_participants === 2010 &&
+      capBefore.auction_bids === 1010,
+      JSON.stringify(capBefore));
+    const capPort = 8138;
+    capServer = await startServer(capPort, URL_);
+    ok("the server restarts to read the capped windows from Postgres",
+      capServer.up === true && capServer.health.storage === "postgres" &&
+      capServer.health.trade === true, JSON.stringify(capServer.health));
+    const capOwner = await login(capPort, OWNER.email, OWNER.password);
+    ok("the owner signs in on the capped-window server", capOwner.status === 200 &&
+      Boolean(capOwner.cookie), "status " + capOwner.status);
+    const capRequestsB = await ask(capPort, "/api/requests",
+      { headers: { cookie: b.cookie } });
+    const capRequestsC = await ask(capPort, "/api/requests",
+      { headers: { cookie: c.cookie } });
+    const capRequestIdsB = ((capRequestsB.body && capRequestsB.body.requests) || [])
+      .map(function (one) { return one.id; });
+    const capRequestIdsC = ((capRequestsC.body && capRequestsC.body.requests) || [])
+      .map(function (one) { return one.id; });
+    ok("account B reads its request in the capped window and not account C's request",
+      capRequestsB.status === 200 && capRequestIdsB.indexOf("CAP-REQ-501") >= 0 &&
+      capRequestIdsB.indexOf("CAP-REQ-502") === -1,
+      JSON.stringify([capRequestsB.status, capRequestIdsB.slice(0, 5)]));
+    ok("account C reads its request in the capped window and not account B's request",
+      capRequestsC.status === 200 && capRequestIdsC.indexOf("CAP-REQ-502") >= 0 &&
+      capRequestIdsC.indexOf("CAP-REQ-501") === -1,
+      JSON.stringify([capRequestsC.status, capRequestIdsC.slice(0, 5)]));
+    const capTotalsBefore = await capTotals();
+    const capWrite = await ask(capPort, "/api/action", { method: "POST",
+      headers: headers(capOwner.cookie),
+      body: JSON.stringify({ type: "buyer-create", company: "PG Cap Window Buyer",
+        requestId: "pg-cap-window-write" }) });
+    const capAfter = await capCounts();
+    const capTotalsAfter = await capTotals();
+    const capOld = {
+      msg: await one("select id from messages where id = $1", ["CAP-MSG-001"]),
+      cnt: await one("select id from contacts where id = $1", ["CAP-CNT-001"]),
+      int: await one("select id from suppliers_intake where id = $1", ["CAP-INT-001"]),
+      tr: await one("select id from trash where id = $1", ["CAP-TR-001"]),
+      req: await one("select id from requests where id = $1", ["CAP-REQ-001"]),
+      off: await one("select id from offers where id = $1", ["CAP-OFF-001"]),
+      auc: await one("select id from auctions where id = $1", ["CAP-AUC-001"]),
+      part: await one("select id from auction_participants where id = $1", ["CAP-PART-001"]),
+      bid: await one("select id from auction_bids where id = $1", ["CAP-BID-0001"]),
+      review: await one("select value from meta where key = $1", ["irx:msgreview:CAP-MSG-001"]),
+      card: await one("select value from meta where key = $1", ["irx:contactcard:CAP-CNT-001"]),
+      caseB: await one("select owner_id from requests where id = $1", [caseBId]),
+      caseC: await one("select owner_id from requests where id = $1", [caseCId]),
+      capCaseB: await one("select owner_id from requests where id = $1", ["CAP-REQ-501"]),
+      capCaseC: await one("select owner_id from requests where id = $1", ["CAP-REQ-502"])
+    };
+    ok("a real write after the capped read keeps every previous row of every capped table and its card, its review and the other accounts' records",
+      capWrite.status === 200 &&
+      JSON.stringify(capAfter) === JSON.stringify(capBefore) &&
+      JSON.stringify(capTotalsAfter) === JSON.stringify(capTotalsBefore) &&
+      Boolean(capOld.msg) && Boolean(capOld.cnt) && Boolean(capOld.int) &&
+      Boolean(capOld.tr) && Boolean(capOld.req) && Boolean(capOld.off) &&
+      Boolean(capOld.auc) && Boolean(capOld.part) && Boolean(capOld.bid) &&
+      Boolean(capOld.review) && capOld.review.value.indexOf("email") >= 0 &&
+      Boolean(capOld.card) && capOld.card.value.indexOf("older capped contact card") >= 0 &&
+      capOld.caseB && capOld.caseB.owner_id === b.id &&
+      capOld.caseC && capOld.caseC.owner_id === c.id &&
+      capOld.capCaseB && capOld.capCaseB.owner_id === b.id &&
+      capOld.capCaseC && capOld.capCaseC.owner_id === c.id,
+      JSON.stringify([capBefore, capAfter, capTotalsBefore, capTotalsAfter, capOld]).slice(0, 320));
+    const capDel = await ask(capPort, "/api/action", { method: "POST",
+      headers: headers(capOwner.cookie),
+      body: JSON.stringify({ type: "message-delete", id: "CAP-MSG-090",
+        requestId: "pg-cap-window-delete" }) });
+    const capAfterDel = await one("select count(*)::int as n from messages where id like 'CAP-MSG-%'");
+    const capDelRow = await one("select id from messages where id = $1", ["CAP-MSG-090"]);
+    const capOldStill = await one("select id from messages where id = $1", ["CAP-MSG-001"]);
+    const capState = await ask(capPort, "/api/state", { headers: { cookie: capOwner.cookie } });
+    const capTrash = (((capState.body && capState.body.data && capState.body.data.trash) || [])
+      .filter(function (one) { return one && one.record && one.record.id === "CAP-MSG-090"; })[0]) || {};
+    const capBack = await ask(capPort, "/api/action", { method: "POST",
+      headers: headers(capOwner.cookie),
+      body: JSON.stringify({ type: "message-back", id: String(capTrash.id || ""),
+        requestId: "pg-cap-window-back" }) });
+    const capBackRow = await one("select id from messages where id = $1", ["CAP-MSG-090"]);
+    const capAfterBack = await one("select count(*)::int as n from messages where id like 'CAP-MSG-%'");
+    ok("an allowed message delete removes only its own windowed row and its restore brings it back while old rows stay",
+      capDel.status === 200 && Number(capAfterDel.n) === 89 && !capDelRow &&
+      Boolean(capOldStill) && Boolean(capTrash.id) &&
+      capBack.status === 200 && Boolean(capBackRow) && Number(capAfterBack.n) === 90,
+      JSON.stringify([capDel.status, capAfterDel, capDelRow, capBack.status, capAfterBack]).slice(0, 200));
+    const capEdit = await ask(capPort, "/api/action", { method: "POST",
+      headers: headers(capOwner.cookie),
+      body: JSON.stringify({ type: "contact-edit", id: "CAP-CNT-510",
+        name: "CAP Contact Updated", requestId: "pg-cap-window-edit" }) });
+    const capEdited = await one("select name from contacts where id = $1", ["CAP-CNT-510"]);
+    const capCntAfter = await one("select count(*)::int as n from contacts where id like 'CAP-CNT-%'");
+    ok("updating a row inside the window keeps the row changed and all older rows untouched",
+      capEdit.status === 200 && capEdited && capEdited.name === "CAP Contact Updated" &&
+      Number(capCntAfter.n) === 510,
+      JSON.stringify([capEdit.status, capEdited, capCntAfter]).slice(0, 160));
+    await stopServer(capServer);
+    capServer = null;
+
     /* ---- 10. A database without the trade tables refuses before writing ---- */
     await stopServer(server2);
     server2 = null;
@@ -2865,6 +3062,7 @@ async function main() {
     await stopServer(server2);
     await stopServer(server3);
     await stopServer(raceServer);
+    await stopServer(capServer);
     try { await pool.end(); } catch (err) {}
     try { await reset(); } catch (err) {}
   }
