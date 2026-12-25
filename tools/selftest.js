@@ -17303,7 +17303,7 @@ ok("the audit trail can be read, and only read",
       wsmcLines.length === 4 &&
       wsmcCellDE.slice(0, 8).join(",") === "DE,export,2,0,2,11,0,11" &&
       wsmcCellDE.slice(10, 13).join(",") === "no,yes,no" &&
-      wsmcCellFR.slice(0, 8).join(",") === "FR,import,1,3,-2,4,12,-8" &&
+      wsmcCellFR.slice(0, 8).join(",") === "FR,import,1,3,'-2,4,12,'-8" &&
       wsmcCellFR.slice(10, 13).join(",") === "no,no,yes" &&
       wsmcCellIT.slice(0, 8).join(",") === "IT,service,1,1,0,5,5,0" &&
       wsmcCellIT.slice(10, 13).join(",") === "no,no,no" &&
