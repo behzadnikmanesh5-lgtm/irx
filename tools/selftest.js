@@ -17021,6 +17021,113 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
+/* ---- round 125: the country and path filters on the periodic watch summary
+   — GET /api/watch-summary takes optional country (two Latin letters) and
+   path (one of domestic, export, import, service) beside from and to: only
+   the rows of those markets return, the totals and the CSV keep the same
+   filters, an invalid value is 400 with its written line, and the summary
+   section of the panel has the country field and path select beside the days
+   and its read and CSV buttons send them ---- */
+(async function () {
+  let stage = "the watch summary filters";
+  try {
+    const wsf = require("../server/watchsummary.js");
+    const wsfFs = require("fs");
+    const wsfPath = require("path");
+    const wsfRead = function (name) {
+      return wsfFs.readFileSync(wsfPath.join(__dirname, "..", name), "utf8");
+    };
+    const wsfMod = wsfRead("server/watchsummary.js");
+    const wsfStore = wsfRead("server/store.js");
+    const wsfIndex = wsfRead("server/index.js");
+    const wsfPage = wsfRead("irx-command.html");
+    ok("the watch summary accepts country and path filters in the module, the store and the route, and the panel's summary section has the country field and path select beside the days in both cultures",
+      wsfMod.indexOf('error: "the country filter is two letters: IR, DE…"') > 0 &&
+      wsfMod.indexOf('error: "the path filter is one of: " + watchlist.PATHS.join(", ")') > 0 &&
+      wsfMod.indexOf("if (wantedCountry && country !== wantedCountry) return;") > 0 &&
+      wsfMod.indexOf("if (wantedPath && path !== wantedPath) return;") > 0 &&
+      wsfMod.indexOf("country: wantedCountry, path: wantedPath,") > 0 &&
+      wsfStore.indexOf("country: body.country, path: body.path }") > 0 &&
+      wsfIndex.indexOf('country: String(url.searchParams.get("country") || "").trim(),') > 0 &&
+      wsfIndex.indexOf('path: String(url.searchParams.get("path") || "").trim(),') > 0 &&
+      wsfPage.indexOf('roomField("wsCountryIn", "wlSummaryCountryFilter"') > 0 &&
+      wsfPage.indexOf("id='wsPathIn'") > 0 &&
+      wsfPage.indexOf('if (country) query += "&country=" + encodeURIComponent(country);') > 0 &&
+      wsfPage.indexOf('if (path) query += "&path=" + encodeURIComponent(path);') > 0 &&
+      (wsfPage.match(/wlSummaryCountryFilter:/g) || []).length === 2 &&
+      (wsfPage.match(/wlSummaryPathFilter:/g) || []).length === 2 &&
+      (wsfPage.match(/wlSummaryPathAll:/g) || []).length === 2 &&
+      wsfPage.indexOf("صافی کشور (DE)") > 0 &&
+      wsfPage.indexOf("همهٔ مسیرها") > 0,
+      JSON.stringify([wsfMod.indexOf("wantedCountry"),
+        wsfStore.indexOf("country: body.country"),
+        wsfPage.indexOf('roomField("wsCountryIn"')]).slice(0, 200));
+
+    stage = "the filter rules";
+    const wsfOwner = { role: "owner", id: "USR-OWNER" };
+    const wsfAt = Date.parse("2026-04-10T10:00:00.000Z");
+    const wsfSources = {
+      parties: [], listings: [], markets: [],
+      watches: [
+        { id: "WCH-Z1", country: "DE", path: "export" },
+        { id: "WCH-Z2", country: "FR", path: "import" }
+      ],
+      requests: [
+        { id: "REQ-Z1", status: "received", product: "Pistachio kernels", qty: 5,
+          destCountry: "DE", path: "export", createdAt: wsfAt, updatedAt: wsfAt }
+      ]
+    };
+    const wsfAll = wsf.read({ from: "2026-04-10", to: "2026-04-10" },
+      wsfSources, wsfOwner);
+    const wsfDE = wsf.read({ from: "2026-04-10", to: "2026-04-10",
+      country: " de " }, wsfSources, wsfOwner);
+    const wsfImp = wsf.read({ from: "2026-04-10", to: "2026-04-10",
+      path: " IMPORT " }, wsfSources, wsfOwner);
+    const wsfBoth = wsf.read({ from: "2026-04-10", to: "2026-04-10",
+      country: "FR", path: "import" }, wsfSources, wsfOwner);
+    const wsfNone = wsf.read({ from: "2026-04-10", to: "2026-04-10",
+      country: "DE", path: "service" }, wsfSources, wsfOwner);
+    const wsfBadCountry = wsf.read({ from: "2026-04-10", to: "2026-04-10",
+      country: "Germany" }, wsfSources, wsfOwner);
+    const wsfBadPath = wsf.read({ from: "2026-04-10", to: "2026-04-10",
+      path: "air" }, wsfSources, wsfOwner);
+    const wsfCsv = wsf.csv(wsfDE);
+    ok("the summary reading keeps only the rows of the named country and path, totals them alone, carries the CSV same filter, answers a market with no row with zero totals and refuses an invalid country or path with 400",
+      wsfAll.ok === true && wsfAll.rows.length === 2 &&
+      wsfAll.country === "" && wsfAll.path === "" &&
+      wsfAll.totals.rows === 2 && wsfAll.totals.newCases === 1 &&
+      wsfAll.totals.newQty === 5 &&
+      wsfDE.ok === true && wsfDE.country === "DE" && wsfDE.path === "" &&
+      wsfDE.rows.length === 1 && wsfDE.rows[0].country === "DE" &&
+      wsfDE.rows[0].path === "export" &&
+      wsfDE.rows[0].newCases === 1 && wsfDE.rows[0].newQty === 5 &&
+      wsfDE.totals.rows === 1 && wsfDE.totals.newCases === 1 &&
+      wsfDE.totals.newQty === 5 &&
+      wsfImp.ok === true && wsfImp.country === "" && wsfImp.path === "import" &&
+      wsfImp.rows.length === 1 && wsfImp.rows[0].country === "FR" &&
+      wsfImp.rows[0].path === "import" && wsfImp.totals.rows === 1 &&
+      wsfImp.totals.newCases === 0 &&
+      wsfBoth.ok === true && wsfBoth.country === "FR" &&
+      wsfBoth.path === "import" && wsfBoth.rows.length === 1 &&
+      wsfBoth.rows[0].country === "FR" && wsfBoth.rows[0].path === "import" &&
+      wsfNone.ok === true && wsfNone.rows.length === 0 &&
+      wsfNone.totals.rows === 0 && wsfNone.totals.newCases === 0 &&
+      wsfCsv.indexOf("\uFEFFcountry,path,newCases,newQty,gap,missing") === 0 &&
+      wsfCsv.indexOf("\nDE,export,1,5,") >= 0 &&
+      wsfCsv.indexOf("FR,import") === -1 &&
+      wsfBadCountry.ok === false && wsfBadCountry.status === 400 &&
+      String(wsfBadCountry.error || "").indexOf("two letters") >= 0 &&
+      wsfBadPath.ok === false && wsfBadPath.status === 400 &&
+      String(wsfBadPath.error || "").indexOf("one of:") >= 0 &&
+      String(wsfBadPath.error || "").indexOf("domestic") >= 0,
+      JSON.stringify([wsfAll.totals, wsfDE.totals, wsfImp.totals,
+        wsfBadCountry.error, wsfBadPath.error]).slice(0, 240));
+  } catch (err) {
+    ok("the watch summary filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
 if (failures.length) {
   console.error("[irx] self-test FAILED: " + failures.join(" | "));
   process.exit(1);

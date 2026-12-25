@@ -2319,7 +2319,8 @@ async function watchArchiveRestoreFilter(input) {
    registry is read as the internal reader (no private contact), the cases
    come from the document, the listings from the listings module and the
    markets from the owner's registry; the watch list is the watched markets
-   themselves, and nothing is written or sent. ---- */
+   themselves, the reading takes optional country and path filters, and
+   nothing is written or sent. ---- */
 async function watchSummaryRead(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
@@ -2328,7 +2329,8 @@ async function watchSummaryRead(input) {
       error: "this role may not read the watch summary" };
   }
   const source = await watchSources();
-  const out = watchsummary.read({ from: body.from, to: body.to }, {
+  const out = watchsummary.read({ from: body.from, to: body.to,
+    country: body.country, path: body.path }, {
     parties: source.parties, requests: source.requests, listings: source.listings,
     markets: source.markets, watches: await watchlist.every()
   }, who);

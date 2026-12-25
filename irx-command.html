@@ -1394,6 +1394,9 @@
     wlSummaryHint: "A reading of every watched market for a range of days: the cases of the range that ask there, their quantity, the gap now with its written reasons and the totals — with no buyer, company, account or case id.",
     wlSummaryFrom: "From day (YYYY-MM-DD)",
     wlSummaryTo: "To day (YYYY-MM-DD)",
+    wlSummaryCountryFilter: "Country filter (DE)",
+    wlSummaryPathFilter: "Trade path filter",
+    wlSummaryPathAll: "All trade paths",
     wlSummaryLoad: "Read the summary",
     wlSummaryCsv: "Download the summary CSV",
     wlSummaryCountry: "Country", wlSummaryPath: "Trade path",
@@ -1607,6 +1610,9 @@
     wlSummaryHint: "خوانشی از همهٔ بازارهای زیر نظر برای یک بازهٔ روز: پرونده‌های آن بازه که در هر بازار می‌پرسند، مقدارشان، شکاف کنونی با دلیل‌های نوشته و جمع‌ها — بی هیچ نام خریدار، شرکت، حساب یا شناسهٔ پرونده.",
     wlSummaryFrom: "از روز (YYYY-MM-DD)",
     wlSummaryTo: "تا روز (YYYY-MM-DD)",
+    wlSummaryCountryFilter: "صافی کشور (DE)",
+    wlSummaryPathFilter: "صافی مسیر تجاری",
+    wlSummaryPathAll: "همهٔ مسیرها",
     wlSummaryLoad: "خواندن خلاصه",
     wlSummaryCsv: "دریافت CSV خلاصه",
     wlSummaryCountry: "کشور", wlSummaryPath: "مسیر تجاری",
@@ -7931,6 +7937,10 @@
   function wlSummaryUrl(format) {
     var query = "from=" + encodeURIComponent(ledgerValue("wsFromIn")) +
       "&to=" + encodeURIComponent(ledgerValue("wsToIn"));
+    var country = ledgerValue("wsCountryIn");
+    var path = ledgerValue("wsPathIn");
+    if (country) query += "&country=" + encodeURIComponent(country);
+    if (path) query += "&path=" + encodeURIComponent(path);
     if (format === "csv") query += "&format=csv";
     return "/api/watch-summary?" + query;
   }
@@ -8272,6 +8282,13 @@
       "<form id='wsFilterForm' class='calcgrid'>" +
       roomField("wsFromIn", "wlSummaryFrom", " placeholder='2026-01-01'") +
       roomField("wsToIn", "wlSummaryTo", " placeholder='2026-01-31'") +
+      roomField("wsCountryIn", "wlSummaryCountryFilter", " placeholder='DE'") +
+      "<label class='field'><span>" + esc(t("wlSummaryPathFilter")) + "</span>" +
+      "<select id='wsPathIn'><option value=''>" +
+      esc(t("wlSummaryPathAll")) + "</option>" +
+      ["domestic", "export", "import", "service"].map(function (one) {
+        return "<option value='" + one + "'>" + esc(engPathName(one)) + "</option>";
+      }).join("") + "</select></label>" +
       "<div class='actions'>" + roomLoadButton("ws-load", "wlSummaryLoad") +
       "<button class='btn' type='button' data-wscsv='1'>" +
       esc(t("wlSummaryCsv")) + "</button></div></form>" +

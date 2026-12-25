@@ -25,7 +25,11 @@
      reasons;
    - the CSV is the same rows, the header `country,path,newCases,newQty,gap,
      missing` and one line per market, defused so a spreadsheet reads it as
-     numbers and words and never as a program. */
+     numbers and words and never as a program;
+   - the reading takes optional filters of country (two Latin letters) and
+     trade path (one of the four: domestic, export, import, service): only the
+     rows of the markets of that country and path are returned, and the totals
+     and the CSV keep the same filters; an invalid value is 400. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");
@@ -102,6 +106,18 @@ function read(input, sources, who) {
   if (to < from) {
     return { ok: false, status: 400, error: "the end of the range is not before its start" };
   }
+  const countryAsked = text(body.country, 60);
+  const wantedCountry = countryAsked ? countryAsked.toUpperCase() : "";
+  if (wantedCountry && !/^[A-Z]{2}$/.test(wantedCountry)) {
+    return { ok: false, status: 400,
+      error: "the country filter is two letters: IR, DE…" };
+  }
+  const pathAsked = text(body.path, 20);
+  const wantedPath = pathAsked ? pathAsked.toLowerCase() : "";
+  if (wantedPath && watchlist.PATHS.indexOf(wantedPath) === -1) {
+    return { ok: false, status: 400,
+      error: "the path filter is one of: " + watchlist.PATHS.join(", ") };
+  }
   const startMs = Date.parse(from + "T00:00:00.000Z");
   const toMs = Date.parse(to + "T00:00:00.000Z") + DAY - 1;
   const days = Math.round((Date.parse(to + "T00:00:00.000Z") - startMs) / DAY) + 1;
@@ -116,6 +132,8 @@ function read(input, sources, who) {
     const country = text(record.country, 60).toUpperCase();
     const path = text(record.path, 20).toLowerCase();
     if (!country || !path) return;
+    if (wantedCountry && country !== wantedCountry) return;
+    if (wantedPath && path !== wantedPath) return;
     const demand = demandOf(requests, country, path, startMs, toMs);
     const gap = watchlist.gapAt(rows, country, path);
     const reasons = [];
@@ -142,7 +160,8 @@ function read(input, sources, who) {
   const kept = out.slice(0, KEEP);
   return { ok: true, report: REPORT, anonymous: true, engine: "internal-rules",
     range: { from: from, to: to, days: days, fromMs: startMs, toMs: toMs },
-    from: from, to: to, days: days, groupBy: GROUP.slice(),
+    from: from, to: to, days: days, country: wantedCountry, path: wantedPath,
+    groupBy: GROUP.slice(),
     rows: kept, totals: { newCases: total.newCases, newQty: total.newQty,
       gaps: total.gaps, rows: kept.length },
     note: "a reading of the markets on the local market watch list for a range " +

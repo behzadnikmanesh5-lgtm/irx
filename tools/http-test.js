@@ -1500,6 +1500,81 @@ async function collectionLedgerTest() {
       JSON.stringify([wsNamedCsv.status,
         wsNamedCsv.headers.get("content-disposition"),
         wsBadOrder.status, wsBadOrderBody.error]).slice(0, 220));
+    const wsPathFilter = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&path=EXPORT", { headers: { cookie: cookie } });
+    const wsPathFilterBody = dsvBody(wsPathFilter) || {};
+    const wsCountryFilter = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&country=" + encodeURIComponent(" de "),
+      { headers: { cookie: cookie } });
+    const wsCountryFilterBody = dsvBody(wsCountryFilter) || {};
+    const wsBothFilter = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&country=DE&path=import", { headers: { cookie: cookie } });
+    const wsBothFilterBody = dsvBody(wsBothFilter) || {};
+    const wsNoMarket = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&country=FR&path=export", { headers: { cookie: cookie } });
+    const wsNoMarketBody = dsvBody(wsNoMarket) || {};
+    ok("the periodic watch summary filters its rows and totals by country and path and keeps the answer with no identity",
+      wsPathFilter.status === 200 && wsPathFilterBody.ok === true &&
+      wsPathFilterBody.path === "export" && wsPathFilterBody.country === "" &&
+      Array.isArray(wsPathFilterBody.rows) && wsPathFilterBody.rows.length === 1 &&
+      wsPathFilterBody.rows[0].country === "DE" && wsPathFilterBody.rows[0].path === "export" &&
+      wsPathFilterBody.rows[0].newCases === 3 && wsPathFilterBody.rows[0].newQty === 28 &&
+      wsPathFilterBody.totals.rows === 1 &&
+      wsPathFilterBody.totals.newCases === 3 && wsPathFilterBody.totals.newQty === 28 &&
+      wsPathFilterBody.totals.gaps === 1 &&
+      wsCountryFilter.status === 200 && wsCountryFilterBody.ok === true &&
+      wsCountryFilterBody.country === "DE" &&
+      Array.isArray(wsCountryFilterBody.rows) &&
+      wsCountryFilterBody.rows.length === 2 &&
+      wsCountryFilterBody.rows.every(function (one) {
+        return one && one.country === "DE";
+      }) &&
+      wsCountryFilterBody.totals.rows === 2 &&
+      wsBothFilter.status === 200 && wsBothFilterBody.ok === true &&
+      wsBothFilterBody.country === "DE" && wsBothFilterBody.path === "import" &&
+      Array.isArray(wsBothFilterBody.rows) && wsBothFilterBody.rows.length === 1 &&
+      wsBothFilterBody.rows[0].path === "import" &&
+      wsBothFilterBody.totals.rows === 1 &&
+      wsBothFilterBody.totals.newCases === 0 && wsBothFilterBody.totals.gaps === 0 &&
+      wsNoMarket.status === 200 && wsNoMarketBody.ok === true &&
+      Array.isArray(wsNoMarketBody.rows) && wsNoMarketBody.rows.length === 0 &&
+      wsNoMarketBody.totals.rows === 0 && wsNoMarketBody.totals.newCases === 0 &&
+      wsPathFilter.text.indexOf("@") === -1 && wsPathFilter.text.indexOf("REQ-") === -1 &&
+      wsPathFilter.text.indexOf(caseId) === -1 &&
+      wsCountryFilter.text.indexOf(caseId) === -1 &&
+      wsBothFilter.text.indexOf(caseId) === -1,
+      JSON.stringify([wsPathFilterBody.rows && wsPathFilterBody.rows.length,
+        wsCountryFilterBody.rows && wsCountryFilterBody.rows.length,
+        wsBothFilterBody.totals, wsNoMarketBody.totals]).slice(0, 240));
+    const wsFilterCsv = await askC("/api/watch-summary?format=csv&from=" + wsDay +
+      "&to=" + wsDay + "&country=DE&path=export", { headers: { cookie: cookie } });
+    const wsFilterCsvLines = wsFilterCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wsBadCountry = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&country=DEU", { headers: { cookie: cookie } });
+    const wsBadCountryBody = dsvBody(wsBadCountry) || {};
+    const wsBadPath = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&path=air", { headers: { cookie: cookie } });
+    const wsBadPathBody = dsvBody(wsBadPath) || {};
+    ok("the watch summary CSV keeps the country and path filters and an invalid country or path is 400 with the written line",
+      wsFilterCsv.status === 200 &&
+      String(wsFilterCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wsFilterCsv.headers.get("x-irx-rows") || "") === "1" &&
+      wsFilterCsv.text.indexOf("country,path,newCases,newQty,gap,missing") === 0 &&
+      wsFilterCsvLines.length === 2 &&
+      wsFilterCsv.text.indexOf("\nDE,export,3,28,buyer,buyer listing") >= 0 &&
+      wsFilterCsv.text.indexOf("DE,import") === -1 &&
+      wsFilterCsv.text.indexOf(caseId) === -1 &&
+      wsBadCountry.status === 400 &&
+      String(wsBadCountryBody.error || "").indexOf("two letters") >= 0 &&
+      wsBadPath.status === 400 &&
+      String(wsBadPathBody.error || "").indexOf("one of:") >= 0 &&
+      String(wsBadPathBody.error || "").indexOf("domestic") >= 0 &&
+      String(wsBadPathBody.error || "").indexOf("service") >= 0,
+      JSON.stringify([wsFilterCsv.status, wsFilterCsv.headers.get("x-irx-rows"),
+        wsBadCountry.status, wsBadCountryBody.error, wsBadPath.status,
+        wsBadPathBody.error]).slice(0, 240));
     const wlReadUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "read", id: "WCH-NOPE" }) });
     const wlNoReason = await askC("/api/watchlist", { method: "POST", headers: owner,

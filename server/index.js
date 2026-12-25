@@ -3180,9 +3180,11 @@ async function handler(req, res) {
      every market on the local market watch list for a range of days — the
      cases of the range that ask there, the quantity they ask for, the
      discovery engine's gap now and its written reasons — with totals, as
-     the numbers and as a CSV file. A range that is not two real days, or
-     whose end is before its start, is 400; any signed-in account with
-     `state:read` reads it, and nothing is written or sent. ---- */
+     the numbers and as a CSV file, narrowed by `country` and `path` when
+     they are named. A range that is not two real days, or whose end is
+     before its start, is 400; an invalid country or path is 400 too; any
+     signed-in account with `state:read` reads it, and nothing is written or
+     sent. ---- */
   if (pathname === "/api/watch-summary") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3202,6 +3204,8 @@ async function handler(req, res) {
       const wsRead = await store.watchSummaryRead({
         from: String(url.searchParams.get("from") || "").trim(),
         to: String(url.searchParams.get("to") || "").trim(),
+        country: String(url.searchParams.get("country") || "").trim(),
+        path: String(url.searchParams.get("path") || "").trim(),
         who: personOf(req)
       });
       if (wsFormat === "json" || !wsRead.ok) {
