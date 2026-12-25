@@ -29,6 +29,12 @@ function ok(name, condition, detail) {
   failures.push(name + (detail ? " (" + String(detail).slice(0, 160) + ")" : ""));
 }
 
+function evidence(name, condition, detail) {
+  ok(name, condition, detail);
+  console.log("[irx] P1 " + (condition ? "PASS " : "FAIL ") + name +
+    (detail ? ": " + String(detail).slice(0, 240) : ""));
+}
+
 function wait(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
@@ -2865,7 +2871,7 @@ async function main() {
     stageBStep = "P1 cap fixture: participants and bids";
     await pool.query(
       "insert into auction_participants (id, auction_id, supplier_id, status, invited_at_ms, updated_ms) " +
-      "select 'CAP-PART-' || lpad(g::text, 3, '0'), " +
+      "select 'CAP-PART-' || lpad(g::text, 4, '0'), " +
       "case when g <= 100 then 'CAP-AUC-011' when g <= 510 then 'CAP-AUC-001' " +
       "when g <= 910 then 'CAP-AUC-002' when g <= 1310 then 'CAP-AUC-003' " +
       "when g <= 1710 then 'CAP-AUC-004' else 'CAP-AUC-005' end, " +
@@ -2877,7 +2883,7 @@ async function main() {
       "insert into auction_bids (id, auction_id, supplier_id, participant_id, version, at_ms, price, currency, qty, status, updated_ms) " +
       "select 'CAP-BID-' || lpad(g::text, 4, '0'), 'CAP-AUC-011', " +
       "'CAP-SUP-' || lpad((1 + ((g - 1) % 100))::text, 3, '0'), " +
-      "'CAP-PART-' || lpad((1 + ((g - 1) % 100))::text, 3, '0'), " +
+      "'CAP-PART-' || lpad((1 + ((g - 1) % 100))::text, 4, '0'), " +
       "1 + ((g - 1) / 100), $1, 10, 'USD', 1, 'received', $1 " +
       "from generate_series(1, 1010) g", [capAt]);
     await pool.query(
@@ -2897,13 +2903,26 @@ async function main() {
       }
       return out;
     };
-    const capTotals = async function () {
-      const out = {};
+    const capSnapshot = async function () {
+      const out = { counts: {}, ids: {} };
       for (const pair of capTables) {
-        const row = await one("select count(*)::int as n from " + pair[0]);
-        out[pair[0]] = Number(row && row.n);
+        const rows = await pool.query("select id from " + pair[0] + " order by id");
+        out.ids[pair[0]] = rows.rows.map(function (row) { return String(row.id); });
+        out.counts[pair[0]] = out.ids[pair[0]].length;
       }
       return out;
+    };
+    const capSameRecords = function (before, after) {
+      return capTables.every(function (pair) {
+        const table = pair[0];
+        const beforeIds = before && before.ids && before.ids[table];
+        const afterIds = after && after.ids && after.ids[table];
+        return Array.isArray(beforeIds) && Array.isArray(afterIds) &&
+          before.counts[table] === after.counts[table] &&
+          beforeIds.length === before.counts[table] &&
+          afterIds.length === after.counts[table] &&
+          JSON.stringify(beforeIds) === JSON.stringify(afterIds);
+      });
     };
     const capBefore = await capCounts();
     ok("the PostgreSQL fixture holds more rows than every capped window before the write",
@@ -2913,15 +2932,35 @@ async function main() {
       capBefore.auctions === 210 && capBefore.auction_participants === 2010 &&
       capBefore.auction_bids === 1010,
       JSON.stringify(capBefore));
+    const capPartRows = await pool.query(
+      "select id from auction_participants where id like 'CAP-PART-%' order by id");
+    const capBidRows = await pool.query(
+      "select id, participant_id from auction_bids where id like 'CAP-BID-%' order by id");
+    const capPartIds = capPartRows.rows.map(function (row) { return String(row.id); });
+    const capBidIds = capBidRows.rows.map(function (row) { return String(row.id); });
+    const capPartIdSet = new Set(capPartIds);
+    const capBidIdSet = new Set(capBidIds);
+    evidence("the fixture has 2,010 unique participant IDs and 1,010 unique bid IDs with valid participant references",
+      capPartIds.length === 2010 && capPartIdSet.size === 2010 &&
+      capPartIds[0] === "CAP-PART-0001" && capPartIds[2009] === "CAP-PART-2010" &&
+      capBidIds.length === 1010 && capBidIdSet.size === 1010 &&
+      capBidIds[0] === "CAP-BID-0001" && capBidIds[1009] === "CAP-BID-1010" &&
+      capBidRows.rows.every(function (row) { return capPartIdSet.has(String(row.participant_id)); }),
+      JSON.stringify({ participants: capPartIds.length, uniqueParticipants: capPartIdSet.size,
+        bids: capBidIds.length, uniqueBids: capBidIdSet.size }));
     stageBStep = "P1 cap fixture: restart and account isolation";
     const capPort = 8138;
     capServer = await startServer(capPort, URL_);
-    ok("the server restarts to read the capped windows from Postgres",
+    evidence("a fresh server process restarts against Postgres and reads the capped-list schema",
       capServer.up === true && capServer.health.storage === "postgres" &&
-      capServer.health.trade === true, JSON.stringify(capServer.health));
+      capServer.health.trade === true,
+      JSON.stringify({ up: capServer.up, storage: capServer.health && capServer.health.storage,
+        trade: capServer.health && capServer.health.trade }));
     const capOwner = await login(capPort, OWNER.email, OWNER.password);
     ok("the owner signs in on the capped-window server", capOwner.status === 200 &&
       Boolean(capOwner.cookie), "status " + capOwner.status);
+    const capRequestsA = await ask(capPort, "/api/requests",
+      { headers: { cookie: a.cookie } });
     const capRequestsB = await ask(capPort, "/api/requests",
       { headers: { cookie: b.cookie } });
     const capRequestsC = await ask(capPort, "/api/requests",
@@ -2930,22 +2969,35 @@ async function main() {
       .map(function (one) { return one.id; });
     const capRequestIdsC = ((capRequestsC.body && capRequestsC.body.requests) || [])
       .map(function (one) { return one.id; });
-    ok("account B reads its request in the capped window and not account C's request",
+    evidence("account A's supplier role is refused the buyer request list",
+      capRequestsA.status === 403 && capRequestsA.body &&
+      capRequestsA.body.permission === "records:own" &&
+      !Array.isArray(capRequestsA.body.requests),
+      JSON.stringify({ status: capRequestsA.status,
+        permission: capRequestsA.body && capRequestsA.body.permission }));
+    evidence("account B reads its capped request and not account C's request",
       capRequestsB.status === 200 && capRequestIdsB.indexOf("CAP-REQ-501") >= 0 &&
       capRequestIdsB.indexOf("CAP-REQ-502") === -1,
-      JSON.stringify([capRequestsB.status, capRequestIdsB.slice(0, 5)]));
-    ok("account C reads its request in the capped window and not account B's request",
+      JSON.stringify({ status: capRequestsB.status, count: capRequestIdsB.length,
+        own: capRequestIdsB.indexOf("CAP-REQ-501") >= 0,
+        other: capRequestIdsB.indexOf("CAP-REQ-502") >= 0 }));
+    evidence("account C reads its capped request and not account B's request",
       capRequestsC.status === 200 && capRequestIdsC.indexOf("CAP-REQ-502") >= 0 &&
       capRequestIdsC.indexOf("CAP-REQ-501") === -1,
-      JSON.stringify([capRequestsC.status, capRequestIdsC.slice(0, 5)]));
+      JSON.stringify({ status: capRequestsC.status, count: capRequestIdsC.length,
+        own: capRequestIdsC.indexOf("CAP-REQ-502") >= 0,
+        other: capRequestIdsC.indexOf("CAP-REQ-501") >= 0 }));
     stageBStep = "P1 capped write and full-row retention check";
-    const capTotalsBefore = await capTotals();
+    const capRecordsBefore = await capSnapshot();
     const capWrite = await ask(capPort, "/api/action", { method: "POST",
       headers: headers(capOwner.cookie),
       body: JSON.stringify({ type: "buyer-create", company: "PG Cap Window Buyer",
         requestId: "pg-cap-window-write" }) });
     const capAfter = await capCounts();
-    const capTotalsAfter = await capTotals();
+    const capRecordsAfter = await capSnapshot();
+    const capBuyerId = String((capWrite.body && capWrite.body.id) || "");
+    const capBuyerRow = capBuyerId ? await one("select id from buyers where id = $1", [capBuyerId]) : null;
+    const capRecordsUnchanged = capSameRecords(capRecordsBefore, capRecordsAfter);
     const capOld = {
       msg: await one("select id from messages where id = $1", ["CAP-MSG-001"]),
       cnt: await one("select id from contacts where id = $1", ["CAP-CNT-001"]),
@@ -2954,7 +3006,7 @@ async function main() {
       req: await one("select id from requests where id = $1", ["CAP-REQ-001"]),
       off: await one("select id from offers where id = $1", ["CAP-OFF-001"]),
       auc: await one("select id from auctions where id = $1", ["CAP-AUC-001"]),
-      part: await one("select id from auction_participants where id = $1", ["CAP-PART-001"]),
+      part: await one("select id from auction_participants where id = $1", ["CAP-PART-0001"]),
       bid: await one("select id from auction_bids where id = $1", ["CAP-BID-0001"]),
       review: await one("select value from meta where key = $1", ["irx:msgreview:CAP-MSG-001"]),
       card: await one("select value from meta where key = $1", ["irx:contactcard:CAP-CNT-001"]),
@@ -2963,10 +3015,9 @@ async function main() {
       capCaseB: await one("select owner_id from requests where id = $1", ["CAP-REQ-501"]),
       capCaseC: await one("select owner_id from requests where id = $1", ["CAP-REQ-502"])
     };
-    ok("a real write after the capped read keeps every previous row of every capped table and its card, its review and the other accounts' records",
-      capWrite.status === 200 &&
+    evidence("a real application-path write preserves every capped-table count and record ID, the metadata and both accounts' records",
+      capWrite.status === 200 && Boolean(capBuyerRow) && capRecordsUnchanged &&
       JSON.stringify(capAfter) === JSON.stringify(capBefore) &&
-      JSON.stringify(capTotalsAfter) === JSON.stringify(capTotalsBefore) &&
       Boolean(capOld.msg) && Boolean(capOld.cnt) && Boolean(capOld.int) &&
       Boolean(capOld.tr) && Boolean(capOld.req) && Boolean(capOld.off) &&
       Boolean(capOld.auc) && Boolean(capOld.part) && Boolean(capOld.bid) &&
@@ -2976,7 +3027,9 @@ async function main() {
       capOld.caseC && capOld.caseC.owner_id === c.id &&
       capOld.capCaseB && capOld.capCaseB.owner_id === b.id &&
       capOld.capCaseC && capOld.capCaseC.owner_id === c.id,
-      JSON.stringify([capBefore, capAfter, capTotalsBefore, capTotalsAfter, capOld]).slice(0, 320));
+      "status=" + capWrite.status + " buyerPersisted=" + Boolean(capBuyerRow) +
+        " allCountsAndIDsUnchanged=" + capRecordsUnchanged +
+        " counts=" + JSON.stringify(capRecordsBefore.counts));
     stageBStep = "P1 authorized message deletion and recovery";
     const capDel = await ask(capPort, "/api/action", { method: "POST",
       headers: headers(capOwner.cookie),
@@ -2994,22 +3047,33 @@ async function main() {
         requestId: "pg-cap-window-back" }) });
     const capBackRow = await one("select id from messages where id = $1", ["CAP-MSG-090"]);
     const capAfterBack = await one("select count(*)::int as n from messages where id like 'CAP-MSG-%'");
-    ok("an allowed message delete removes only its own windowed row and its restore brings it back while old rows stay",
+    evidence("the authorized message deletion removes only CAP-MSG-090 and preserves the older message",
       capDel.status === 200 && Number(capAfterDel.n) === 89 && !capDelRow &&
-      Boolean(capOldStill) && Boolean(capTrash.id) &&
-      capBack.status === 200 && Boolean(capBackRow) && Number(capAfterBack.n) === 90,
-      JSON.stringify([capDel.status, capAfterDel, capDelRow, capBack.status, capAfterBack]).slice(0, 200));
+      Boolean(capOldStill) && Boolean(capTrash.id),
+      JSON.stringify({ status: capDel.status, remaining: Number(capAfterDel.n),
+        targetDeleted: !capDelRow, olderMessagePresent: Boolean(capOldStill),
+        trashItemPresent: Boolean(capTrash.id) }));
+    evidence("the authorized message recovery restores the same ID and the original message count",
+      capBack.status === 200 && capBackRow && capBackRow.id === "CAP-MSG-090" &&
+      Number(capAfterBack.n) === 90,
+      JSON.stringify({ status: capBack.status, restoredId: capBackRow && capBackRow.id,
+        remaining: Number(capAfterBack.n) }));
     stageBStep = "P1 contact edit without loss of capped rows";
+    const capContactBefore = await capSnapshot();
     const capEdit = await ask(capPort, "/api/action", { method: "POST",
       headers: headers(capOwner.cookie),
       body: JSON.stringify({ type: "contact-edit", id: "CAP-CNT-510",
         name: "CAP Contact Updated", requestId: "pg-cap-window-edit" }) });
     const capEdited = await one("select name from contacts where id = $1", ["CAP-CNT-510"]);
     const capCntAfter = await one("select count(*)::int as n from contacts where id like 'CAP-CNT-%'");
-    ok("updating a row inside the window keeps the row changed and all older rows untouched",
+    const capContactAfter = await capSnapshot();
+    const capContactRecordsUnchanged = capSameRecords(capContactBefore, capContactAfter);
+    evidence("editing CAP-CNT-510 changes its value while preserving every capped-table count and record ID",
       capEdit.status === 200 && capEdited && capEdited.name === "CAP Contact Updated" &&
-      Number(capCntAfter.n) === 510,
-      JSON.stringify([capEdit.status, capEdited, capCntAfter]).slice(0, 160));
+      Number(capCntAfter.n) === 510 && capContactRecordsUnchanged,
+      "status=" + capEdit.status + " edited=" + Boolean(capEdited &&
+        capEdited.name === "CAP Contact Updated") + " contactCount=" + Number(capCntAfter.n) +
+        " allCountsAndIDsUnchanged=" + capContactRecordsUnchanged);
     await stopServer(capServer);
     capServer = null;
 
