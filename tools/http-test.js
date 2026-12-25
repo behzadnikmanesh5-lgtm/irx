@@ -1575,6 +1575,144 @@ async function collectionLedgerTest() {
       JSON.stringify([wsFilterCsv.status, wsFilterCsv.headers.get("x-irx-rows"),
         wsBadCountry.status, wsBadCountryBody.error, wsBadPath.status,
         wsBadPathBody.error]).slice(0, 240));
+    /* ---- comparing two ranges in the periodic watch summary: compareFrom
+       and compareTo add each market's two ranges, the differences of new cases
+       and new quantity, both gaps, the totals of both ranges and their
+       difference, the new and reduced marks and the comparison CSV named
+       irx-watch-summary-compare-<from>-<to>.csv; an invalid comparison range
+       is 400 with its written line ---- */
+    const wsPrevDay = new Date(Date.parse(wsDay + "T00:00:00.000Z") -
+      86400000).toISOString().slice(0, 10);
+    const wsCmpSame = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&compareFrom=" + wsDay + "&compareTo=" + wsDay,
+      { headers: { cookie: cookie } });
+    const wsCmpSameBody = dsvBody(wsCmpSame) || {};
+    const wsCmpSameRow = ((wsCmpSameBody.compare && wsCmpSameBody.compare.rows) || [])
+      .filter(function (one) {
+        return one && one.country === "DE" && one.path === "export";
+      })[0] || null;
+    const wsCmpNew = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&compareFrom=" + wsPrevDay + "&compareTo=" + wsPrevDay,
+      { headers: { cookie: cookie } });
+    const wsCmpNewBody = dsvBody(wsCmpNew) || {};
+    const wsCmpNewRow = ((wsCmpNewBody.compare && wsCmpNewBody.compare.rows) || [])
+      .filter(function (one) {
+        return one && one.country === "DE" && one.path === "export";
+      })[0] || null;
+    const wsCmpReduced = await askC("/api/watch-summary?from=" + wsPrevDay +
+      "&to=" + wsPrevDay + "&compareFrom=" + wsDay + "&compareTo=" + wsDay,
+      { headers: { cookie: cookie } });
+    const wsCmpReducedBody = dsvBody(wsCmpReduced) || {};
+    const wsCmpReducedRow = ((wsCmpReducedBody.compare &&
+      wsCmpReducedBody.compare.rows) || []).filter(function (one) {
+        return one && one.country === "DE" && one.path === "export";
+      })[0] || null;
+    const wsCmpFilter = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&country=DE&path=export&compareFrom=" + wsPrevDay +
+      "&compareTo=" + wsPrevDay, { headers: { cookie: cookie } });
+    const wsCmpFilterBody = dsvBody(wsCmpFilter) || {};
+    ok("the periodic watch summary compares a second range: each market carries both ranges, the differences, both gaps, the totals of both and the difference, the new and reduced marks and the filter, with no identity",
+      wsCmpSame.status === 200 && wsCmpSameBody.ok === true &&
+      Boolean(wsCmpSameBody.compare) &&
+      wsCmpSameBody.compare.from === wsDay && wsCmpSameBody.compare.to === wsDay &&
+      wsCmpSameBody.compare.days === 1 &&
+      Array.isArray(wsCmpSameBody.compare.rows) &&
+      wsCmpSameBody.compare.rows.length === wsBody.rows.length &&
+      wsCmpSameBody.compare.totals.newCases === wsBody.totals.newCases &&
+      wsCmpSameBody.compare.totals.newQty === wsBody.totals.newQty &&
+      wsCmpSameBody.compare.totals.rows === wsBody.totals.rows &&
+      wsCmpSameBody.compare.delta.newCases === 0 &&
+      wsCmpSameBody.compare.delta.newQty === 0 &&
+      wsCmpSameBody.compare.delta.gaps === 0 &&
+      wsCmpSameBody.compare.delta.rows === 0 &&
+      Boolean(wsCmpSameRow) && wsCmpSameRow.caseDiff === 0 &&
+      wsCmpSameRow.qtyDiff === 0 && wsCmpSameRow.isNew === false &&
+      wsCmpSameRow.isReduced === false && wsCmpSameRow.gapChanged === false &&
+      wsCmpSameRow.gap && wsCmpSameRow.compareGap &&
+      wsCmpSameRow.gap.side === wsCmpSameRow.compareGap.side &&
+      wsCmpNew.status === 200 && wsCmpNewBody.ok === true &&
+      Boolean(wsCmpNewRow) && wsCmpNewRow.newCases === 3 &&
+      wsCmpNewRow.compareNewCases === 0 && wsCmpNewRow.caseDiff === 3 &&
+      wsCmpNewRow.newQty === 28 && wsCmpNewRow.compareNewQty === 0 &&
+      wsCmpNewRow.qtyDiff === 28 && wsCmpNewRow.isNew === true &&
+      wsCmpNewRow.isReduced === false && wsCmpNewRow.gapChanged === false &&
+      wsCmpNewBody.compare.totals.newCases === 0 &&
+      wsCmpNewBody.compare.totals.newQty === 0 &&
+      wsCmpNewBody.compare.totals.rows === 2 &&
+      wsCmpNewBody.compare.delta.newCases === 3 &&
+      wsCmpNewBody.compare.delta.newQty === 28 &&
+      wsCmpNewBody.compare.delta.gaps === 0 &&
+      wsCmpReduced.status === 200 && wsCmpReducedBody.ok === true &&
+      Boolean(wsCmpReducedRow) && wsCmpReducedRow.newCases === 0 &&
+      wsCmpReducedRow.compareNewCases === 3 &&
+      wsCmpReducedRow.caseDiff === -3 && wsCmpReducedRow.newQty === 0 &&
+      wsCmpReducedRow.compareNewQty === 28 &&
+      wsCmpReducedRow.qtyDiff === -28 && wsCmpReducedRow.isNew === false &&
+      wsCmpReducedRow.isReduced === true &&
+      wsCmpReducedBody.compare.totals.newCases === 3 &&
+      wsCmpReducedBody.compare.delta.newCases === -3 &&
+      wsCmpReducedBody.compare.delta.newQty === -28 &&
+      wsCmpFilter.status === 200 && wsCmpFilterBody.ok === true &&
+      wsCmpFilterBody.country === "DE" && wsCmpFilterBody.path === "export" &&
+      Array.isArray(wsCmpFilterBody.compare.rows) &&
+      wsCmpFilterBody.compare.rows.length === 1 &&
+      wsCmpFilterBody.compare.rows[0].country === "DE" &&
+      wsCmpFilterBody.compare.totals.rows === 1 &&
+      wsCmpFilterBody.compare.delta.rows === 0 &&
+      wsCmpSame.text.indexOf(caseId) === -1 &&
+      wsCmpSame.text.indexOf("@") === -1 &&
+      wsCmpSame.text.indexOf("REQ-") === -1,
+      JSON.stringify([wsCmpNewRow, wsCmpReducedRow,
+        wsCmpNewBody.compare && wsCmpNewBody.compare.delta,
+        wsCmpFilterBody.compare && wsCmpFilterBody.compare.totals]).slice(0, 240));
+    const wsCmpCsv = await askC("/api/watch-summary?format=csv&from=" + wsDay +
+      "&to=" + wsDay + "&compareFrom=" + wsPrevDay + "&compareTo=" + wsPrevDay,
+      { headers: { cookie: cookie } });
+    const wsCmpCsvLines = wsCmpCsv.text.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wsCmpCsvRow = String(wsCmpCsvLines[1] || "").split(",");
+    const wsCmpCsvRow2 = String(wsCmpCsvLines[2] || "").split(",");
+    const wsCmpBadOrder = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&compareFrom=" + wsDay + "&compareTo=" + wsPrevDay,
+      { headers: { cookie: cookie } });
+    const wsCmpBadOrderBody = dsvBody(wsCmpBadOrder) || {};
+    const wsCmpMissing = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&compareFrom=" + wsPrevDay,
+      { headers: { cookie: cookie } });
+    const wsCmpMissingBody = dsvBody(wsCmpMissing) || {};
+    const wsCmpBadDay = await askC("/api/watch-summary?from=" + wsDay +
+      "&to=" + wsDay + "&compareFrom=2026-02-30&compareTo=" + wsPrevDay,
+      { headers: { cookie: cookie } });
+    const wsCmpBadDayBody = dsvBody(wsCmpBadDay) || {};
+    ok("the watch summary comparison CSV is named after the summary range with the comparison header and both range marks, and an invalid comparison range answers 400 with the written line",
+      wsCmpCsv.status === 200 &&
+      String(wsCmpCsv.headers.get("content-type") || "").indexOf("text/csv") === 0 &&
+      String(wsCmpCsv.headers.get("content-disposition") || "").indexOf(
+        "attachment; filename=irx-watch-summary-compare-" + wsDay + "-" + wsDay + ".csv") >= 0 &&
+      String(wsCmpCsv.headers.get("x-irx-rows") || "") === "2" &&
+      wsCmpCsv.text.indexOf("country,path,newCases,compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,gapChanged,isNew,isReduced") === 0 &&
+      wsCmpCsvLines.length === 3 &&
+      wsCmpCsvRow.slice(0, 8).join(",") === "DE,export,3,0,3,28,0,28" &&
+      wsCmpCsvRow.slice(8, 10).join(",") === "buyer,buyer" &&
+      wsCmpCsvRow.slice(10, 13).join(",") === "no,yes,no" &&
+      wsCmpCsvRow2.slice(0, 8).join(",") === "DE,import,0,0,0,0,0,0" &&
+      wsCmpCsvRow2.slice(10, 13).join(",") === "no,no,no" &&
+      wsCmpCsv.text.indexOf(caseId) === -1 &&
+      wsCmpCsv.text.indexOf("@") === -1 &&
+      wsCmpCsv.text.indexOf("REQ-") === -1 &&
+      wsCmpBadOrder.status === 400 &&
+      String(wsCmpBadOrderBody.error || "").indexOf("comparison") >= 0 &&
+      String(wsCmpBadOrderBody.error || "").indexOf("not before its start") >= 0 &&
+      wsCmpMissing.status === 400 &&
+      String(wsCmpMissingBody.error || "").indexOf("two days") >= 0 &&
+      wsCmpBadDay.status === 400 &&
+      String(wsCmpBadDayBody.error || "").indexOf("two days") >= 0 &&
+      (await askC("/api/watch-summary?from=" + wsDay + "&to=" + wsDay +
+        "&compareFrom=" + wsPrevDay + "&compareTo=" + wsPrevDay)).status === 401,
+      JSON.stringify([wsCmpCsv.status, wsCmpCsv.headers.get("content-disposition"),
+        wsCmpCsvRow, wsCmpCsvRow2, wsCmpBadOrderBody.error,
+        wsCmpMissingBody.error, wsCmpBadDayBody.error]).slice(0, 240));
     const wlReadUnknown = await askC("/api/watchlist", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "read", id: "WCH-NOPE" }) });
     const wlNoReason = await askC("/api/watchlist", { method: "POST", headers: owner,

@@ -29,7 +29,15 @@
    - the reading takes optional filters of country (two Latin letters) and
      trade path (one of the four: domestic, export, import, service): only the
      rows of the markets of that country and path are returned, and the totals
-     and the CSV keep the same filters; an invalid value is 400. */
+     and the CSV keep the same filters; an invalid value is 400;
+   - the reading takes an optional second range (compareFrom and compareTo,
+     each a real day and the end not before the start, otherwise 400): the
+     answer then carries a `compare` block with each market's two ranges, the
+     difference of new cases and new quantity and gap, the totals of both
+     ranges and the difference, and the markets that are new or reduced; the
+     comparison CSV is that table with the header country,path,newCases,
+     compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,
+     gapChanged,isNew,isReduced. */
 
 const watchlist = require("./watchlist.js");
 const rbac = require("./rbac.js");
@@ -38,6 +46,9 @@ const taxonomy = require("./taxonomy.js");
 const REPORT = "watch-period";
 const GROUP = ["country", "path"];
 const CSV_HEAD = ["country", "path", "newCases", "newQty", "gap", "missing"];
+const CSV_COMPARE_HEAD = ["country", "path", "newCases", "compareNewCases",
+  "caseDiff", "newQty", "compareNewQty", "qtyDiff", "gap", "compareGap",
+  "gapChanged", "isNew", "isReduced"];
 const KEEP = 200;
 const DAY = 24 * 3600 * 1000;
 
@@ -87,6 +98,13 @@ function demandOf(requests, country, path, startMs, toMs) {
   return { cases: cases.length, qty: qty };
 }
 
+/* The gap of one market as a comparable word: its side and missing sides. */
+function gapKeyOf(gap) {
+  if (!gap) return "";
+  const missing = Array.isArray(gap.missing) ? gap.missing.join(",") : "";
+  return String(gap.side || "") + "|" + missing;
+}
+
 /* The summary: every market on the watch list, the cases of the range that
    ask there and their quantity, the engine's gap now with its written
    reasons, and the totals — and no identity of any buyer, company or case. */
@@ -118,6 +136,24 @@ function read(input, sources, who) {
     return { ok: false, status: 400,
       error: "the path filter is one of: " + watchlist.PATHS.join(", ") };
   }
+  const cFromRaw = text(body.compareFrom, 10);
+  const cToRaw = text(body.compareTo, 10);
+  const wantsCompare = Boolean(cFromRaw || cToRaw);
+  const compareFrom = wantsCompare ? dayOf(cFromRaw) : "";
+  const compareTo = wantsCompare ? dayOf(cToRaw) : "";
+  if (wantsCompare && (!compareFrom || !compareTo)) {
+    return { ok: false, status: 400,
+      error: "the comparison names its two days: compareFrom and compareTo, each a real date YYYY-MM-DD" };
+  }
+  if (wantsCompare && compareTo < compareFrom) {
+    return { ok: false, status: 400,
+      error: "the end of the comparison is not before its start" };
+  }
+  const compareStartMs = wantsCompare ? Date.parse(compareFrom + "T00:00:00.000Z") : 0;
+  const compareToMs = wantsCompare
+    ? Date.parse(compareTo + "T00:00:00.000Z") + DAY - 1 : 0;
+  const compareDays = wantsCompare
+    ? Math.round((Date.parse(compareTo + "T00:00:00.000Z") - compareStartMs) / DAY) + 1 : 0;
   const startMs = Date.parse(from + "T00:00:00.000Z");
   const toMs = Date.parse(to + "T00:00:00.000Z") + DAY - 1;
   const days = Math.round((Date.parse(to + "T00:00:00.000Z") - startMs) / DAY) + 1;
@@ -126,7 +162,9 @@ function read(input, sources, who) {
   const requests = Array.isArray(rows.requests) ? rows.requests : [];
   const watched = Array.isArray(rows.watches) ? rows.watches : [];
   const total = { newCases: 0, newQty: 0, gaps: 0 };
+  const cmpTotal = { newCases: 0, newQty: 0, gaps: 0 };
   const out = [];
+  const cmpOut = [];
   watched.forEach(function (record) {
     if (!record || typeof record !== "object") return;
     const country = text(record.country, 60).toUpperCase();
@@ -152,13 +190,35 @@ function read(input, sources, who) {
     total.newCases += demand.cases;
     total.newQty += demand.qty;
     if (gap) total.gaps += 1;
+    if (wantsCompare) {
+      const cmp = demandOf(requests, country, path, compareStartMs, compareToMs);
+      const cmpGap = gap;
+      const primaryHas = demand.cases > 0 || demand.qty > 0;
+      const compareHas = cmp.cases > 0 || cmp.qty > 0;
+      cmpOut.push({ country: country, path: path,
+        newCases: demand.cases, compareNewCases: cmp.cases,
+        caseDiff: demand.cases - cmp.cases,
+        newQty: demand.qty, compareNewQty: cmp.qty,
+        qtyDiff: demand.qty - cmp.qty,
+        gap: gap, compareGap: cmpGap,
+        gapChanged: gapKeyOf(gap) !== gapKeyOf(cmpGap),
+        isNew: primaryHas && !compareHas,
+        isReduced: compareHas &&
+          (cmp.cases > demand.cases || cmp.qty > demand.qty) });
+      cmpTotal.newCases += cmp.cases;
+      cmpTotal.newQty += cmp.qty;
+      if (cmpGap) cmpTotal.gaps += 1;
+    }
   });
-  out.sort(function (left, right) {
+  const byMarket = function (left, right) {
     if (left.country !== right.country) return left.country < right.country ? -1 : 1;
     return left.path < right.path ? -1 : (left.path > right.path ? 1 : 0);
-  });
+  };
+  out.sort(byMarket);
+  if (wantsCompare) cmpOut.sort(byMarket);
   const kept = out.slice(0, KEEP);
-  return { ok: true, report: REPORT, anonymous: true, engine: "internal-rules",
+  const keptCompare = wantsCompare ? cmpOut.slice(0, KEEP) : [];
+  const answer = { ok: true, report: REPORT, anonymous: true, engine: "internal-rules",
     range: { from: from, to: to, days: days, fromMs: startMs, toMs: toMs },
     from: from, to: to, days: days, country: wantedCountry, path: wantedPath,
     groupBy: GROUP.slice(),
@@ -170,6 +230,17 @@ function read(input, sources, who) {
       "discovery engine's gap for the market as it stands now with its written " +
       "reasons. Each row is a country and a trade path, and no buyer, no " +
       "company, no account and no case id is in this answer." };
+  if (wantsCompare) {
+    answer.compare = { from: compareFrom, to: compareTo, days: compareDays,
+      rows: keptCompare,
+      totals: { newCases: cmpTotal.newCases, newQty: cmpTotal.newQty,
+        gaps: cmpTotal.gaps, rows: keptCompare.length },
+      delta: { newCases: total.newCases - cmpTotal.newCases,
+        newQty: total.newQty - cmpTotal.newQty,
+        gaps: total.gaps - cmpTotal.gaps,
+        rows: kept.length - keptCompare.length } };
+  }
+  return answer;
 }
 
 /* A spreadsheet runs a cell that starts with =, +, - or @ as a formula, and a
@@ -209,6 +280,42 @@ function csv(report) {
   }).join("\n") + "\n";
 }
 
-module.exports = { REPORT: REPORT, GROUP: GROUP, CSV_HEAD: CSV_HEAD, KEEP: KEEP,
+/* The comparison table as CSV: the same rows the answer's compare block
+   carries — both ranges' cases and quantity, the differences, both gaps, the
+   gap change and the new and reduced marks — with its own header. */
+function compareRows(report) {
+  const out = [CSV_COMPARE_HEAD.slice()];
+  const compare = report && report.compare && typeof report.compare === "object"
+    ? report.compare : null;
+  const list = compare && Array.isArray(compare.rows) ? compare.rows : [];
+  list.forEach(function (one) {
+    const gap = one && one.gap;
+    const cmpGap = one && one.compareGap;
+    out.push([
+      one && one.country || "", one && one.path || "",
+      String(Number(one && one.newCases) || 0),
+      String(Number(one && one.compareNewCases) || 0),
+      String(Number(one && one.caseDiff) || 0),
+      String(Number(one && one.newQty) || 0),
+      String(Number(one && one.compareNewQty) || 0),
+      String(Number(one && one.qtyDiff) || 0),
+      gap ? String(gap.side || "") : "",
+      cmpGap ? String(cmpGap.side || "") : "",
+      one && one.gapChanged === true ? "yes" : "no",
+      one && one.isNew === true ? "yes" : "no",
+      one && one.isReduced === true ? "yes" : "no"
+    ]);
+  });
+  return out;
+}
+
+function compareCsv(report) {
+  return "\uFEFF" + compareRows(report).map(function (row) {
+    return row.map(cell).join(",");
+  }).join("\n") + "\n";
+}
+
+module.exports = { REPORT: REPORT, GROUP: GROUP, CSV_HEAD: CSV_HEAD,
+  CSV_COMPARE_HEAD: CSV_COMPARE_HEAD, KEEP: KEEP,
   dayOf: dayOf, whenOf: whenOf, demandOf: demandOf, read: read, rows: rows,
-  csv: csv };
+  csv: csv, compareRows: compareRows, compareCsv: compareCsv };

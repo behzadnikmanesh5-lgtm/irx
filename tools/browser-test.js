@@ -3723,6 +3723,256 @@ async function roomsScenario(page, viewport) {
     wlSumFEndShape.width <= wlSumFEndShape.inner + 1,
     JSON.stringify([wlSumFShape, wlSumFARead, wlSumFPathRead,
       wlSumFCsv, wlSumFCsvFile, wlSumFErrShape]).slice(0, 240));
+  /* comparing two ranges in the periodic summary on the panel: the section
+     has a second from and to range and a comparison CSV button; reading with
+     both ranges shows each market's two ranges, the differences, both gaps and
+     the totals of both with their difference, marks a market new when only the
+     summary range has demand and reduced when the comparison range has more;
+     the comparison CSV button downloads irx-watch-summary-compare-<from>-
+     <to>.csv with the comparison table; a reversed comparison range shows the
+     server's line; the market is taken off with no error or overflow. */
+  const wlCmpCountry = viewport.name === "phone" ? "LY" : "SD";
+  const wlCmpDay = new Date().toISOString().slice(0, 10);
+  const wlCmpPrev = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const wlCmpReady = await page.waitFor(
+    "document.getElementById('wsCompareFromIn') !== null && " +
+    "document.getElementById('wsCompareToIn') !== null && " +
+    "document.querySelector(\"[data-wscmpcsv]\") !== null", 8000);
+  const wlCmpShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var form=document.getElementById('wsFilterForm');" +
+    "var f=document.getElementById('wsCompareFromIn');" +
+    "var t=document.getElementById('wsCompareToIn');" +
+    "var b=document.querySelector(\"[data-wscmpcsv]\");" +
+    "var load=document.querySelector(\"[data-room-act='ws-load']\");" +
+    "var csv=document.querySelector(\"[data-wscsv]\");" +
+    "return {fields:Boolean(f&&t&&form&&form.contains(f)&&form.contains(t))," +
+    "buttons:Boolean(b&&load&&csv&&form&&form.contains(b)&&form.contains(load)&&form.contains(csv))," +
+    "afterTo:Boolean(t&&f&&(f.compareDocumentPosition(t)&4)!==0)," +
+    "labels:Boolean(f&&t&&f.parentNode&&t.parentNode&&" +
+    "String(f.parentNode.textContent||'').indexOf('Compare from day')>=0&&" +
+    "String(t.parentNode.textContent||'').indexOf('Compare to day')>=0)," +
+    "button:Boolean(b&&String(b.textContent||'').indexOf('comparison')>=0)," +
+    "err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlCmpHook = await page.ev("(function(){if(!window.fetch)return false;" +
+    "window.__wsmcOrigFetch=window.fetch;window.__wsmcCalls=[];" +
+    "window.fetch=function(u,o){var s=String(u);var m=String((o&&o.method)||'GET').toUpperCase();" +
+    "var entry={url:s,method:m,status:0,done:false};" +
+    "if(s.indexOf('/api/watch-summary')===0){window.__wsmcCalls.push(entry);}" +
+    "var p=window.__wsmcOrigFetch(u,o);" +
+    "if(s.indexOf('/api/watch-summary')===0){p.then(function(r){entry.status=r.status;entry.done=true;}," +
+    "function(){entry.done=true;});}" +
+    "return p;};return true;})()");
+  const wlCmpSetup = await page.ev("(async function(){var c=" +
+    JSON.stringify(wlCmpCountry) + ";" +
+    "var h={'content-type':'application/json','x-irx-csrf':'1'};" +
+    "var a=await fetch('/api/watchlist',{method:'POST',headers:h," +
+    "body:JSON.stringify({action:'add',country:c,path:'import'})});" +
+    "var ad=await a.json();var id=String((ad&&ad.watch&&ad.watch.id)||'');" +
+    "var q=await fetch('/api/requests',{method:'POST',headers:h," +
+    "body:JSON.stringify({product:'Pistachio kernels',qty:2,path:'import',destCountry:c})});" +
+    "var qd=await q.json();var caseId=String((qd&&qd.id)||'');" +
+    "return {add:a.status,addOk:Boolean(ad&&ad.ok),id:id,caseId:caseId," +
+    "caseStatus:q.status};})()");
+  const wlCmpUrlNew = "/api/watch-summary?from=" + wlCmpDay + "&to=" + wlCmpDay +
+    "&country=" + wlCmpCountry + "&path=import&compareFrom=" + wlCmpPrev +
+    "&compareTo=" + wlCmpPrev;
+  if (wlCmpHook) {
+    await page.setValue("#wsFromIn", wlCmpDay);
+    await page.setValue("#wsToIn", wlCmpDay);
+    await page.setValue("#wsCountryIn", wlCmpCountry);
+    await page.setValue("#wsPathIn", "import");
+    await page.setValue("#wsCompareFromIn", wlCmpPrev);
+    await page.setValue("#wsCompareToIn", wlCmpPrev);
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlCmpNew = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');var calls=window.__wsmcCalls||[];" +
+    "var hits=calls.filter(function(c){return c.method==='GET'&&String(c.url)===" +
+    JSON.stringify(wlCmpUrlNew) + ";});var get=hits[hits.length-1]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "out.querySelector('table')!==null && " +
+    "String(out.textContent||'').indexOf(" + JSON.stringify(wlCmpCountry) + ")>=0;})()", 8000);
+  await wait(150);
+  const wlCmpNewRead = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');" +
+    "var t=out?String(out.textContent||''):'';" +
+    "var rows=out?out.querySelectorAll('table tbody tr'):[];" +
+    "var last=rows.length?rows[rows.length-1].querySelectorAll('td'):[];" +
+    "var tag=last.length?String(last[last.length-1].textContent||''):'';" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:rows.length,tag:tag," +
+    "totals:t.indexOf('Comparison totals')>=0&&t.indexOf('Difference')>=0&&" +
+    "t.indexOf('New cases 1')>=0&&t.indexOf('New quantity 2')>=0," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "hasCase:" + JSON.stringify(String((wlCmpSetup && wlCmpSetup.caseId) || "")) +
+    ".length>0&&t.indexOf(" + JSON.stringify(String((wlCmpSetup && wlCmpSetup.caseId) || "")) + ")>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  const wlCmpUrlRed = "/api/watch-summary?from=" + wlCmpPrev + "&to=" + wlCmpPrev +
+    "&country=" + wlCmpCountry + "&path=import&compareFrom=" + wlCmpDay +
+    "&compareTo=" + wlCmpDay;
+  if (wlCmpHook) {
+    await page.setValue("#wsFromIn", wlCmpPrev);
+    await page.setValue("#wsToIn", wlCmpPrev);
+    await page.setValue("#wsCountryIn", wlCmpCountry);
+    await page.setValue("#wsPathIn", "import");
+    await page.setValue("#wsCompareFromIn", wlCmpDay);
+    await page.setValue("#wsCompareToIn", wlCmpDay);
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlCmpRed = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');var calls=window.__wsmcCalls||[];" +
+    "var hits=calls.filter(function(c){return c.method==='GET'&&String(c.url)===" +
+    JSON.stringify(wlCmpUrlRed) + ";});var get=hits[hits.length-1]||null;" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "get!==null && get.done===true && get.status===200 && " +
+    "String(out.textContent||'').indexOf('Reduced')>=0;})()", 8000);
+  await wait(150);
+  const wlCmpRedRead = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');" +
+    "var t=out?String(out.textContent||''):'';" +
+    "var rows=out?out.querySelectorAll('table tbody tr'):[];" +
+    "var last=rows.length?rows[rows.length-1].querySelectorAll('td'):[];" +
+    "var tag=last.length?String(last[last.length-1].textContent||''):'';" +
+    "return {err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "rows:rows.length,tag:tag," +
+    "delta:t.indexOf('Difference')>=0&&t.indexOf('-1')>=0&&t.indexOf('-2')>=0," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlCmpHook) {
+    await page.setValue("#wsFromIn", wlCmpDay);
+    await page.setValue("#wsToIn", wlCmpDay);
+    await page.setValue("#wsCountryIn", wlCmpCountry);
+    await page.setValue("#wsPathIn", "import");
+    await page.setValue("#wsCompareFromIn", wlCmpPrev);
+    await page.setValue("#wsCompareToIn", wlCmpPrev);
+  }
+  const wlCmpCsvClick = await page.ev("(function(){" +
+    "var b=document.querySelector(\"[data-wscmpcsv]\");if(!b)return false;" +
+    "window.__wsmcOrigClick=HTMLAnchorElement.prototype.click;" +
+    "window.__wsmcDownloads=[];" +
+    "HTMLAnchorElement.prototype.click=function(){window.__wsmcDownloads.push(String(this.download||''));};" +
+    "b.click();return true;})()");
+  const wlCmpCsvExpected = "/api/watch-summary?from=" + wlCmpDay + "&to=" +
+    wlCmpDay + "&country=" + wlCmpCountry + "&path=import&format=csv&compareFrom=" +
+    wlCmpPrev + "&compareTo=" + wlCmpPrev;
+  const wlCmpCsvWait = await page.waitFor("(function(){var u=(window.__wsmcCalls||[]).filter(function(c){return String(c.url)===" +
+    JSON.stringify(wlCmpCsvExpected) + ";});" +
+    "return u.length>=1 && u[0].done===true && u[0].status===200 && " +
+    "window.__wsmcDownloads && window.__wsmcDownloads.length>=1;})()", 8000);
+  const wlCmpCsv = await page.ev("(function(){var calls=(window.__wsmcCalls||[]).slice();" +
+    "var csv=calls.filter(function(c){return String(c.url)===" +
+    JSON.stringify(wlCmpCsvExpected) + ";})[0]||null;" +
+    "var out={url:csv?csv.url:'',status:csv?csv.status:0," +
+    "download:String((window.__wsmcDownloads||[])[0]||'')};" +
+    "if(window.__wsmcOrigClick)HTMLAnchorElement.prototype.click=window.__wsmcOrigClick;" +
+    "return out;})()");
+  const wlCmpCsvFile = await page.ev("(async function(){var u=" +
+    JSON.stringify(wlCmpCsvExpected) + ";" +
+    "var r=await fetch(u,{headers:{'Accept':'application/json'}});" +
+    "var t=await r.text();var lines=t.split('\\n').filter(function(x){return x.length>0;});" +
+    "var cells=String(lines[1]||'').split(',');" +
+    "return {status:r.status,rows:String(r.headers.get('x-irx-rows')||'')," +
+    "type:String(r.headers.get('content-type')||'')," +
+    "head:t.indexOf('country,path,newCases,compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,gapChanged,isNew,isReduced')===0," +
+    "lines:lines.length," +
+    "mine:cells[0]===" + JSON.stringify(wlCmpCountry) + "&&cells[1]==='import'&&" +
+    "cells[2]==='1'&&cells[3]==='0'&&cells[4]==='1'&&cells[5]==='2'&&cells[6]==='0'&&cells[7]==='2'&&" +
+    "cells[10]==='no'&&cells[11]==='yes'&&cells[12]==='no'," +
+    "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
+    "hasCase:" + JSON.stringify(String((wlCmpSetup && wlCmpSetup.caseId) || "")) +
+    ".length>0&&t.indexOf(" + JSON.stringify(String((wlCmpSetup && wlCmpSetup.caseId) || "")) + ")>=0};})()");
+  const wlCmpErrBase = page.errors.length;
+  if (wlCmpReady) {
+    await page.setValue("#wsFromIn", wlCmpDay);
+    await page.setValue("#wsToIn", wlCmpDay);
+    await page.setValue("#wsCountryIn", wlCmpCountry);
+    await page.setValue("#wsPathIn", "import");
+    await page.setValue("#wsCompareFromIn", wlCmpDay);
+    await page.setValue("#wsCompareToIn", wlCmpPrev);
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlCmpErr = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "if(!v)return false;var e=v.querySelector('.err');" +
+    "return e!==null && String(e.textContent||'').indexOf('before its start')>=0&&" +
+    "String(e.textContent||'').indexOf('comparison')>=0;})()", 8000);
+  const wlCmpErrShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var e=v?v.querySelector('.err'):null;return {err:e?String(e.textContent||''):''," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  await wait(250);
+  page.errors.length = wlCmpErrBase;
+  if (wlCmpReady) {
+    await page.setValue("#wsFromIn", wlCmpDay);
+    await page.setValue("#wsToIn", wlCmpDay);
+    await page.setValue("#wsCountryIn", wlCmpCountry);
+    await page.setValue("#wsPathIn", "import");
+    await page.setValue("#wsCompareFromIn", "");
+    await page.setValue("#wsCompareToIn", "");
+    await page.click("[data-room-act='ws-load']");
+  }
+  const wlCmpCleared = await page.waitFor("(function(){var v=document.getElementById('view');" +
+    "var out=document.getElementById('wlSummaryOut');var t=out?String(out.textContent||''):'';" +
+    "return v!==null && out!==null && v.querySelector('.err')===null && " +
+    "t.indexOf(" + JSON.stringify(wlCmpCountry) + ")>=0 && " +
+    "t.indexOf('Comparison totals')===-1;})()", 8000);
+  await wait(150);
+  const wlCmpClean = await page.ev("(async function(){var id=" +
+    JSON.stringify(String((wlCmpSetup && wlCmpSetup.id) || "")) + ";" +
+    "if(!id)return {status:0,count:-1};var r=await fetch('/api/watchlist'," +
+    "{method:'POST',headers:{'content-type':'application/json','x-irx-csrf':'1'}," +
+    "body:JSON.stringify({action:'remove',id:id," +
+    "reason:'the summary comparison check is done'})});" +
+    "var g=await fetch('/api/watchlist',{headers:{'Accept':'application/json'}});" +
+    "var d=await g.json();return {status:r.status,count:Number((d&&d.count)||0)};})()");
+  if (wlCmpReady) {
+    await page.setValue("#wsFromIn", "");
+    await page.setValue("#wsToIn", "");
+    await page.setValue("#wsCountryIn", "");
+    await page.setValue("#wsPathIn", "");
+    await page.setValue("#wsCompareFromIn", "");
+    await page.setValue("#wsCompareToIn", "");
+  }
+  const wlCmpEndShape = await page.ev("(function(){var v=document.getElementById('view');" +
+    "var res={err:String((v&&v.querySelector('.err')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth,inner:window.innerWidth};" +
+    "if(window.__wsmcOrigFetch)window.fetch=window.__wsmcOrigFetch;" +
+    "return res;})()");
+  ok(label + ": the watch panel's periodic summary has a second from and to range and a comparison CSV button, reading with both ranges shows both ranges, the differences, both gaps and the totals with their difference, marks a new market and a reduced market, the comparison CSV is named after the summary range with the comparison table, a reversed comparison range shows the server's line and the market is taken off with no error or overflow",
+    wlCmpReady === true && wlCmpShape && wlCmpShape.fields === true &&
+    wlCmpShape.buttons === true && wlCmpShape.afterTo === true &&
+    wlCmpShape.labels === true && wlCmpShape.button === true &&
+    wlCmpShape.err === "" && wlCmpShape.width <= wlCmpShape.inner + 1 &&
+    wlCmpHook === true && wlCmpSetup && wlCmpSetup.add === 200 &&
+    wlCmpSetup.addOk === true && wlCmpSetup.id.length > 0 &&
+    wlCmpSetup.caseStatus === 200 && wlCmpSetup.caseId.length > 0 &&
+    wlCmpNew === true && wlCmpNewRead && wlCmpNewRead.err === "" &&
+    wlCmpNewRead.rows >= 1 && wlCmpNewRead.tag === "New" &&
+    wlCmpNewRead.totals === true && wlCmpNewRead.hasAt === false &&
+    wlCmpNewRead.hasReq === false && wlCmpNewRead.hasCase === false &&
+    wlCmpNewRead.width <= wlCmpNewRead.inner + 1 &&
+    wlCmpRed === true && wlCmpRedRead && wlCmpRedRead.err === "" &&
+    wlCmpRedRead.rows >= 1 && wlCmpRedRead.tag === "Reduced" &&
+    wlCmpRedRead.delta === true &&
+    wlCmpRedRead.width <= wlCmpRedRead.inner + 1 &&
+    wlCmpCsvClick === true && wlCmpCsvWait === true && wlCmpCsv &&
+    wlCmpCsv.status === 200 && wlCmpCsv.url === wlCmpCsvExpected &&
+    wlCmpCsv.download === "irx-watch-summary-compare-" + wlCmpDay + "-" +
+      wlCmpDay + ".csv" &&
+    wlCmpCsvFile && wlCmpCsvFile.status === 200 &&
+    wlCmpCsvFile.type.indexOf("text/csv") === 0 &&
+    wlCmpCsvFile.head === true && wlCmpCsvFile.lines === 2 &&
+    wlCmpCsvFile.rows === "1" && wlCmpCsvFile.mine === true &&
+    wlCmpCsvFile.hasAt === false && wlCmpCsvFile.hasReq === false &&
+    wlCmpCsvFile.hasCase === false &&
+    wlCmpErr === true && wlCmpErrShape &&
+    wlCmpErrShape.err.indexOf("comparison") >= 0 &&
+    wlCmpErrShape.err.indexOf("not before its start") >= 0 &&
+    wlCmpErrShape.width <= wlCmpErrShape.inner + 1 &&
+    wlCmpCleared === true && wlCmpClean && wlCmpClean.status === 200 &&
+    wlCmpClean.count === 0 && wlCmpEndShape && wlCmpEndShape.err === "" &&
+    wlCmpEndShape.width <= wlCmpEndShape.inner + 1,
+    JSON.stringify([wlCmpShape, wlCmpNewRead, wlCmpRedRead, wlCmpCsv,
+      wlCmpCsvFile, wlCmpErrShape]).slice(0, 240));
   /* the daily digests of the watch list: the watch panel has the read and
      queue buttons; a watched market with a new case is in the day's plan; the
      read button asks GET /api/watch-daily and shows the list; the queue

@@ -16946,9 +16946,9 @@ ok("the audit trail can be read, and only read",
       wsmPage.indexOf('roomLoadButton("ws-load", "wlSummaryLoad")') > 0 &&
       wsmPage.indexOf("data-wscsv='1'") > 0 &&
       wsmPage.indexOf("id='wlSummaryOut'") > 0 &&
-      wsmPage.indexOf('roomLoad("watchSummary", wlSummaryUrl("json"))') > 0 &&
+      wsmPage.indexOf('roomLoad("watchSummary", wlSummaryUrl("json", true))') > 0 &&
       wsmPage.indexOf('if (act === "ws-load")') > 0 &&
-      wsmPage.indexOf("function wlSummaryUrl(format)") > 0 &&
+      wsmPage.indexOf("function wlSummaryUrl(format, compare)") > 0 &&
       wsmPage.indexOf('if (format === "csv") query += "&format=csv";') > 0 &&
       wsmPage.indexOf('fetch(wlSummaryUrl("csv")') > 0 &&
       wsmPage.indexOf('download("irx-watch-summary-"') > 0 &&
@@ -17124,6 +17124,203 @@ ok("the audit trail can be read, and only read",
         wsfBadCountry.error, wsfBadPath.error]).slice(0, 240));
   } catch (err) {
     ok("the watch summary filter rules failed at " + stage + " (" +
+      err.message + ")", false);
+  }
+})();
+
+/* ---- round 126: comparing two ranges in the periodic watch summary — GET
+   /api/watch-summary takes compareFrom and compareTo beside from and to: the
+   answer carries a compare block with each market's new cases and new
+   quantity in both ranges, their differences, the gap of both ranges, the
+   totals of both ranges and the difference, and the markets that are new or
+   reduced; an invalid comparison range is 400 with its written line; the
+   comparison CSV is the same table with the header country,path,newCases,
+   compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,
+   gapChanged,isNew,isReduced; the summary section of the panel has the second
+   from and to range and a compare CSV button in both cultures ---- */
+(async function () {
+  let stage = "the watch summary comparison";
+  try {
+    const wsmc = require("../server/watchsummary.js");
+    const wsmcFs = require("fs");
+    const wsmcPath = require("path");
+    const wsmcRead = function (name) {
+      return wsmcFs.readFileSync(wsmcPath.join(__dirname, "..", name), "utf8");
+    };
+    const wsmcMod = wsmcRead("server/watchsummary.js");
+    const wsmcStore = wsmcRead("server/store.js");
+    const wsmcIndex = wsmcRead("server/index.js");
+    const wsmcPage = wsmcRead("irx-command.html");
+    ok("the watch summary accepts a second range in the module, the store and the route, builds the comparison table and CSV, and the panel's summary section has the comparison days and CSV button in both cultures",
+      wsmcMod.indexOf('error: "the comparison names its two days: compareFrom and compareTo, each a real date YYYY-MM-DD"') > 0 &&
+      wsmcMod.indexOf('error: "the end of the comparison is not before its start"') > 0 &&
+      wsmcMod.indexOf('const CSV_COMPARE_HEAD = ["country", "path", "newCases", "compareNewCases",') > 0 &&
+      wsmcMod.indexOf("gapKeyOf(gap) !== gapKeyOf(cmpGap)") > 0 &&
+      wsmcMod.indexOf("isNew: primaryHas && !compareHas") > 0 &&
+      wsmcMod.indexOf("isReduced: compareHas &&") > 0 &&
+      wsmcMod.indexOf("answer.compare = {") > 0 &&
+      wsmcMod.indexOf("function compareRows(report)") > 0 &&
+      wsmcMod.indexOf("function compareCsv(report)") > 0 &&
+      wsmcStore.indexOf("compareFrom: body.compareFrom, compareTo: body.compareTo }") > 0 &&
+      wsmcIndex.indexOf('compareFrom: String(url.searchParams.get("compareFrom") || "").trim(),') > 0 &&
+      wsmcIndex.indexOf('compareTo: String(url.searchParams.get("compareTo") || "").trim(),') > 0 &&
+      wsmcIndex.indexOf("wsRules.compareCsv(wsRead)") > 0 &&
+      wsmcIndex.indexOf("irx-watch-summary-compare-") > 0 &&
+      wsmcPage.indexOf('roomField("wsCompareFromIn", "wlSummaryCompareFrom"') > 0 &&
+      wsmcPage.indexOf('roomField("wsCompareToIn", "wlSummaryCompareTo"') > 0 &&
+      wsmcPage.indexOf("data-wscmpcsv='1'") > 0 &&
+      wsmcPage.indexOf("function wlSummaryUrl(format, compare)") > 0 &&
+      wsmcPage.indexOf("if (compare) {") > 0 &&
+      wsmcPage.indexOf('query += "&compareFrom=" + encodeURIComponent(compareFrom);') > 0 &&
+      wsmcPage.indexOf('query += "&compareTo=" + encodeURIComponent(compareTo);') > 0 &&
+      wsmcPage.indexOf('wlSummaryUrl("json", true)') > 0 &&
+      wsmcPage.indexOf('wlSummaryUrl("csv", true)') > 0 &&
+      wsmcPage.indexOf('download("irx-watch-summary-compare-"') > 0 &&
+      wsmcPage.indexOf("[data-wscmpcsv]") > 0 &&
+      wsmcPage.indexOf("d.compare") > 0 &&
+      wsmcPage.indexOf("wlSummarySigned") > 0 &&
+      (wsmcPage.match(/wlSummaryCompareFrom:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCompareTo:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCompareCsv:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCompareNewCases:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCaseDiff:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCompareNewQty:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryQtyDiff:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCompareGap:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryChange:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryNewMarket:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryReducedMarket:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryCompareTotals:/g) || []).length === 2 &&
+      (wsmcPage.match(/wlSummaryDelta:/g) || []).length === 2 &&
+      wsmcPage.indexOf("از روز مقایسه (YYYY-MM-DD)") > 0 &&
+      wsmcPage.indexOf("دریافت CSV مقایسه") > 0 &&
+      wsmcPage.indexOf("جمع‌های بازهٔ مقایسه") > 0,
+      JSON.stringify([wsmcMod.indexOf("CSV_COMPARE_HEAD"),
+        wsmcStore.indexOf("compareFrom: body.compareFrom"),
+        wsmcPage.indexOf("wsCompareFromIn")]).slice(0, 220));
+
+    stage = "the comparison rules";
+    const wsmcOwner = { role: "owner", id: "USR-OWNER" };
+    const wsmcAt = Date.parse("2026-04-10T10:00:00.000Z");
+    const wsmcCmpAt = Date.parse("2026-04-09T10:00:00.000Z");
+    const wsmcAsk = function (id, country, path, qty, at) {
+      return { id: id, status: "received", product: "Pistachio kernels",
+        qty: qty, destCountry: country, path: path,
+        createdAt: at, updatedAt: at };
+    };
+    const wsmcSources = {
+      parties: [], listings: [], markets: [],
+      watches: [
+        { id: "WCH-C1", country: "DE", path: "export" },
+        { id: "WCH-C2", country: "FR", path: "import" },
+        { id: "WCH-C3", country: "IT", path: "service" }
+      ],
+      requests: [
+        wsmcAsk("REQ-C1", "DE", "export", 5, wsmcAt),
+        wsmcAsk("REQ-C2", "DE", "export", 6, wsmcAt),
+        wsmcAsk("REQ-C3", "FR", "import", 4, wsmcAt),
+        wsmcAsk("REQ-C4", "FR", "import", 4, wsmcCmpAt),
+        wsmcAsk("REQ-C5", "FR", "import", 4, wsmcCmpAt),
+        wsmcAsk("REQ-C6", "FR", "import", 4, wsmcCmpAt),
+        wsmcAsk("REQ-C7", "IT", "service", 5, wsmcAt),
+        wsmcAsk("REQ-C8", "IT", "service", 5, wsmcCmpAt)
+      ]
+    };
+    const wsmcOut = wsmc.read({ from: "2026-04-10", to: "2026-04-10",
+      compareFrom: "2026-04-09", compareTo: "2026-04-09" },
+      wsmcSources, wsmcOwner);
+    const wsmcCmp = wsmcOut.compare || {};
+    const wsmcRows = Array.isArray(wsmcCmp.rows) ? wsmcCmp.rows : [];
+    const wsmcOne = function (country, path) {
+      return wsmcRows.filter(function (one) {
+        return one && one.country === country && one.path === path;
+      })[0] || null;
+    };
+    const wsmcDE = wsmcOne("DE", "export");
+    const wsmcFR = wsmcOne("FR", "import");
+    const wsmcIT = wsmcOne("IT", "service");
+    const wsmcPlain = wsmc.read({ from: "2026-04-10", to: "2026-04-10" },
+      wsmcSources, wsmcOwner);
+    const wsmcFiltered = wsmc.read({ from: "2026-04-10", to: "2026-04-10",
+      compareFrom: "2026-04-09", compareTo: "2026-04-09", country: "FR" },
+      wsmcSources, wsmcOwner);
+    const wsmcCmpCsv = wsmc.compareCsv(wsmcOut);
+    const wsmcCmpRows = wsmc.compareRows(wsmcOut);
+    const wsmcLines = wsmcCmpCsv.split("\n").filter(function (line) {
+      return line.length > 0;
+    });
+    const wsmcCells = function (line) { return String(line || "").split(","); };
+    const wsmcCellDE = wsmcCells(wsmcLines[1]);
+    const wsmcCellFR = wsmcCells(wsmcLines[2]);
+    const wsmcCellIT = wsmcCells(wsmcLines[3]);
+    const wsmcJson = JSON.stringify(wsmcOut);
+    const wsmcReversed = wsmc.read({ from: "2026-04-10", to: "2026-04-10",
+      compareFrom: "2026-04-10", compareTo: "2026-04-09" },
+      wsmcSources, wsmcOwner);
+    const wsmcMissing = wsmc.read({ from: "2026-04-10", to: "2026-04-10",
+      compareFrom: "2026-04-09" }, wsmcSources, wsmcOwner);
+    const wsmcBadDay = wsmc.read({ from: "2026-04-10", to: "2026-04-10",
+      compareFrom: "2026-02-30", compareTo: "2026-04-09" },
+      wsmcSources, wsmcOwner);
+    ok("the summary comparison gives each market its two ranges, the differences, both gaps, the totals of both and the difference, marks the new and reduced markets, keeps the filter, writes the comparison CSV and refuses an invalid comparison range with 400",
+      wsmcOut.ok === true && wsmcCmp.from === "2026-04-09" &&
+      wsmcCmp.to === "2026-04-09" && wsmcCmp.days === 1 &&
+      wsmcRows.length === 3 && wsmcRows[0].country === "DE" &&
+      wsmcRows[1].country === "FR" && wsmcRows[2].country === "IT" &&
+      Boolean(wsmcDE) && wsmcDE.newCases === 2 && wsmcDE.compareNewCases === 0 &&
+      wsmcDE.caseDiff === 2 && wsmcDE.newQty === 11 &&
+      wsmcDE.compareNewQty === 0 && wsmcDE.qtyDiff === 11 &&
+      wsmcDE.isNew === true && wsmcDE.isReduced === false &&
+      wsmcDE.gapChanged === false &&
+      JSON.stringify(wsmcDE.gap) === JSON.stringify(wsmcDE.compareGap) &&
+      Boolean(wsmcFR) && wsmcFR.newCases === 1 && wsmcFR.compareNewCases === 3 &&
+      wsmcFR.caseDiff === -2 && wsmcFR.newQty === 4 &&
+      wsmcFR.compareNewQty === 12 && wsmcFR.qtyDiff === -8 &&
+      wsmcFR.isNew === false && wsmcFR.isReduced === true &&
+      Boolean(wsmcIT) && wsmcIT.newCases === 1 && wsmcIT.compareNewCases === 1 &&
+      wsmcIT.caseDiff === 0 && wsmcIT.qtyDiff === 0 &&
+      wsmcIT.isNew === false && wsmcIT.isReduced === false &&
+      wsmcOut.totals.newCases === 4 && wsmcOut.totals.newQty === 20 &&
+      wsmcOut.totals.rows === 3 &&
+      wsmcCmp.totals.newCases === 4 && wsmcCmp.totals.newQty === 17 &&
+      wsmcCmp.totals.rows === 3 &&
+      wsmcCmp.totals.gaps === wsmcOut.totals.gaps &&
+      wsmcCmp.delta.newCases === 0 && wsmcCmp.delta.newQty === 3 &&
+      wsmcCmp.delta.gaps === 0 && wsmcCmp.delta.rows === 0 &&
+      wsmcPlain.compare === undefined &&
+      wsmcFiltered.ok === true && wsmcFiltered.country === "FR" &&
+      Array.isArray(wsmcFiltered.compare.rows) &&
+      wsmcFiltered.compare.rows.length === 1 &&
+      wsmcFiltered.compare.rows[0].country === "FR" &&
+      wsmcFiltered.compare.rows[0].isReduced === true &&
+      wsmcFiltered.compare.totals.rows === 1 &&
+      wsmcFiltered.compare.totals.newCases === 3 &&
+      wsmcFiltered.compare.delta.newCases === -2 &&
+      wsmcFiltered.compare.delta.rows === 0 &&
+      wsmcCmpRows.length === 4 &&
+      wsmcCmpRows[0].join(",") === wsmc.CSV_COMPARE_HEAD.join(",") &&
+      wsmcCmpCsv.indexOf("\uFEFFcountry,path,newCases,compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,gapChanged,isNew,isReduced") === 0 &&
+      wsmcLines.length === 4 &&
+      wsmcCellDE.slice(0, 8).join(",") === "DE,export,2,0,2,11,0,11" &&
+      wsmcCellDE.slice(10, 13).join(",") === "no,yes,no" &&
+      wsmcCellFR.slice(0, 8).join(",") === "FR,import,1,3,-2,4,12,-8" &&
+      wsmcCellFR.slice(10, 13).join(",") === "no,no,yes" &&
+      wsmcCellIT.slice(0, 8).join(",") === "IT,service,1,1,0,5,5,0" &&
+      wsmcCellIT.slice(10, 13).join(",") === "no,no,no" &&
+      wsmcJson.indexOf("@") === -1 && wsmcJson.indexOf("REQ-") === -1 &&
+      wsmcJson.indexOf("REQ-") === -1 && wsmcCmpCsv.indexOf("@") === -1 &&
+      wsmcCmpCsv.indexOf("REQ-") === -1 &&
+      wsmcReversed.ok === false && wsmcReversed.status === 400 &&
+      String(wsmcReversed.error || "").indexOf("comparison") >= 0 &&
+      String(wsmcReversed.error || "").indexOf("not before its start") >= 0 &&
+      wsmcMissing.ok === false && wsmcMissing.status === 400 &&
+      String(wsmcMissing.error || "").indexOf("two days") >= 0 &&
+      wsmcBadDay.ok === false && wsmcBadDay.status === 400 &&
+      String(wsmcBadDay.error || "").indexOf("two days") >= 0,
+      JSON.stringify([wsmcCmp.totals, wsmcCmp.delta, wsmcCellDE,
+        wsmcCellFR, wsmcReversed.error]).slice(0, 240));
+  } catch (err) {
+    ok("the watch summary comparison rules failed at " + stage + " (" +
       err.message + ")", false);
   }
 })();

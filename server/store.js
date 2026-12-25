@@ -2330,7 +2330,8 @@ async function watchSummaryRead(input) {
   }
   const source = await watchSources();
   const out = watchsummary.read({ from: body.from, to: body.to,
-    country: body.country, path: body.path }, {
+    country: body.country, path: body.path,
+    compareFrom: body.compareFrom, compareTo: body.compareTo }, {
     parties: source.parties, requests: source.requests, listings: source.listings,
     markets: source.markets, watches: await watchlist.every()
   }, who);

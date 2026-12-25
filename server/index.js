@@ -3184,7 +3184,11 @@ async function handler(req, res) {
      they are named. A range that is not two real days, or whose end is
      before its start, is 400; an invalid country or path is 400 too; any
      signed-in account with `state:read` reads it, and nothing is written or
-     sent. ---- */
+     sent. An optional second range (compareFrom and compareTo, each a real
+     day and the end not before the start, otherwise 400) adds the compare
+     block with each market's two ranges, their differences, the totals of
+     both and the difference, and the new and reduced marks; the CSV is then
+     the comparison table named irx-watch-summary-compare-<from>-<to>.csv. ---- */
   if (pathname === "/api/watch-summary") {
     if (req.method !== "GET") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
@@ -3206,6 +3210,8 @@ async function handler(req, res) {
         to: String(url.searchParams.get("to") || "").trim(),
         country: String(url.searchParams.get("country") || "").trim(),
         path: String(url.searchParams.get("path") || "").trim(),
+        compareFrom: String(url.searchParams.get("compareFrom") || "").trim(),
+        compareTo: String(url.searchParams.get("compareTo") || "").trim(),
         who: personOf(req)
       });
       if (wsFormat === "json" || !wsRead.ok) {
@@ -3213,13 +3219,17 @@ async function handler(req, res) {
         return;
       }
       const wsRules = require("./watchsummary.js");
-      const wsText = wsRules.csv(wsRead);
+      const wsCompare = Boolean(wsRead.compare);
+      const wsText = wsCompare ? wsRules.compareCsv(wsRead) : wsRules.csv(wsRead);
+      const wsRows = wsCompare && wsRead.compare && Array.isArray(wsRead.compare.rows)
+        ? wsRead.compare.rows.length : wsRead.rows.length;
       res.writeHead(200, {
         "content-type": "text/csv; charset=utf-8",
         "cache-control": "no-store",
-        "content-disposition": "attachment; filename=irx-watch-summary-" +
+        "content-disposition": "attachment; filename=" + (wsCompare
+          ? "irx-watch-summary-compare-" : "irx-watch-summary-") +
           wsRead.from + "-" + wsRead.to + ".csv",
-        "x-irx-rows": String(wsRead.rows.length),
+        "x-irx-rows": String(wsRows),
         "content-length": Buffer.byteLength(wsText)
       });
       res.end(wsText);
