@@ -2963,28 +2963,37 @@ async function main() {
       { headers: { cookie: a.cookie } });
     const capRequestsB = await ask(capPort, "/api/requests",
       { headers: { cookie: b.cookie } });
+    const capLoginC = await login(capPort, "pg.c@example.com", PASS);
     const capRequestsC = await ask(capPort, "/api/requests",
-      { headers: { cookie: c.cookie } });
+      { headers: { cookie: capLoginC.cookie } });
+    const capRequestIdsA = ((capRequestsA.body && capRequestsA.body.requests) || [])
+      .map(function (one) { return one.id; });
     const capRequestIdsB = ((capRequestsB.body && capRequestsB.body.requests) || [])
       .map(function (one) { return one.id; });
     const capRequestIdsC = ((capRequestsC.body && capRequestsC.body.requests) || [])
       .map(function (one) { return one.id; });
-    evidence("account A's supplier role is refused the buyer request list",
-      capRequestsA.status === 403 && capRequestsA.body &&
-      capRequestsA.body.permission === "records:own" &&
-      !Array.isArray(capRequestsA.body.requests),
-      JSON.stringify({ status: capRequestsA.status,
-        permission: capRequestsA.body && capRequestsA.body.permission }));
+    evidence("account A reads only its own empty request scope, not B's or C's records",
+      capRequestsA.status === 200 && capRequestsA.body &&
+      Array.isArray(capRequestsA.body.requests) && capRequestsA.body.count === 0 &&
+      capRequestIdsA.indexOf("CAP-REQ-501") === -1 &&
+      capRequestIdsA.indexOf("CAP-REQ-502") === -1,
+      JSON.stringify({ status: capRequestsA.status, count: capRequestIdsA.length,
+        accountB: capRequestIdsA.indexOf("CAP-REQ-501") >= 0,
+        accountC: capRequestIdsA.indexOf("CAP-REQ-502") >= 0 }));
     evidence("account B reads its capped request and not account C's request",
       capRequestsB.status === 200 && capRequestIdsB.indexOf("CAP-REQ-501") >= 0 &&
       capRequestIdsB.indexOf("CAP-REQ-502") === -1,
       JSON.stringify({ status: capRequestsB.status, count: capRequestIdsB.length,
         own: capRequestIdsB.indexOf("CAP-REQ-501") >= 0,
         other: capRequestIdsB.indexOf("CAP-REQ-502") >= 0 }));
-    evidence("account C reads its capped request and not account B's request",
+    evidence("account C signs in again after the earlier revocation, reads its capped request and not B's request",
+      capLoginC.status === 200 && capLoginC.body && capLoginC.body.role === "sales" &&
+      capLoginC.body.account && capLoginC.body.account.id === c.id &&
       capRequestsC.status === 200 && capRequestIdsC.indexOf("CAP-REQ-502") >= 0 &&
       capRequestIdsC.indexOf("CAP-REQ-501") === -1,
-      JSON.stringify({ status: capRequestsC.status, count: capRequestIdsC.length,
+      JSON.stringify({ loginStatus: capLoginC.status, sessionAccount:
+        capLoginC.body && capLoginC.body.account && capLoginC.body.account.id,
+        status: capRequestsC.status, count: capRequestIdsC.length,
         own: capRequestIdsC.indexOf("CAP-REQ-502") >= 0,
         other: capRequestIdsC.indexOf("CAP-REQ-501") >= 0 }));
     stageBStep = "P1 capped write and full-row retention check";
