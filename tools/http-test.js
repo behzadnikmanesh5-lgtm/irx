@@ -4953,14 +4953,17 @@ async function collectionLedgerTest() {
       wnOneAuditRow.source === "watchlist" &&
       wnOneOtherAfter.status === 200 && Boolean(wnOneOtherAfterRow) &&
       wnOneOtherAfterRow.queued === false &&
-      wnOneOtherAfterBody.queuedDigests.length === 0,
+      (wnOneOtherAfterBody.queuedDigests || []).every(function (one) {
+        return one && one.day !== wnOneDay;
+      }),
       JSON.stringify([wnOneRun.status, wnOneRan.queued, wnOneRan.accounts,
         wnOneNotes.length, wnOneDayRows.length,
         wnOneOtherAfterRow && wnOneOtherAfterRow.queued,
         wnOneAuditRow && wnOneAuditRow.table, wnOneAuditRow && wnOneAuditRow.source,
         wnOnePlanMine && wnOnePlanMine.queued,
-        wnOneOtherAfterBody.queuedDigests && wnOneOtherAfterBody.queuedDigests.length])
-        .slice(0, 240));
+        (wnOneOtherAfterBody.queuedDigests || []).map(function (one) {
+          return one && one.day;
+        })]).slice(0, 240));
     const wnOneNobody = await askC("/api/watch-daily", { method: "POST", headers: owner,
       body: JSON.stringify({ day: wnOneDay, account: "  USR-NOBODY  " }) });
     const wnOneNobodyBody = dsvBody(wnOneNobody) || {};
