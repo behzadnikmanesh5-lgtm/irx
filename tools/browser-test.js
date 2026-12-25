@@ -3341,7 +3341,11 @@ async function roomsScenario(page, viewport) {
     "var qd=await q.json();var caseId=String((qd&&qd.id)||'');" +
     "return {add:a.status,addOk:Boolean(ad&&ad.ok),id:id,caseId:caseId," +
     "caseStatus:q.status};})()");
-  if (wlSumHook) await page.click("[data-room-act='ws-load']");
+  if (wlSumHook) {
+    await page.setValue("#wsFromIn", wlSumDay);
+    await page.setValue("#wsToIn", wlSumDay);
+    await page.click("[data-room-act='ws-load']");
+  }
   const wlSumShown = await page.waitFor("(function(){var v=document.getElementById('view');" +
     "var out=document.getElementById('wlSummaryOut');var calls=window.__wsmCalls||[];" +
     "var hits=calls.filter(function(c){return c.method==='GET'&&String(c.url)===" +
@@ -3367,6 +3371,10 @@ async function roomsScenario(page, viewport) {
     "t.indexOf('New quantity 1')>=0&&t.indexOf('Markets 1')>=0," +
     "hasAt:t.indexOf('@')>=0,hasReq:t.indexOf('REQ-')>=0," +
     "width:document.documentElement.scrollWidth,inner:window.innerWidth};})()");
+  if (wlSumHook && wlSumReady) {
+    await page.setValue("#wsFromIn", wlSumDay);
+    await page.setValue("#wsToIn", wlSumDay);
+  }
   const wlSumCsvClick = await page.ev("(function(){" +
     "var b=document.querySelector(\"[data-wscsv]\");if(!b)return false;" +
     "window.__wsmOrigClick=HTMLAnchorElement.prototype.click;" +
