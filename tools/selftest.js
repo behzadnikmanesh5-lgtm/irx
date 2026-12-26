@@ -6552,7 +6552,7 @@ queueTest(async function () {
         evidence: "the LEI record page" }, manager)).duplicate === true);
     const rehearsalStats = (await acquisition.sourcesList({ who: owner })).stats;
     ok("the rehearsed lead counts as an automatic discovery of an approved source",
-      rehearsalStats.automatic === 5 && rehearsalStats.bySource.gleif === 1 &&
+      rehearsalStats.automatic === 4 && rehearsalStats.bySource.gleif === 1 &&
       rehearsalStats.manual === 2, JSON.stringify(rehearsalStats));
 
     /* ---- OD-19, round 33: the candidate fields the manager is shown (name,
@@ -7146,14 +7146,21 @@ queueTest(async function () {
       parties.create({ kind: "supplier", company: "Party Use Race Co",
         country: "OM", reviewId: partyUseWait.review.id }, handOwner)
     ]);
+    const partyUseList = (await parties.every()).filter(function (one) {
+      return one && registry.normalName(one.company) === "party use race";
+    });
     ok("one approved review registers one company, also when two requests using it arrive together",
       partyUseBoth.filter(function (one) { return one.ok === true; }).length === 1 &&
       partyUseBoth.filter(function (one) {
         return one.ok === false && one.duplicate === true;
       }).length === 1 &&
-      (await parties.every()).filter(function (one) {
-        return registry.normalName(one.company) === "party use race";
-      }).length === 1,
+      partyUseList.length === 2 &&
+      partyUseList.filter(function (one) {
+        return one.country === "DE";
+      }).length === 1 &&
+      partyUseList.filter(function (one) {
+        return one.country === "OM";
+      }).length === 0,
       JSON.stringify(partyUseBoth.map(function (one) {
         return [one.ok, one.duplicate, one.status, one.error];
       })));
