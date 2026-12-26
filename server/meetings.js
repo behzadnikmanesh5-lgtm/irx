@@ -663,16 +663,19 @@ async function act(input) {
       error: "only the company attaches a meeting document" };
     if (record.status === "cancelled") return { ok: false, error: "this meeting is cancelled" };
     const title = text(body.title, 160);
-    if (title.length < 2) return { ok: false, error: "a meeting document needs its title" };
+    if (title.length < 2) return { ok: false, status: 400,
+      error: "a meeting document needs its title" };
     const kind = text(body.kind, 20).toLowerCase() || "attachment";
     if (DOC_KINDS.indexOf(kind) === -1) {
-      return { ok: false, error: "the document kind is one of: " + DOC_KINDS.join(", ") };
+      return { ok: false, status: 400,
+        error: "the document kind is one of: " + DOC_KINDS.join(", ") };
     }
     const docText = text(body.text !== undefined ? body.text : body.body, 4000);
-    if (!docText) return { ok: false, error: "a meeting document needs its text" };
+    if (!docText) return { ok: false, status: 400, error: "a meeting document needs its text" };
     const docs = Array.isArray(record.docs) ? record.docs : [];
     if (docs.length >= MAX_DOCS) {
-      return { ok: false, error: "a meeting keeps at most " + MAX_DOCS + " documents" };
+      return { ok: false, status: 400,
+        error: "a meeting keeps at most " + MAX_DOCS + " documents" };
     }
     let next = 1;
     docs.forEach(function (one) {

@@ -410,7 +410,7 @@ async function approveReward(input) {
   if (!income.ok) return { ok: false, error: income.why };
   const existing = await loadApproval(dealId, income.income.id);
   if (existing) {
-    return { ok: false, duplicate: true,
+    return { ok: false, duplicate: true, status: 409,
       error: "this collected income already has the owner's approval (" + income.income.id + ")" };
   }
   const list = Array.isArray(body.attributions) ? body.attributions : [];

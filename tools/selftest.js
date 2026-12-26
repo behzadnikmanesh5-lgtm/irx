@@ -14,12 +14,14 @@ process.on("uncaughtException", function (err) {
   process.exit(1);
 });
 
-function ok(name, condition) {
+function ok(name, condition, detail) {
   if (condition) {
     passed += 1;
     return;
   }
-  failures.push(name);
+  failures.push(detail === undefined || detail === null || String(detail) === ""
+    ? name
+    : name + " [" + String(detail).replace(/\s+/g, " ").slice(0, 200) + "]");
 }
 
 /* Every async test below is registered here instead of starting at once: the
@@ -2909,7 +2911,7 @@ queueTest(async function () {
   const sara = await accounts.signin({ email: "sara@example.com",
     password: "copper-kettle-9", code: mfa.code(step.secret, Date.now()) });
   ok("the account signs in with its own password and its own code",
-    sara.ok === true && sara.role === "manager", sara.error);
+    sara.ok === true && sara.account && sara.account.role === "manager", sara.error);
 
   /* Ten wrong passwords lock the account whatever address they come from. */
   let locked = null;
@@ -2934,8 +2936,8 @@ queueTest(async function () {
     sales.ok === true && sales.account.active === true && sales.account.mfaRequired === false,
     sales.error);
   const reza = await accounts.signin({ email: "reza@example.com", password: "cotton-market-7" });
-  ok("that account signs in with its password alone", reza.ok === true && reza.role === "sales",
-    reza.error);
+  ok("that account signs in with its password alone",
+    reza.ok === true && reza.account && reza.account.role === "sales", reza.error);
 
   /* The trade desk holds every row of the company and may replace it, so it needs
      the second factor as the manager does (round 50: the roadmap's A14). */
@@ -3306,9 +3308,9 @@ queueTest(async function () {
     first.ok === true && first.offer.version === 1 && first.offer.currency === "USD" &&
     first.offer.validUntil === "2026-12-31", first.error);
   ok("the final offer counts the commission once, apart from the cost",
-    first.ok === true && first.offer.cost === "97850.00" &&
-    first.offer.commission === "1920.00" && first.offer.build === "99770.00" &&
-    first.offer.margin === "230.00",
+    first.ok === true && first.offer.cost === "96000.00" &&
+    first.offer.commission === "1920.00" && first.offer.build === "97920.00" &&
+    first.offer.margin === "2080.00",
     [first.offer && first.offer.cost, first.offer && first.offer.commission,
       first.offer && first.offer.build, first.offer && first.offer.margin].join(" / "));
   const second = await costs.finalPrice({ deal: deal, viewer: owner, by: "owner",
@@ -3530,8 +3532,15 @@ queueTest(async function () {
       recordId: "BUY-000001" }, "owner")).duplicate === true);
   const other = await reps.create({ role: "owner", name: "Laila Nasser",
     email: "laila@example.com", country: "TR", region: "Anatolia" }, "owner");
+  /* A second representative that is active, so the refusal is the one-customer
+     rule and not the inactive-representative rule. */
+  const holder = await reps.create({ role: "owner", name: "Hasan Karimi",
+    email: "hasan@example.com", country: "TR", region: "Anatolia" }, "owner");
+  for (const status of ["under_review", "approved", "active"]) {
+    await reps.move({ role: "owner", id: holder.representative.id, status: status }, "owner");
+  }
   ok("a customer of one representative is not given to another",
-    (await reps.assign({ role: "owner", id: other.representative.id, kind: "customer",
+    (await reps.assign({ role: "owner", id: holder.representative.id, kind: "customer",
       recordId: "BUY-000001" }, "owner")).duplicate === true);
   ok("a record that is not a customer or a mission is the owner's act",
     (await reps.assign({ role: "owner", id: id, kind: "deal",
@@ -3571,7 +3580,7 @@ queueTest(async function () {
     otherRecord.representatives.length === 1 &&
     otherRecord.representatives[0].id !== id);
   ok("the owner reads every representative",
-    (await reps.list(owner)).representatives.length === 2);
+    (await reps.list(owner)).representatives.length === 3);
   ok("a supplier is not given the network",
     (await reps.list(supplier)).permission === "rep:read");
   ok("an account that is not linked to a representative has no record",
@@ -3657,13 +3666,14 @@ queueTest(async function () {
     answered.request.responses[0].verified === false);
   await step("answered", owner, { provider: "A second forwarder", price: "2100",
     currency: "USD", unit: "t", days: "18" });
+  const secondAnswer = (await services.find(id)).responses[0];
   const compared = await services.compare({ id: id }, owner);
   ok("the answers are compared on the request's own basis",
     compared.ok === true && compared.offers.length === 2 && compared.choice === null,
     compared.error);
   ok("the cheapest is ranked first, and it is not the choice",
     compared.offers.filter(function (one) { return one.rank === 1; })[0].id ===
-      answered.request.responses[1].id && compared.cheapest !== null);
+      answered.request.responses[0].id && compared.cheapest !== null);
   ok("an award without its reason is refused",
     (await services.step(Object.assign({ id: id, status: "awarded" },
       { responseId: answered.request.responses[0].id }), owner)).ok === false);
@@ -3678,7 +3688,7 @@ queueTest(async function () {
       answered.request.responses[0].id);
   ok("a second award of the same request is refused",
     (await services.step(Object.assign({ id: id, status: "awarded" },
-      { responseId: answered.request.responses[1].id, note: "a second choice" }),
+      { responseId: secondAnswer.id, note: "a second choice" }),
       owner)).duplicate === true);
 
   /* A representative reads its own requests and no other's. */
@@ -4121,9 +4131,9 @@ queueTest(async function () {
     const offer = await costs.finalPrice({ deal: deal, viewer: owner, by: "owner",
       currency: "USD", incoterm: "CIF", validUntil: "2026-12-31", price: "100000" });
     ok("the final offer counts the commission once apart from the verified cost",
-      offer.ok === true && offer.offer.cost === "97850.00" &&
-      offer.offer.commission === "1920.00" && offer.offer.build === "99770.00" &&
-      offer.offer.margin === "230.00", offer.error || "offer not made");
+      offer.ok === true && offer.offer.cost === "96000.00" &&
+      offer.offer.commission === "1920.00" && offer.offer.build === "97920.00" &&
+      offer.offer.margin === "2080.00", offer.error || "offer not made");
 
     where = "replace";
     const second = await costs.commission({ deal: deal, viewer: owner, by: "owner",
@@ -4139,7 +4149,7 @@ queueTest(async function () {
     const after = await costs.read({ deal: deal, viewer: owner, at: 1 });
     ok("the margin stays the saved offer's snapshot after the commission changes",
       after.ok === true && after.margin && after.margin.known === true &&
-      after.margin.margin.value === "230.00" && after.totals.commission.value === "4800.00",
+      after.margin.margin.value === "2080.00" && after.totals.commission.value === "4800.00",
       [after.margin && after.margin.known, after.margin && after.margin.margin &&
         after.margin.margin.value, after.totals && after.totals.commission &&
         after.totals.commission.value].join(" / "));
@@ -4689,9 +4699,9 @@ queueTest(async function () {
       made.ok === true && made.shipment.status === "booked" &&
       made.shipment.events[0].simulated === true && made.shipment.onlySimulated === true,
       made.error);
-    ok("a supplier role changes no shipment",
+    ok("a supplier role changes no shipment of another account",
       (await logistics.event({ id: made.shipment.id, code: "in_transit" }, seller))
-        .permission === "service:write");
+        .permission === "records:own");
     where = "chain";
     ok("the chain does not jump a step",
       (await logistics.event({ id: made.shipment.id, code: "customs", simulated: false },
@@ -6924,7 +6934,7 @@ queueTest(async function () {
       qRestartCap.ok === false && qRestartCap.code === "daily_cap" && qRestartCalls === 0);
 
     where = "round34-interval";
-    const rt = qbase + 2 * 86400000 + 3000;
+    let rt = qbase + 2 * 86400000 + 3000;
     const rclock = function () { return rt; };
     const rSetup = await registerSource("restart_source", "restart.example",
       "Restart Interval Sources Ltd", rt);

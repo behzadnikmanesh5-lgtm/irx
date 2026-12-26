@@ -329,31 +329,35 @@ async function chequeAdd(input, who) {
   if (!record) return { ok: false, status: 404, error: "unknown invoice" };
   const state = statusOf(record);
   if (state === "draft" || state === "void") {
-    return { ok: false, error: "a " + state + " invoice takes no cheque" };
+    return { ok: false, status: 400, error: "a " + state + " invoice takes no cheque" };
   }
   const chequeNo = text(body.chequeNo, 40);
-  if (!chequeNo) return { ok: false, error: "a cheque names its number" };
+  if (!chequeNo) return { ok: false, status: 400, error: "a cheque names its number" };
   const bank = text(body.bank, 120);
-  if (!bank) return { ok: false, error: "a cheque names its bank" };
+  if (!bank) return { ok: false, status: 400, error: "a cheque names its bank" };
   const dueDate = dayOf(body.dueDate);
-  if (!dueDate) return { ok: false, error: "a cheque names its due date (YYYY-MM-DD)" };
+  if (!dueDate) return { ok: false, status: 400,
+    error: "a cheque names its due date (YYYY-MM-DD)" };
   const amount = whole(body.amount);
-  if (amount === null) return { ok: false, error: "the cheque amount is an integer above zero, in the minor unit" };
+  if (amount === null) return { ok: false, status: 400,
+    error: "the cheque amount is an integer above zero, in the minor unit" };
   const cheques = Array.isArray(record.cheques) ? record.cheques : [];
   if (cheques.length >= MAX_CHEQUES) {
-    return { ok: false, error: "an invoice keeps at most " + MAX_CHEQUES + " cheques" };
+    return { ok: false, status: 400,
+      error: "an invoice keeps at most " + MAX_CHEQUES + " cheques" };
   }
   const twin = cheques.filter(function (one) {
     return one && String(one.chequeNo || "").toLowerCase() === chequeNo.toLowerCase() &&
       String(one.bank || "").toLowerCase() === bank.toLowerCase();
   })[0];
   if (twin) {
-    return { ok: false, duplicate: true,
+    return { ok: false, duplicate: true, status: 409,
       error: "this cheque number and bank is already recorded (" + twin.id + ")" };
   }
   const reserved = paidOf(record) + pendingChequesOf(record);
   if (reserved + amount > Number(record.amount || 0)) {
-    return { ok: false, error: "the cheque would carry the invoice past its amount" };
+    return { ok: false, status: 400,
+      error: "the cheque would carry the invoice past its amount" };
   }
   const at = nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "finance";
@@ -389,19 +393,23 @@ async function chequeClear(input, who) {
   const cheque = chequeOf(record, body);
   if (!cheque) return { ok: false, status: 404, error: "unknown cheque" };
   if (cheque.status !== "pending") {
-    return { ok: false, duplicate: true, error: "this cheque is already " + cheque.status };
+    return { ok: false, duplicate: true, status: 409,
+      error: "this cheque is already " + cheque.status };
   }
   const state = statusOf(record);
   if (state === "draft" || state === "void") {
-    return { ok: false, error: "a " + state + " invoice takes no cleared cheque" };
+    return { ok: false, status: 400,
+      error: "a " + state + " invoice takes no cleared cheque" };
   }
   const eventId = text(body.eventId, 80);
   if (!eventId) {
-    return { ok: false, error: "a cleared cheque names the collection-ledger event it came from" };
+    return { ok: false, status: 400,
+      error: "a cleared cheque names the collection-ledger event it came from" };
   }
   const ref = text(body.ref, 120) || cheque.chequeNo;
   if (paidOf(record) + Number(cheque.amount || 0) > Number(record.amount || 0)) {
-    return { ok: false, error: "the cleared cheque would exceed the invoice amount" };
+    return { ok: false, status: 400,
+      error: "the cleared cheque would exceed the invoice amount" };
   }
   const covered = await eventCovered(record.dealId, eventId, record.currency, Number(cheque.amount || 0));
   if (!covered.ok) return { ok: false, status: 400, error: covered.error };
@@ -436,10 +444,11 @@ async function chequeBounce(input, who) {
   const cheque = chequeOf(record, body);
   if (!cheque) return { ok: false, status: 404, error: "unknown cheque" };
   if (cheque.status !== "pending") {
-    return { ok: false, duplicate: true, error: "this cheque is already " + cheque.status };
+    return { ok: false, duplicate: true, status: 409,
+      error: "this cheque is already " + cheque.status };
   }
   const reason = text(body.reason || body.why, 300);
-  if (!reason) return { ok: false, error: "bouncing a cheque needs its reason" };
+  if (!reason) return { ok: false, status: 400, error: "bouncing a cheque needs its reason" };
   const at = Number(body.at) || nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "finance";
   cheque.status = "bounced";
