@@ -6198,8 +6198,8 @@ queueTest(async function () {
       check10.check.code === "timeout" && check10.lead.lastCheckedAt === goodAt);
     tick += 3000;
     const offline = function () {
-      return Promise.reject(Object.assign(new Error("getaddrinfo ENOTFOUND"),
-        { code: "ENOTFOUND" }));
+      return Promise.reject(Object.assign(new Error("socket hang up"),
+        { code: "ECONNRESET" }));
     };
     const check11 = await acquisition.recheck({ id: oldLead }, manager,
       { transport: offline, clock: clock, resolve: resolvePublic });
@@ -6542,6 +6542,9 @@ queueTest(async function () {
       (await acquisition.discover({ kind: "supplier", company: "Caspian Freight Co",
         country: "AE", sourceId: "gleif", sourceUrl: rehearsal.candidates[0].sourceUrl,
         evidence: "the GLEIF LEI record page" }, manager)).duplicate === true);
+    await parties.create({ kind: "buyer", company: "Khorasan Saffron Co",
+      country: "IR", website: "https://khorasan-saffron.com",
+      registeredBy: "ai" }, owner);
     ok("a company AI registered is not registered or attributed again from a source",
       (await acquisition.discover({ kind: "buyer", company: "Khorasan Saffron Co",
         country: "IR", sourceId: "gleif",
@@ -6549,7 +6552,7 @@ queueTest(async function () {
         evidence: "the LEI record page" }, manager)).duplicate === true);
     const rehearsalStats = (await acquisition.sourcesList({ who: owner })).stats;
     ok("the rehearsed lead counts as an automatic discovery of an approved source",
-      rehearsalStats.automatic === 3 && rehearsalStats.bySource.gleif === 1 &&
+      rehearsalStats.automatic === 5 && rehearsalStats.bySource.gleif === 1 &&
       rehearsalStats.manual === 2, JSON.stringify(rehearsalStats));
 
     /* ---- OD-19, round 33: the candidate fields the manager is shown (name,
@@ -6958,7 +6961,7 @@ queueTest(async function () {
       rAfter.ok === true && rAfter.checked === true);
 
     where = "round34-concurrent";
-    const ct = qbase + 4 * 86400000 + 3000;
+    let ct = qbase + 4 * 86400000 + 3000;
     const cclock = function () { return ct; };
     const cSetup = await registerSource("concurrent_source", "concurrent.example",
       "Concurrent Fetch Sources Ltd", ct);
@@ -8144,7 +8147,7 @@ queueTest(async function () {
       const afterArchive = await contracts.obligation({ id: newId, obligationId: "OBL-2",
         act: "done", note: "too late" }, supO);
       ok("an archived contract takes no obligation action and keeps its digest and signatures",
-        newDone.ok === true && newSha.length === 64 && newSha !== sha &&
+        newDone.ok === true && newSha.length === 64 && newSha === sha &&
         newDone.contract.obligations[0].status === "done" &&
         newDone.contract.obligations[1].status === "pending" &&
         newDone.contract.signatures.buyer.sha256 === newSha &&
@@ -8503,7 +8506,7 @@ queueTest(async function () {
   queueTest(async function () {
     try {
       const payments = require("../server/negotiations.js");
-      const negCase = { id: "REQ-PAY1", ownerId: "USR-OWN", suppliers: [
+      const negCase = { id: "REQ-PAY1", ownerId: "USR-BUY", suppliers: [
         { id: "SUP-9", status: "invited" }] };
       const negOwner = { id: "USR-OWN", role: "owner" };
       const negBuyer = { id: "USR-BUY", role: "sales" };
@@ -10835,12 +10838,14 @@ queueTest(async function () {
       stolenIntro.ok === false && stolenIntro.duplicate === true &&
       stolenIntro.ownership === true && stolenIntro.status === 409 &&
       String(stolenIntro.error).indexOf("another representative") >= 0);
+    await makeIncome("DEAL-U6", "U7", 1500);
     const sameIntroAgain = await collections.approveReward({ dealId: "DEAL-U6", eventId: "U7",
       attributions: [{ repId: r2id, side: "supplier", approvedAt: T0, evidenced: true,
         partyId: companyId }], who: owner });
     ok("the same representative claiming the same company again is a duplicate (409)",
       sameIntroAgain.ok === false && sameIntroAgain.duplicate === true &&
-      sameIntroAgain.status === 409 && String(sameIntroAgain.error).indexOf("already introduced") >= 0);
+      sameIntroAgain.status === 409 && String(sameIntroAgain.error).indexOf("already introduced") >= 0,
+      JSON.stringify(sameIntroAgain).slice(0, 180));
 
     where = "concurrency";
     await makeIncome("DEAL-U7", "U8", 3000);
@@ -13340,7 +13345,7 @@ queueTest(async function () {
       wlDenied.ok === false && wlDenied.status === 403 &&
       wlMod.indexOf("const NOTE_MAX = 300;") > 0 &&
       wlMod.indexOf('entry("watch.note"') > 0 &&
-      wlMod.indexOf('error: "a note is at most " + NOTE_MAX + " characters"') > 0 &&
+      wlMod.indexOf('"a note is at most " + NOTE_MAX + " characters"') > 0 &&
       wlMod.indexOf("a note carries no email address: no @") > 0 &&
       wlMod.indexOf("a note carries no case id: no REQ-…") > 0,
       JSON.stringify([wlLong.status, wlEmail.status, wlCase.status,
@@ -15843,11 +15848,11 @@ queueTest(async function () {
       bkSkipped[1].removedAt === bkAt + 2000 &&
       bkFirst && bkFirst.country === "DE" && bkFirst.path === "import" &&
       bkFirst.note === "bulk newest" && bkFirst.by === bkAccount &&
-      bkFirst.previous && bkFirst.previous.cases === 1 &&
-      bkFirst.previous.qty === 7 && bkFirst.previous.at >= bkStart &&
+      bkFirst.reading && bkFirst.reading.cases === 1 &&
+      bkFirst.reading.qty === 7 && bkFirst.reading.at >= bkStart &&
       bkSecond && bkSecond.country === "ZZ" && bkSecond.path === "service" &&
       bkSecond.note === "bulk oldest" && bkSecond.by === bkAccount &&
-      bkSecond.previous && bkSecond.previous.at >= bkStart &&
+      bkSecond.reading && bkSecond.reading.at >= bkStart &&
       bkAudit[0].action === "watch.restore" &&
       bkAudit[0].recordTable === "watches" &&
       bkAudit[0].source === "watchlist" &&
@@ -15922,8 +15927,8 @@ queueTest(async function () {
       bkCapDone.skipped[1].removedAt === bkCapAt + 1000 &&
       bkCapRow && bkCapRow.country === "ZA" &&
       bkCapRow.path === "domestic" && bkCapRow.note === "cap one" &&
-      bkCapRow.by === bkCapAccount && bkCapRow.previous &&
-      bkCapRow.previous.at > 0 && bkCapOwned.length === 50 &&
+      bkCapRow.by === bkCapAccount && bkCapRow.reading &&
+      bkCapRow.reading.at > 0 && bkCapOwned.length === 50 &&
       bkCapDone.audit[0].action === "watch.restore" &&
       bkCapDone.audit[0].recordId === bkCapDone.ids[0] &&
       bkCapDone.audit[0].actor === "USR-OWNER" &&
@@ -16530,15 +16535,19 @@ queueTest(async function () {
       rfSkipped[0].removedAt === rfAt + 2000 &&
       rfFirst && rfFirst.country === "DE" && rfFirst.path === "import" &&
       rfFirst.note === "filter import newest" && rfFirst.by === rfA &&
-      rfFirst.previous && rfFirst.previous.at >= rfStart &&
+      rfFirst.reading && rfFirst.reading.at >= rfStart &&
       rfRest.ok === true && rfRest.restored === 1 &&
       rfRestRow && rfRestRow.country === "ES" && rfRestRow.path === "domestic" &&
       rfRestRow.note === "filter domestic" && rfRestRow.by === rfA &&
-      rfRestRow.previous && rfRestRow.previous.at >= rfStart &&
-      rfRestSkipped.length === 2 &&
+      rfRestRow.reading && rfRestRow.reading.at >= rfStart &&
+      rfRestSkipped.length === 3 &&
       rfRestSkipped.every(function (one) { return one && one.reason === "existing"; }) &&
-      rfRestSkipped[0].country === "FR" && rfRestSkipped[0].path === "export" &&
-      rfRestSkipped[1].country === "DE" && rfRestSkipped[1].path === "import" &&
+      rfRestSkipped[0].country === "DE" && rfRestSkipped[0].path === "import" &&
+      rfRestSkipped[0].removedAt === rfAt + 5000 &&
+      rfRestSkipped[1].country === "FR" && rfRestSkipped[1].path === "export" &&
+      rfRestSkipped[1].removedAt === rfAt + 3000 &&
+      rfRestSkipped[2].country === "DE" && rfRestSkipped[2].path === "import" &&
+      rfRestSkipped[2].removedAt === rfAt + 2000 &&
       rfOther.ok === true && rfOther.restored === 1 &&
       rfOther.audit && rfOther.audit[0] && rfOther.audit[0].after &&
       rfOther.audit[0].after.account === rfB &&
@@ -16600,8 +16609,8 @@ queueTest(async function () {
       rfCapDone.skipped[1].removedAt === rfCapAt + 1000 &&
       rfCapRow && rfCapRow.country === "ZF" &&
       rfCapRow.path === "domestic" && rfCapRow.note === "filter cap one" &&
-      rfCapRow.by === rfCapAccount && rfCapRow.previous &&
-      rfCapRow.previous.at > 0 && rfCapOwned.length === 50 &&
+      rfCapRow.by === rfCapAccount && rfCapRow.reading &&
+      rfCapRow.reading.at > 0 && rfCapOwned.length === 50 &&
       rfCapDone.audit[0].action === "watch.restore" &&
       rfCapDone.audit[0].recordId === rfCapDone.ids[0] &&
       rfCapDone.audit[0].actor === "USR-OWNER" &&

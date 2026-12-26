@@ -1250,7 +1250,13 @@ async function sourceSave(input, who) {
   if (name.length < 2) return { ok: false, error: "a source needs its name" };
   const domain = registry.domainOf(body.domain || body.url || body.website);
   if (!domain) return { ok: false, error: "a source names its domain: e.g. chamber.example" };
-  const countries = strings(body.countries, 2, 80).map(function (one) { return one.toUpperCase(); });
+  /* A country is read as written: trimming a longer word to two letters would
+     accept "Iran" as IR instead of refusing it. */
+  const rawCountries = Array.isArray(body.countries) ? body.countries
+    : (text(body.countries, 400) ? [body.countries] : []);
+  const countries = rawCountries.map(function (one) {
+    return text(one, 80).toUpperCase();
+  }).filter(Boolean).slice(0, 80);
   const list0 = countries.length ? countries : ["*"];
   if (list0.some(function (one) { return one !== "*" && !/^[A-Z]{2}$/.test(one); })) {
     return { ok: false, error: "a country of a source is two letters (IR, DE…) or * for every country" };

@@ -368,7 +368,10 @@ async function step(input, who, sender) {
   }
   const to = text(body.status, 30) || "pending_approval";
   if (STATES.indexOf(to) === -1) return { ok: false, error: "unknown status" };
-  if ((MOVES[record.status] || []).indexOf(to) === -1) {
+  /* An awarded request keeps its state: a second award reaches the rule that
+     says it is already awarded (a duplicate), instead of a step out of turn. */
+  if ((MOVES[record.status] || []).indexOf(to) === -1 &&
+      !(to === "awarded" && record.status === "awarded")) {
     return { ok: false, error: "a request that is " + record.status + " does not become " + to };
   }
   const note = text(body.note, 300);
@@ -497,9 +500,13 @@ async function compare(input, who) {
     incoterm: record.incoterm || "", destCountry: record.destination,
     qty: amount(record.quantity) || record.quantity };
   const compared = quote.compare(record.responses.map(function (one) {
+    /* A service answer is its price: it carries no separate freight, insurance or
+       document lines, so those are zero here and the total is the answer's own
+       price — not an "unknown" that hides the cheapest answer. */
     return { id: one.id, supplierId: one.provider, price: one.price,
       currency: one.currency, unit: one.unit || basis.unit, qty: basis.qty,
-      incoterm: basis.incoterm, validUntil: 0, destCountry: basis.destCountry };
+      incoterm: basis.incoterm, validUntil: 0, destCountry: basis.destCountry,
+      freight: 0, insurance: 0, packingCost: 0, handling: 0, documentsCost: 0 };
   }), basis, [], nowMs());
   return { ok: true, id: record.id, status: record.status, basis: compared.basis,
     offers: compared.offers, cheapest: compared.cheapest, choice: null };

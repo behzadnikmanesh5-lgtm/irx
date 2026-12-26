@@ -706,11 +706,12 @@ function inspect(text, record) {
     terms: terms.map(function (one) { return one.kind + ":" + one.key; }).slice(0, 10) };
 }
 
-/* The name in a query is a name only: quotes, brackets, semicolons and the
-   backslash are taken out before any prepared query is built. */
+/* The name in a query is a name only: quotes, brackets, semicolons, the
+   backslash and the characters that build a query string (& = ? # % + < >) are
+   taken out before any prepared query is built. */
 function cleanQuery(value) {
   return String(value === null || value === undefined ? "" : value)
-    .replace(/["\\;\[\]{}()|]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+    .replace(/["\\;\[\]{}()|&=?#%+<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
 /* The prepared queries of the free sources that need no key. Every URL is a

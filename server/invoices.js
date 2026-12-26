@@ -475,16 +475,16 @@ async function voidInvoice(input, who) {
   const record = await load(body.id);
   if (!record) return { ok: false, status: 404, error: "unknown invoice" };
   if (record.status === "void") {
-    return { ok: false, duplicate: true, error: "this invoice is already void" };
+    return { ok: false, duplicate: true, status: 409, error: "this invoice is already void" };
   }
   if (paidOf(record) > 0) {
-    return { ok: false, error: "an invoice that took a payment is not voided" };
+    return { ok: false, status: 400, error: "an invoice that took a payment is not voided" };
   }
   if (pendingChequesOf(record) > 0) {
-    return { ok: false, error: "an invoice with a pending cheque is not voided" };
+    return { ok: false, status: 400, error: "an invoice with a pending cheque is not voided" };
   }
   const reason = text(body.reason, 300);
-  if (!reason) return { ok: false, error: "voiding an invoice needs its reason" };
+  if (!reason) return { ok: false, status: 400, error: "voiding an invoice needs its reason" };
   const at = nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "owner";
   record.status = "void";
