@@ -18,6 +18,7 @@
 const crypto = require("crypto");
 const db = require("./db.js");
 const rbac = require("./rbac.js");
+const collections = require("./collections.js");
 
 const PREFIX = "irx:invoice:";
 const STATUSES = ["draft", "issued", "partially_paid", "paid", "void"];
@@ -141,6 +142,71 @@ function statusOf(record) {
   return "partially_paid";
 }
 
+/* The deal rows the store hands in: the store always supplies them, and then an
+   invoice opens only for a deal that exists. A direct caller of this module that
+   passes no rows is left to the rule it always had, so the module's own unit
+   checks still run without a document. */
+function dealKnown(body, dealId) {
+  if (!body || !Array.isArray(body.deals)) return { ok: true, checked: false };
+  const found = body.deals.some(function (one) { return one && one.id === dealId; });
+  if (!found) return { ok: false, checked: true, error: "unknown deal: " + dealId };
+  return { ok: true, checked: true };
+}
+
+/* The collection-ledger event a payment (or a cleared cheque) names must exist in
+   the ledger of the same deal, be money collected (not a refund or a chargeback),
+   keep the currency of the invoice, and still cover the amount: what is written
+   against one event across every invoice of the deal never exceeds what that
+   event collected. A record whose event is unknown or on another deal is refused
+   rather than kept as an orphan. */
+async function eventCovered(dealId, eventId, currency, amount) {
+  const ledger = await collections.load(dealId);
+  if (!ledger) {
+    return { ok: false, error: "this deal has no collection ledger: " + eventId +
+      " is not a collection of it" };
+  }
+  const event = (ledger.events || []).filter(function (one) {
+    return one && String(one.id) === String(eventId);
+  })[0];
+  if (!event) {
+    return { ok: false, error: "the collection event " + eventId + " is not in the ledger of this deal" };
+  }
+  if (String(event.kind || "") !== "collection") {
+    return { ok: false, error: "the event " + eventId + " is a " + String(event.kind || "unknown") +
+      ", not a collection" };
+  }
+  const ledgerCurrency = String(ledger.currency || "").toUpperCase();
+  if (ledgerCurrency !== String(currency || "").toUpperCase()) {
+    return { ok: false, error: "this invoice is in " + currency + " and the ledger is kept in " +
+      (ledgerCurrency || "no currency") };
+  }
+  let used = 0;
+  (await every()).forEach(function (one) {
+    if (!one || String(one.dealId || "") !== String(dealId)) return;
+    (one.payments || []).forEach(function (pay) {
+      if (pay && String(pay.eventId || "") === String(eventId)) used += Number(pay.amount) || 0;
+    });
+  });
+  const covered = Number(event.amount) || 0;
+  if (used + Number(amount) > covered) {
+    return { ok: false, error: "the collection event " + eventId + " supports " + covered +
+      " and " + (used + Number(amount)) + " is being written against it" };
+  }
+  return { ok: true };
+}
+
+/* A payment id is the company's, not one invoice's: the same id on two invoices
+   would count one receipt twice in the register. */
+async function paymentIdUsed(paymentId, exceptInvoiceId) {
+  const rows = await every();
+  return rows.some(function (one) {
+    if (!one || String(one.id || "") === String(exceptInvoiceId || "")) return false;
+    return (one.payments || []).some(function (pay) {
+      return pay && String(pay.id || "") === String(paymentId);
+    });
+  });
+}
+
 function view(record) {
   if (!record) return null;
   const paid = paidOf(record);
@@ -162,6 +228,8 @@ async function create(input, who) {
   if (!rbac.allows(actor.role, "cost:write")) return denied("cost:write");
   const dealId = text(body.dealId, 80);
   if (!dealId) return { ok: false, error: "an invoice belongs to a deal: dealId" };
+  const dealCheck = dealKnown(body, dealId);
+  if (!dealCheck.ok) return { ok: false, status: 404, error: dealCheck.error };
   const currency = text(body.currency, 3).toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, error: "an invoice needs its currency" };
   const amount = whole(body.amount);
@@ -217,6 +285,10 @@ async function pay(input, who) {
   if ((record.payments || []).some(function (one) { return one.id === paymentId; })) {
     return { ok: false, duplicate: true, error: "this payment is already recorded (" + paymentId + ")" };
   }
+  if (await paymentIdUsed(paymentId, record.id)) {
+    return { ok: false, duplicate: true,
+      error: "this payment id is already recorded on another invoice (" + paymentId + ")" };
+  }
   const amount = whole(body.amount);
   if (amount === null) return { ok: false, error: "a payment is an integer above zero, in the minor unit" };
   const ref = text(body.ref, 120);
@@ -229,6 +301,8 @@ async function pay(input, who) {
   if (paid + amount > Number(record.amount || 0)) {
     return { ok: false, error: "the payments would exceed the invoice amount" };
   }
+  const covered = await eventCovered(record.dealId, eventId, record.currency, amount);
+  if (!covered.ok) return { ok: false, error: covered.error };
   const at = Number(body.at) || nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "finance";
   record.payments = record.payments || [];
@@ -329,6 +403,8 @@ async function chequeClear(input, who) {
   if (paidOf(record) + Number(cheque.amount || 0) > Number(record.amount || 0)) {
     return { ok: false, error: "the cleared cheque would exceed the invoice amount" };
   }
+  const covered = await eventCovered(record.dealId, eventId, record.currency, Number(cheque.amount || 0));
+  if (!covered.ok) return { ok: false, error: covered.error };
   const at = Number(body.at) || nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "finance";
   const paymentId = "PAY-" + cheque.id;

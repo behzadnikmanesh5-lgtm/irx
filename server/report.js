@@ -69,6 +69,7 @@ function truthBlock(truths) {
   let conflicts = 0;
   let costFileTotal = 0;
   let dealTotal = 0;
+  let degraded = 0;
   list_.forEach(function (one) {
     if (!one) return;
     if (one.source === "cost-file") costFile += 1;
@@ -81,6 +82,7 @@ function truthBlock(truths) {
       dealTotal += num(one.dealCommission);
     }
     if (one.differs === true) conflicts += 1;
+    if (one.degraded === true) degraded += 1;
   });
   return {
     deals: list_.length,
@@ -88,6 +90,9 @@ function truthBlock(truths) {
     fromDealRecord: dealRecord,
     none: none,
     conflicts: conflicts,
+    /* A deal whose cost file could not be read: its row is the fallback, not a
+       verified figure, and the report counts it so the reader can see it. */
+    degraded: degraded,
     costFileTotal: costFileTotal,
     dealRecordTotal: dealTotal,
     source: conflicts ? "mixed"

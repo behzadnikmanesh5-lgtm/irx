@@ -2975,6 +2975,26 @@ ok("the audit trail can be read, and only read",
   ok("ending every session of one account leaves none of them live",
     accounts.sessionsOf(reza.account.id).length === 0);
 
+  /* Changing a password ends every session of that account and no other: a stolen
+     session does not outlive the password. */
+  const pwInvite = await accounts.create({ name: "Omid Sales", email: "omid@example.com",
+    role: "sales" }, "owner");
+  await accounts.accept({ token: pwInvite.token, password: "maple-market-7" });
+  const pwAccount = await accounts.byEmail("omid@example.com");
+  const pwSession = await accounts.sessionStart({ uid: pwAccount.id, role: "sales",
+    address: "1.2.3.4" });
+  const pwOther = await accounts.sessionStart({ uid: reza.account.id, role: "sales",
+    address: "1.2.3.5" });
+  const pwChanged = await accounts.changePassword(pwAccount.id, "maple-market-7",
+    "maple-market-8");
+  ok("changing a password ends every session of that account and only its own",
+    pwChanged.ok === true && pwChanged.sessionsEnded >= 1 &&
+    accounts.live(pwSession.id) === null && accounts.live(pwOther.id) !== null &&
+    (await accounts.signin({ email: "omid@example.com", password: "maple-market-7" })).ok === false &&
+    (await accounts.signin({ email: "omid@example.com", password: "maple-market-8" })).ok === true,
+    JSON.stringify(pwChanged).slice(0, 160));
+  await accounts.sessionEnd(pwOther.id);
+
   /* Suspending stops the sign-in, and the last owner is never removed. */
   await accounts.setActive(reza.account.id, false, "owner");
   ok("a suspended account cannot sign in",
@@ -4695,6 +4715,33 @@ ok("the audit trail can be read, and only read",
     csv.indexOf("commissionTruth,conflicts,1") >= 0);
 })();
 
+/* ---- the commission truth of a deal when the cost file cannot be read: the
+   fallback is named as uncertain, with its reason, and never shown as a verified
+   number. A read that works and finds no cost file stays a plain fallback. ---- */
+(async function () {
+  const costs = require("../server/costs.js");
+  const keep = costs.read;
+  const viewer = { role: "owner", id: "USR-OWNER" };
+  try {
+    const plain = await store.commissionTruth({ dealId: "DEAL-000005", viewer: viewer });
+    ok("a commission truth read without a failure is not degraded",
+      plain.ok === true && plain.degraded === false && plain.costReadError === "" &&
+      (plain.confidence === "fallback" || plain.confidence === "verified"),
+      JSON.stringify(plain).slice(0, 200));
+    costs.read = async function () { throw new Error("the cost store is unreachable"); };
+    const truth = await store.commissionTruth({ dealId: "DEAL-000005", viewer: viewer });
+    ok("a failed cost read is reported as degraded with its reason",
+      truth.ok === true && truth.degraded === true && truth.confidence === "uncertain" &&
+      String(truth.costReadError).indexOf("unreachable") >= 0 &&
+      truth.source !== "cost-file",
+      JSON.stringify(truth).slice(0, 220));
+  } catch (err) {
+    ok("the commission truth fallback check failed (" + err.message + ")", false);
+  } finally {
+    costs.read = keep;
+  }
+})();
+
 /* ---- the representative's commission payment: the four simple states, the day
    of settlement read from the ledger's own events, the approved share and the
    real deposit with its receipt. What needs a stored record is exercised over
@@ -5090,14 +5137,27 @@ ok("the audit trail can be read, and only read",
   let where = "invoices";
   try {
     const invoices = require("../server/invoices.js");
+    const collections = require("../server/collections.js");
     invoices.forget();
+    collections.attach(null);
+    collections.forget();
     const owner = { role: "owner", id: "USR-OWNER" };
     const finance = { role: "finance", id: "USR-F" };
     const sales = { role: "sales", id: "USR-S" };
+    /* The ledger events a payment names: the invoice register reads the ledger of
+       the deal and refuses an event it does not hold. */
+    await collections.event({ dealId: "DEAL-1", id: "M-1", kind: "collection",
+      amount: 5000, currency: "USD", ref: "RC-1", who: owner });
+    await collections.event({ dealId: "DEAL-1", id: "M-2", kind: "collection",
+      amount: 5000, currency: "USD", ref: "RC-2", who: owner });
+    const dealRows = [{ id: "DEAL-1" }, { id: "DEAL-2" }];
     ok("an invoice needs a deal, a currency and an amount",
       (await invoices.create({ dealId: "", currency: "USD", amount: 100 }, finance)).ok === false);
+    ok("an invoice for a deal that does not exist is refused",
+      (await invoices.create({ dealId: "DEAL-NOPE", currency: "USD", amount: 100,
+        deals: dealRows }, finance)).status === 404);
     const made = await invoices.create({ dealId: "DEAL-1", currency: "USD", amount: 2500,
-      dueDate: "2026-03-01" }, finance);
+      dueDate: "2026-03-01", deals: dealRows }, finance);
     ok("an invoice is created as a draft", made.ok === true &&
       made.invoice.status === "draft", made.error);
     ok("a draft invoice takes no payment",
@@ -5122,6 +5182,20 @@ ok("the audit trail can be read, and only read",
     ok("a payment names the collection-ledger event it came from",
       (await invoices.pay({ id: made.invoice.id, paymentId: "P-3", amount: 500,
         ref: "R-3" }, finance)).ok === false);
+    ok("a payment naming an event not in the deal's ledger is refused",
+      (await invoices.pay({ id: made.invoice.id, paymentId: "P-5", amount: 100,
+        ref: "R-5", eventId: "M-NOPE" }, finance)).ok === false);
+    await collections.event({ dealId: "DEAL-2", id: "OTHER-1", kind: "collection",
+      amount: 5000, currency: "USD", ref: "RC-3", who: owner });
+    ok("a payment naming another deal's event is refused",
+      (await invoices.pay({ id: made.invoice.id, paymentId: "P-6", amount: 100,
+        ref: "R-6", eventId: "OTHER-1" }, finance)).ok === false);
+    const eurBill = await invoices.create({ dealId: "DEAL-2", currency: "EUR", amount: 500,
+      deals: dealRows }, finance);
+    await invoices.issue({ id: eurBill.invoice.id }, finance);
+    ok("a payment whose event keeps another currency is refused",
+      (await invoices.pay({ id: eurBill.invoice.id, paymentId: "P-7", amount: 100,
+        ref: "R-7", eventId: "OTHER-1" }, finance)).ok === false);
     const paid = await invoices.pay({ id: made.invoice.id, paymentId: "P-4", amount: 1500,
       ref: "R-4", eventId: "M-2" }, finance);
     ok("the invoice is paid when the payments reach its amount",
@@ -5129,8 +5203,20 @@ ok("the audit trail can be read, and only read",
     ok("a paid invoice is not voided",
       (await invoices.voidInvoice({ id: made.invoice.id, reason: "test" }, owner)).ok === false);
     where = "void";
-    const draft = await invoices.create({ dealId: "DEAL-2", currency: "USD", amount: 500 },
-      finance);
+    const draft = await invoices.create({ dealId: "DEAL-2", currency: "USD", amount: 500,
+      deals: dealRows }, finance);
+    await invoices.issue({ id: draft.invoice.id }, finance);
+    ok("a payment id already used on another invoice is refused",
+      (await invoices.pay({ id: draft.invoice.id, paymentId: "P-1", amount: 100,
+        ref: "R-9", eventId: "OTHER-1" }, finance)).duplicate === true);
+    await collections.event({ dealId: "DEAL-1", id: "M-SMALL", kind: "collection",
+      amount: 50, currency: "USD", ref: "RC-4", who: owner });
+    const bigBill = await invoices.create({ dealId: "DEAL-1", currency: "USD", amount: 500,
+      deals: dealRows }, finance);
+    await invoices.issue({ id: bigBill.invoice.id }, finance);
+    ok("a payment above what its event collected is refused",
+      (await invoices.pay({ id: bigBill.invoice.id, paymentId: "P-8", amount: 100,
+        ref: "R-8", eventId: "M-SMALL" }, finance)).ok === false);
     ok("only the owner voids an invoice, with its reason",
       (await invoices.voidInvoice({ id: draft.invoice.id, reason: "duplicate" },
         finance)).permission === "cost:final" &&
@@ -5274,11 +5360,16 @@ ok("the audit trail can be read, and only read",
   try {
     invoices.attach(null);
     invoices.forget();
+    const collections = require("../server/collections.js");
+    collections.attach(null);
+    collections.forget();
     const owner = { role: "owner", id: "USR-OWNER" };
     const trade = { role: "trade", id: "USR-TRADE" };
     const finance = { role: "finance", id: "USR-FIN" };
+    await collections.event({ dealId: "DEAL-CHQ", id: "COL-CHQ-1", kind: "collection",
+      amount: 50000, currency: "USD", ref: "CHQ-RC-1", who: owner });
     const made = await invoices.create({ dealId: "DEAL-CHQ", currency: "USD",
-      amount: 100000, dueDate: "2027-01-10" }, trade);
+      amount: 100000, dueDate: "2027-01-10", deals: [{ id: "DEAL-CHQ" }] }, trade);
     const invId = String((made.invoice && made.invoice.id) || "");
     const draftChq = await invoices.chequeAdd({ id: invId, chequeNo: "CHQ-1",
       bank: "Bank Melli", dueDate: "2027-01-05", amount: 40000 }, trade);
@@ -5300,6 +5391,8 @@ ok("the audit trail can be read, and only read",
       chequeId: chq2.cheque.id }, finance);
     const bounce = await invoices.chequeBounce({ id: invId,
       chequeId: chq2.cheque.id, reason: "the bank returned it" }, finance);
+    const clearUnknownEvent = await invoices.chequeClear({ id: invId, chequeId: chq1Id,
+      eventId: "COL-NOPE" }, finance);
     const cleared = await invoices.chequeClear({ id: invId, chequeId: chq1Id,
       eventId: "COL-CHQ-1" }, finance);
     const clearTwice = await invoices.chequeClear({ id: invId, chequeId: chq1Id,
@@ -5315,6 +5408,7 @@ ok("the audit trail can be read, and only read",
       draftChq.status === 400 && badDate.status === 400 && chq1.ok === true &&
       chq1.cheque.status === "pending" && chq1.invoice.pendingCheques === 40000 &&
       dup.duplicate === true && over.status === 400 && clearByTrade.status === 403 &&
+      clearUnknownEvent.status === 400 && clearUnknownEvent.ok === false &&
       bounceNo.status === 400 && bounce.ok === true && bounce.cheque.status === "bounced" &&
       bounce.cheque.reason === "the bank returned it" && cleared.ok === true &&
       cleared.invoice.paid === 40000 && cleared.invoice.status === "partially_paid" &&

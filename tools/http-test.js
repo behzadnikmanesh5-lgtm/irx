@@ -5533,7 +5533,7 @@ async function collectionLedgerTest() {
       body: JSON.stringify({ action: "cheque-clear", id: invId, chequeId: chqOneId }) });
     const chqClear = await askC("/api/invoices", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "cheque-clear", id: invId, chequeId: chqOneId,
-        eventId: "COL-HTTP-CHQ-1" }) });
+        eventId: "H-1" }) });
     const chqClearAgain = await askC("/api/invoices", { method: "POST", headers: owner,
       body: JSON.stringify({ action: "cheque-clear", id: invId, chequeId: chqOneId,
         eventId: "COL-HTTP-CHQ-2" }) });
@@ -11090,6 +11090,7 @@ async function main() {
   await round43Test();
   await round46Test();
   await leakTest();
+  await riskFixTest();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));
@@ -15289,6 +15290,338 @@ async function leakTest() {
       })]).slice(0, 200));
   } catch (err) {
     ok("the leak test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* The proven risk fixes over HTTP, on a real server with no database: the session
+   list of an account (a scoped role reads only its own, by uid), the full backup
+   status behind its right, the sessions that end with a password change, and the
+   invoice register that refuses an unknown deal, an event not in the deal's ledger,
+   the wrong currency, an amount the event does not cover and a payment id already
+   used on another invoice. */
+async function riskFixTest() {
+  const port = 8160;
+  const base = "http://127.0.0.1:" + port;
+  const mfa = require("../server/mfa.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    IRX_READ_KEY: "",
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: "",
+    IRX_API_KEY: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askX(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askX("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the risk-fix server starts", false, log); return; }
+
+    const login = await askX("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD })
+    });
+    const ownerCookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: ownerCookie };
+
+    async function account(name, email, role, password, address) {
+      const head = { "content-type": "application/json", "x-forwarded-for": address };
+      const invited = await askX("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "invite", name: name, email: email, role: role }) });
+      const token = String((invited.body && invited.body.token) || "");
+      let first = await askX("/api/accounts/accept", { method: "POST", headers: head,
+        body: JSON.stringify({ token: token, password: password }) });
+      let secret = "";
+      if (first.status === 428) {
+        secret = String((first.body && first.body.secret) || "");
+        first = await askX("/api/accounts/accept", { method: "POST", headers: head,
+          body: JSON.stringify({ token: token, password: password, mfaSecret: secret,
+            code: mfa.code(secret, Date.now()) }) });
+      }
+      const signed = await askX("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1",
+          "x-forwarded-for": address },
+        body: JSON.stringify({ email: email, password: password,
+          code: secret ? mfa.code(secret, Date.now()) : "" }) });
+      return { invited: invited, accepted: first, signed: signed,
+        cookie: String(signed.headers.get("set-cookie") || "").split(";")[0],
+        id: String((signed.body && signed.body.account && signed.body.account.id) || "") };
+    }
+
+    const comp = await account("Cora Compliance", "cora.riskfix@example.com", "compliance",
+      "cora-passage-9", "203.0.113.91");
+    const mgr = await account("Mina Manager", "mina.riskfix@example.com", "manager",
+      "mina-passage-9", "203.0.113.92");
+    const s1 = await account("Sam Sales", "sam.one.riskfix@example.com", "sales",
+      "sam-one-passage-9", "203.0.113.93");
+    const s2 = await account("Sam Sales", "sam.two.riskfix@example.com", "sales",
+      "sam-two-passage-9", "203.0.113.94");
+    ok("the four accounts of the risk-fix test sign in",
+      comp.cookie.indexOf("irx_session=") === 0 && mgr.cookie.indexOf("irx_session=") === 0 &&
+      s1.cookie.indexOf("irx_session=") === 0 && s2.cookie.indexOf("irx_session=") === 0 &&
+      comp.id.indexOf("USR-") === 0 && mgr.id.indexOf("USR-") === 0 &&
+      s1.id.indexOf("USR-") === 0 && s2.id !== s1.id,
+      JSON.stringify([comp.signed.status, mgr.signed.status, s1.signed.status,
+        s2.signed.status]).slice(0, 160));
+
+    /* ---- the session list: a scoped role reads its own sessions only ---- */
+    const compList = await askX("/api/accounts/sessions", { headers: { cookie: comp.cookie } });
+    ok("a compliance account without a parameter reads only its own sessions",
+      compList.status === 200 && compList.body && Array.isArray(compList.body.sessions) &&
+      compList.body.sessions.length >= 1 &&
+      compList.body.sessions.every(function (one) { return one.uid === comp.id; }),
+      compList.text.slice(0, 200));
+    const compOwn = await askX("/api/accounts/sessions?account=" + encodeURIComponent(comp.id),
+      { headers: { cookie: comp.cookie } });
+    ok("a compliance account reads its own sessions by its uid",
+      compOwn.status === 200 && compOwn.body.sessions.length >= 1 &&
+      compOwn.body.sessions.every(function (one) { return one.uid === comp.id; }),
+      compOwn.text.slice(0, 160));
+    const compOther = await askX("/api/accounts/sessions?account=" + encodeURIComponent(s1.id),
+      { headers: { cookie: comp.cookie } });
+    ok("another account's sessions are refused to a scoped role with its right named",
+      compOther.status === 403 && compOther.body && compOther.body.permission === "account:read" &&
+      compOther.text.indexOf(s1.id) === -1,
+      compOther.text.slice(0, 160));
+    const compByName = await askX("/api/accounts/sessions?account=" +
+      encodeURIComponent("Cora Compliance"), { headers: { cookie: comp.cookie } });
+    ok("a display name is not an account id: it is refused, never matched",
+      compByName.status === 403, compByName.text.slice(0, 140));
+    const mgrAll = await askX("/api/accounts/sessions", { headers: { cookie: mgr.cookie } });
+    ok("a manager reads the sessions of the company",
+      mgrAll.status === 200 && mgrAll.body.sessions.length >= 4 &&
+      mgrAll.body.sessions.some(function (one) { return one.uid === comp.id; }) &&
+      mgrAll.body.sessions.some(function (one) { return one.uid === mgr.id; }) &&
+      mgrAll.body.sessions.some(function (one) { return one.uid === s1.id; }) &&
+      mgrAll.body.sessions.some(function (one) { return one.uid === s2.id; }),
+      mgrAll.text.slice(0, 200));
+    const ownerAll = await askX("/api/accounts/sessions", { headers: { cookie: ownerCookie } });
+    ok("the owner reads every session of the company",
+      ownerAll.status === 200 && ownerAll.body.sessions.length >= 4 &&
+      ownerAll.body.sessions.some(function (one) { return one.uid === comp.id; }),
+      ownerAll.text.slice(0, 160));
+    const mgrUnknown = await askX("/api/accounts/sessions?account=USR-NOPE",
+      { headers: { cookie: mgr.cookie } });
+    ok("an unknown account is an empty list for the manager",
+      mgrUnknown.status === 200 && mgrUnknown.body.sessions.length === 0,
+      mgrUnknown.text.slice(0, 140));
+    const ownerLong = await askX("/api/accounts/sessions?account=" + "X".repeat(81),
+      { headers: { cookie: ownerCookie } });
+    ok("an account id longer than 80 characters is refused",
+      ownerLong.status === 400, ownerLong.text.slice(0, 140));
+    const salesList = await askX("/api/accounts/sessions", { headers: { cookie: s1.cookie } });
+    ok("a role without account:read is refused the session list",
+      salesList.status === 403 && salesList.body &&
+      salesList.body.permission === "account:read",
+      salesList.text.slice(0, 140));
+
+    /* ---- the full backup status is behind backup:read ---- */
+    const salesStatus = await askX("/api/backup/status", { headers: { cookie: s1.cookie } });
+    ok("the full backup status is refused to a role without backup:read",
+      salesStatus.status === 403 && salesStatus.body &&
+      salesStatus.body.permission === "backup:read" &&
+      salesStatus.text.indexOf('"live"') === -1 && salesStatus.text.indexOf('"dev"') === -1,
+      salesStatus.text.slice(0, 180));
+    const mgrStatus = await askX("/api/backup/status", { headers: { cookie: mgr.cookie } });
+    ok("a role with backup:read still reads the full status",
+      mgrStatus.status === 200 && mgrStatus.body && mgrStatus.body.ok === true &&
+      typeof mgrStatus.body.signing === "object" && mgrStatus.body.signing !== null,
+      mgrStatus.text.slice(0, 160));
+
+    /* ---- a password change ends the account's sessions ---- */
+    const beforeChange = await askX("/api/state", { headers: { cookie: s1.cookie } });
+    const changed = await askX("/api/accounts", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "password", id: s1.id,
+        current: "sam-one-passage-9", next: "sam-one-new-pass-9" }) });
+    ok("the owner changes a password and the account's sessions end with it",
+      changed.status === 200 && changed.body && changed.body.ok === true &&
+      changed.body.sessionsEnded >= 1,
+      changed.text.slice(0, 180));
+    const oldSession = await askX("/api/state", { headers: { cookie: s1.cookie } });
+    const oldMe = await askX("/api/auth/me", { headers: { cookie: s1.cookie } });
+    ok("the old session of that account is refused on its next request",
+      beforeChange.status === 200 && oldSession.status === 401 &&
+      oldMe.body && oldMe.body.signedIn === false,
+      JSON.stringify([beforeChange.status, oldSession.status,
+        oldMe.body && oldMe.body.signedIn]));
+    const oldPass = await askX("/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        "x-forwarded-for": "203.0.113.93" },
+      body: JSON.stringify({ email: "sam.one.riskfix@example.com", password: "sam-one-passage-9" }) });
+    const newPass = await askX("/api/auth/login", {
+      method: "POST", headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        "x-forwarded-for": "203.0.113.93" },
+      body: JSON.stringify({ email: "sam.one.riskfix@example.com",
+        password: "sam-one-new-pass-9" }) });
+    ok("only the new password signs in after the change",
+      oldPass.status === 401 && newPass.status === 200,
+      JSON.stringify([oldPass.status, newPass.status]));
+    const otherStill = await askX("/api/state", { headers: { cookie: s2.cookie } });
+    ok("another account's session is not ended by the change",
+      otherStill.status === 200, "status " + otherStill.status);
+
+    /* ---- the invoice register: a deal, an event and a payment id that hold ---- */
+    const noDeal = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-NOPE", currency: "USD",
+        amount: 1000, dueDate: "2027-01-10" }) });
+    ok("an invoice for a deal that does not exist is refused",
+      noDeal.status === 404 && noDeal.text.indexOf("unknown deal") >= 0,
+      noDeal.text.slice(0, 160));
+    const colMain = await askX("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "RF-E1",
+        currency: "USD", amount: 5000, ref: "RF-RCPT-1" }) });
+    const colOther = await askX("/api/collections", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000006", id: "RF-E2",
+        currency: "USD", amount: 5000, ref: "RF-RCPT-2" }) });
+    ok("the two ledger events of the invoice check are recorded",
+      colMain.status === 200 && colOther.status === 200,
+      JSON.stringify([colMain.status, colOther.status]));
+
+    const inv = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 2500, dueDate: "2027-01-10" }) });
+    const invId = String((inv.body && inv.body.invoice && inv.body.invoice.id) || "");
+    await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invId }) });
+    const payNoEvent = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invId, paymentId: "RF-P1", amount: 500,
+        ref: "RF-REF-1", eventId: "RF-NOPE" }) });
+    ok("a payment naming an event not in the deal's ledger is refused",
+      payNoEvent.status === 400 && payNoEvent.text.indexOf("ledger") >= 0,
+      payNoEvent.text.slice(0, 160));
+    const payOtherDeal = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invId, paymentId: "RF-P2", amount: 500,
+        ref: "RF-REF-2", eventId: "RF-E2" }) });
+    ok("a payment naming another deal's event is refused",
+      payOtherDeal.status === 400 &&
+      payOtherDeal.text.indexOf("not in the ledger of this deal") >= 0,
+      payOtherDeal.text.slice(0, 160));
+
+    const invEur = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000006", currency: "EUR",
+        amount: 2000, dueDate: "2027-01-10" }) });
+    const invEurId = String((invEur.body && invEur.body.invoice &&
+      invEur.body.invoice.id) || "");
+    await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invEurId }) });
+    const payWrongCurrency = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invEurId, paymentId: "RF-P3", amount: 100,
+        ref: "RF-REF-3", eventId: "RF-E2" }) });
+    ok("a payment whose event keeps another currency is refused",
+      payWrongCurrency.status === 400 &&
+      payWrongCurrency.text.indexOf("EUR") >= 0 &&
+      payWrongCurrency.text.indexOf("USD") >= 0,
+      payWrongCurrency.text.slice(0, 180));
+
+    const invBig = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 6000, dueDate: "2027-01-10" }) });
+    const invBigId = String((invBig.body && invBig.body.invoice &&
+      invBig.body.invoice.id) || "");
+    await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invBigId }) });
+    const payOverEvent = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invBigId, paymentId: "RF-P4", amount: 6000,
+        ref: "RF-REF-4", eventId: "RF-E1" }) });
+    ok("a payment above what its collection event holds is refused",
+      payOverEvent.status === 400 && payOverEvent.text.indexOf("supports") >= 0,
+      payOverEvent.text.slice(0, 180));
+
+    const invA = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 1200, dueDate: "2027-01-10" }) });
+    const invAId = String((invA.body && invA.body.invoice && invA.body.invoice.id) || "");
+    await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invAId }) });
+    const payOk = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invAId, paymentId: "RF-PAY-1",
+        amount: 1000, ref: "RF-REF-5", eventId: "RF-E1" }) });
+    ok("an invoice payment backed by its deal's own collection is recorded",
+      payOk.status === 200 && payOk.body && payOk.body.ok === true &&
+      payOk.body.invoice.paid === 1000 && payOk.body.invoice.status === "partially_paid",
+      payOk.text.slice(0, 180));
+
+    const invB = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 1000, dueDate: "2027-01-10" }) });
+    const invBId = String((invB.body && invB.body.invoice && invB.body.invoice.id) || "");
+    await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: invBId }) });
+    const payTwin = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "pay", id: invBId, paymentId: "RF-PAY-1",
+        amount: 500, ref: "RF-REF-6", eventId: "RF-E1" }) });
+    ok("a payment id already used on another invoice is refused with 409",
+      payTwin.status === 409 && payTwin.body && payTwin.body.duplicate === true,
+      payTwin.text.slice(0, 160));
+
+    const chqInv = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
+        amount: 800, dueDate: "2027-01-10" }) });
+    const chqInvId = String((chqInv.body && chqInv.body.invoice &&
+      chqInv.body.invoice.id) || "");
+    await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "issue", id: chqInvId }) });
+    const chq = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-add", id: chqInvId, chequeNo: "RF-CHQ-1",
+        bank: "Bank Melli", dueDate: "2027-02-01", amount: 500 }) });
+    const chqId = String((chq.body && chq.body.cheque && chq.body.cheque.id) || "");
+    const chqNoEvent = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-clear", id: chqInvId, chequeId: chqId,
+        eventId: "RF-NOPE" }) });
+    const chqClear = await askX("/api/invoices", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "cheque-clear", id: chqInvId, chequeId: chqId,
+        eventId: "RF-E1" }) });
+    ok("a cleared cheque names its deal's event and is recorded once it holds",
+      chq.status === 200 && chqId.indexOf("CHQ-") === 0 &&
+      chqNoEvent.status === 400 &&
+      chqClear.status === 200 && chqClear.body && chqClear.body.ok === true &&
+      chqClear.body.invoice.paid === 500 &&
+      chqClear.body.invoice.payments.some(function (one) {
+        return one.method === "cheque" && one.eventId === "RF-E1";
+      }),
+      JSON.stringify([chq.status, chqNoEvent.status, chqClear.status]).slice(0, 180));
+
+    /* ---- the commission truth says when the cost file could not be read ---- */
+    const truth = await askX("/api/commission?deal=DEAL-000005",
+      { headers: { cookie: ownerCookie } });
+    ok("the commission truth names its source and whether it is degraded",
+      truth.status === 200 && truth.body && truth.body.ok === true &&
+      truth.body.dealId === "DEAL-000005" &&
+      truth.body.degraded === false && truth.body.confidence === "fallback" &&
+      truth.body.costReadError === "",
+      truth.text.slice(0, 200));
+  } catch (err) {
+    ok("the risk-fix HTTP test completes", false, err && err.message);
   } finally {
     child.kill("SIGKILL");
   }

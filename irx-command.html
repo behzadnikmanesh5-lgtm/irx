@@ -4315,7 +4315,11 @@
     if (note) note.textContent = t && t.commission
       ? pick({ fa: "پیش‌پر از حقیقت کمیسیون: ", en: "Prefilled from commission truth: " }) +
         String(t.commission.value) + " " + String(t.commission.currency || "") +
-        " (" + String(t.source) + ")"
+        " (" + String(t.source) + ")" +
+        (t.degraded === true
+          ? pick({ fa: " — هشدار: فایل هزینه خوانده نشد؛ این مقدار از رکورد معامله است و تأییدشده نیست",
+            en: " — warning: the cost file could not be read; this is the deal record's figure, not a verified one" })
+          : "")
       : pick({ fa: "برای این معامله حقیقت کمیسیونی نیست؛ مبلغ را خودتان بنویسید.",
         en: "No commission truth for this deal; write the amount yourself." });
   }
@@ -10034,7 +10038,13 @@
               num(t.dealRecordTotal) + "</b></p>" +
               "<p>" + esc(pick({ fa: "منبع", en: "Source" })) + ": <b>" + esc(String(t.source)) +
               "</b> · " + esc(pick({ fa: "اختلاف", en: "Conflicts" })) + ": <b>" +
-              num(t.conflicts) + "</b></p>";
+              num(t.conflicts) + "</b></p>" +
+              (num(t.degraded) > 0
+                ? "<p class='err'>" + esc(pick({ fa: "هشدار: خواندن فایل هزینه برای ",
+                  en: "Warning: the cost file could not be read for " })) + num(t.degraded) +
+                  esc(pick({ fa: " معامله شکست خورد؛ مقدار رکورد معامله تأییدشده نیست.",
+                    en: " deal(s); their deal-record figure is not verified." })) + "</p>"
+                : "");
           }).catch(function () {
             var box = document.getElementById("financeTruth");
             if (box) box.textContent = pick({ fa: "گزارش در دسترس نیست",

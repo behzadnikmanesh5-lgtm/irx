@@ -466,7 +466,7 @@ async function main() {
   const stageComp = { id: "USR-STAGE-COMP", role: "compliance" };
   /* The stage invoice is kept in EUR, not USD: the day's USD finance summary
      asserted further down names the one commission invoice it already knows. */
-  const stagedInv = await store.invoiceCreate({ dealId: "DEAL-STAGE", currency: "EUR",
+  const stagedInv = await store.invoiceCreate({ dealId: "DEAL-000005", currency: "EUR",
     amount: 900, dueDate: "2027-02-01", who: stageOwner });
   assert.strictEqual(stagedInv.ok, true, "an invoice is drafted for the stage gate");
   const stagePayDraft = await store.invoicePay({ id: stagedInv.invoice.id, paymentId: "STG-1",
@@ -483,6 +483,10 @@ async function main() {
     "a role that is not the owner is refused the void at its stage");
   assert.strictEqual(stageVoidOther.permission, "cost:final",
     "the stage refusal names the missing right");
+  /* The collection event a payment names: the invoice register reads the deal's own
+     ledger, so the stage payment is backed by a recorded collection in EUR. */
+  await store.collectionEvent({ dealId: "DEAL-000005", id: "STG-E2", kind: "collection",
+    currency: "EUR", amount: 5000, ref: "STG-RCPT", who: stageOwner });
   const stagePay = await store.invoicePay({ id: stagedInv.invoice.id, paymentId: "STG-2",
     amount: 100, ref: "STG-R2", eventId: "STG-E2", who: stageFinance });
   assert.strictEqual(stagePay.ok, true, "an issued invoice takes the payment of a finance account");
@@ -752,7 +756,7 @@ async function main() {
 
   /* the periodic finance summary, by currency */
   const finToday = new Date().toISOString().slice(0, 10);
-  const finDeal = "DEAL-STORE-FIN";
+  const finDeal = "DEAL-000006";
   await store.collectionDue({ dealId: finDeal, currency: "USD", due: 50000, who: stageOwner });
   await store.collectionEvent({ dealId: finDeal, id: "STORE-FIN-1", kind: "collection",
     amount: 30000, tax: 3000, passThrough: 1000, ref: "STORE-RCPT-1", who: stageOwner });

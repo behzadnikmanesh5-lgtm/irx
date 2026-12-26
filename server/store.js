@@ -2826,6 +2826,7 @@ async function commissionTruth(input) {
   const deal = rows.filter(function (one) { return one && one.id === dealId; })[0] || null;
   const dealCommission = deal && deal.commission !== undefined && deal.commission !== null
     ? deal.commission : null;
+  let costError = "";
   try {
     const read = await costs.read({ deal: { id: dealId, product: deal ? deal.product : "",
       value: deal ? deal.value : 0 }, viewer: viewer });
@@ -2835,16 +2836,27 @@ async function commissionTruth(input) {
         commission: { value: String(read.totals.commission.value),
           currency: read.totals.commission.currency ||
             (read.file && read.file.baseCurrency) || "" },
-        dealCommission: dealCommission, storage: mode };
+        dealCommission: dealCommission, storage: mode,
+        degraded: false, costReadError: "", confidence: "verified" };
+    }
+    if (read && read.ok === false) {
+      costError = String(read.error || read.why || "the cost file could not be read").slice(0, 200);
     }
   } catch (err) {
     console.error("[irx] the commission truth could not read the cost file:", err.message);
+    costError = String((err && err.message) || "the cost file could not be read").slice(0, 200);
   }
+  /* A fallback is not the same as a verified number: when the cost file could not
+     be read the answer says so (degraded, with the reason and `confidence:
+     "uncertain"`), so a caller never takes the deal record's own figure for the
+     confirmed commission of the cost file. */
   return { ok: true, dealId: dealId,
     source: dealCommission === null ? "none" : "deal-record",
     commission: dealCommission === null ? null
       : { value: String(dealCommission), currency: "" },
-    dealCommission: dealCommission, storage: mode };
+    dealCommission: dealCommission, storage: mode,
+    degraded: Boolean(costError), costReadError: costError,
+    confidence: costError ? "uncertain" : "fallback" };
 }
 
 /* ---- the support centre: one ticket of one person, its thread and its closing ---- */
@@ -2908,7 +2920,8 @@ async function invoiceList(input) {
 
 async function invoiceCreate(input) {
   const body = input && typeof input === "object" ? input : {};
-  return invoices.create(body, body.who || {});
+  return invoices.create(Object.assign({}, body,
+    { deals: Array.isArray(doc && doc.deals) ? doc.deals : [] }), body.who || {});
 }
 
 async function invoiceIssue(input) {

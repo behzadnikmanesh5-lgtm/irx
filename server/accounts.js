@@ -480,9 +480,13 @@ async function changePassword(id, current, next) {
   record.hash = hash(next, record.salt);
   record.mustChange = false;
   await save(record);
-  return { ok: true,
+  /* A stolen session outlives a password change unless it is ended with it: every
+     open session of this account is ended here, as a role change or a suspension
+     already does, and the person signs in again with the new password. */
+  const ended = await revokeAll(record.id);
+  return { ok: true, sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
     audit: [{ action: "account.password", recordTable: "accounts", recordId: record.id,
-      note: "the password was changed" }] };
+      note: "the password was changed and its sessions were ended" }] };
 }
 
 /* A new secret for an account that already exists: the owner issues one, the person
@@ -633,7 +637,7 @@ function sessionsOf(uid) {
     .filter(function (record) { return record.uid === uid && !record.ended; })
     .sort(function (left, right) { return Number(right.last) - Number(left.last); })
     .map(function (record) {
-      return { id: record.id, role: record.role, at: record.at, last: record.last,
+      return { id: record.id, uid: record.uid, role: record.role, at: record.at, last: record.last,
         supplierId: record.supplierId, address: record.address };
     });
 }

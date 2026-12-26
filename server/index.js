@@ -1055,18 +1055,25 @@ async function handler(req, res) {
     if (refuses(req, res, "account:read")) return;
     const role = roleOf(req);
     const asked = String(url.searchParams.get("account") || "").trim();
-    /* A person reads their own sessions; only the owner and a manager read
-       everyone's, because "who is signed in where" is a map of the company. */
-    if (asked && role !== "owner" && role !== "manager") {
-      const mine = auth.session(req);
-      if (!mine || mine.user !== asked) {
-        sendJSON(res, 403, { ok: false, permission: "account:read",
-          error: "another person's sessions are not yours to read" });
-        return;
-      }
+    if (asked.length > 80) {
+      sendJSON(res, 400, { ok: false, error: "the account id is at most 80 characters" });
+      return;
     }
+    /* A person reads their own sessions; only the owner and a manager read
+       everyone's, because "who is signed in where" is a map of the company. The
+       account is named by its stable id (uid), never by a display name: two
+       accounts may carry the same name, and the session record is kept by uid. */
+    const mine = auth.session(req);
+    const myUid = String((mine && mine.accountId) || "");
+    const seesAll = role === "owner" || role === "manager";
+    if (!seesAll && asked && asked !== myUid) {
+      sendJSON(res, 403, { ok: false, permission: "account:read",
+        error: "another person's sessions are not yours to read" });
+      return;
+    }
+    const listUid = asked || (seesAll ? "" : myUid);
     sendJSON(res, 200, { ok: true, storage: store.mode(),
-      sessions: store.sessionList(asked || (role === "owner" ? "" : "")) });
+      sessions: store.sessionList(listUid) });
     return;
   }
 
@@ -4824,7 +4831,8 @@ async function handler(req, res) {
         String(truth.commission.value) !== String(truth.dealCommission));
       truths.push({ dealId: one.id, source: truth.source,
         commission: truth.commission, dealCommission: truth.dealCommission,
-        differs: differs });
+        differs: differs, degraded: Boolean(truth.degraded),
+        costReadError: truth.costReadError || "" });
     }
     /* The held evidence of the bypass scan belongs to the three roles that
        hold it (`held:read`): the report then names the counts by kind and by
@@ -5387,6 +5395,10 @@ async function handler(req, res) {
           sendJSON(res, 200, Object.assign({ ok: true, limited: true }, quick));
           return;
         }
+        /* The full status names the masked hosts, the database shape and counts,
+           and it looks a host up and pings a database. The right is asked first, so
+           a role without `backup:read` is refused before any lookup runs. */
+        if (refuses(req, res, "backup:read")) return;
         const out = await backup.status();
         sendJSON(res, 200, Object.assign({ ok: true }, out));
       } catch (err) {

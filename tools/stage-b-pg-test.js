@@ -1503,6 +1503,24 @@ async function main() {
       JSON.stringify([mktAgain.status, mktReject.status, mktPublic.status]).slice(0, 160));
 
     /* ---- 6g. Finance, logistics, meetings, tickets and sessions on Postgres ---- */
+    /* The collection events the invoice payments name: the register reads the ledger
+       of the same deal, so each payment is backed by a recorded collection in its
+       own currency. DEAL-000005 is kept in USD; DEAL-000004 in EUR for the cheque. */
+    const pgColInv1 = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "COL-PG-INV-1",
+        currency: "USD", amount: 500000, ref: "PG-RCPT-INV-1" }) });
+    const pgColInv2 = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000005", id: "COL-PG-INV-2",
+        amount: 400000, ref: "PG-RCPT-INV-2" }) });
+    const pgColChq = await ask(port, "/api/collections", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "collect", dealId: "DEAL-000004", id: "COL-PG-CHQ-1",
+        currency: "EUR", amount: 120000, ref: "PG-RCPT-CHQ-1" }) });
+    ok("the collection events behind the Postgres invoices are recorded in their own ledger",
+      pgColInv1.status === 200 && pgColInv2.status === 200 && pgColChq.status === 200,
+      JSON.stringify([pgColInv1.status, pgColInv2.status, pgColChq.status]).slice(0, 140));
     const pgInv = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "create", dealId: "DEAL-000005", currency: "USD",
@@ -1513,15 +1531,15 @@ async function main() {
     const pgInvPay = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "pay", id: pgInvId, paymentId: "PAY-PG-1",
-        amount: 200000, ref: "PG-REF-1", eventId: "COL-PG-1" }) });
+        amount: 200000, ref: "PG-REF-1", eventId: "COL-PG-INV-1" }) });
     const pgInvPayAgain = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "pay", id: pgInvId, paymentId: "PAY-PG-1",
-        amount: 100000, ref: "PG-REF-1", eventId: "COL-PG-1" }) });
+        amount: 100000, ref: "PG-REF-1", eventId: "COL-PG-INV-1" }) });
     const pgInvOver = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "pay", id: pgInvId, paymentId: "PAY-PG-2",
-        amount: 400000, ref: "PG-REF-2", eventId: "COL-PG-2" }) });
+        amount: 400000, ref: "PG-REF-2", eventId: "COL-PG-INV-2" }) });
     const pgInvVoidPaid = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
       body: JSON.stringify({ action: "void", id: pgInvId, reason: "PG late" }) });
@@ -1561,7 +1579,7 @@ async function main() {
         pgInvVoid.status, pgInvVoidTwice.status]).slice(0, 160));
     const pgChqInv = await ask(port, "/api/invoices", { method: "POST",
       headers: headers(ownerCookie),
-      body: JSON.stringify({ action: "create", dealId: "DEAL-000007", currency: "EUR",
+      body: JSON.stringify({ action: "create", dealId: "DEAL-000004", currency: "EUR",
         amount: 300000, dueDate: "2027-02-20" }) });
     const pgChqInvId = String((pgChqInv.body && pgChqInv.body.invoice &&
       pgChqInv.body.invoice.id) || "");
@@ -2140,10 +2158,10 @@ async function main() {
     ok("the periodic finance summary reads the Postgres ledgers, invoices and payments by currency",
       r41Fin.status === 200 && r41Fin.body.days === 1 &&
       r41FinB.status === 403 && r41FinBad.status === 400 &&
-      r41Usd.received === 300000 && r41Usd.refunds === 50000 &&
-      r41Usd.net === 250000 && r41Usd.outstanding === 250000 &&
+      r41Usd.received === 1200000 && r41Usd.refunds === 50000 &&
+      r41Usd.net === 1150000 && r41Usd.outstanding === 250000 &&
       r41Usd.invoiced === 500000 && r41Usd.paidOut === 0 &&
-      r41Usd.ledgers === 1 && r41Usd.events === 2 && r41Usd.invoices === 1,
+      r41Usd.ledgers === 2 && r41Usd.events === 4 && r41Usd.invoices === 1,
       JSON.stringify([r41Fin.status, r41FinB.status, r41FinBad.status, r41Usd]).slice(0, 220));
 
     /* the WebP and the GIF: metadata taken off before they are kept */
@@ -2518,7 +2536,7 @@ async function main() {
       JSON.stringify([seedBuyersAll.length, seedTasksAll.length]).slice(0, 140));
     const pgInvStill = await ask(port2, "/api/invoices?deal=DEAL-000005",
       { headers: { cookie: ownerCookie } });
-    const pgChqStill = await ask(port2, "/api/invoices?deal=DEAL-000007",
+    const pgChqStill = await ask(port2, "/api/invoices?deal=DEAL-000004",
       { headers: { cookie: ownerCookie } });
     ok("the invoice cheque and its settled payment read back after the restart on PostgreSQL",
       pgChqStill.status === 200 &&
@@ -2681,9 +2699,9 @@ async function main() {
     const r41UsdStill = ((r41FinStill.body && r41FinStill.body.currencies) || [])
       .filter(function (one) { return one.currency === "USD"; })[0] || {};
     ok("the periodic finance summary reads the same totals after the restart",
-      r41FinStill.status === 200 && r41UsdStill.received === 300000 &&
+      r41FinStill.status === 200 && r41UsdStill.received === 1200000 &&
       r41UsdStill.outstanding === 250000 && r41UsdStill.invoiced === 500000 &&
-      r41UsdStill.net === 250000 && r41UsdStill.ledgers === 1,
+      r41UsdStill.net === 1150000 && r41UsdStill.ledgers === 2,
       JSON.stringify(r41UsdStill).slice(0, 180));
     const r41WebpStill = await ask(port2,
       "/api/documents?raw=" + encodeURIComponent(r41WebpId),
