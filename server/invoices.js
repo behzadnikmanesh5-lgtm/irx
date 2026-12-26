@@ -302,7 +302,7 @@ async function pay(input, who) {
     return { ok: false, error: "the payments would exceed the invoice amount" };
   }
   const covered = await eventCovered(record.dealId, eventId, record.currency, amount);
-  if (!covered.ok) return { ok: false, error: covered.error };
+  if (!covered.ok) return { ok: false, status: 400, error: covered.error };
   const at = Number(body.at) || nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "finance";
   record.payments = record.payments || [];
@@ -404,7 +404,7 @@ async function chequeClear(input, who) {
     return { ok: false, error: "the cleared cheque would exceed the invoice amount" };
   }
   const covered = await eventCovered(record.dealId, eventId, record.currency, Number(cheque.amount || 0));
-  if (!covered.ok) return { ok: false, error: covered.error };
+  if (!covered.ok) return { ok: false, status: 400, error: covered.error };
   const at = Number(body.at) || nowMs();
   const by = text(body.by, 80) || text(actor.id, 80) || "finance";
   const paymentId = "PAY-" + cheque.id;
