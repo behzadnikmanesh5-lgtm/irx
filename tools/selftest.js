@@ -22,6 +22,16 @@ function ok(name, condition) {
   failures.push(name);
 }
 
+/* Every async test below is registered here instead of starting at once: the
+   tests share modules whose forget() clears the module's state, so two tests
+   running on their own promises at the same time wiped each other's records.
+   They now run one after another, and a test that throws is a failure. */
+const asyncQueue = [];
+function queueTest(fn) {
+  asyncQueue.push(fn);
+  return function () {};
+}
+
 const buyer = p1.normalise({ company: "Nordhandel GmbH", stage: "lead" }, "buyer");
 ok("a record gets its source", buyer.source === "sample");
 ok("a record gets a history", Array.isArray(buyer.history));
@@ -2826,7 +2836,7 @@ ok("the audit trail can be read, and only read",
 })();
 
 /* ---- the accounts: who may sign in, with what, and how a session ends ---- */
-(async function () {
+queueTest(async function () {
   const accounts = require("../server/accounts.js");
   const mfa = require("../server/mfa.js");
   accounts.forget();
@@ -3035,7 +3045,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the money of a deal: currencies, rates, the cost file and the three prices ----
    Every rule runs without a database and without a clock: the moment is passed in. */
-(async function () {
+queueTest(async function () {
   const money = require("../server/costing.js");
   const costs = require("../server/costs.js");
   const rbac = require("../server/rbac.js");
@@ -3467,7 +3477,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the independent representatives: the one road of a status, the one owner
    of a customer, and the owner's own commission ---- */
-(async function () {
+queueTest(async function () {
   const reps = require("../server/reps.js");
   reps.forget();
   const owner = { role: "owner", id: "USR-OWNER" };
@@ -3573,7 +3583,7 @@ ok("the audit trail can be read, and only read",
 })();
 
 /* ---- the service requests: the request, its approval, the one send and the answers ---- */
-(async function () {
+queueTest(async function () {
   let marker = "create";
   try {
   const services = require("../server/services.js");
@@ -3740,7 +3750,7 @@ ok("the audit trail can be read, and only read",
 })();
 
 /* ---- the award of a service request as one line of the deal's cost ---- */
-(async function () {
+queueTest(async function () {
   let where = "cost-line";
   try {
   const services = require("../server/services.js");
@@ -3908,7 +3918,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the collection ledger: a contract is not money, and the reward follows the
    money actually collected ---- */
-(async function () {
+queueTest(async function () {
   let where = "collections";
   try {
     const collections = require("../server/collections.js");
@@ -4010,7 +4020,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the buyers and the suppliers: a company, its verification and each
    product verified apart; the private contact only for the roles that may see it */
-(async function () {
+queueTest(async function () {
   let where = "parties";
   try {
     const parties = require("../server/parties.js");
@@ -4081,7 +4091,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the margin comes from the saved final-offer snapshot, and a replaced
    commission stays in the file as removed history ---- */
-(async function () {
+queueTest(async function () {
   let where = "margin snapshot";
   try {
     const costs = require("../server/costs.js");
@@ -4140,7 +4150,7 @@ ok("the audit trail can be read, and only read",
 })();
 
 /* ---- a party is linked to the account that acts for it and to its deals ---- */
-(async function () {
+queueTest(async function () {
   let where = "party link";
   try {
     const parties = require("../server/parties.js");
@@ -4169,7 +4179,7 @@ ok("the audit trail can be read, and only read",
 /* ---- the Document Center: an allow-listed type, a size cap, no path from the
    caller, a version chain that keeps the old one, and a verifier who is not any
    role ---- */
-(async function () {
+queueTest(async function () {
   let where = "documents";
   try {
     const documents = require("../server/documents.js");
@@ -4235,7 +4245,7 @@ ok("the audit trail can be read, and only read",
 /* ---- the synthetic trade chain, every record fictional and in this process
    only: buyer, supplier, verified product, commission term, a collection, and a
    reward that is payable only with the owner's approval. No payment is made. ---- */
-(async function () {
+queueTest(async function () {
   let where = "trade chain";
   try {
     const parties = require("../server/parties.js");
@@ -4418,7 +4428,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the owner's approval of a collected income's reward: one record per income,
    written by the owner only, naming the exact numbers, and paying nothing ---- */
-(async function () {
+queueTest(async function () {
   let where = "approval";
   try {
     const collections = require("../server/collections.js");
@@ -4473,7 +4483,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the portal page: a sign-in for the buyer and supplier accounts, reading only
    the server's own scoped answers; the session record carries the party it acts for ---- */
-(async function () {
+queueTest(async function () {
   let where = "portal";
   try {
     const accounts = require("../server/accounts.js");
@@ -4543,7 +4553,7 @@ ok("the audit trail can be read, and only read",
 /* ---- the acquisition register: a discovered lead is never verified; a person
    reviews it, then promotes it into a party (its own verification still ahead) or
    rejects it with a reason ---- */
-(async function () {
+queueTest(async function () {
   let where = "acquisition";
   try {
     const acquisition = require("../server/acquisition.js");
@@ -4629,7 +4639,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the assistant is governed: no model call when the owner's ceiling refuses
    it, and with no key set the prepared answer stands without recording a cost ---- */
-(async function () {
+queueTest(async function () {
   let where = "assistant budget";
   try {
     const assistant = require("../server/assistant.js");
@@ -4660,7 +4670,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the logistics register: the chain moves forward, every event says
    simulated or recorded, and delivered or cancelled is final ---- */
-(async function () {
+queueTest(async function () {
   let where = "logistics";
   try {
     const logistics = require("../server/logistics.js");
@@ -4710,7 +4720,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the support centre: a ticket of one person, answered and closed with its
    reason; a role without records:all reads and answers only its own ---- */
-(async function () {
+queueTest(async function () {
   let where = "tickets";
   try {
     const tickets = require("../server/tickets.js");
@@ -4788,7 +4798,7 @@ ok("the audit trail can be read, and only read",
 /* ---- the commission truth of a deal when the cost file cannot be read: the
    fallback is named as uncertain, with its reason, and never shown as a verified
    number. A read that works and finds no cost file stays a plain fallback. ---- */
-(async function () {
+queueTest(async function () {
   const costs = require("../server/costs.js");
   const keep = costs.read;
   const viewer = { role: "owner", id: "USR-OWNER" };
@@ -4995,7 +5005,7 @@ ok("the audit trail can be read, and only read",
 /* ---- P4: a sensitive meeting waits for the owner. Created waiting, it takes no
    invitation, no reminder, no answer and no minutes; the owner opens it once, and
    no other role opens it at all. In memory only: no database, no server. ---- */
-(async function () {
+queueTest(async function () {
   const meetings = require("../server/meetings.js");
   try {
     meetings.attach(null);
@@ -5067,7 +5077,7 @@ ok("the audit trail can be read, and only read",
    only the company roles that write add or remove a document, the documents are
    read only through the meeting by the company readers and its participants,
    and a sensitive meeting that waits takes no document until the owner opens it. ---- */
-(async function () {
+queueTest(async function () {
   const meetings = require("../server/meetings.js");
   try {
     meetings.attach(null);
@@ -5203,7 +5213,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the invoice register: draft → issued → paid, payments tied to the collection
    event, never over the invoice, never the same payment twice, void is the owner's ---- */
-(async function () {
+queueTest(async function () {
   let where = "invoices";
   try {
     const invoices = require("../server/invoices.js");
@@ -5381,7 +5391,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- P1 durable ownership: writeOwner keeps the owner in meta in the same
    transaction, removes it when the row has none, and readOwnerIndex reads it back ---- */
-(async function () {
+queueTest(async function () {
   try {
     const dbRules = require("../server/db.js");
     const calls = [];
@@ -5425,7 +5435,7 @@ ok("the audit trail can be read, and only read",
    due date and amount; a pending cheque reserves the balance; clearing names the
    collection event and becomes a payment; bouncing names its reason; the hand
    that records is not the one that confirms, and the same cheque is settled once. */
-(async function () {
+queueTest(async function () {
   const invoices = require("../server/invoices.js");
   try {
     invoices.attach(null);
@@ -5535,7 +5545,7 @@ ok("the audit trail can be read, and only read",
    check (definite, probable, new), the manager's review, the categories and the
    scopes, the representative's activity (never an attribution), the validation
    and the claim that stops two simultaneous registrations ---- */
-(async function () {
+queueTest(async function () {
   let where = "registry";
   try {
     const registry = require("../server/registry.js");
@@ -7344,7 +7354,7 @@ ok("the audit trail can be read, and only read",
    the entities, the company 360 view and the buyer's edit of its own case. Pure
    rules and the in-memory modules: no database is opened, no channel is called
    and nothing is delivered here. ---- */
-(async function () {
+queueTest(async function () {
   let where = "delivery";
   try {
     const costing = require("../server/costing.js");
@@ -7835,7 +7845,7 @@ ok("the audit trail can be read, and only read",
     ctrRules.KINDS.join(",") === "contract,proforma,invoice,certificate" &&
     ctrRules.STATUSES.indexOf("superseded") >= 0 && ctrRules.STATUSES.indexOf("archived") >= 0);
 
-  (async function () {
+  queueTest(async function () {
     try {
       const contracts = ctrRules;
       contracts.forget();
@@ -7970,7 +7980,7 @@ ok("the audit trail can be read, and only read",
      the frozen digest only as its definition, its state settles on an agreed
      contract by its own side (waived only by the owner or the manager with a
      reason), and each acceptance keeps the signer's signature of the digest. ---- */
-  (async function () {
+  queueTest(async function () {
     try {
       const contracts = ctrRules;
       contracts.forget();
@@ -8166,7 +8176,7 @@ ok("the audit trail can be read, and only read",
     }
   })();
 
-  (async function () {
+  queueTest(async function () {
     try {
       const mstore = require("../server/marketstore.js");
       mstore.forget();
@@ -8256,7 +8266,7 @@ ok("the audit trail can be read, and only read",
     }
   })();
 
-  (async function () {
+  queueTest(async function () {
     try {
       const negotiations = negRules;
       negotiations.forget();
@@ -8480,7 +8490,7 @@ ok("the audit trail can be read, and only read",
     finRules.dayAt(Number(new Date("2026-03-01T12:00:00Z"))) === "2026-03-01" &&
     finRules.dayAt(0) === "" && finRules.MAX_DAYS === 366);
 
-  (async function () {
+  queueTest(async function () {
     try {
       const payments = require("../server/negotiations.js");
       const negCase = { id: "REQ-PAY1", ownerId: "USR-OWN", suppliers: [
@@ -8522,7 +8532,7 @@ ok("the audit trail can be read, and only read",
     }
   })();
 
-  (async function () {
+  queueTest(async function () {
     try {
       const ctrs = require("../server/contracts.js");
       const ctrCase = { id: "REQ-CT1", ownerId: "USR-CT41", suppliers: [
@@ -8566,7 +8576,7 @@ ok("the audit trail can be read, and only read",
   })();
 
   /* ---- round 41: the disclosure rule, with the case handed in ---- */
-  (async function () {
+  queueTest(async function () {
     try {
       const discRules = require("../server/disclosure.js");
       const discOwner = { id: "owner", role: "owner" };
@@ -8630,7 +8640,7 @@ ok("the audit trail can be read, and only read",
   })();
 
   /* ---- round 41: the supplier hold is carried on a negotiation and a contract ---- */
-  (async function () {
+  queueTest(async function () {
     try {
       const sanctionsRules = require("../server/sanctions.js");
       const negotiationsRules = require("../server/negotiations.js");
@@ -8670,7 +8680,7 @@ ok("the audit trail can be read, and only read",
   })();
 
   /* ---- round 41: the periodic finance summary on a period with no record ---- */
-  (async function () {
+  queueTest(async function () {
     try {
       const finRules = require("../server/finance.js");
       const finOwner = { id: "owner", role: "owner" };
@@ -8701,7 +8711,7 @@ ok("the audit trail can be read, and only read",
      account per day, the inquiry, the rank from real signals, and a saved list
      that only its own account reads and changes. In memory only: no database and
      no server. ---- */
-  (async function () {
+  queueTest(async function () {
     try {
       const listingsRules = require("../server/listings.js");
       listingsRules.forget();
@@ -9283,7 +9293,7 @@ ok("the audit trail can be read, and only read",
    country, category, product, activity — are the same words in the parties,
    the cases, the listings and the offers, and a filter narrows only what the
    caller may already read (rows 21, 22, 27, 28, 32, 49) ---- */
-(async function () {
+queueTest(async function () {
   let where = "taxonomy";
   try {
     const taxonomy = require("../server/taxonomy.js");
@@ -9480,7 +9490,7 @@ ok("the audit trail can be read, and only read",
 /* ---- the aggregate demand with no identity in it, and the public projection
    with no brand and no contact: country, product and path counts (row 39), the
    alias shown while the company and the e-mail are taken out (rows 32, 143) */
-(async function () {
+queueTest(async function () {
   let where = "demand";
   try {
     const demand = require("../server/demand.js");
@@ -9582,7 +9592,7 @@ ok("the audit trail can be read, and only read",
 /* ---- the transport modes of the services and the shipments, the provider
    categories with their own fields, and the public profile of a provider as
    an allow-list without a contact (rows 53 to 64, 148 and 150) ---- */
-(async function () {
+queueTest(async function () {
   let where = "modes";
   try {
     const services = require("../server/services.js");
@@ -9767,7 +9777,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the out-of-catalogue request and its link to an opportunity or a party,
    and the service request referred from a deal or a case (rows 67 and 152) ---- */
-(async function () {
+queueTest(async function () {
   let where = "catalogue";
   try {
     const catalogue = require("../server/catalogue.js");
@@ -9988,7 +9998,7 @@ ok("the audit trail can be read, and only read",
 
 /* ---- the one inbox and the allowed channel list: email, telegram, instagram,
    whatsapp and internal (rows 168 and 169) ---- */
-(async function () {
+queueTest(async function () {
   let where = "channels";
   try {
     const outbox = require("../server/outbox.js");
@@ -10134,7 +10144,7 @@ ok("the audit trail can be read, and only read",
    contract on one caseId, the anonymous counts of views, inquiries, requests
    and markets, and the status of the network and its introductions (rows 195,
    196, 201 and 204) ---- */
-(async function () {
+queueTest(async function () {
   let where = "case tools";
   try {
     const casetools = require("../server/casetools.js");
@@ -10568,7 +10578,7 @@ ok("the audit trail can be read, and only read",
    caller; the 403 of changing a deal by a representative; one introduction
    approved once and belonging to one representative; and the page and search
    over many representatives (rows 83, 91, 95, 96, 97, 110 and 111) ---- */
-(async function () {
+queueTest(async function () {
   let where = "list";
   try {
     const reps = require("../server/reps.js");
@@ -10928,7 +10938,7 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
-(async function () {
+queueTest(async function () {
   let where = "marketing create";
   try {
     const reps = require("../server/reps.js");
@@ -11202,7 +11212,7 @@ ok("the audit trail can be read, and only read",
   }
 })();
 
-(async function () {
+queueTest(async function () {
   let where = "banner create";
   try {
     const banners = require("../server/banners.js");
@@ -11713,7 +11723,7 @@ ok("the audit trail can be read, and only read",
 /* ---- round 86: the saved discovery follow-ups — a suggestion of the
    discovery engine saved by the owner or a manager with a note and a day,
    unique, read back after a restart, and no contact in the list ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the kinds";
   try {
     const dsv = require("../server/discoverysaves.js");
@@ -12238,7 +12248,7 @@ ok("the audit trail can be read, and only read",
    owner puts on the watch list, and, for each market, the discovery engine's
    gap and the demand that is new since the previous reading, with counts and
    written reasons and no identity; a removal records its reason ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -12504,7 +12514,7 @@ ok("the audit trail can be read, and only read",
    outbox row on the internal channel for the owner's account, once for each
    market on each day with the day's own key, with no contact in the words and
    nothing sent ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -12787,7 +12797,7 @@ ok("the audit trail can be read, and only read",
    bad line is 400 naming its line and imports nothing, an existing market
    is not put on again and is counted, and a new market is saved with its
    previous reading ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the export";
   try {
     const wl = require("../server/watchlist.js");
@@ -12894,7 +12904,7 @@ ok("the audit trail can be read, and only read",
    no identity); the list row beside its previous reading gives that history
    so the demand trend is seen; taking the market off takes its history with
    it, and the history lives in the same record ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -13033,7 +13043,7 @@ ok("the audit trail can be read, and only read",
    since the previous reading, with the written reasons, the new demand and
    the missing side now; a market with no new gap is not in this view, the
    filter runs in the server and the answer carries no identity ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the filter";
   try {
     const wl = require("../server/watchlist.js");
@@ -13163,7 +13173,7 @@ ok("the audit trail can be read, and only read",
    two letters is 400, the country filter and the gaps filter work together,
    and the answer carries no identity; the page has the country filter form
    and its own empty text ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the filter";
   try {
     const wl = require("../server/watchlist.js");
@@ -13284,7 +13294,7 @@ ok("the audit trail can be read, and only read",
    hundred characters, kept in the same record (read back after a restart and
    carried beside the market in the list row and the CSV), with no email and
    no case id in it, and taking the market off takes its note too ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -13640,7 +13650,7 @@ ok("the audit trail can be read, and only read",
    keeps at most fifty watched markets; adding one more is 409 with a written
    error, an import obeys the same cap and imports nothing over it, taking a
    market off frees a place, and another account has its own count ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the cap of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -13745,7 +13755,7 @@ ok("the audit trail can be read, and only read",
    oldest when asked; any other sort is 400 naming the four, the order comes
    after the gaps and country filters on the rows they return, and the answer
    carries no identity; the page has the sort select beside its filters ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the sort of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -13864,7 +13874,7 @@ ok("the audit trail can be read, and only read",
    list (by) and the places left never below zero, counted by the same rule
    and constant as the 409 of an add over the cap; the page shows the use of
    the cap beside the title as used of fifty ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the cap of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -13981,7 +13991,7 @@ ok("the audit trail can be read, and only read",
    gaps, country and sort parameters, the CSV of the view is built from the
    same rows and the answer carries no identity; the page has the search box
    beside the country filter ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the search of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -14099,7 +14109,7 @@ ok("the audit trail can be read, and only read",
    watch.remove audit line carrying the same reason, the places of its cap
    are freed, an account with no market is 404, a short reason or no account
    id is 400, and only the owner clears ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the clear of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -14231,7 +14241,7 @@ ok("the audit trail can be read, and only read",
    its watch.remove audit and reason and the fresh one takes its place with
    its previous reading and a watch.add audit in the same chain; the cap
    place is freed by the removal and both changes answer one ok ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the replace of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -14383,7 +14393,7 @@ ok("the audit trail can be read, and only read",
    gaps, country, search and sort parameters, an account with no market is an
    empty list and never 400, the answer carries account and the CSV of the
    view is built from the same filtered rows ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the account filter of the module";
   try {
     const wl = require("../server/watchlist.js");
@@ -14530,7 +14540,7 @@ ok("the audit trail can be read, and only read",
    places left, once for each account on each day with the key
    WATCHCAP:<day>:<account>; below forty nothing is queued, and a second
    change on the same day queues no new row ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the near-cap alert rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -14748,7 +14758,7 @@ ok("the audit trail can be read, and only read",
    path, note, by, removal time and reason; the archive keeps the two hundred
    newest in meta and is read back after a restart; only the owner reads it,
    filtered by account and a range of days, as rows or a CSV ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch archive rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -14916,7 +14926,7 @@ ok("the audit trail can be read, and only read",
    is 400 naming its line; an existing market keeps its note and is counted in
    existing, and a new market is saved with its note and its previous reading;
    the exported CSV with the header country,path,note imports again ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the note column of the import lines";
   try {
     const wl = require("../server/watchlist.js");
@@ -15569,7 +15579,7 @@ ok("the audit trail can be read, and only read",
    audit is watch.restore; an unknown row is 404, an existing market 409 and a
    full account 409 with its written message; every archive row has the
    restore button in the watch panel ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the archive restore rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -15724,7 +15734,7 @@ ok("the audit trail can be read, and only read",
    previous reading and writes watch.restore; the archive snapshots stay and
    only the owner does it; the archive panel has the restore-all button by
    the account filter ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the archive restore-account rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -15996,7 +16006,7 @@ ok("the audit trail can be read, and only read",
    four trade paths) beside account and from/to, applies the same filters to
    the CSV, refuses an invalid value with 400, and the archive panel has the
    two inputs beside the account and days ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the archive country and path filters";
   try {
     const wl = require("../server/watchlist.js");
@@ -16101,7 +16111,7 @@ ok("the audit trail can be read, and only read",
    reads /api/watchlist?format=csv with the country, q, account and sort the
    fields hold and downloads irx-watch-list.csv, showing the server error; the
    route already answers the CSV of the filtered list ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch list csv rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -16184,7 +16194,7 @@ ok("the audit trail can be read, and only read",
    country, q, account and sort, refuses another value with 400 naming the
    four, applies it to the CSV of the view, and the watch panel's filter form
    has the path select beside the country field ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch list path filter rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -16302,7 +16312,7 @@ ok("the audit trail can be read, and only read",
    400) matched without case in the note, country and path, works with
    account, country, path, from/to and the CSV of the archive, and the archive
    panel has the search input beside the other filters ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch archive search rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -16395,7 +16405,7 @@ ok("the audit trail can be read, and only read",
    keeps the note and account of its row, takes a fresh previous reading and
    writes watch.restore; the archive snapshots stay and only the owner does
    it; the archive panel has the button to restore the current filters ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the archive restore-filter rules";
   try {
     const wl = require("../server/watchlist.js");
@@ -16602,7 +16612,7 @@ ok("the audit trail can be read, and only read",
    CSV; an unknown account answers an empty 200 with no contact and no case
    id; the daily section of the watch panel has an account field beside its
    read, queue and CSV buttons and the read and CSV send it ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the daily digest account filter";
   try {
     const wd = require("../server/watchdaily.js");
@@ -16724,7 +16734,7 @@ ok("the audit trail can be read, and only read",
    inside that range; it works with day and account and in the CSV; the daily
    section of the watch panel has the two day fields beside the account field
    and the read and CSV send them ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the daily digest range filter";
   try {
     const wd = require("../server/watchdaily.js");
@@ -16880,7 +16890,7 @@ ok("the audit trail can be read, and only read",
    account answers 200 with queued 0, the day's key and the watch.daily audit
    line stay and the watch panel's queue button sends the typed account with
    its POST and reads back with the same filter ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the daily digest queue for one account";
   try {
     const dq = require("../server/watchdaily.js");
@@ -16989,7 +16999,7 @@ ok("the audit trail can be read, and only read",
    reading and in the CSV alike; an account with no row answers an empty 200,
    and the watch panel's weekly digest section has the account field beside its
    read and CSV buttons and both send it ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the weekly digest account filter";
   try {
     const wf = require("../server/watchdigest.js");
@@ -17109,7 +17119,7 @@ ok("the audit trail can be read, and only read",
    gap now and written reasons with the totals, the same range as a CSV file
    named irx-watch-summary-<from>-<to>.csv, the server's 400 line for an
    invalid range and the empty state ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch summary panel";
   try {
     const wsm = require("../server/watchsummary.js");
@@ -17208,7 +17218,7 @@ ok("the audit trail can be read, and only read",
    filters, an invalid value is 400 with its written line, and the summary
    section of the panel has the country field and path select beside the days
    and its read and CSV buttons send them ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch summary filters";
   try {
     const wsf = require("../server/watchsummary.js");
@@ -17318,7 +17328,7 @@ ok("the audit trail can be read, and only read",
    compareNewCases,caseDiff,newQty,compareNewQty,qtyDiff,gap,compareGap,
    gapChanged,isNew,isReduced; the summary section of the panel has the second
    from and to range and a compare CSV button in both cultures ---- */
-(async function () {
+queueTest(async function () {
   let stage = "the watch summary comparison";
   try {
     const wsmc = require("../server/watchsummary.js");
@@ -17587,8 +17597,22 @@ process.on("unhandledRejection", function (reason) {
 /* The gate check runs this file with one async failure forced: a failing async
    test must end the process non-zero (tools/selftest-gate-test.js). */
 if (process.env.IRX_SELFTEST_FORCE_ASYNC_FAIL === "1") {
-  (async function () {
+  queueTest(async function () {
     await Promise.resolve();
     ok("forced async failure for the gate check", false);
   })();
 }
+/* The queue runs in the order the tests were written, one at a time, and the
+   verdict is taken only after the last one has settled. */
+(async function runSelfTests() {
+  for (const test of asyncQueue) {
+    try {
+      await test();
+    } catch (err) {
+      failures.push("async test threw: " +
+        String((err && (err.stack || err.message)) || err)
+          .split("\n").slice(0, 2).join(" · ").slice(0, 200));
+    }
+  }
+  finishSelfTest();
+})();

@@ -4844,7 +4844,8 @@ async function handler(req, res) {
       truths.push({ dealId: one.id, source: truth.source,
         commission: truth.commission, dealCommission: truth.dealCommission,
         differs: differs, degraded: Boolean(truth.degraded),
-        costReadError: truth.costReadError || "" });
+        costReadError: truth.costReadError || "",
+        confidence: truth.confidence || "" });
     }
     /* The held evidence of the bypass scan belongs to the three roles that
        hold it (`held:read`): the report then names the counts by kind and by

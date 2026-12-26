@@ -6718,22 +6718,35 @@ async function degradedTruthScenario(page, viewport, faultFile) {
     const faOn = await page.waitFor("document.documentElement.lang === 'fa'", 5000);
     if (viewport.name === "phone") await page.click("#veil");
     await page.ev("location.hash = '#/'");
+    await page.waitFor("location.hash === '#/' && document.getElementById('view') !== null", 5000);
     await page.ev("location.hash = '#/finance'");
+    const faShown = await page.waitFor("(function(){var s=document.getElementById('invDeal');" +
+      "if(!s)return false;for(var i=0;i<s.options.length;i++){" +
+      "if(String(s.options[i].value)==='DEAL-000005')return true;}return false;})()", 10000);
     const faWarn = await page.waitFor(
       "(function(){var f=document.getElementById('financeTruth');if(!f)return false;" +
       "return (f.textContent||'').indexOf('هشدار: خواندن فایل هزینه')>=0;})()", 10000);
-    await page.ev("(function(){var s=document.getElementById('invDeal');s.value='DEAL-000005';" +
-      "s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()");
+    const faPicked = await page.ev("(function(){var s=document.getElementById('invDeal');" +
+      "if(!s)return '';s.value='DEAL-000005';" +
+      "s.dispatchEvent(new Event('change',{bubbles:true}));return String(s.value);})()");
     const faInv = await page.waitFor(
       "(function(){var i=document.getElementById('invTruth');if(!i)return false;" +
       "return (i.textContent||'').indexOf('هشدار: فایل هزینه')>=0;})()", 10000);
     const faShape = await page.ev("(function(){return {inner:window.innerWidth," +
       "scroll:document.documentElement.scrollWidth," +
       "body:document.body?document.body.scrollWidth:0,dir:document.documentElement.dir};})()");
+    const faDiag = await page.ev("(function(){var f=document.getElementById('financeTruth');" +
+      "var i=document.getElementById('invTruth');var s=document.getElementById('invDeal');" +
+      "return {fin:String((f&&f.textContent)||'').slice(0,120)," +
+      "inv:String((i&&i.textContent)||'').slice(0,120)," +
+      "deal:String((s&&s.value)||''),lang:document.documentElement.lang};})()");
     ok(label + ": the Persian finance panel and invoice prefill show the warning without overflow",
-      faOn === true && faWarn === true && faInv === true && faShape &&
+      faOn === true && faShown === true && faWarn === true && faPicked === "DEAL-000005" &&
+      faInv === true && faShape &&
       faShape.dir === "rtl" && faShape.scroll <= faShape.inner + 1 &&
-      faShape.body <= faShape.inner + 1, JSON.stringify(faShape));
+      faShape.body <= faShape.inner + 1,
+      JSON.stringify({ faOn: faOn, faShown: faShown, faWarn: faWarn, faPicked: faPicked,
+        faInv: faInv, faShape: faShape, faDiag: faDiag }).slice(0, 420));
     if (viewport.name === "phone") await page.click("#burger");
     await page.click("#lang [data-lang='en']");
     const enOn = await page.waitFor("document.documentElement.lang === 'en'", 5000);
@@ -6743,7 +6756,11 @@ async function degradedTruthScenario(page, viewport, faultFile) {
     /* The fault is removed: the page returns to its normal state. */
     fs.rmSync(faultFile, { force: true });
     await page.ev("location.hash = '#/'");
+    await page.waitFor("location.hash === '#/' && document.getElementById('view') !== null", 5000);
     await page.ev("location.hash = '#/finance'");
+    await page.waitFor("(function(){var s=document.getElementById('invDeal');" +
+      "if(!s)return false;for(var i=0;i<s.options.length;i++){" +
+      "if(String(s.options[i].value)==='DEAL-000005')return true;}return false;})()", 10000);
     const normalAgain = await page.waitFor(
       "(function(){var f=document.getElementById('financeTruth');if(!f)return false;" +
       "var t=f.textContent||'';return t.indexOf('Source')>=0 && t.indexOf('Warning:')===-1;})()",
