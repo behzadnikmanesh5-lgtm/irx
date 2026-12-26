@@ -11091,6 +11091,7 @@ async function main() {
   await round46Test();
   await leakTest();
   await riskFixTest();
+  await costIdentityTest();
 
   if (failures.length) {
     console.error("[irx] http test FAILED: " + failures.join(" | "));
@@ -15620,8 +15621,250 @@ async function riskFixTest() {
       truth.body.degraded === false && truth.body.confidence === "fallback" &&
       truth.body.costReadError === "",
       truth.text.slice(0, 200));
+
+    /* ---- the owner's own password sign-in is a session record like any other:
+       it is listed, a password change of the owner account ends it, the owner is
+       not locked out, and revoking the owner's sessions ends it at once ---- */
+    const ownerFirstSession = String((login.body && login.body.session) || "");
+    const ownerAgain = await askX("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const ownerSecondCookie = String(ownerAgain.headers.get("set-cookie") || "").split(";")[0];
+    const ownerSecondSession = String((ownerAgain.body && ownerAgain.body.session) || "");
+    const ownerSessions = await askX("/api/accounts/sessions",
+      { headers: { cookie: ownerSecondCookie } });
+    const ownerSessionRows = (ownerSessions.body && ownerSessions.body.sessions) || [];
+    ok("the owner's password sign-in is a session record with the owner's id",
+      ownerFirstSession.indexOf("SES-") === 0 && ownerSecondSession.indexOf("SES-") === 0 &&
+      ownerSessions.status === 200 &&
+      ownerSessionRows.some(function (one) {
+        return one.uid === "USR-OWNER" && one.id === ownerFirstSession;
+      }) &&
+      ownerSessionRows.some(function (one) {
+        return one.uid === "USR-OWNER" && one.id === ownerSecondSession;
+      }),
+      ownerSessions.text.slice(0, 220));
+    const ownerChanged = await askX("/api/accounts", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        cookie: ownerSecondCookie },
+      body: JSON.stringify({ action: "password", id: "USR-OWNER",
+        current: PASSWORD, next: "fresh-passage-98" }) });
+    const ownerOldCookie = await askX("/api/state", { headers: { cookie: ownerCookie } });
+    const ownerSecondEnded = await askX("/api/state", { headers: { cookie: ownerSecondCookie } });
+    ok("changing the owner account's password ends every owner session",
+      ownerChanged.status === 200 && ownerChanged.body && ownerChanged.body.ok === true &&
+      ownerChanged.body.sessionsEnded >= 2 &&
+      ownerOldCookie.status === 401 && ownerSecondEnded.status === 401,
+      JSON.stringify([ownerChanged.status, ownerChanged.body &&
+        ownerChanged.body.sessionsEnded, ownerOldCookie.status, ownerSecondEnded.status]));
+    const ownerBack = await askX("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const ownerBackCookie = String(ownerBack.headers.get("set-cookie") || "").split(";")[0];
+    const ownerBackState = await askX("/api/state", { headers: { cookie: ownerBackCookie } });
+    ok("the owner signs in again after the change and nothing is locked",
+      ownerBack.status === 200 && ownerBackState.status === 200,
+      JSON.stringify([ownerBack.status, ownerBackState.status]));
+    const ownerRevoked = await askX("/api/accounts/revoke", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1",
+        cookie: ownerBackCookie },
+      body: JSON.stringify({ uid: "USR-OWNER" }) });
+    const ownerAfterRevoke = await askX("/api/state", { headers: { cookie: ownerBackCookie } });
+    const ownerFinalLogin = await askX("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    ok("revoking the owner's sessions ends them at once and the owner can sign in again",
+      ownerRevoked.status === 200 && ownerRevoked.body && ownerRevoked.body.ok === true &&
+      ownerAfterRevoke.status === 401 && ownerFinalLogin.status === 200,
+      JSON.stringify([ownerRevoked.status, ownerAfterRevoke.status,
+        ownerFinalLogin.status]).slice(0, 160));
   } catch (err) {
     ok("the risk-fix HTTP test completes", false, err && err.message);
+  } finally {
+    child.kill("SIGKILL");
+  }
+}
+
+/* Separation of duties of a cost line and its document by the stable account id,
+   over HTTP on a real server with no database: two accounts with the same display
+   name are two people, and one account is the same person whichever way it signed
+   in (its own session or the owner's write key). No database, no real document of
+   value: a small synthetic PDF in memory. */
+async function costIdentityTest() {
+  const port = 8161;
+  const base = "http://127.0.0.1:" + port;
+  const writeKey = "cost-id-write-key-9";
+  const mfa = require("../server/mfa.js");
+  const env = Object.assign({}, process.env, {
+    PORT: String(port),
+    IRX_ENV: "preview",
+    OWNER_PASSWORD: PASSWORD,
+    OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: "",
+    OWNER_EMAIL: "owner@example.com",
+    OWNER_NAME: "Owner Display",
+    IRX_READ_KEY: "",
+    IRX_API_KEY: writeKey,
+    DATABASE_URL: "",
+    DATABASE_URL_DEV: "",
+    BACKUP_SIGNING_KEY: "",
+    TELEGRAM_BOT_TOKEN: ""
+  });
+  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+    env: env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+
+  async function askX(path, options) {
+    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+    let text = "";
+    try { text = await res.text(); } catch (err) { text = ""; }
+    let body = null;
+    try { body = JSON.parse(text); } catch (err) { body = null; }
+    return { status: res.status, headers: res.headers, text: text, body: body };
+  }
+
+  try {
+    let up = false;
+    for (let i = 0; i < 60; i += 1) {
+      try {
+        if ((await askX("/api/health")).status === 200) { up = true; break; }
+      } catch (err) {}
+      await wait(250);
+    }
+    if (!up) { ok("the cost-identity server starts", false, log); return; }
+
+    const ownerLogin = await askX("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    const ownerCookie = String(ownerLogin.headers.get("set-cookie") || "").split(";")[0];
+    const owner = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: ownerCookie };
+    const writeHeaders = { "content-type": "application/json", "x-irx-key": writeKey,
+      "x-irx-csrf": "1" };
+
+    async function manager(email, password, address) {
+      const head = { "content-type": "application/json", "x-forwarded-for": address };
+      const invited = await askX("/api/accounts", { method: "POST", headers: owner,
+        body: JSON.stringify({ action: "invite", name: "Same Name Manager",
+          email: email, role: "manager" }) });
+      const token = String((invited.body && invited.body.token) || "");
+      const first = await askX("/api/accounts/accept", { method: "POST", headers: head,
+        body: JSON.stringify({ token: token, password: password }) });
+      const secret = String((first.body && first.body.secret) || "");
+      await askX("/api/accounts/accept", { method: "POST", headers: head,
+        body: JSON.stringify({ token: token, password: password, mfaSecret: secret,
+          code: mfa.code(secret, Date.now()) }) });
+      const signed = await askX("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1",
+          "x-forwarded-for": address },
+        body: JSON.stringify({ email: email, password: password,
+          code: mfa.code(secret, Date.now()) }) });
+      return { status: signed.status, cookie: String(signed.headers.get("set-cookie") || "").split(";")[0],
+        id: String((signed.body && signed.body.account && signed.body.account.id) || ""),
+        headers: { "content-type": "application/json", "x-irx-csrf": "1",
+          cookie: String(signed.headers.get("set-cookie") || "").split(";")[0] } };
+    }
+
+    const mgrA = await manager("costid.a@example.com", "manager-a-passage-9", "203.0.113.95");
+    const mgrB = await manager("costid.b@example.com", "manager-b-passage-9", "203.0.113.96");
+    ok("two accounts with the same display name and different ids sign in",
+      mgrA.status === 200 && mgrB.status === 200 &&
+      mgrA.id.indexOf("USR-") === 0 && mgrB.id.indexOf("USR-") === 0 &&
+      mgrA.id !== mgrB.id,
+      JSON.stringify([mgrA.status, mgrB.status, mgrA.id, mgrB.id]).slice(0, 200));
+
+    const ownerDoc = await askX("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Owner freight invoice",
+        kind: "invoice", dealId: "DEAL-000005", fileName: "owner-freight.pdf",
+        mime: "application/pdf",
+        data: Buffer.from("owner freight invoice").toString("base64") }) });
+    const ownerDocId = String((ownerDoc.body && ownerDoc.body.document &&
+      ownerDoc.body.document.id) || "");
+    ok("the owner uploads the invoice for the cost lines", ownerDoc.status === 200 &&
+      ownerDocId.indexOf("DOC-") === 0, ownerDoc.text.slice(0, 140));
+
+    const lineA = await askX("/api/cost", { method: "POST", headers: mgrA.headers,
+      body: JSON.stringify({ action: "line-add", dealId: "DEAL-000005",
+        line: { category: "freight", description: "same-name sea freight",
+          provider: "A forwarder", country: "DE", basis: "fixed", amount: "120",
+          currency: "USD" } }) });
+    const lineAId = String((lineA.body && lineA.body.line && lineA.body.line.id) || "");
+    ok("the line keeps the writer's display name and stable account id",
+      lineA.status === 200 && lineA.body && lineA.body.line &&
+      lineA.body.line.by === "Same Name Manager" &&
+      lineA.body.line.byId === mgrA.id,
+      lineA.text.slice(0, 220));
+
+    const selfVerify = await askX("/api/cost", { method: "POST", headers: mgrA.headers,
+      body: JSON.stringify({ action: "line-verify", dealId: "DEAL-000005",
+        lineId: lineAId, documentId: ownerDocId }) });
+    ok("the manager cannot verify the line it wrote itself",
+      selfVerify.status === 400 &&
+      selfVerify.text.indexOf("verified by someone else") >= 0,
+      selfVerify.text.slice(0, 180));
+
+    const otherVerify = await askX("/api/cost", { method: "POST", headers: mgrB.headers,
+      body: JSON.stringify({ action: "line-verify", dealId: "DEAL-000005",
+        lineId: lineAId, documentId: ownerDocId, source: "another person, same name" }) });
+    ok("another account with the same display name verifies the line by its id",
+      otherVerify.status === 200 && otherVerify.body && otherVerify.body.ok === true &&
+      otherVerify.body.line.byId === mgrA.id &&
+      otherVerify.body.line.verifiedById === mgrB.id,
+      otherVerify.text.slice(0, 200));
+
+    const mgrADoc = await askX("/api/documents", { method: "POST", headers: mgrA.headers,
+      body: JSON.stringify({ action: "create", title: "Manager A clearing invoice",
+        kind: "invoice", dealId: "DEAL-000005", fileName: "manager-a-clearing.pdf",
+        mime: "application/pdf",
+        data: Buffer.from("manager a clearing invoice").toString("base64") }) });
+    const mgrADocId = String((mgrADoc.body && mgrADoc.body.document &&
+      mgrADoc.body.document.id) || "");
+    const lineOwner = await askX("/api/cost", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "line-add", dealId: "DEAL-000005",
+        line: { category: "customs", description: "owner clearing line",
+          provider: "A broker", country: "DE", basis: "fixed", amount: "80",
+          currency: "USD" } }) });
+    const lineOwnerId = String((lineOwner.body && lineOwner.body.line &&
+      lineOwner.body.line.id) || "");
+    ok("the owner's session writes a line with the owner's fixed id",
+      lineOwner.status === 200 && lineOwner.body && lineOwner.body.line &&
+      lineOwner.body.line.byId === "USR-OWNER", lineOwner.text.slice(0, 200));
+
+    const sameOwnerByKey = await askX("/api/cost", { method: "POST", headers: writeHeaders,
+      body: JSON.stringify({ action: "line-verify", dealId: "DEAL-000005",
+        lineId: lineOwnerId, documentId: mgrADocId }) });
+    ok("the owner cannot verify its own line through the write key",
+      sameOwnerByKey.status === 400 &&
+      sameOwnerByKey.text.indexOf("verified by someone else") >= 0,
+      sameOwnerByKey.text.slice(0, 200));
+
+    const ownerUpload = await askX("/api/documents", { method: "POST", headers: owner,
+      body: JSON.stringify({ action: "create", title: "Owner uploaded clearing invoice",
+        kind: "invoice", dealId: "DEAL-000005", fileName: "owner-upload.pdf",
+        mime: "application/pdf",
+        data: Buffer.from("owner uploaded clearing").toString("base64") }) });
+    const ownerUploadId = String((ownerUpload.body && ownerUpload.body.document &&
+      ownerUpload.body.document.id) || "");
+    const lineForDoc = await askX("/api/cost", { method: "POST", headers: mgrA.headers,
+      body: JSON.stringify({ action: "line-add", dealId: "DEAL-000005",
+        line: { category: "insurance", description: "owner-uploaded-document line",
+          provider: "An insurer", country: "DE", basis: "fixed", amount: "60",
+          currency: "USD" } }) });
+    const lineForDocId = String((lineForDoc.body && lineForDoc.body.line &&
+      lineForDoc.body.line.id) || "");
+    const ownUploadByKey = await askX("/api/cost", { method: "POST", headers: writeHeaders,
+      body: JSON.stringify({ action: "line-verify", dealId: "DEAL-000005",
+        lineId: lineForDocId, documentId: ownerUploadId }) });
+    ok("a document uploaded by the same account is its own upload through the write key",
+      ownerUpload.status === 200 && lineForDoc.status === 200 &&
+      ownUploadByKey.status === 400 &&
+      ownUploadByKey.text.indexOf("own upload") >= 0,
+      ownUploadByKey.text.slice(0, 220));
+  } catch (err) {
+    ok("the cost-identity HTTP test completes", false, err && err.message);
   } finally {
     child.kill("SIGKILL");
   }

@@ -3360,6 +3360,76 @@ ok("the audit trail can be read, and only read",
   ok("a seller is not given the cost of a deal",
     !rbac.allows("sales", "cost:read") && rbac.allows("finance", "cost:verify") &&
     !rbac.allows("trade", "margin:read") && rbac.allows("auditor", "margin:read"));
+
+  /* ---- separation of duties compares the stable account id, not the display
+     name (F2): two accounts with the same name are two people, one account is the
+     same person whichever way it signed in, and a legacy record without an id keeps
+     the name rule it always had ---- */
+  const deal2 = { id: "DEAL-000006", product: "Copper trays", value: 18000 };
+  const opened2 = await costs.open({ deal: deal2, viewer: finance, baseCurrency: "USD",
+    by: "Same Name", byId: "USR-SAME-A" });
+  const lineA = await costs.addLine({ deal: deal2, viewer: finance, by: "Same Name",
+    byId: "USR-SAME-A", line: { category: "freight", description: "same-name freight",
+      provider: "A forwarder", country: "DE", basis: "fixed", amount: "100",
+      currency: "USD" } });
+  ok("a cost line keeps its writer's stable account id beside the display name",
+    opened2.ok === true && lineA.ok === true && lineA.line.by === "Same Name" &&
+    lineA.line.byId === "USR-SAME-A", lineA.error);
+  const docOther = await documentRules.create({ title: "Uploaded by someone else",
+    kind: "invoice", dealId: deal2.id, fileName: "other-uploader.pdf", mime: "application/pdf",
+    data: Buffer.from("other uploader").toString("base64"),
+    who: { role: "owner", id: "USR-OTHER" }, by: "Other Uploader", byId: "USR-OTHER" });
+  const docOtherId = (docOther.document && docOther.document.id) || "";
+  const docOtherRecord = await documentRules.load(docOtherId);
+  ok("a document keeps its uploader's stable account id beside the display name",
+    docOther.ok === true && docOtherId.indexOf("DOC-") === 0 &&
+    docOtherRecord && docOtherRecord.byId === "USR-OTHER" && docOtherRecord.by === "Other Uploader",
+    docOther.error);
+  const selfVerify = await costs.verifyLine({ deal: deal2, viewer: finance, by: "Same Name",
+    byId: "USR-SAME-A", lineId: lineA.line.id, documentId: docOtherId });
+  ok("the same account cannot verify the line it wrote",
+    selfVerify.ok === false && String(selfVerify.error).indexOf("verified by someone else") >= 0,
+    JSON.stringify(selfVerify).slice(0, 160));
+  const verifiedSameName = await costs.verifyLine({ deal: deal2, viewer: finance,
+    by: "Same Name", byId: "USR-SAME-B", lineId: lineA.line.id, documentId: docOtherId,
+    source: "another account with the same display name" });
+  ok("another account with the same display name verifies the line",
+    verifiedSameName.ok === true && verifiedSameName.line.byId === "USR-SAME-A" &&
+    verifiedSameName.line.verifiedById === "USR-SAME-B",
+    verifiedSameName.error + " / " + JSON.stringify([verifiedSameName.line &&
+      verifiedSameName.line.byId, verifiedSameName.line && verifiedSameName.line.verifiedById]));
+  const ownerDoc = await documentRules.create({ title: "Uploaded by the same account",
+    kind: "invoice", dealId: deal2.id, fileName: "same-account-upload.pdf",
+    mime: "application/pdf", data: Buffer.from("same account upload").toString("base64"),
+    who: { role: "owner", id: "USR-OWN-ID" }, by: "Second Face", byId: "USR-OWN-ID" });
+  const ownerDocId = (ownerDoc.document && ownerDoc.document.id) || "";
+  const lineIdRule = await costs.addLine({ deal: deal2, viewer: finance, by: "First Face",
+    byId: "USR-OWN-ID", line: { category: "customs", description: "id-document rule",
+      provider: "A broker", country: "DE", basis: "fixed", amount: "50", currency: "USD" } });
+  const docOwnUpload = await costs.verifyLine({ deal: deal2, viewer: finance,
+    by: "First Face", byId: "USR-OWN-ID", lineId: lineIdRule.line.id,
+    documentId: ownerDocId });
+  ok("a document uploaded by the same account is its own upload, whatever the name",
+    docOwnUpload.ok === false &&
+    String(docOwnUpload.error).indexOf("own upload") >= 0,
+    JSON.stringify(docOwnUpload).slice(0, 160));
+  const legacyLine = await costs.addLine({ deal: deal2, viewer: finance,
+    by: "Legacy Writer", line: { category: "other", description: "legacy line without id",
+      provider: "Old vendor", country: "DE", basis: "fixed", amount: "25",
+      currency: "USD" } });
+  const legacySelf = await costs.verifyLine({ deal: deal2, viewer: finance,
+    by: "Legacy Writer", byId: "USR-NEW-ID", lineId: legacyLine.line.id,
+    documentId: docOtherId });
+  ok("a legacy line without an id keeps the name rule it always had",
+    legacyLine.ok === true && legacyLine.line.byId === "" &&
+    legacySelf.ok === false &&
+    String(legacySelf.error).indexOf("verified by someone else") >= 0,
+    JSON.stringify(legacySelf).slice(0, 160));
+  const legacyOther = await costs.verifyLine({ deal: deal2, viewer: finance,
+    by: "Another Verifier", byId: "USR-NEW-ID", lineId: legacyLine.line.id,
+    documentId: docOtherId, source: "legacy line checked by another name" });
+  ok("a legacy line is still verified by another person",
+    legacyOther.ok === true, legacyOther.error);
   costs.forget();
 })();
 
@@ -17494,9 +17564,31 @@ ok("the audit trail can be read, and only read",
       wlSelAccount.count]).slice(0, 200));
 })();
 
-if (failures.length) {
-  console.error("[irx] self-test FAILED: " + failures.join(" | "));
-  process.exit(1);
+/* The verdict is taken when the event loop is empty, not while this file is still
+   being read: every async test above runs on its own promise, and the exit code was
+   decided before those promises settled, so a failing async check could pass
+   silently. Now every awaited check has finished by the time the event loop empties,
+   an unhandled rejection is counted as a failure, and the counters are final. */
+let finished = false;
+function finishSelfTest() {
+  if (finished) return;
+  finished = true;
+  if (failures.length) {
+    console.error("[irx] self-test FAILED: " + failures.join(" | "));
+    process.exit(1);
+  }
+  console.log("[irx] self-test: " + passed + " checks passed");
 }
-
-console.log("[irx] self-test: " + passed + " checks passed");
+process.on("beforeExit", finishSelfTest);
+process.on("unhandledRejection", function (reason) {
+  failures.push("unhandled rejection: " +
+    String((reason && reason.message) || reason).slice(0, 200));
+});
+/* The gate check runs this file with one async failure forced: a failing async
+   test must end the process non-zero (tools/selftest-gate-test.js). */
+if (process.env.IRX_SELFTEST_FORCE_ASYNC_FAIL === "1") {
+  (async function () {
+    await Promise.resolve();
+    ok("forced async failure for the gate check", false);
+  })();
+}

@@ -48,6 +48,32 @@ function text(value, max) {
   return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 160);
 }
 
+/* The stable account id of the person behind a cost act, when the route sent one.
+   The display name stays beside it for people to read; the separation-of-duties
+   rules compare this id, never the name. */
+function actorIdOf(body) {
+  const one = body && typeof body === "object" ? body : {};
+  const person = one.person && typeof one.person === "object" ? one.person : null;
+  const who = one.who && typeof one.who === "object" ? one.who : null;
+  return text(one.byId || (person && person.id) || (who && who.id), 80);
+}
+
+/* Are the writer of a record and the person now acting the same person? By the
+   stable account id when both sides carry one: two accounts with the same display
+   name are still two people, and one account's name can differ between two ways of
+   signing in. A legacy record written before ids were kept has no id, and keeps the
+   old rule of comparing the display name, so an old line or document is judged the
+   way it always was. */
+function sameActor(recordId, recordName, actorId, actorName, namesNeeded) {
+  const left = text(recordId, 80);
+  const right = text(actorId, 80);
+  if (left && right) return left === right;
+  const one = text(recordName, 80);
+  const two = text(actorName, 80);
+  if (namesNeeded && (!one || !two)) return false;
+  return one === two;
+}
+
 function idOf(prefix) {
   return prefix + "-" + nowMs().toString(36).toUpperCase() + "-" +
     crypto.randomBytes(2).toString("hex").toUpperCase();
@@ -367,6 +393,7 @@ async function addLine(input) {
        a service request and the cost of the deal are one fact, not two. */
     serviceId: text(line.serviceId, 80),
     by: text(body.by, 80) || "owner",
+    byId: actorIdOf(body),
     at: nowMs(),
     history: []
   };
@@ -428,6 +455,7 @@ async function verifyLine(input) {
   }
   const document = text(body.documentId || line.documentId, 80);
   const source = text(body.source || line.source, 160);
+  const actorId = actorIdOf(body);
   if (!document && !source) {
     return { ok: false, error: "a verified cost needs its document or its source" };
   }
@@ -447,12 +475,12 @@ async function verifyLine(input) {
     if (["rejected", "superseded"].indexOf(held.status) !== -1) {
       return { ok: false, error: "a " + held.status + " document does not verify a cost" };
     }
-    if (held.by && text(body.by, 80) && held.by === text(body.by, 80)) {
+    if (sameActor(held.byId, held.by, actorId, body.by, true)) {
       return { ok: false,
         error: "the document is the verifier's own upload: another person verifies it" };
     }
   }
-  if (text(body.by, 80) === text(line.by, 80)) {
+  if (sameActor(line.byId, line.by, actorId, body.by, false)) {
     return { ok: false, error: "the line is verified by someone else than the one who wrote it" };
   }
   const before = { status: line.status };
@@ -460,6 +488,7 @@ async function verifyLine(input) {
   line.documentId = document;
   line.source = source;
   line.verifiedBy = text(body.by, 80) || "owner";
+  line.verifiedById = actorId;
   line.verifiedAt = nowMs();
   line.history.unshift({ at: nowMs(), by: line.verifiedBy, what: "verified",
     document: document, source: source });
@@ -555,7 +584,9 @@ async function commission(input) {
     validUntil: "",
     note: text(body.note, 200),
     by: text(body.by, 80) || "owner",
+    byId: actorIdOf(body),
     verifiedBy: text(body.by, 80) || "owner",
+    verifiedById: actorIdOf(body),
     verifiedAt: nowMs(),
     at: nowMs(),
     history: [{ at: nowMs(), by: text(body.by, 80) || "owner", what: "commission",

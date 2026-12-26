@@ -20,6 +20,9 @@ const PASS = "browser-account-pass-9";
 const PORT = 8120;
 const BASE = "http://127.0.0.1:" + PORT;
 const SHOTS = nodePath.join(__dirname, "..", "browser-shots");
+/* The flag file of the controlled cost-read fault the browser test toggles for the
+   degraded commission-truth scenario (tools/browser-fault-server.js). */
+const COST_FAULT_FILE = nodePath.join(os.tmpdir(), "irx-cost-fault-" + process.pid);
 const failures = [];
 let passed = 0;
 
@@ -6625,6 +6628,143 @@ async function bannersScenario(page, viewport) {
     stray.length === 0, stray.join(" | ").slice(0, 320));
 }
 
+/* The commission truth of a deal when the cost file cannot be read (degraded):
+   the server names the failure (degraded, costReadError, confidence uncertain), the
+   finance panel shows a warning, and the invoice form says the figure is the deal
+   record's and not a verified one. The warning is shown in English and in Persian,
+   the healthy deal carries no warning, and after the fault is removed the page
+   returns to its normal state. Phone and desktop. */
+async function degradedTruthScenario(page, viewport, faultFile) {
+  const label = "degraded/" + viewport.name;
+  page.errors.length = 0;
+  await page.goto("/irx-command.html");
+  await page.ev("(function(){try{localStorage.setItem('irx.lang','en');}catch(e){}})()");
+  await page.goto("/irx-command.html");
+  await page.waitFor("document.getElementById('p') !== null || " +
+    "document.getElementById('view') !== null", 8000);
+  if (await page.ev("Boolean(document.getElementById('p'))")) {
+    await page.setValue("#p", OWNER_PASS);
+    await page.submit("#f");
+  }
+  const ready = await page.waitFor("document.getElementById('view') !== null && " +
+    "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
+  ok(label + ": the owner signs in before the degraded commission-truth checks", ready);
+  if (!ready) return;
+  page.errors.length = 0;
+  const owner = await login("owner@example.com", OWNER_PASS);
+  const ownerCookie = owner.cookie;
+  try {
+    fs.writeFileSync(faultFile, "on");
+    /* The server's own answer while the cost read fails for DEAL-000005: the truth
+       row of that deal is the fallback and says it is degraded with its reason. */
+    const report = await ask("/api/report", { headers: { cookie: ownerCookie } });
+    const rows = (report.body && report.body.commissionTruthRows) || [];
+    const degradedRow = rows.filter(function (one) {
+      return one && one.dealId === "DEAL-000005";
+    })[0] || {};
+    const healthyRow = rows.filter(function (one) {
+      return one && one.dealId === "DEAL-000006";
+    })[0] || {};
+    ok(label + ": the report names the unreadable cost file as degraded with its reason",
+      report.status === 200 && degradedRow.degraded === true &&
+      degradedRow.confidence === "uncertain" &&
+      String(degradedRow.costReadError || "").indexOf("simulated cost read failure") >= 0 &&
+      degradedRow.source === "deal-record" &&
+      report.body.commissionTruth &&
+      report.body.commissionTruth.degraded === 1 &&
+      healthyRow.degraded === false && healthyRow.confidence === "fallback",
+      JSON.stringify({ report: report.status, degradedRow: degradedRow,
+        healthy: healthyRow, block: report.body && report.body.commissionTruth })
+        .slice(0, 260));
+
+    await page.ev("location.hash = '#/finance'");
+    const finShown = await page.waitFor("document.getElementById('financeTruth') !== null && " +
+      "document.getElementById('invDeal') !== null && " +
+      "document.getElementById('invDeal').options.length > 0", 10000);
+    const finWarnShown = await page.waitFor(
+      "(function(){var f=document.getElementById('financeTruth');if(!f)return false;" +
+      "return (f.textContent||'').indexOf('Warning: the cost file could not be read for')>=0;})()",
+      10000);
+    ok(label + ": the finance panel shows the degraded warning in English",
+      finShown === true && finWarnShown === true,
+      String(await page.ev("String((document.getElementById('financeTruth')||{}).textContent||'')"))
+        .slice(0, 220));
+
+    await page.ev("(function(){var s=document.getElementById('invDeal');s.value='DEAL-000005';" +
+      "s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()");
+    const invWarn = await page.waitFor(
+      "(function(){var i=document.getElementById('invTruth');if(!i)return false;" +
+      "var t=i.textContent||'';return t.indexOf('warning: the cost file could not be read')>=0 && " +
+      "t.indexOf('(deal-record)')>=0;})()", 10000);
+    const invText = String(await page.ev("String((document.getElementById('invTruth')||{}).textContent||'')"));
+    ok(label + ": the invoice prefill shows the warning for the degraded deal and not a verified figure",
+      invWarn === true && invText.indexOf("not a verified one") >= 0,
+      invText.slice(0, 220));
+
+    await page.ev("(function(){var s=document.getElementById('invDeal');s.value='DEAL-000006';" +
+      "s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()");
+    const invHealthy = await page.waitFor(
+      "(function(){var i=document.getElementById('invTruth');if(!i)return false;" +
+      "var t=i.textContent||'';return t.indexOf('Prefilled from commission truth')>=0 && " +
+      "t.indexOf('warning:')===-1;})()", 10000);
+    ok(label + ": the healthy deal carries no warning in the invoice prefill",
+      invHealthy === true,
+      String(await page.ev("String((document.getElementById('invTruth')||{}).textContent||'')"))
+        .slice(0, 200));
+
+    /* Persian: the same warning is shown in the page's own language (RTL). */
+    if (viewport.name === "phone") await page.click("#burger");
+    await page.click("#lang [data-lang='fa']");
+    const faOn = await page.waitFor("document.documentElement.lang === 'fa'", 5000);
+    if (viewport.name === "phone") await page.click("#veil");
+    await page.ev("location.hash = '#/'");
+    await page.ev("location.hash = '#/finance'");
+    const faWarn = await page.waitFor(
+      "(function(){var f=document.getElementById('financeTruth');if(!f)return false;" +
+      "return (f.textContent||'').indexOf('هشدار: خواندن فایل هزینه')>=0;})()", 10000);
+    await page.ev("(function(){var s=document.getElementById('invDeal');s.value='DEAL-000005';" +
+      "s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()");
+    const faInv = await page.waitFor(
+      "(function(){var i=document.getElementById('invTruth');if(!i)return false;" +
+      "return (i.textContent||'').indexOf('هشدار: فایل هزینه')>=0;})()", 10000);
+    const faShape = await page.ev("(function(){return {inner:window.innerWidth," +
+      "scroll:document.documentElement.scrollWidth," +
+      "body:document.body?document.body.scrollWidth:0,dir:document.documentElement.dir};})()");
+    ok(label + ": the Persian finance panel and invoice prefill show the warning without overflow",
+      faOn === true && faWarn === true && faInv === true && faShape &&
+      faShape.dir === "rtl" && faShape.scroll <= faShape.inner + 1 &&
+      faShape.body <= faShape.inner + 1, JSON.stringify(faShape));
+    if (viewport.name === "phone") await page.click("#burger");
+    await page.click("#lang [data-lang='en']");
+    const enOn = await page.waitFor("document.documentElement.lang === 'en'", 5000);
+    if (viewport.name === "phone") await page.click("#veil");
+    ok(label + ": the English switch returns the finance view to LTR", enOn === true);
+
+    /* The fault is removed: the page returns to its normal state. */
+    fs.rmSync(faultFile, { force: true });
+    await page.ev("location.hash = '#/'");
+    await page.ev("location.hash = '#/finance'");
+    const normalAgain = await page.waitFor(
+      "(function(){var f=document.getElementById('financeTruth');if(!f)return false;" +
+      "var t=f.textContent||'';return t.indexOf('Source')>=0 && t.indexOf('Warning:')===-1;})()",
+      10000);
+    await page.ev("(function(){var s=document.getElementById('invDeal');s.value='DEAL-000005';" +
+      "s.dispatchEvent(new Event('change',{bubbles:true}));return s.value;})()");
+    const invNormal = await page.waitFor(
+      "(function(){var i=document.getElementById('invTruth');if(!i)return false;" +
+      "var t=i.textContent||'';return t.indexOf('Prefilled from commission truth')>=0 && " +
+      "t.indexOf('warning:')===-1;})()", 10000);
+    ok(label + ": after the fault is removed the finance panel and the invoice prefill are normal",
+      normalAgain === true && invNormal === true,
+      String(await page.ev("String((document.getElementById('financeTruth')||{}).textContent||'')"))
+        .slice(0, 200));
+    await layout(page, label);
+    await cleanErrors(page, label + " finance");
+  } finally {
+    try { fs.rmSync(faultFile, { force: true }); } catch (err) {}
+  }
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -6636,10 +6776,11 @@ async function main() {
     PORT: String(PORT), IRX_ENV: "preview", OWNER_PASSWORD: OWNER_PASS,
     OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "", OWNER_EMAIL: "owner@example.com",
     OWNER_NAME: "Browser Test Owner", IRX_READ_KEY: "", DATABASE_URL: "",
-    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: ""
+    DATABASE_URL_DEV: "", BACKUP_SIGNING_KEY: "", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: "",
+    IRX_COST_FAULT_FILE: COST_FAULT_FILE, IRX_COST_FAULT_DEAL: "DEAL-000005"
   });
   const server = spawn(process.execPath,
-    [nodePath.join(__dirname, "..", "server", "index.js")], {
+    [nodePath.join(__dirname, "browser-fault-server.js")], {
       env: env, stdio: ["ignore", "pipe", "pipe"]
     });
   let serverLog = "";
@@ -6858,6 +6999,10 @@ async function main() {
       try {
         await bannersScenario(pageTwelve, viewport);
       } finally { await pageTwelve.dispose(); }
+      const pageThirteen = await openPage(cdp, viewport);
+      try {
+        await degradedTruthScenario(pageThirteen, viewport, COST_FAULT_FILE);
+      } finally { await pageThirteen.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();
@@ -6869,6 +7014,7 @@ async function main() {
     try { if (server) server.kill("SIGKILL"); } catch (err) {}
     try { if (chrome && chrome.dir) fs.rmSync(chrome.dir, { recursive: true, force: true }); }
     catch (err) {}
+    try { fs.rmSync(COST_FAULT_FILE, { force: true }); } catch (err) {}
   }
 }
 

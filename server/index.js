@@ -1296,6 +1296,17 @@ async function handler(req, res) {
     return who && who.user ? who.user : roleOf(request);
   }
 
+  /* The stable id of the account behind a request: the session's own account id, or
+     the fixed id of the owner for a request with no account behind it (the owner's
+     password, the write key, the open server). A display name is not an identity:
+     two accounts may carry the same name, and one account has more than one way in. */
+  function actorIdOf(request) {
+    const who = auth.session(request);
+    const id = who && who.accountId ? String(who.accountId) : "";
+    if (id) return id;
+    return roleOf(request) === "owner" ? "USR-OWNER" : "";
+  }
+
   if (pathname === "/api/cost") {
     if (req.method === "GET") {
       if (!reads(req)) {
@@ -1339,7 +1350,7 @@ async function handler(req, res) {
     }
     const action = String((body && body.action) || "");
     const shared = Object.assign({}, body, { viewer: viewerOf(req),
-      by: actorName(req), person: personOf(req),
+      by: actorName(req), byId: actorIdOf(req), person: personOf(req),
       dealId: String((body && body.dealId) || "") });
     try {
       let made = null;
@@ -3882,7 +3893,8 @@ async function handler(req, res) {
       return;
     }
     if (needsCode(req, res)) return;
-    const docShared = Object.assign({}, body, { who: docWho, by: actorName(req) });
+    const docShared = Object.assign({}, body, { who: docWho, by: actorName(req),
+      byId: actorIdOf(req) });
     try {
       const made = docAction === "create"
         ? await store.documentCreate(docShared)

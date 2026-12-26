@@ -3066,6 +3066,16 @@ async function main() {
     const capDelRow = await one("select id from messages where id = $1", ["CAP-MSG-090"]);
     const capOldStill = await one("select id from messages where id = $1", ["CAP-MSG-001"]);
     const capState = await ask(capPort, "/api/state", { headers: { cookie: capOwner.cookie } });
+    const capTruncated = (capState.body && capState.body.data && capState.body.data.truncated) || [];
+    const capStateMessages = ((capState.body && capState.body.data &&
+      capState.body.data.messages) || []);
+    const capNeedTruncated = ["messages", "contacts", "suppliers_intake", "trash", "requests",
+      "offers", "auctions", "participants", "bids"];
+    evidence("the capped read names every truncated list and returns only its window",
+      capState.status === 200 &&
+      capNeedTruncated.every(function (name) { return capTruncated.indexOf(name) >= 0; }) &&
+      capStateMessages.length === 80,
+      JSON.stringify({ truncated: capTruncated, messages: capStateMessages.length }).slice(0, 260));
     const capTrash = (((capState.body && capState.body.data && capState.body.data.trash) || [])
       .filter(function (one) { return one && one.record && one.record.id === "CAP-MSG-090"; })[0]) || {};
     const capBack = await ask(capPort, "/api/action", { method: "POST",

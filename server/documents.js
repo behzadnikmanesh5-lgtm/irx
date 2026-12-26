@@ -458,13 +458,17 @@ async function create(input) {
   }
   const at = nowMs();
   const by = text(body.by, 80) || text(who.id, 80) || "owner";
+  /* The uploader's stable account id, kept beside the name so another rule (the
+     cost line's separation of duties) compares the account and not the display
+     name: two accounts may carry the same name. */
+  const byId = text(body.byId, 80) || text(who.id, 80);
   const record = { id: idOf(), title: title, kind: kind, dealId: dealId, partyId: partyId,
     status: "pending", validUntil: validUntil, version: version, replaces: replaces,
     file: { name: name, mime: mime, bytes: bytes, sha256: sha256,
       withoutMetadata: withoutMetadata, data: dataBase64 },
     held: scan.held, flags: scan.held ? scan.flags : null,
     sources: scan.held ? scan.sources : null, review: null,
-    by: by, at: at, updated: at,
+    by: by, byId: byId, at: at, updated: at,
     history: [{ at: at, by: by, what: "uploaded", reason: name + " (" + bytes + " bytes)" }] };
   const audit = [entry("document.create", record, { after: { title: title, kind: kind,
     dealId: dealId, partyId: partyId, version: version, bytes: bytes, sha256: sha256,
@@ -508,6 +512,7 @@ async function verify(input) {
   const by = text(body.by, 80) || text(who.id, 80) || "owner";
   record.status = status;
   record.verifiedBy = by;
+  record.verifiedById = text(body.byId, 80) || text(who.id, 80);
   record.verifiedAt = at;
   record.updated = at;
   record.history.unshift({ at: at, by: by, what: status, reason: reason });

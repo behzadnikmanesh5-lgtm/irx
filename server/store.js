@@ -1246,7 +1246,7 @@ async function costOpen(input) {
   const deal = dealFor(body.dealId);
   if (!deal) return { ok: false, status: 404, error: "unknown deal" };
   return costDone(await costs.open({ deal: deal, viewer: body.viewer,
-    baseCurrency: body.baseCurrency, by: body.by }));
+    baseCurrency: body.baseCurrency, by: body.by, byId: body.byId }));
 }
 
 async function costLine(input) {
@@ -1254,7 +1254,8 @@ async function costLine(input) {
   const deal = dealFor(body.dealId);
   if (!deal) return { ok: false, status: 404, error: "unknown deal" };
   return costDone(await costs.addLine({ deal: deal, viewer: body.viewer, line: body.line,
-    baseCurrency: body.baseCurrency, by: body.by, at: body.at, rates: body.rates }));
+    baseCurrency: body.baseCurrency, by: body.by, byId: body.byId,
+    at: body.at, rates: body.rates }));
 }
 
 async function costVerify(input) {
@@ -1263,7 +1264,7 @@ async function costVerify(input) {
   if (!deal) return { ok: false, status: 404, error: "unknown deal" };
   return costDone(await costs.verifyLine({ deal: deal, viewer: body.viewer,
     lineId: body.lineId, documentId: body.documentId, source: body.source, by: body.by,
-    at: body.at, rates: body.rates }));
+    byId: body.byId, at: body.at, rates: body.rates }));
 }
 
 async function costMove(input) {
@@ -1271,7 +1272,8 @@ async function costMove(input) {
   const deal = dealFor(body.dealId);
   if (!deal) return { ok: false, status: 404, error: "unknown deal" };
   return costDone(await costs.moveLine({ deal: deal, viewer: body.viewer,
-    lineId: body.lineId, status: body.status, reason: body.reason, by: body.by }));
+    lineId: body.lineId, status: body.status, reason: body.reason, by: body.by,
+    byId: body.byId }));
 }
 
 async function costCommission(input) {
@@ -1280,7 +1282,7 @@ async function costCommission(input) {
   if (!deal) return { ok: false, status: 404, error: "unknown deal" };
   return costDone(await costs.commission({ deal: deal, viewer: body.viewer,
     mode: body.mode, value: body.value, currency: body.currency, note: body.note,
-    baseCurrency: body.baseCurrency, by: body.by, rates: body.rates }));
+    baseCurrency: body.baseCurrency, by: body.by, byId: body.byId, rates: body.rates }));
 }
 
 async function costFinal(input) {
@@ -1551,7 +1553,7 @@ async function costFromService(input) {
   const made = services.costLine(request, body.person || {});
   if (!made.ok) return made;
   return costDone(await costs.addLine({ deal: deal, viewer: body.viewer,
-    line: made.line, by: body.by, at: body.at, rates: body.rates }));
+    line: made.line, by: body.by, byId: body.byId, at: body.at, rates: body.rates }));
 }
 
 /* The message of an approved request goes into the outbox through the one send path,

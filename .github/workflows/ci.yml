@@ -71,6 +71,13 @@ jobs:
             if [ "$code" -ne 0 ]; then status=1; fi
           done
           exit $status
+      # The async gate of the self-test: tools/selftest.js used to print its summary
+      # before its async checks settled. This runs the same file with one async check
+      # forced to fail and requires a non-zero exit code and the failure named. The
+      # normal passing run is the Stage A step above. No database, no network.
+      - name: Self-test async gate (a failing async check ends non-zero)
+        if: ${{ !cancelled() }}
+        run: node tools/selftest-gate-test.js
       - name: Outbox rules
         if: ${{ !cancelled() }}
         run: node tools/outbox-test.js

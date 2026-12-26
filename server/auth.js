@@ -112,8 +112,9 @@ function cookieOf(req) {
 /* The one gate past a signed-in owner: the session's signature, and the record the
    cookie points at. A session ended in server/accounts.js is gone at once, even
    though its cookie still verifies — otherwise ending a session would be a note in a
-   list and not a way to stop a lost phone. The owner's own cookie carries no
-   session record, so its signature and the role inside it are the whole story. */
+   list and not a way to stop a lost phone. A cookie signed before session records
+   existed carries no sid; its signature and the role inside it are then the whole
+   story. */
 function session(req) {
   if (!enabled()) return null;
   const value = cookieOf(req);
