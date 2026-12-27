@@ -3018,6 +3018,11 @@ queueTest(async function () {
     (await accounts.signin({ email: "reza@example.com", password: "cotton-market-7" })).status === 403);
   /* The owner is a record like everybody else, seeded once from the key cards: the
      test sets the two values a key card would hold and checks the one record. */
+  const savedOwnerEnv = {
+    password: process.env.OWNER_PASSWORD,
+    email: process.env.OWNER_EMAIL,
+    mfa: process.env.OWNER_MFA_SECRET
+  };
   process.env.OWNER_PASSWORD = "owner-long-password-9";
   process.env.OWNER_EMAIL = "owner@irx.trade";
   process.env.OWNER_MFA_SECRET = "";
@@ -3029,6 +3034,70 @@ queueTest(async function () {
   ok("seeding the owner twice writes nothing",
     (await accounts.seedOwner()).created === false);
   ok("the last owner is never removed", (await accounts.remove(owner.id, "owner")).ok === false);
+
+  /* Decision 02: the account is the authority, the env values are Bootstrap only. */
+  process.env.OWNER_PASSWORD = "env-changed-9876";
+  await accounts.seedOwner();
+  const accountSignIn = await accounts.signinOwner({ password: "owner-long-password-9" });
+  const envOldSignIn = await accounts.signinOwner({ password: "env-changed-9876" });
+  ok("after Bootstrap the env password no longer signs the owner in",
+    accountSignIn.ok === true && envOldSignIn.ok === false,
+    JSON.stringify([accountSignIn.ok, envOldSignIn.status]));
+  const ownerStatus = await accounts.ownerStatus();
+  ok("the owner preflight reports the account without a hash, salt or secret",
+    ownerStatus.ok === true && ownerStatus.owner.id === "USR-OWNER" &&
+    ownerStatus.owner.hasPassword === true &&
+    !("hash" in ownerStatus.owner) && !("salt" in ownerStatus.owner) &&
+    !("mfaSecret" in ownerStatus.owner) && ownerStatus.env.passwordConfigured === true,
+    JSON.stringify(ownerStatus).slice(0, 180));
+
+  const ownerFirstSession = await accounts.sessionStart({ uid: "USR-OWNER" });
+  ok("the owner's session opens only against the active USR-OWNER account",
+    ownerFirstSession !== null && ownerFirstSession.uid === "USR-OWNER" &&
+    ownerFirstSession.role === "owner");
+  const secondOwnerRole = await accounts.setRole(made.account.id, "owner", "owner");
+  ok("a second owner-role account can exist with its own MFA",
+    secondOwnerRole.ok === true, secondOwnerRole.error);
+  const suspendedOwner = await accounts.setActive(owner.id, false, "owner");
+  ok("suspending the primary owner is allowed beside another active owner and ends its sessions",
+    suspendedOwner.ok === true && accounts.live(ownerFirstSession.id) === null,
+    suspendedOwner.error);
+  const inactiveSignIn = await accounts.signinOwner({ password: "owner-long-password-9" });
+  ok("a suspended owner account cannot sign in",
+    inactiveSignIn.status === 403 && inactiveSignIn.code === "owner_inactive",
+    JSON.stringify(inactiveSignIn).slice(0, 120));
+  const recoveredOwner = await accounts.recoverOwner({ confirm: true });
+  ok("the controlled recovery reactivates the primary owner without creating a session",
+    recoveredOwner.ok === true && recoveredOwner.account.active === true &&
+    recoveredOwner.account.role === "owner" && !("session" in recoveredOwner),
+    JSON.stringify(recoveredOwner).slice(0, 140));
+  const signedAfterRecovery = await accounts.signinOwner({ password: "owner-long-password-9" });
+  ok("the recovered owner signs in with the account password",
+    signedAfterRecovery.ok === true);
+
+  process.env.OWNER_MFA_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const transferNeedsConfirm = await accounts.transferOwnerMfa({});
+  ok("the env MFA transfer needs explicit confirmation",
+    transferNeedsConfirm.ok === false);
+  const transferredMfa = await accounts.transferOwnerMfa({ confirm: true });
+  const transferredAgain = await accounts.transferOwnerMfa({ confirm: true });
+  ok("the env MFA moves into the account once and is never overwritten",
+    transferredMfa.ok === true && transferredMfa.transferred === true &&
+    transferredAgain.ok === true && transferredAgain.already === true,
+    JSON.stringify([transferredMfa.ok, transferredMfa.already, transferredAgain.already]));
+  const ownerNoCode = await accounts.signinOwner({ password: "owner-long-password-9" });
+  const ownerWithCode = await accounts.signinOwner({ password: "owner-long-password-9",
+    code: mfa.code(process.env.OWNER_MFA_SECRET, Date.now()) });
+  ok("after the transfer the account's own code is required for owner sign-in",
+    ownerNoCode.status === 401 && ownerNoCode.mfa === true && ownerWithCode.ok === true,
+    JSON.stringify([ownerNoCode.status, ownerWithCode.ok]));
+
+  [["OWNER_PASSWORD", savedOwnerEnv.password],
+    ["OWNER_EMAIL", savedOwnerEnv.email],
+    ["OWNER_MFA_SECRET", savedOwnerEnv.mfa]].forEach(function (pair) {
+    if (pair[1] === undefined) delete process.env[pair[0]];
+    else process.env[pair[0]] = pair[1];
+  });
   accounts.forget();
 })();
 

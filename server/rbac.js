@@ -80,7 +80,7 @@ const ROLES = {
   /* The operations head: everything the work needs, but not the three acts that
      are the owner's own — a restore, turning the migration on, an account. */
   manager: { fa: "مدیر عملیات", en: "Manager", permissions: [
-    "page:owner", "state:read", "records:write", "report:read", "audit:read",
+    "page:owner", "state:read", "records:write", "action:write", "report:read", "audit:read",
     "docs:read", "intake:read", "message:read", "message:write", "system:read",
     "backup:read", "backup:write", "migration:read", "outbox:read", "outbox:relay",
     "quote:read", "assistant:use", "account:read", "records:all",
@@ -94,7 +94,7 @@ const ROLES = {
      lines a deal needs. It writes a cost but does not verify it (the one who wrote
      a line is not the one who confirms it), and it never sees the margin. */
   trade: { fa: "عملیات تجاری", en: "Trade operations", permissions: [
-    "page:owner", "state:read", "records:write", "report:read", "docs:read",
+    "page:owner", "state:read", "records:write", "action:write", "report:read", "docs:read",
     "intake:read", "message:read", "message:write", "outbox:read", "quote:read",
     "cost:read", "cost:write", "rate:read", "records:all",
     "service:read", "service:write", "party:read", "doc:read", "doc:write"
@@ -104,7 +104,7 @@ const ROLES = {
      record, customers and missions when the account was invited for that repId. It is
      given no other representative's record, whatever id it sends. */
   sales: { fa: "فروش و ارتباط با خریدار", en: "Sales", permissions: [
-    "page:owner", "state:read", "records:write", "report:read", "docs:read",
+    "page:owner", "state:read", "records:write", "action:write", "report:read", "docs:read",
     "message:read", "message:write", "quote:read", "records:own", "rep:read",
     "service:read", "service:write", "party:read", "party:write"
   ] },
@@ -129,7 +129,7 @@ const ROLES = {
      and the rates — and the margin, because it reconciles it. No restore, no
      account, no reset. It reads every row: the money of a deal is the company's. */
   finance: { fa: "مالی و کمیسیون", en: "Finance", permissions: [
-    "page:owner", "state:read", "records:write", "report:read", "audit:read",
+    "page:owner", "state:read", "records:write", "action:write", "report:read", "audit:read",
     "docs:read", "quote:read", "outbox:read", "backup:read",
     "cost:read", "cost:write", "cost:verify", "cost:final", "margin:read",
     "rate:read", "rate:write", "records:all", "service:read", "party:read", "doc:read"

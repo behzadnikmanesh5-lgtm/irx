@@ -13679,6 +13679,76 @@ async function identityTest() {
       (await askI("/api/state", { headers: { cookie: rezaCookie } })).status === 401,
       "status " + after.status + " " + after.text.slice(0, 140));
 
+    /* ---- Decision 02: a secondary owner is an owner-role account with its own
+       session, but not the primary owner for the exclusive acts ---- */
+    const ownerTwoInvite = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ action: "invite", name: "Second Owner",
+        email: "owner.two@example.com", role: "owner" }) });
+    const ownerTwoToken = String((ownerTwoInvite.body && ownerTwoInvite.body.token) || "");
+    const ownerTwoFirst = await askI("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: ownerTwoToken, password: "second-owner-9" }) });
+    const ownerTwoSecret = String((ownerTwoFirst.body && ownerTwoFirst.body.secret) || "");
+    const ownerTwoDone = await askI("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: ownerTwoToken, password: "second-owner-9",
+        mfaSecret: ownerTwoSecret, code: mfa.code(ownerTwoSecret, Date.now()) }) });
+    const ownerTwoLogin = await askI("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: "owner.two@example.com", password: "second-owner-9",
+        code: mfa.code(ownerTwoSecret, Date.now()) }) });
+    const ownerTwoCookie = String(ownerTwoLogin.headers.get("set-cookie") || "").split(";")[0];
+    const ownerTwoId = String((ownerTwoLogin.body && ownerTwoLogin.body.account &&
+      ownerTwoLogin.body.account.id) || "");
+    const ownerTwoHead = { "content-type": "application/json", "x-irx-csrf": "1",
+      cookie: ownerTwoCookie };
+    ok("a secondary owner signs in with its own account and MFA",
+      ownerTwoInvite.status === 200 && ownerTwoFirst.status === 428 &&
+      ownerTwoDone.status === 200 && ownerTwoLogin.status === 200 &&
+      ownerTwoLogin.body.role === "owner" && ownerTwoId.indexOf("USR-") === 0 &&
+      ownerTwoId !== "USR-OWNER",
+      JSON.stringify([ownerTwoInvite.status, ownerTwoFirst.status, ownerTwoDone.status,
+        ownerTwoLogin.status, ownerTwoId]).slice(0, 220));
+    const ownerTwoBackup = await askI("/api/backup", { headers: ownerTwoHead });
+    const ownerTwoAccounts = await askI("/api/accounts", { method: "POST",
+      headers: ownerTwoHead, body: JSON.stringify({ action: "active", id: ownerTwoId,
+        active: false }) });
+    const ownerTwoReset = await askI("/api/reset", { method: "POST",
+      headers: ownerTwoHead, body: "{}" });
+    const ownerTwoSetup = await askI("/api/setup/database", { method: "POST",
+      headers: ownerTwoHead, body: JSON.stringify({ url: "not-a-connection-string" }) });
+    ok("a secondary owner is refused backup, account management, reset and database setup",
+      ownerTwoBackup.status === 403 && ownerTwoBackup.body &&
+      ownerTwoBackup.body.code === "backup_owner_only" &&
+      ownerTwoAccounts.status === 403 && ownerTwoAccounts.body &&
+      ownerTwoAccounts.body.permission === "account:write" &&
+      ownerTwoReset.status === 403 && ownerTwoReset.body &&
+      ownerTwoReset.body.permission === "reset:write" &&
+      ownerTwoSetup.status === 403 && ownerTwoSetup.body &&
+      ownerTwoSetup.body.permission === "account:write",
+      JSON.stringify([ownerTwoBackup.status, ownerTwoAccounts.status,
+        ownerTwoReset.status, ownerTwoSetup.status]).slice(0, 200));
+    const suspendSecondary = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ action: "active", id: ownerTwoId, active: false }) });
+    const secondaryAfter = await askI("/api/state", { headers: { cookie: ownerTwoCookie } });
+    ok("suspending a secondary owner ends its session at once",
+      suspendSecondary.status === 200 && secondaryAfter.status === 401,
+      JSON.stringify([suspendSecondary.status, secondaryAfter.status]));
+
+    /* ---- changing an account's MFA ends the sessions it had open ---- */
+    const saraMcStart = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ action: "mfa-start", id: done.body.account.id }) });
+    const saraNewSecret = String((saraMcStart.body && saraMcStart.body.secret) || "");
+    const saraMcDone = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
+      body: JSON.stringify({ action: "mfa-confirm", id: done.body.account.id,
+        secret: saraNewSecret, code: mfa.code(saraNewSecret, Date.now()) }) });
+    const saraAfterMfa = await askI("/api/state", { headers: { cookie: saraCookie } });
+    ok("changing an account's own MFA ends its existing sessions",
+      saraMcStart.status === 200 && saraNewSecret.length >= 10 &&
+      saraMcDone.status === 200 && saraMcDone.body && saraMcDone.body.ok === true &&
+      saraAfterMfa.status === 401,
+      JSON.stringify([saraMcStart.status, saraMcDone.status, saraAfterMfa.status]));
+
     /* ---- ten wrong passwords lock one account, whatever address they use ---- */
     let locked = null;
     for (let i = 0; i < 10; i += 1) {
@@ -15734,6 +15804,11 @@ async function riskFixTest() {
       ownerOldCookie.status === 401 && ownerSecondEnded.status === 401,
       JSON.stringify([ownerChanged.status, ownerChanged.body &&
         ownerChanged.body.sessionsEnded, ownerOldCookie.status, ownerSecondEnded.status]));
+    const oldEnvLogin = await askX("/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: PASSWORD }) });
+    ok("the old env password no longer signs the owner in after the account password change",
+      oldEnvLogin.status === 401, "status " + oldEnvLogin.status);
     const ownerBack = await askX("/api/auth/login", { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
       body: JSON.stringify({ password: "fresh-passage-98" }) });

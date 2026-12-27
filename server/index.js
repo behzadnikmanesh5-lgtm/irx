@@ -5269,7 +5269,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
       return;
     }
-    if (refuses(req, res, "records:write")) return;
+    if (refuses(req, res, "action:write")) return;
     /* Counted after the session is proven, so an anonymous caller still gets
        the plain refusal and cannot use up the owner's allowance. */
     if (tooManyWrites(clientAddress(req))) {

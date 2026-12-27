@@ -3990,7 +3990,7 @@ module.exports = {
   outboxDueAt: outboxDueAt,
   outboxMarked: guarded(outboxMarked),
   accountList: accountList,
-  seedOwner: guarded(seedOwner),
+  seedOwner: seedOwner,
   accountFind: accountFind,
   accountInvite: guarded(accountInvite),
   accountAccept: guarded(accountAccept),
