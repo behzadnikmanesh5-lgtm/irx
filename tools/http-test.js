@@ -16066,7 +16066,8 @@ async function mfaKeyFailureTest() {
     const base = "http://127.0.0.1:" + variant.port;
     const env = Object.assign({}, process.env, {
       PORT: String(variant.port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
-      OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: SECRET, OWNER_EMAIL: "owner@example.com",
+      OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: "",
+      OWNER_ALLOW_NO_MFA: "1", OWNER_EMAIL: "owner@example.com",
       IRX_READ_KEY: "", IRX_API_KEY: "", DATABASE_URL: "", DATABASE_URL_DEV: "",
       BACKUP_SIGNING_KEY: "", IRX_MFA_KEY: variant.key
     });
