@@ -3171,6 +3171,45 @@ async function main() {
     ok("a provider whose audit line cannot be written is refused and its meta row rolls back",
       failedProvider.status !== 200 && providersAfter === providersBefore,
       failedProvider.status + " / " + providersBefore + " to " + providersAfter);
+
+    /* ---- Decision 02: the controlled owner recovery command on this disposable DB ---- */
+    const recoverTool = nodePath.join(__dirname, "owner-recover.js");
+    const runOwnerTool = function (args) {
+      return new Promise(function (resolve) {
+        const tool = spawn(process.execPath, [recoverTool].concat(args), {
+          env: Object.assign({}, process.env, {
+            IRX_ENV: "preview", DATABASE_URL_DEV: URL_,
+            OWNER_PASSWORD: OWNER.password, OWNER_PASSWORD_HASH: "",
+            OWNER_MFA_SECRET: "", OWNER_EMAIL: OWNER.email,
+            IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
+          }),
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+        let out = "";
+        tool.stdout.on("data", function (chunk) { out += String(chunk); });
+        tool.stderr.on("data", function (chunk) { out += String(chunk); });
+        tool.on("close", function (code) { resolve({ code: code, text: out }); });
+      });
+    };
+    const preflightTool = await runOwnerTool(["preflight"]);
+    let preflightBody = {};
+    try { preflightBody = JSON.parse(preflightTool.text); } catch (err) {}
+    ok("owner-recover preflight reports the active USR-OWNER without any secret value",
+      preflightTool.code === 0 && preflightBody.ok === true && preflightBody.owner &&
+      preflightBody.owner.id === "USR-OWNER" && preflightBody.owner.active === true &&
+      preflightBody.owner.role === "owner" && preflightBody.owner.hasPassword === true &&
+      preflightTool.text.indexOf(OWNER.password) === -1,
+      preflightTool.text.slice(0, 220));
+    const recovered = await runOwnerTool(["recover", "--confirm"]);
+    let recoveredBody = {};
+    try { recoveredBody = JSON.parse(recovered.text); } catch (err) {}
+    ok("owner-recover restores the primary owner, records its event and creates no session",
+      recovered.code === 0 && recoveredBody.ok === true && recoveredBody.account &&
+      recoveredBody.account.id === "USR-OWNER" && recoveredBody.account.active === true &&
+      recoveredBody.account.role === "owner" && !("session" in recoveredBody) &&
+      Array.isArray(recoveredBody.audit) && recoveredBody.audit[0].action === "owner.recover" &&
+      recovered.text.indexOf(OWNER.password) === -1,
+      JSON.stringify([recovered.code, recoveredBody.ok, recoveredBody.audit]).slice(0, 220));
   } catch (err) {
     ok("the Stage B Postgres test completes", false,
       stageBStep + ": " + ((err && err.stack) || err));

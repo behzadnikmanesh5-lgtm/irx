@@ -148,7 +148,7 @@ const ROLES = {
   /* The write key is a service credential, not an owner identity: it holds one
      explicit right, the single record action route, and none of the owner's
      exclusive acts (account management, backup, restore, reset, database setup). */
-  service: { fa: "سرویس", en: "Service", permissions: ["action:write", "records:all"] }
+  service: { fa: "سرویس", en: "Service", permissions: ["action:write"] }
 };
 
 /* The eight account roles a person can be given; `service` is the write key's

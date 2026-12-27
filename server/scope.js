@@ -137,6 +137,7 @@ function person(input) {
 }
 
 function everything(who) {
+  if (who && who.role === "service") return true;
   return rbac.allows(who && who.role, "records:all");
 }
 

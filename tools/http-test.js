@@ -597,7 +597,7 @@ async function traceableErrorTest() {
       auditorLogin.status === 200 && auditorCookie.indexOf("irx_session=") === 0 &&
       refusedAction.status === 403 && /^RQ-/.test(refusedId) && refusedAction.body &&
       refusedAction.body.requestId === refusedId &&
-      refusedAction.body.permission === "records:write",
+      refusedAction.body.permission === "action:write",
       JSON.stringify([auditorInvite.status, auditorAccept.status, auditorLogin.status,
         refusedAction.status, refusedAction.body && refusedAction.body.permission]).slice(0, 180));
     await wait(150);
@@ -13686,11 +13686,11 @@ async function identityTest() {
         email: "owner.two@example.com", role: "owner" }) });
     const ownerTwoToken = String((ownerTwoInvite.body && ownerTwoInvite.body.token) || "");
     const ownerTwoFirst = await askI("/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.71" },
       body: JSON.stringify({ token: ownerTwoToken, password: "second-owner-9" }) });
     const ownerTwoSecret = String((ownerTwoFirst.body && ownerTwoFirst.body.secret) || "");
     const ownerTwoDone = await askI("/api/accounts/accept", { method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.71" },
       body: JSON.stringify({ token: ownerTwoToken, password: "second-owner-9",
         mfaSecret: ownerTwoSecret, code: mfa.code(ownerTwoSecret, Date.now()) }) });
     const ownerTwoLogin = await askI("/api/auth/login", { method: "POST",
@@ -13741,7 +13741,7 @@ async function identityTest() {
     const saraNewSecret = String((saraMcStart.body && saraMcStart.body.secret) || "");
     const saraMcDone = await askI("/api/accounts", { method: "POST", headers: ownerWrite,
       body: JSON.stringify({ action: "mfa-confirm", id: done.body.account.id,
-        secret: saraNewSecret, code: mfa.code(saraNewSecret, Date.now()) }) });
+        secret: saraNewSecret, code: mfa.code(saraNewSecret, Date.now() + 30000) }) });
     const saraAfterMfa = await askI("/api/state", { headers: { cookie: saraCookie } });
     ok("changing an account's own MFA ends its existing sessions",
       saraMcStart.status === 200 && saraNewSecret.length >= 10 &&
