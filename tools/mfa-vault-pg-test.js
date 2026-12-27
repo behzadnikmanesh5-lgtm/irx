@@ -417,6 +417,7 @@ async function main() {
       missingLogin.status === 503 && missingLogin.body &&
       missingLogin.body.code === "mfa_key_unavailable",
       "status " + missingLogin.status + " " + missingLogin.text.slice(0, 120));
+    await clearTotp("irx:totp:owner");
     const ownerMissing = await ownerLogin(8160, mfa.code(OWNER_SECRET, Date.now()));
     const backupMissing = await ask(8160, "/api/backup", { headers: {
       cookie: ownerMissing.cookie, "x-irx-reauth-password": OWNER_PASS,

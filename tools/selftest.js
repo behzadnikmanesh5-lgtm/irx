@@ -17629,19 +17629,22 @@ queueTest(async function () {
     const two = await vault.seal("USR-ONE", plain);
     ok("mfa vault: a secret is sealed as enc:v1 with a fresh IV each time and no plaintext inside",
       one.indexOf("enc:v1:") === 0 && one.indexOf(plain) === -1 && one !== two &&
-      one.split(":")[2] !== two.split(":")[2] && one.split(":")[1] === two.split(":")[1]);
+      one.split(":")[3] !== two.split(":")[3] && one.split(":")[2] === two.split(":")[2]);
     ok("mfa vault: opening returns the original secret",
       (await vault.open("USR-ONE", one)) === plain);
     ok("mfa vault: a ciphertext moved to another account is rejected by its AAD",
       await rejectsVault(function () { return vault.open("USR-TWO", one); }));
+    const flipByte = function (text) {
+      const buffer = Buffer.from(text, "base64url");
+      buffer[Math.floor(buffer.length / 2)] ^= 1;
+      return buffer.toString("base64url");
+    };
     const parts = one.split(":");
-    const ct = parts[4];
-    parts[4] = ct.slice(0, -1) + (ct.slice(-1) === "A" ? "B" : "A");
+    parts[5] = flipByte(parts[5]);
     ok("mfa vault: a tampered ciphertext is rejected",
       await rejectsVault(function () { return vault.open("USR-ONE", parts.join(":")); }));
     const tagParts = one.split(":");
-    const tag = tagParts[3];
-    tagParts[3] = tag.slice(0, -1) + (tag.slice(-1) === "A" ? "B" : "A");
+    tagParts[4] = flipByte(tagParts[4]);
     ok("mfa vault: a tampered tag is rejected",
       await rejectsVault(function () { return vault.open("USR-ONE", tagParts.join(":")); }));
     process.env.IRX_MFA_KEY = "";
