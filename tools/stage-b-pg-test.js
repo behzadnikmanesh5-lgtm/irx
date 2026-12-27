@@ -3220,6 +3220,8 @@ async function main() {
       preflightTool.code === 0 && preflightBody.ok === true && preflightBody.owner &&
       preflightBody.owner.id === "USR-OWNER" && preflightBody.owner.active === true &&
       preflightBody.owner.role === "owner" && preflightBody.owner.hasPassword === true &&
+      preflightBody.sessions && typeof preflightBody.sessions.total === "number" &&
+      typeof preflightBody.sessionKeySource === "string" &&
       preflightTool.text.indexOf(OWNER.password) === -1,
       preflightTool.out.slice(0, 220));
     const recovered = await runOwnerTool(["recover", "--confirm"]);

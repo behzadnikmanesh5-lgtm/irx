@@ -106,6 +106,18 @@ async function preflight() {
         ownerError = "the stored owner record is not valid JSON";
       }
     }
+    const sessionRows = await pool.query(
+      "select value from meta where key like 'irx:session:%'");
+    let sessionCount = 0;
+    let sessionOpen = 0;
+    (sessionRows.rows || []).forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (!record || !record.id) return;
+        sessionCount += 1;
+        if (!record.ended) sessionOpen += 1;
+      } catch (err) { /* a malformed row is not counted as a session */ }
+    });
     let vaultKeyValid = false;
     let mfaReadable = null;
     let mfaReason = "";
@@ -172,6 +184,9 @@ async function preflight() {
       ownerError: ownerError,
       mfaReadable: mfaReadable,
       mfaReason: mfaReason,
+      sessions: { total: sessionCount, open: sessionOpen },
+      sessionKeySource: String(process.env.SESSION_SECRET || "").length ? "SESSION_SECRET"
+        : (String(process.env.IRX_MFA_KEY || "").trim().length ? "IRX_MFA_KEY" : "process-random"),
       env: {
         passwordConfigured: Boolean(String(process.env.OWNER_PASSWORD || "").length ||
           String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0),
