@@ -14,6 +14,9 @@
 const { spawn } = require("child_process");
 const nodePath = require("path");
 
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
 const OWNER = { email: "owner@example.com", password: "stage-b-pg-owner-pass-9" };
 const PASS = "stage-b-pg-account-9";

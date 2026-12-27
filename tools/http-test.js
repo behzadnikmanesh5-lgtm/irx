@@ -7,6 +7,9 @@
 const { spawn } = require("child_process");
 const nodePath = require("path");
 
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const PORT = 8099;
 const BASE = "http://127.0.0.1:" + PORT;
 const PASSWORD = "build-check-only-not-a-real-password";
@@ -10528,12 +10531,17 @@ async function main() {
     ok("the backup is refused without a session", backupFile.status === 401,
       "status " + backupFile.status);
 
-    /* ---- a backup is only handed out when it can be signed ---- */
+    /* ---- a backup is only handed out to an active owner with MFA set up ----
+       This server has no OWNER_MFA_SECRET, so the owner account has no second
+       factor and the backup is refused for that reason before the signing key
+       is even reached. The owner re-entry and signing-key refusals are checked
+       in the security and identity tests below. */
     const ownBackup = await ask("/api/backup", { headers: { cookie: cookie, "x-irx-csrf": "1" } });
-    ok("a backup without a signing key is refused", ownBackup.status === 409,
+    ok("a backup without owner MFA configured is refused", ownBackup.status === 403,
       "status " + ownBackup.status);
-    ok("the refusal names the key", ownBackup.text.indexOf("BACKUP_SIGNING_KEY") >= 0,
-      ownBackup.text.slice(0, 100));
+    ok("the refusal names the missing owner MFA setup",
+      ownBackup.text.indexOf('"code":"backup_mfa_setup"') >= 0,
+      ownBackup.text.slice(0, 140));
 
     const backupStatus = await ask("/api/backup/status",
       { headers: { cookie: cookie, "x-irx-csrf": "1" } });
@@ -11080,6 +11088,7 @@ async function main() {
   await stageBTest();
   await securityTest();
   await identityTest();
+  await mfaKeyFailureTest();
   await costTest();
   await scopeTest();
   await repsTest();
@@ -13230,6 +13239,46 @@ async function securityTest() {
     const wrongKey = await askS("/api/state", { headers: { "x-irx-read-key": "not-the-key" } });
     ok("a wrong read key is not a reader", wrongKey.status === 401, "status " + wrongKey.status);
 
+    /* ---- decision 01: the full backup is the owner's alone and asks for a
+       fresh password and 6-digit code on every download ---- */
+    const backupAnon = await askS("/api/backup");
+    ok("the backup without a session is 401 with its own code",
+      backupAnon.status === 401 && backupAnon.body &&
+      backupAnon.body.code === "backup_login_required",
+      "status " + backupAnon.status + " " + backupAnon.text.slice(0, 120));
+    const backupReadKey = await askS("/api/backup", { headers: { "x-irx-read-key": READ } });
+    ok("the read key alone is not the owner for the backup",
+      backupReadKey.status === 401 && backupReadKey.body &&
+      backupReadKey.body.code === "backup_login_required",
+      "status " + backupReadKey.status + " " + backupReadKey.text.slice(0, 120));
+    const backupOldSession = await askS("/api/backup", { headers: { cookie: cookie } });
+    ok("the signed-in session alone is refused until the password and code are entered",
+      backupOldSession.status === 401 && backupOldSession.body &&
+      backupOldSession.body.code === "backup_reauth_required",
+      "status " + backupOldSession.status + " " + backupOldSession.text.slice(0, 140));
+    const backupWrongPass = await askS("/api/backup", { headers: {
+      cookie: cookie, "x-irx-reauth-password": "wrong-owner-password",
+      "x-irx-reauth-code": mfa.code(SECRET, Date.now()) } });
+    ok("a backup with a wrong owner password is refused",
+      backupWrongPass.status === 401 && backupWrongPass.body &&
+      backupWrongPass.body.code === "backup_reauth_failed",
+      "status " + backupWrongPass.status + " " + backupWrongPass.text.slice(0, 120));
+    const backupWrongCode = await askS("/api/backup", { headers: {
+      cookie: cookie, "x-irx-reauth-password": PASSWORD,
+      "x-irx-reauth-code": "000000" } });
+    ok("a backup with a wrong code is refused",
+      backupWrongCode.status === 401 && backupWrongCode.body &&
+      backupWrongCode.body.code === "backup_reauth_failed",
+      "status " + backupWrongCode.status + " " + backupWrongCode.text.slice(0, 120));
+    const backupReauthed = await askS("/api/backup", { headers: {
+      cookie: cookie, "x-irx-reauth-password": PASSWORD,
+      "x-irx-reauth-code": mfa.code(SECRET, Date.now()) } });
+    ok("the owner's fresh password and code pass and reach the signing-key refusal",
+      backupReauthed.status === 409 && backupReauthed.body &&
+      backupReauthed.body.code === "backup_signing_key" &&
+      backupReauthed.text.indexOf("BACKUP_SIGNING_KEY") >= 0,
+      "status " + backupReauthed.status + " " + backupReauthed.text.slice(0, 160));
+
     /* ---- the outbox: one message, one row, and no delivery claimed ---- */
     const before = await askS("/api/state", { headers: { cookie: cookie } });
     const messagesBefore = ((before.body.data || {}).messages || []).length;
@@ -13457,6 +13506,23 @@ async function identityTest() {
     ok("the session says the manager's role and that a code was given",
       me.status === 200 && me.body && me.body.role === "manager" && me.body.mfa === true &&
       me.body.user === "Sara Ahmadi", me.text.slice(0, 200));
+    const managerBackup = await askI("/api/backup", { headers: { cookie: saraCookie } });
+    ok("a manager session is refused the owner-only backup",
+      managerBackup.status === 403 && managerBackup.body &&
+      managerBackup.body.code === "backup_owner_only",
+      "status " + managerBackup.status + " " + managerBackup.text.slice(0, 120));
+    const ownerBackupNoCode = await askI("/api/backup", { headers: { cookie: ownerCookie } });
+    ok("the owner's old session alone does not download a backup",
+      ownerBackupNoCode.status === 401 && ownerBackupNoCode.body &&
+      ownerBackupNoCode.body.code === "backup_reauth_required",
+      "status " + ownerBackupNoCode.status + " " + ownerBackupNoCode.text.slice(0, 120));
+    const ownerBackup = await askI("/api/backup", { headers: {
+      cookie: ownerCookie, "x-irx-reauth-password": PASSWORD,
+      "x-irx-reauth-code": mfa.code(OWNER_SECRET, Date.now()) } });
+    ok("the owner re-enters the password and code and then reaches the signing-key refusal",
+      ownerBackup.status === 409 && ownerBackup.body &&
+      ownerBackup.body.code === "backup_signing_key",
+      "status " + ownerBackup.status + " " + ownerBackup.text.slice(0, 140));
     ok("the manager's role carries its rights, from the one table",
       me.body && me.body.rights.indexOf("records:write") >= 0 &&
       me.body.rights.indexOf("account:write") === -1,
@@ -13537,6 +13603,11 @@ async function identityTest() {
     const rezaCookie = String(rezaLogin.headers.get("set-cookie") || "").split(";")[0];
     ok("the sales account signs in with one factor", rezaLogin.status === 200 &&
       rezaLogin.body.role === "sales", "status " + rezaLogin.status);
+    const salesBackup = await askI("/api/backup", { headers: { cookie: rezaCookie } });
+    ok("a sales session is refused the owner-only backup",
+      salesBackup.status === 403 && salesBackup.body &&
+      salesBackup.body.code === "backup_owner_only",
+      "status " + salesBackup.status + " " + salesBackup.text.slice(0, 120));
     const rezaSystem = await askI("/api/system", { headers: { cookie: rezaCookie } });
     ok("the sales role is refused the services map its role does not have",
       rezaSystem.status === 403 && rezaSystem.body &&
@@ -15867,6 +15938,117 @@ async function costIdentityTest() {
     ok("the cost-identity HTTP test completes", false, err && err.message);
   } finally {
     child.kill("SIGKILL");
+  }
+}
+
+/* Decision 01: with a missing or invalid MFA vault key no new secret is written
+   in plaintext. The failure is a 503 naming the key, and the account stays
+   unchanged rather than being saved with a plaintext secret. */
+async function mfaKeyFailureTest() {
+  const mfa = require("../server/mfa.js");
+  const SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const variants = [
+    { name: "invalid", key: "not-a-valid-key", port: 8107 },
+    { name: "missing", key: "", port: 8108 }
+  ];
+  for (const variant of variants) {
+    const base = "http://127.0.0.1:" + variant.port;
+    const env = Object.assign({}, process.env, {
+      PORT: String(variant.port), IRX_ENV: "preview", OWNER_PASSWORD: PASSWORD,
+      OWNER_PASSWORD_HASH: "", OWNER_MFA_SECRET: SECRET, OWNER_EMAIL: "owner@example.com",
+      IRX_READ_KEY: "", IRX_API_KEY: "", DATABASE_URL: "", DATABASE_URL_DEV: "",
+      BACKUP_SIGNING_KEY: "", IRX_MFA_KEY: variant.key
+    });
+    const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
+      env: env, stdio: ["ignore", "pipe", "pipe"]
+    });
+    let log = "";
+    child.stdout.on("data", function (chunk) { log += String(chunk); });
+    child.stderr.on("data", function (chunk) { log += String(chunk); });
+    async function askK(path, options) {
+      const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
+      let text = "";
+      try { text = await res.text(); } catch (err) { text = ""; }
+      let body = null;
+      try { body = JSON.parse(text); } catch (err) { body = null; }
+      return { status: res.status, headers: res.headers, text: text, body: body };
+    }
+    try {
+      let up = false;
+      for (let i = 0; i < 60; i += 1) {
+        try {
+          if ((await askK("/api/health")).status === 200) { up = true; break; }
+        } catch (err) {}
+        await wait(250);
+      }
+      if (!up) { ok("the MFA key-failure server (" + variant.name + ") starts", false, log); continue; }
+      const owner = await askK("/api/auth/login", { method: "POST",
+        headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+        body: JSON.stringify({ password: PASSWORD, code: mfa.code(SECRET, Date.now()) }) });
+      const cookie = String(owner.headers.get("set-cookie") || "").split(";")[0];
+      ok("with an " + variant.name + " MFA key the owner still signs in from the key card",
+        owner.status === 200 && cookie.indexOf("irx_session=") === 0,
+        "status " + owner.status + " " + owner.text.slice(0, 100));
+      const write = { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
+      const invited = await askK("/api/accounts", { method: "POST", headers: write,
+        body: JSON.stringify({ action: "invite", name: "Key Check Manager",
+          email: "key.manager@example.com", role: "manager" }) });
+      const token = String((invited.body && invited.body.token) || "");
+      const first = await askK("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: token, password: "copper-kettle-9" }) });
+      const secret = String((first.body && first.body.secret) || "");
+      const second = await askK("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: token, password: "copper-kettle-9",
+          mfaSecret: secret, code: mfa.code(secret, Date.now()) }) });
+      ok("with an " + variant.name + " MFA key a new account secret is refused with 503 and no plaintext commit",
+        invited.status === 200 && first.status === 428 && secret.length >= 10 &&
+        second.status === 503 && second.body &&
+        second.body.code === "mfa_key_unavailable",
+        JSON.stringify([invited.status, first.status, second.status,
+          second.body && second.body.code]).slice(0, 180));
+      const list = await askK("/api/accounts", { headers: { cookie: cookie } });
+      const pendingManager = ((list.body && list.body.accounts) || []).filter(function (one) {
+        return one && one.email === "key.manager@example.com";
+      })[0] || {};
+      ok("with an " + variant.name + " MFA key the refused account stays inactive without a secret",
+        list.status === 200 && pendingManager.active === false &&
+        pendingManager.mfa === false,
+        JSON.stringify(pendingManager).slice(0, 160));
+      const salesInvite = await askK("/api/accounts", { method: "POST", headers: write,
+        body: JSON.stringify({ action: "invite", name: "Key Check Sales",
+          email: "key.sales@example.com", role: "sales" }) });
+      const salesToken = String((salesInvite.body && salesInvite.body.token) || "");
+      const salesAccept = await askK("/api/accounts/accept", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: salesToken, password: "cotton-market-7" }) });
+      const salesId = String((salesAccept.body && salesAccept.body.account &&
+        salesAccept.body.account.id) || "");
+      const start = await askK("/api/accounts", { method: "POST", headers: write,
+        body: JSON.stringify({ action: "mfa-start", id: salesId }) });
+      const salesSecret = String((start.body && start.body.secret) || "");
+      const confirm = await askK("/api/accounts", { method: "POST", headers: write,
+        body: JSON.stringify({ action: "mfa-confirm", id: salesId, secret: salesSecret,
+          code: mfa.code(salesSecret, Date.now()) }) });
+      ok("with an " + variant.name + " MFA key confirming a second factor is refused with 503 and still mfa false",
+        salesAccept.status === 200 && start.status === 200 && salesSecret.length >= 10 &&
+        confirm.status === 503 && confirm.body && confirm.body.code === "mfa_key_unavailable",
+        JSON.stringify([salesAccept.status, start.status, confirm.status,
+          confirm.body && confirm.body.code]).slice(0, 180));
+      const listAfter = await askK("/api/accounts", { headers: { cookie: cookie } });
+      const salesAfter = ((listAfter.body && listAfter.body.accounts) || []).filter(function (one) {
+        return one && one.id === salesId;
+      })[0] || {};
+      ok("with an " + variant.name + " MFA key the sales account stays without a stored secret",
+        listAfter.status === 200 && salesAfter.mfa === false,
+        JSON.stringify(salesAfter).slice(0, 160));
+    } catch (err) {
+      ok("the MFA key-failure HTTP test (" + variant.name + ") completes", false,
+        (err && err.message) || err);
+    } finally {
+      child.kill("SIGKILL");
+    }
   }
 }
 

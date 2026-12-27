@@ -23,7 +23,8 @@ const INVENTORY = path.join(ROOT, "docs", "ENV-INVENTORY.md");
 const SENSITIVE = ["DATABASE_URL", "DATABASE_URL_DEV", "BACKUP_SIGNING_KEY",
   "OWNER_PASSWORD", "OWNER_PASSWORD_HASH", "SESSION_SECRET", "IRX_API_KEY",
   "ANTHROPIC_API_KEY", "AI_API_KEY", "TELEGRAM_BOT_TOKEN", "WHATSAPP_TOKEN",
-  "INSTAGRAM_TOKEN", "SMTP_URL", "TRIPO_API_KEY", "MESHY_API_KEY", "DIVAR_TOKEN"];
+  "INSTAGRAM_TOKEN", "SMTP_URL", "TRIPO_API_KEY", "MESHY_API_KEY", "DIVAR_TOKEN",
+  "IRX_MFA_KEY", "IRX_MFA_KEY_PREV"];
 
 /* A value that looks like a secret, not a name: these cannot appear in a file
    that is in the repository. */

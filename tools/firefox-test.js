@@ -15,6 +15,9 @@ const fs = require("fs");
 const os = require("os");
 const nodePath = require("path");
 
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const OWNER_PASS = "browser-owner-pass-9";
 const ROLE_PASS = "firefox-role-pass-9";
 const PORT = 8122;

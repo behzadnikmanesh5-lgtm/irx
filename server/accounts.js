@@ -31,6 +31,7 @@
 const crypto = require("crypto");
 const rbac = require("./rbac.js");
 const mfa = require("./mfa.js");
+const vault = require("./mfaVault.js");
 const db = require("./db.js");
 
 const ACCOUNT = "irx:account:";
@@ -160,6 +161,28 @@ async function attach(connection) {
       console.error("[irx] accounts could not be loaded:", err.message);
     }
   }
+  /* The MFA vault is attached to the same connection and the legacy secrets are
+     migrated before any account is served: the marker is written only after
+     every record is encrypted and verified. A failure leaves the vault closed
+     (503 for the acts that need a secret), never a silent plaintext fallback. */
+  try {
+    await vault.attach(pool);
+  } catch (err) {
+    console.error("[irx] the MFA vault could not be attached:", (err && err.message) || err);
+  }
+  try {
+    await vault.migrateRecords(Array.from(accounts.values()), save);
+  } catch (err) {
+    console.error("[irx] MFA secret migration failed:", (err && err.message) || err);
+    vault.fail(err);
+  }
+}
+
+function vaultFailure(err) {
+  const reason = err && err.reason ? String(err.reason) : "unavailable";
+  console.error("[irx] MFA vault refused an operation: " + reason);
+  return { ok: false, status: 503, code: "mfa_key_unavailable",
+    error: "the MFA secret could not be stored securely: the vault key is missing or invalid" };
 }
 
 /* The public face of a record: everything a page may see, and never the salt, the
@@ -290,6 +313,7 @@ async function accept(input) {
   if (problem) return { ok: false, status: 400, error: problem };
 
   let secret = cleanText(body.mfaSecret, 80).toUpperCase();
+  let sealedSecret = "";
   if (rbac.needsSecondFactor(record.role)) {
     if (!secret) {
       const made = mfa.enrol(record.email);
@@ -302,15 +326,23 @@ async function accept(input) {
       return { ok: false, status: 401, step: "mfa", secret: secret,
         error: "the code did not match that secret: check the phone's clock and try again" };
     }
-    record.mfaSecret = secret;
+    sealedSecret = secret;
   } else if (secret) {
     const checked = mfa.verify(secret, body.code, nowMs(), "enrol:" + record.id);
     if (!checked.ok) {
       return { ok: false, status: 401, step: "mfa", secret: secret,
         error: "the code did not match that secret: check the phone's clock and try again" };
     }
-    record.mfaSecret = secret;
+    sealedSecret = secret;
   }
+  if (sealedSecret) {
+    try {
+      sealedSecret = await vault.seal(record.id, sealedSecret);
+    } catch (err) {
+      return vaultFailure(err);
+    }
+  }
+  record.mfaSecret = sealedSecret;
 
   record.salt = crypto.randomBytes(16).toString("hex");
   record.hash = hash(body.password, record.salt);
@@ -349,7 +381,16 @@ async function signin(input) {
     return { ok: false, status: 401, error: "wrong address or password" };
   }
   if (record.mfaSecret) {
-    const checked = await mfa.verifyStored(record.mfaSecret, body.code, nowMs(), "acc:" + record.id);
+    let plainSecret = "";
+    try {
+      plainSecret = await vault.open(record.id, record.mfaSecret);
+    } catch (err) {
+      const reason = err && err.reason ? String(err.reason) : "unavailable";
+      console.error("[irx] MFA secret could not be opened for sign-in: " + reason);
+      return { ok: false, status: 503, mfa: true, code: "mfa_key_unavailable",
+        error: "the MFA secret cannot be read: the vault key is missing or invalid" };
+    }
+    const checked = await mfa.verifyStored(plainSecret, body.code, nowMs(), "acc:" + record.id);
     if (!checked.ok) {
       return { ok: false, status: 401, mfa: true, error: checked.error };
     }
@@ -389,6 +430,16 @@ async function seedOwner() {
     ? String(process.env.OWNER_PASSWORD_HASH).split(":")[1]
     : hash(process.env.OWNER_PASSWORD, saltText);
   const at = nowMs();
+  const envSecret = cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase();
+  let sealedSecret = "";
+  if (envSecret) {
+    try {
+      sealedSecret = await vault.seal("USR-OWNER", envSecret);
+    } catch (err) {
+      return { ok: false, created: false, status: 503, code: "mfa_key_unavailable",
+        error: "the owner's MFA secret could not be encrypted: the vault key is missing or invalid" };
+    }
+  }
   const record = {
     id: "USR-OWNER",
     name: cleanText(process.env.OWNER_NAME || "Behzad Nikmanesh", 80),
@@ -399,7 +450,7 @@ async function seedOwner() {
     createdBy: "install",
     salt: saltText,
     hash: digest,
-    mfaSecret: cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase(),
+    mfaSecret: sealedSecret,
     supplierId: "SUP-ALL",
     invite: null,
     mustChange: false,
@@ -503,7 +554,13 @@ async function confirmEnrol(id, secret, code) {
   if (!record) return { ok: false, error: "unknown account" };
   const checked = mfa.verify(secret, code, nowMs(), "enrol:" + record.id);
   if (!checked.ok) return { ok: false, status: 401, step: "mfa", secret: secret, error: checked.error };
-  record.mfaSecret = cleanText(secret, 80).toUpperCase();
+  let sealed = "";
+  try {
+    sealed = await vault.seal(record.id, cleanText(secret, 80).toUpperCase());
+  } catch (err) {
+    return vaultFailure(err);
+  }
+  record.mfaSecret = sealed;
   await save(record);
   return { ok: true, account: view(record),
     audit: [{ action: "account.mfa", recordTable: "accounts", recordId: record.id,
@@ -658,6 +715,66 @@ function forget() {
   accounts.clear();
   sessions.clear();
   loaded = { accounts: false, sessions: false };
+  vault.forget();
+}
+
+/* ---- the owner-only backup guard ----
+   The backup route asks these before a file is read: the session's account is
+   present, active and an owner; the account has a second factor (its own secret
+   or the owner key-card secret); and the password and a fresh code are checked
+   for this one download. Nothing here returns a secret value. */
+async function backupOwner(id) {
+  const record = await find(id);
+  if (!record) {
+    return { ok: false, status: 403, code: "backup_owner_inactive",
+      error: "the owner account is not present on this server" };
+  }
+  if (!record.active) {
+    return { ok: false, status: 403, code: "backup_owner_inactive",
+      error: "the owner account is not active" };
+  }
+  if (record.role !== "owner") {
+    return { ok: false, status: 403, code: "backup_owner_only",
+      error: "the backup is downloaded only by the owner account" };
+  }
+  return { ok: true, record: record };
+}
+
+function backupMfaConfigured(record) {
+  if (!record) return false;
+  if (record.mfaSecret) return true;
+  return record.id === "USR-OWNER" && mfa.configured();
+}
+
+async function backupReauthAccount(record, password, code) {
+  if (!record || !record.hash || !record.salt ||
+      !same(hash(password, record.salt), record.hash)) {
+    return { ok: false, matched: false };
+  }
+  let plain = undefined;
+  if (record.mfaSecret) {
+    try {
+      plain = await vault.open(record.id, record.mfaSecret);
+    } catch (err) {
+      const reason = err && err.reason ? String(err.reason) : "unavailable";
+      console.error("[irx] MFA secret could not be opened for the backup check: " + reason);
+      return { ok: false, matched: true, status: 503, code: "mfa_key_unavailable",
+        error: "the MFA secret cannot be read: the vault key is missing or invalid" };
+    }
+  } else if (!(record.id === "USR-OWNER" && mfa.configured())) {
+    return { ok: false, matched: true, status: 403, code: "backup_mfa_setup",
+      error: "the owner account has no second factor set" };
+  }
+  const checked = await mfa.verifyStored(plain, code, nowMs(), "backup:" + record.id);
+  if (!checked.ok) {
+    return { ok: false, matched: true, status: 401, code: "backup_reauth_failed",
+      error: "the owner password or the 6-digit code was wrong" };
+  }
+  return { ok: true, matched: true };
+}
+
+async function recoverMfa() {
+  return vault.recoverMemory(Array.from(accounts.values()), save);
 }
 
 module.exports = {
@@ -687,6 +804,10 @@ module.exports = {
   live: live,
   refresh: refresh,
   touch: touch,
+  backupOwner: backupOwner,
+  backupMfaConfigured: backupMfaConfigured,
+  backupReauthAccount: backupReauthAccount,
+  recoverMfa: recoverMfa,
   forget: forget,
   MIN_PASSWORD: MIN_PASSWORD,
   INVITE_HOURS: INVITE_HOURS

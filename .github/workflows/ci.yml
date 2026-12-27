@@ -105,6 +105,16 @@ jobs:
         env:
           IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
         run: node tools/backup-pg-test.js
+      # Decision 01: the MFA vault chain on its own disposable database
+      # (irx_mfa_vault_test, dropped with the run): legacy plaintext -> migration
+      # -> restart -> MFA login -> owner backup -> restore -> login, plus rotation,
+      # missing/invalid key 503, old plaintext backup restore and recovery. The
+      # addresses are the local test database only, never a real one.
+      - name: Decision 01 MFA vault suite (disposable test database)
+        if: ${{ !cancelled() }}
+        env:
+          IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
+        run: node tools/mfa-vault-pg-test.js
       # The whole pilot trade on one PostgreSQL, in one test: the supplier's public
       # file and its answer, the owner's approval, the case with its cheque, the
       # offer with its letter of credit, the deal, the negotiation and its held

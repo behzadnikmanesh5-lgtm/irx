@@ -16,6 +16,9 @@
 const { spawn } = require("child_process");
 const nodePath = require("path");
 
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const PORT = 8098;
 const BASE = "http://127.0.0.1:" + PORT;
 const PASSWORD = "build-offline-check-not-a-real-password";

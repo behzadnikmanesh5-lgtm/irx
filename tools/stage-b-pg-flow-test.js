@@ -23,6 +23,9 @@
 const { spawn } = require("child_process");
 const nodePath = require("path");
 
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
 const OWNER_PASS = "pg-flow-owner-44";
 const PASS = "pg-flow-pass-44";

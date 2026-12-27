@@ -3,6 +3,11 @@
 
 const p1 = require("../shared/p1.js");
 
+/* A synthetic 32-byte MFA vault key for this test run only: it is computed here,
+   not a real secret. Missing or invalid key behaviour is tested by overriding it
+   inside its own check. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const failures = [];
 let passed = 0;
 
@@ -17598,6 +17603,127 @@ queueTest(async function () {
     wlSelAccount.count === 1 && wlSelAccount.watches[0].id === "W-SEL-ZZ",
     JSON.stringify([wlSelAll.count, wlSelAll.watches.length, wlSelCountry.count,
       wlSelAccount.count]).slice(0, 200));
+})();
+
+/* ---- decision 01: the MFA vault — AES-256-GCM envelopes, key checks, marker
+   integrity, idempotent migration, rotation and the plaintext backup guard.
+   In memory only: no database is opened and no secret value is printed. ---- */
+queueTest(async function () {
+  const vault = require("../server/mfaVault.js");
+  const savedKey = process.env.IRX_MFA_KEY;
+  const savedPrev = process.env.IRX_MFA_KEY_PREV;
+  const keyA = Buffer.alloc(32, 9).toString("hex");
+  const keyB = Buffer.alloc(32, 11).toString("base64");
+  async function rejectsVault(fn) {
+    try { await fn(); }
+    catch (err) { return Boolean(err && err.code === "mfa_key_unavailable" && err.status === 503); }
+    return false;
+  }
+  try {
+    process.env.IRX_MFA_KEY = keyA;
+    delete process.env.IRX_MFA_KEY_PREV;
+    vault.forget();
+    await vault.attach(null);
+    const plain = "JBSWY3DPEHPK3PXP";
+    const one = await vault.seal("USR-ONE", plain);
+    const two = await vault.seal("USR-ONE", plain);
+    ok("mfa vault: a secret is sealed as enc:v1 with a fresh IV each time and no plaintext inside",
+      one.indexOf("enc:v1:") === 0 && one.indexOf(plain) === -1 && one !== two &&
+      one.split(":")[2] !== two.split(":")[2] && one.split(":")[1] === two.split(":")[1]);
+    ok("mfa vault: opening returns the original secret",
+      (await vault.open("USR-ONE", one)) === plain);
+    ok("mfa vault: a ciphertext moved to another account is rejected by its AAD",
+      await rejectsVault(function () { return vault.open("USR-TWO", one); }));
+    const parts = one.split(":");
+    const ct = parts[4];
+    parts[4] = ct.slice(0, -1) + (ct.slice(-1) === "A" ? "B" : "A");
+    ok("mfa vault: a tampered ciphertext is rejected",
+      await rejectsVault(function () { return vault.open("USR-ONE", parts.join(":")); }));
+    const tagParts = one.split(":");
+    const tag = tagParts[3];
+    tagParts[3] = tag.slice(0, -1) + (tag.slice(-1) === "A" ? "B" : "A");
+    ok("mfa vault: a tampered tag is rejected",
+      await rejectsVault(function () { return vault.open("USR-ONE", tagParts.join(":")); }));
+    process.env.IRX_MFA_KEY = "";
+    ok("mfa vault: a missing key fails closed with 503 mfa_key_unavailable",
+      await rejectsVault(function () { return vault.open("USR-ONE", one); }));
+    process.env.IRX_MFA_KEY = "not-a-valid-key";
+    ok("mfa vault: an invalid key fails closed with 503 mfa_key_unavailable",
+      await rejectsVault(function () { return vault.open("USR-ONE", one); }));
+    process.env.IRX_MFA_KEY = keyB;
+    process.env.IRX_MFA_KEY_PREV = keyA;
+    ok("mfa vault: rotation opens the DEK with the previous key and rewraps it under the new key",
+      (await vault.open("USR-ONE", one)) === plain);
+    delete process.env.IRX_MFA_KEY_PREV;
+    ok("mfa vault: after rotation the previous key is no longer needed",
+      (await vault.open("USR-ONE", one)) === plain);
+    const cfg = vault.envKeys();
+    const dek = vault._wrapDek(Buffer.alloc(32, 5), cfg.current, "DEK-TEST");
+    const marker = vault._buildMarker(cfg.current, "DEK-TEST", Date.now(), 0);
+    ok("mfa vault: the state marker carries an HKDF-keyed HMAC and a tampered marker is refused",
+      vault._markerOk(marker, cfg.current) === true &&
+      vault.checkVaultRecords(cfg, { dekRecord: dek, markerRecord: marker }).ok === true);
+    const altered = Object.assign({}, marker, { mac: "0".repeat(64) });
+    const alteredCheck = vault.checkVaultRecords(cfg, { dekRecord: dek, markerRecord: altered });
+    ok("mfa vault: a marker whose MAC does not match is detected",
+      alteredCheck.ok === false && alteredCheck.error &&
+      alteredCheck.error.code === "mfa_key_unavailable");
+
+    vault.forget();
+    process.env.IRX_MFA_KEY = "";
+    await vault.attach(null);
+    const rec = { id: "USR-LEGACY", mfaSecret: "GEZDGNBVGY3TQOJQ" };
+    const legacy = await vault.migrateRecords([rec], async function () {});
+    ok("mfa vault: legacy plaintext stays readable without a key, with the legacy state named",
+      legacy.legacy === true && (await vault.open("USR-LEGACY", rec.mfaSecret)) ===
+      "GEZDGNBVGY3TQOJQ" && vault.describe().legacy === true);
+    ok("mfa vault: a new secret cannot be stored in plaintext without a key",
+      await rejectsVault(function () { return vault.seal("USR-NEW", "ABCDEFGHIJKLMNOP"); }));
+    process.env.IRX_MFA_KEY = keyA;
+    await vault.attach(null);
+    const first = await vault.migrateRecords([rec], async function () {});
+    const stored = rec.mfaSecret;
+    const second = await vault.migrateRecords([rec], async function () {});
+    ok("mfa vault: migration encrypts, verifies and is idempotent, and writes the marker",
+      first.migrated === 1 && stored.indexOf("enc:v1:") === 0 && second.migrated === 0 &&
+      (await vault.open("USR-LEGACY", stored)) === "GEZDGNBVGY3TQOJQ" &&
+      vault.describe().hasMarker === true);
+    ok("mfa vault: a plaintext secret found after the marker is refused",
+      await rejectsVault(function () { return vault.open("USR-LEGACY", "GEZDGNBVGY3TQOJQ"); }));
+    const scan = vault.scan({ rows: [{ doc: { tables: { meta: [{ key: "irx:account:X",
+      value: JSON.stringify({ id: "X", mfaSecret: "PLAINSECRET" }) }] } } }] });
+    ok("mfa vault: the scanner finds a plaintext secret in nested JSON documents",
+      scan.plaintext.length === 1);
+    let blocked = null;
+    try {
+      vault.assertNoPlaintextInDump({ meta: [{ key: "irx:account:X",
+        value: JSON.stringify({ id: "X", mfaSecret: "PLAINSECRET" }) }] });
+    } catch (err) { blocked = err; }
+    ok("mfa vault: a backup holding a plaintext secret is refused with backup_plaintext",
+      Boolean(blocked) && blocked.code === "backup_plaintext" && blocked.status === 409);
+    const oldKey = process.env.IRX_MFA_KEY;
+    process.env.IRX_MFA_KEY = "";
+    const noKeyRestore = vault.checkRestoreDocument({ meta: [{ key: "irx:account:X",
+      value: JSON.stringify({ id: "X", mfaSecret: "PLAINSECRET" }) }] });
+    process.env.IRX_MFA_KEY = oldKey;
+    const withKeyRestore = vault.checkRestoreDocument({ meta: [{ key: "irx:account:X",
+      value: JSON.stringify({ id: "X", mfaSecret: "PLAINSECRET" }) }] });
+    ok("mfa vault: restoring a plaintext backup is refused without a key and accepted for migration with one",
+      noKeyRestore.ok === false && noKeyRestore.code === "mfa_key_unavailable" &&
+      withKeyRestore.ok === true && withKeyRestore.repair === true &&
+      withKeyRestore.plaintext === 1);
+    ok("mfa vault: describe carries no secret value",
+      JSON.stringify(vault.describe()).indexOf("GEZDG") === -1 &&
+      JSON.stringify(vault.describe()).indexOf("JBSW") === -1);
+  } catch (err) {
+    ok("mfa vault tests failed (" + (err && err.message) + ")", false);
+  } finally {
+    vault.forget();
+    if (savedKey === undefined) delete process.env.IRX_MFA_KEY;
+    else process.env.IRX_MFA_KEY = savedKey;
+    if (savedPrev === undefined) delete process.env.IRX_MFA_KEY_PREV;
+    else process.env.IRX_MFA_KEY_PREV = savedPrev;
+  }
 })();
 
 /* The verdict is taken when the event loop is empty, not while this file is still

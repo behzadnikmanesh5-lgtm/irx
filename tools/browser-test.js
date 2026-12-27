@@ -15,6 +15,9 @@ const fs = require("fs");
 const os = require("os");
 const nodePath = require("path");
 
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+
 const OWNER_PASS = "browser-owner-pass-9";
 const PASS = "browser-account-pass-9";
 const PORT = 8120;
@@ -5940,6 +5943,32 @@ async function layoutScenario(page, viewport) {
     hubShape.bodyW <= hubShape.inner + 1, JSON.stringify(hubShape));
   /* The English sweep: every command view opens with its label and fits. */
   await sweepCommandViews(page, label, "in English");
+  /* Decision 01: the backup download on the database view asks for the owner
+     password and a fresh 6-digit code, in English, with no overflow; an empty
+     click explains both fields in the page's own words. */
+  await page.ev("location.hash = '#/database'");
+  const backupFieldsEn = await page.waitFor("document.getElementById('backupPass') !== null && " +
+    "document.getElementById('backupCode') !== null && " +
+    "document.querySelector('[data-backup]') !== null", 6000);
+  const backupShapeEn = await page.ev("(function(){var p=document.getElementById('backupPass');" +
+    "var c=document.getElementById('backupCode');var f=p?p.closest('.field'):null;" +
+    "var s=f?f.querySelector('span'):null;" +
+    "return {pass:Boolean(p),code:Boolean(c),button:Boolean(document.querySelector('[data-backup]'))," +
+    "label:String((s&&s.textContent)||'').trim()," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the backup download asks for the owner password and a fresh code in English with no overflow",
+    backupFieldsEn && backupShapeEn && backupShapeEn.pass === true &&
+    backupShapeEn.code === true && backupShapeEn.button === true &&
+    backupShapeEn.label.indexOf("Owner password") >= 0 &&
+    backupShapeEn.width <= backupShapeEn.inner + 1 &&
+    backupShapeEn.bodyW <= backupShapeEn.inner + 1, JSON.stringify(backupShapeEn));
+  await page.click("[data-backup]");
+  const backupToastEn = await page.waitFor("document.getElementById('toast') && " +
+    "document.getElementById('toast').classList.contains('open') && " +
+    "String(document.getElementById('toastText').textContent||'').indexOf('Enter the owner password') >= 0", 6000);
+  ok(label + ": the backup button explains the missing password and code in English",
+    backupToastEn === true);
   /* The form that adds a buyer opens on the page, in English: its title and
      its fields carry their names and the open sheet fits the screen. */
   await page.ev("location.hash = '#/buyers'");
@@ -5985,6 +6014,30 @@ async function layoutScenario(page, viewport) {
     hubFaShape.desks === 5 && hubFaShape.width <= hubFaShape.inner + 1 &&
     hubFaShape.bodyW <= hubFaShape.inner + 1, JSON.stringify(hubFaShape));
   await sweepCommandViews(page, label, "in Persian");
+  /* Decision 01 in Persian: the same two fields carry Persian labels, the page
+     stays RTL without overflow, and the empty click shows the Persian message. */
+  await page.ev("location.hash = '#/database'");
+  const backupFieldsFa = await page.waitFor("document.getElementById('backupPass') !== null && " +
+    "document.getElementById('backupCode') !== null && " +
+    "document.querySelector('[data-backup]') !== null", 6000);
+  const backupShapeFa = await page.ev("(function(){var p=document.getElementById('backupPass');" +
+    "var f=p?p.closest('.field'):null;var s=f?f.querySelector('span'):null;" +
+    "return {pass:Boolean(p),code:Boolean(document.getElementById('backupCode'))," +
+    "label:String((s&&s.textContent)||'').trim(),dir:document.documentElement.dir," +
+    "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+    "inner:window.innerWidth};})()");
+  ok(label + ": the backup download asks for the owner password and code in Persian, RTL and with no overflow",
+    backupFieldsFa && backupShapeFa && backupShapeFa.pass === true &&
+    backupShapeFa.code === true && backupShapeFa.label.indexOf("رمز مدیر") >= 0 &&
+    backupShapeFa.dir === "rtl" &&
+    backupShapeFa.width <= backupShapeFa.inner + 1 &&
+    backupShapeFa.bodyW <= backupShapeFa.inner + 1, JSON.stringify(backupShapeFa));
+  await page.click("[data-backup]");
+  const backupToastFa = await page.waitFor("document.getElementById('toast') && " +
+    "document.getElementById('toast').classList.contains('open') && " +
+    "String(document.getElementById('toastText').textContent||'').indexOf('کد ۶ رقمی تازه') >= 0", 6000);
+  ok(label + ": the backup button explains the missing password and code in Persian",
+    backupToastFa === true);
   /* The same form in Persian after the language switch: it still opens with
      its Persian title and named fields, and the page never scrolls sideways. */
   await page.ev("location.hash = '#/buyers'");

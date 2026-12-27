@@ -354,6 +354,14 @@ function roleOf(req, writeKey, readKeyValue) {
   return "";
 }
 
+/* The owner's key-card password checked on its own, without opening a session:
+   the backup route asks for it again before each download. Never returns the
+   password or the hash, only whether it matches. */
+function ownerPasswordMatches(password) {
+  if (!enabled()) return false;
+  return same(hashOf(password, salt), digest);
+}
+
 /* A second factor is required for the acts that cannot be undone: a full backup,
    a restore, the database string, the seed reset. A session signed in without a
    code — which can only be an older session, since the sign-in refuses without one
@@ -389,6 +397,7 @@ module.exports = {
   readKey: readKey,
   roleOf: roleOf,
   strong: strong,
+  ownerPasswordMatches: ownerPasswordMatches,
   hashOf: hashOf,
   mfa: function () { return mfa.configured(); },
   hours: function () { return HOURS; },

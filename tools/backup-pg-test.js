@@ -21,6 +21,8 @@
    it, writes only into those two, and never opens DATABASE_URL. No live
    database, no secret, no production host; it needs no channel and no server. */
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
+/* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
+if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
 const failures = [];
 let passed = 0;
 

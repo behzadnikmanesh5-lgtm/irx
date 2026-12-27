@@ -11,6 +11,8 @@ const translate = require("./translate.js");
 const assistant = require("./assistant.js");
 const risk = require("./risk.js");
 const auth = require("./auth.js");
+const accounts = require("./accounts.js");
+const mfa = require("./mfa.js");
 const scope = require("./scope.js");
 const rbac = require("./rbac.js");
 const requestEngine = require("./request.js");
@@ -673,7 +675,7 @@ async function handler(req, res) {
   /* A signed cookie whose session this process has not loaded yet (a restart, a
      second instance) is looked up once, so the owner is not signed out by a Run. */
   const cookieSid = auth.sidOf(req);
-  if (cookieSid) await require("./accounts.js").refresh(cookieSid);
+  if (cookieSid) await accounts.refresh(cookieSid);
 
   /* ---- a read-only diagnosis of the network: does this container resolve
      names at all, and does the database's host resolve? No secret is shown:
@@ -935,7 +937,7 @@ async function handler(req, res) {
       if (!checked.ok) {
         auth.note("account sign-in refused", address);
         sendJSON(res, checked.status || 401, { ok: false, mfa: Boolean(checked.mfa),
-          error: checked.error });
+          code: checked.code || undefined, error: checked.error });
         return;
       }
       res.setHeader("set-cookie", [accountCookie(req, checked),
@@ -5419,18 +5421,77 @@ async function handler(req, res) {
       }
       return;
     }
-    if (!owner) {
-      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+    if (!auth.enabled()) {
+      sendJSON(res, 403, { ok: false, code: "backup_owner_only",
+        error: "the backup is downloaded only by a signed-in owner account; owner sign-in is not configured" });
       return;
     }
-    if (refuses(req, res, "backup:read")) return;
-    if (needsCode(req, res)) return;
+    /* The full backup is the owner's alone. A read key, a write key, an open
+       server and every other role are refused; the session must point at an
+       active owner account. */
+    const who = auth.session(req);
+    if (!who) {
+      sendJSON(res, 401, { ok: false, code: "backup_login_required",
+        error: "sign in as the owner first" });
+      return;
+    }
+    if (who.role !== "owner" || !who.accountId) {
+      sendJSON(res, 403, { ok: false, code: "backup_owner_only",
+        error: "the backup is downloaded only by the owner account" });
+      return;
+    }
+    const actor = await accounts.backupOwner(who.accountId);
+    if (!actor.ok) {
+      sendJSON(res, actor.status || 403, { ok: false, code: actor.code, error: actor.error });
+      return;
+    }
+    if (!accounts.backupMfaConfigured(actor.record)) {
+      sendJSON(res, 403, { ok: false, code: "backup_mfa_setup",
+        error: "owner two-step sign-in must be set up before a backup can be downloaded" });
+      return;
+    }
+    /* Fresh re-entry for every download: a 30-day session alone is not enough.
+       The password and the 6-digit code travel in headers, never in the URL. */
+    const reauthPass = String(req.headers["x-irx-reauth-password"] || "");
+    const reauthCode = String(req.headers["x-irx-reauth-code"] || "").trim();
+    if (!reauthPass || !reauthCode) {
+      sendJSON(res, 401, { ok: false, code: "backup_reauth_required",
+        error: "enter the owner password and a fresh 6-digit code to download the backup" });
+      return;
+    }
+    let verified = { ok: false };
+    try {
+      verified = await accounts.backupReauthAccount(actor.record, reauthPass, reauthCode);
+    } catch (err) {
+      console.error("[irx] backup re-verification failed:", (err && err.message) || err);
+      sendJSON(res, 503, { ok: false, code: "mfa_key_unavailable",
+        error: "the MFA vault key is missing or invalid" });
+      return;
+    }
+    if (!verified.ok && verified.status === 503) {
+      sendJSON(res, 503, { ok: false, code: verified.code || "mfa_key_unavailable",
+        error: verified.error });
+      return;
+    }
+    if (!verified.ok && actor.record.id === "USR-OWNER" &&
+        auth.ownerPasswordMatches(reauthPass) && mfa.configured()) {
+      const envCheck = await mfa.verifyStored(undefined, reauthCode, Date.now(),
+        "backup:" + actor.record.id);
+      if (envCheck.ok) verified = { ok: true };
+    }
+    if (!verified.ok) {
+      auth.note("backup re-verification refused", clientAddress(req));
+      sendJSON(res, 401, { ok: false, code: "backup_reauth_failed",
+        error: "the owner password or the 6-digit code was wrong" });
+      return;
+    }
     /* Closed by default: a backup is signed with a key that lives in the key
        cards and not in the file, and without that key no file is handed out,
        because a file nobody can prove is a file nobody should restore. */
     if (!backup.signing()) {
       sendJSON(res, 409, {
         ok: false,
+        code: "backup_signing_key",
         error: "BACKUP_SIGNING_KEY is not set (or is shorter than " + backup.MIN_KEY +
           " characters): a backup without a signature cannot be proven, so none is made"
       });
@@ -5449,6 +5510,15 @@ async function handler(req, res) {
       });
       res.end(text);
     } catch (err) {
+      if (err && err.code === "backup_plaintext") {
+        sendJSON(res, 409, { ok: false, code: "backup_plaintext", error: err.message });
+        return;
+      }
+      if (err && (err.vault || err.code === "mfa_key_unavailable")) {
+        sendJSON(res, 503, { ok: false, code: "mfa_key_unavailable",
+          error: String((err && err.message) || "the MFA vault key is missing or invalid") });
+        return;
+      }
       console.error("[irx] backup failed:", err.message);
       sendJSON(res, 500, { ok: false, error: "backup failed" });
     }

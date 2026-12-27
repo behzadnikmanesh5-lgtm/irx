@@ -12,6 +12,7 @@ const crypto = require("crypto");
 const { Pool } = require("pg");
 const db = require("./db.js");
 const store = require("./store.js");
+const vault = require("./mfaVault.js");
 
 const SCHEMA_VERSION = 1;
 const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks",
@@ -343,7 +344,7 @@ async function existing(pool) {
    backed up; but any other failure (a dropped connection, a permission, a
    broken table) stops the whole backup with its own error, because a backup
    that quietly leaves a table out is worse than no backup: it looks whole. */
-async function dump(pool) {
+async function dump(pool, options) {
   if (!pool) throw new Error("no database connection");
   /* Closed by default: a backup that cannot be signed is not handed out, because
      a file nobody can prove is a file nobody should restore. The owner reads the
@@ -353,7 +354,7 @@ async function dump(pool) {
       " characters): a backup without a signature cannot be proven, so none is made");
   }
   const list = tablesFor(await existing(pool));
-  const tables = {};
+  const tables = { };
   for (const table of list) {
     try {
       const result = await pool.query("select * from " + table);
@@ -368,6 +369,12 @@ async function dump(pool) {
       const why = String((err && err.message) || "unreadable");
       throw new Error("the backup stopped: table " + table + " could not be read (" + why.slice(0, 120) + ")");
     }
+  }
+  /* A new backup never carries a plaintext MFA secret: if one remains in the
+     stored rows (including an old snapshot in the backups table), the file is
+     refused with its own code instead of handed out with a secret inside. */
+  if (!(options && options.skipPlaintextCheck)) {
+    vault.assertNoPlaintextInDump(tables);
   }
   const body = JSON.stringify(tables);
   const digest = checksum(body);
@@ -447,8 +454,16 @@ function validate(doc) {
 async function restore(pool, doc, by) {
   const check = validate(doc);
   if (!check.ok) return { ok: false, error: check.why };
+  /* The MFA pre-check runs before any write: a backup that holds MFA secrets
+     is refused when the vault key is missing or does not match its records, and
+     a plaintext secret is accepted only with a valid key so it can be migrated
+     right after the restore commits. */
+  const mfaCheck = vault.checkRestoreDocument(doc.tables);
+  if (!mfaCheck.ok) {
+    return { ok: false, code: mfaCheck.code, error: mfaCheck.error };
+  }
 
-  const before = await dump(pool);
+  const before = await dump(pool, { skipPlaintextCheck: true });
   const snapshotId = "B-" + Date.now();
   /* The tables this database has, so a table the migration has not added yet is
      not written to, and one it has added is restored with the rest. */
@@ -484,6 +499,29 @@ async function restore(pool, doc, by) {
     client.release();
   }
 
+  /* After the commit the restored rows are migrated on the target pool: a
+     legacy plaintext secret is encrypted and verified, and the marker records
+     it. If that fails the restored data is there but the MFA state is not
+     complete, and the answer says so instead of calling it finished. */
+  let mfa = null;
+  try {
+    mfa = await vault.migratePool(pool, { repair: Boolean(mfaCheck.repair) });
+  } catch (err) {
+    console.error("[irx] restored, but the MFA migration failed:",
+      (err && err.message) || err);
+    return {
+      ok: false,
+      committed: true,
+      code: (err && err.code) || "mfa_key_unavailable",
+      error: "restore was committed, but the MFA migration failed: " +
+        String((err && err.message) || err).slice(0, 160),
+      target: "dev",
+      by: by || "",
+      snapshot: snapshotId,
+      at: new Date().toISOString()
+    };
+  }
+
   return {
     ok: true,
     target: "dev",
@@ -492,7 +530,8 @@ async function restore(pool, doc, by) {
     at: new Date().toISOString(),
     checked: check.ok,
     before: before.counts,
-    after: await counts(pool)
+    after: await counts(pool),
+    mfa: mfa
   };
 }
 

@@ -5852,6 +5852,13 @@
       "<section class='panel'><div class='head'><h2>" + esc(t("health")) + "</h2>" +
       "<span class='tag' id='healthState'>—</span></div>" +
       "<p class='mut'>" + esc(t("backupNote")) + "</p>" +
+      "<label class='field' style='margin-top:10px'><span>" +
+      esc(pick({ fa: "رمز مدیر برای همین دانلود پشتیبان", en: "Owner password for this backup download" })) +
+      "</span><input id='backupPass' type='password' autocomplete='current-password' dir='ltr' /></label>" +
+      "<label class='field' style='margin-top:10px'><span>" +
+      esc(pick({ fa: "کد ۶ رقمی برنامهٔ احراز هویت برای همین دانلود", en: "6-digit authenticator code for this download" })) +
+      "</span><input id='backupCode' inputmode='numeric' autocomplete='one-time-code' dir='ltr' maxlength='6' " +
+      "placeholder='123456' /></label>" +
       "<div class='chips'><button class='btn' data-backup='1'>" + esc(t("backup")) + "</button>" +
       "<button class='btn' type='button' data-signcheck='1'>" +
       esc(pick({ fa: "وضعیت امضای پشتیبان", en: "Backup signing" })) + "</button>" +
@@ -10351,21 +10358,55 @@
     }
     if (target.hasAttribute("data-backup")) {
       /* The real backup: every table, read from the live database by the
-         server, downloaded over the owner's own session. The browser copy is
+         server, downloaded over the owner's own session after the password and
+         a fresh 6-digit code are entered for this download. The browser copy is
          kept as it is, for the page alone. */
+      var backupPassEl = document.getElementById("backupPass");
+      var backupCodeEl = document.getElementById("backupCode");
+      var backupPass = backupPassEl ? backupPassEl.value : "";
+      var backupCode = backupCodeEl ? String(backupCodeEl.value || "").trim() : "";
+      if (!backupPass || !backupCode) {
+        toast(pick({
+          fa: "برای دانلود پشتیبان، رمز مدیر و کد ۶ رقمی تازه را وارد کنید",
+          en: "Enter the owner password and a fresh 6-digit code to download the backup"
+        }));
+        return;
+      }
+      function backupErrorText(errCode, fallback) {
+        var map = {
+          backup_login_required: { fa: "برای پشتیبان، ابتدا با حساب مدیر وارد شوید", en: "sign in as the owner first" },
+          backup_owner_only: { fa: "دانلود پشتیبان فقط برای حساب مدیر فعال است", en: "the backup is only for the active owner account" },
+          backup_owner_inactive: { fa: "حساب مدیر فعال نیست؛ ابتدا آن را فعال کنید", en: "the owner account is not active" },
+          backup_mfa_setup: { fa: "برای دانلود پشتیبان باید ورود دو مرحله‌ای مدیر تنظیم شده باشد", en: "owner two-step sign-in must be set up before a backup can be downloaded" },
+          backup_reauth_required: { fa: "رمز مدیر و کد ۶ رقمی تازه را وارد کنید", en: "enter the owner password and a fresh 6-digit code" },
+          backup_reauth_failed: { fa: "رمز مدیر یا کد ۶ رقمی درست نبود", en: "the owner password or the 6-digit code was wrong" },
+          mfa_key_unavailable: { fa: "کلید رمزنگاری اسرار ورود دو مرحله‌ای در دسترس یا معتبر نیست", en: "the MFA vault key is missing or invalid" },
+          backup_signing_key: { fa: "کلید امضای پشتیبان (BACKUP_SIGNING_KEY) تنظیم نشده است", en: "BACKUP_SIGNING_KEY is not set" },
+          backup_plaintext: { fa: "راز ورود دو مرحله‌ای به‌صورت متن ساده در داده‌ها مانده است؛ تا رفع آن پشتیبان دانلود نمی‌شود", en: "a plaintext MFA secret remains in the data; the backup is refused until it is fixed" }
+        };
+        if (errCode && map[errCode]) return pick(map[errCode]);
+        return fallback || pick({ fa: "پشتیبان ساخته نشد", en: "the backup was not made" });
+      }
       /* The owner's session comes from this page, so the request carries the
          page's own change header; without it the server refuses it as another
          site's, which is not the same as being signed out. */
-      fetch("/api/backup", { headers: { "Accept": "application/json", "x-irx-csrf": "1" } })
+      fetch("/api/backup", { headers: {
+        "Accept": "application/json",
+        "x-irx-csrf": "1",
+        "x-irx-reauth-password": backupPass,
+        "x-irx-reauth-code": backupCode
+      } })
         .then(function (res) {
-          if (res.status === 401) throw new Error(pick({ fa: "برای پشتیبان، وارد شوید", en: "sign in to download the backup" }));
+          if (!res.ok) return res.json().then(function (data) {
+            var errCode = (data && data.code) || "";
+            throw new Error(backupErrorText(errCode, data && data.error));
+          }, function () {
+            throw new Error(backupErrorText("", pick({
+              fa: "پشتیبان ساخته نشد", en: "the backup was not made" })));
+          });
           /* A refusal is an answer, not a file: the reason is read and shown,
              so a 409 (no signing key) never lands on the phone as a backup of
              a few words. */
-          if (!res.ok) return res.json().then(function (data) {
-            throw new Error((data && data.error) ||
-              pick({ fa: "پشتیبان ساخته نشد", en: "the backup was not made" }));
-          });
           return res.text();
         })
         .then(function (text) {
