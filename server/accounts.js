@@ -36,6 +36,8 @@ const db = require("./db.js");
 
 const ACCOUNT = "irx:account:";
 const SESSION = "irx:session:";
+const OWNER_ID = "USR-OWNER";
+const META_OWNER_INIT = "irx:owner:initialized";
 const INVITE_HOURS = 72;
 const MIN_PASSWORD = 12;
 const LOCK_TRIES = 10;
@@ -50,9 +52,77 @@ let pool = null;
 const accounts = new Map();
 const sessions = new Map();
 let loaded = { accounts: false, sessions: false };
+let ownerInitMemory = false;
 
 function mode() {
   return pool ? "postgres" : "memory";
+}
+
+function ownerRecordSync() {
+  return accounts.get(OWNER_ID) || null;
+}
+
+function ownerPresentSync() {
+  return Boolean(ownerRecordSync());
+}
+
+function ownerMfaConfiguredSync() {
+  const record = ownerRecordSync();
+  return Boolean(record && record.mfaSecret);
+}
+
+function accountSync(id) {
+  return accounts.get(String(id || "")) || null;
+}
+
+function anyAccountSync() {
+  return accounts.size > 0;
+}
+
+async function ownerInitialized() {
+  if (!pool) return ownerInitMemory;
+  try {
+    const rows = await db.readMeta(pool, META_OWNER_INIT);
+    const found = rows.filter(function (row) { return row.key === META_OWNER_INIT; })[0];
+    return Boolean(found && String(found.value) === "1");
+  } catch (err) {
+    return false;
+  }
+}
+
+async function markOwnerInitialized() {
+  ownerInitMemory = true;
+  if (!pool) return;
+  try { await db.writeMeta(pool, META_OWNER_INIT, "1"); }
+  catch (err) { console.error("[irx] owner bootstrap marker was not saved:", err.message); }
+}
+
+function bumpCredential(record) {
+  record.credVersion = Number(record.credVersion || 0) + 1;
+}
+
+/* The one answer about the primary owner account, read from the record itself. */
+function ownerAuthoritySync() {
+  const record = ownerRecordSync();
+  if (!record) {
+    return { ok: false, code: "owner_missing",
+      error: "the owner account is not present on this server" };
+  }
+  if (record.invite) {
+    return { ok: false, code: "owner_pending", error: "the owner account is not active yet" };
+  }
+  if (!record.active) {
+    return { ok: false, code: "owner_inactive", error: "the owner account is suspended" };
+  }
+  if (record.role !== "owner") {
+    return { ok: false, code: "owner_role_changed",
+      error: "the owner account no longer holds the owner role" };
+  }
+  if (!record.salt || !record.hash) {
+    return { ok: false, code: "owner_no_password",
+      error: "the owner account has no password; run the controlled recovery command" };
+  }
+  return { ok: true, record: record };
 }
 
 function nowMs() {
@@ -279,7 +349,8 @@ async function create(input, by) {
     mustChange: false,
     lastAt: 0,
     tries: 0,
-    lockedUntil: 0
+    lockedUntil: 0,
+    credVersion: 0
   };
   await save(record);
   return { ok: true, account: view(record), token: token,
@@ -357,28 +428,22 @@ async function accept(input) {
       note: "the invitation was accepted and a password was set" }] };
 }
 
-/* A sign-in with an address: the password, then the account's own code when it has
-   one. Ten wrong passwords lock the account for fifteen minutes whatever address they
-   come from, so a botnet gains nothing by changing address. */
-async function signin(input) {
-  const body = input && typeof input === "object" ? input : {};
-  const record = await byEmail(body.email);
-  if (!record) return { ok: false, status: 401, error: "wrong address or password" };
-  if (!record.active) {
-    return { ok: false, status: 403,
-      error: record.invite ? "this invitation has not been accepted yet" : "this account is suspended" };
-  }
+/* The password, then the account's own code when it has one. Ten wrong passwords
+   lock the account for fifteen minutes whatever address they come from. The env
+   OWNER_MFA_SECRET is not consulted here; the record's own secret is the factor. */
+async function verifyOrRefuse(record, body, wrongMessage) {
   if (Number(record.lockedUntil || 0) > nowMs()) {
-    return { ok: false, status: 429, error: "this account is locked for a few minutes after too many attempts" };
+    return { ok: false, status: 429,
+      error: "this account is locked for a few minutes after too many attempts" };
   }
-  if (!record.hash || !same(hash(body.password, record.salt), record.hash)) {
+  if (!record.hash || !record.salt || !same(hash(body.password, record.salt), record.hash)) {
     record.tries = Number(record.tries || 0) + 1;
     if (record.tries >= LOCK_TRIES) {
       record.lockedUntil = nowMs() + LOCK_MINUTES * 60 * 1000;
       record.tries = 0;
     }
     await save(record);
-    return { ok: false, status: 401, error: "wrong address or password" };
+    return { ok: false, status: 401, error: wrongMessage || "wrong address or password" };
   }
   if (record.mfaSecret) {
     let plainSecret = "";
@@ -390,39 +455,80 @@ async function signin(input) {
       return { ok: false, status: 503, mfa: true, code: "mfa_key_unavailable",
         error: "the MFA secret cannot be read: the vault key is missing or invalid" };
     }
-    const checked = await mfa.verifyStored(plainSecret, body.code, nowMs(), "acc:" + record.id);
+    const scope = record.id === OWNER_ID ? "owner" : "acc:" + record.id;
+    const checked = await mfa.verifyStored(plainSecret, body.code, nowMs(), scope);
     if (!checked.ok) {
       return { ok: false, status: 401, mfa: true, error: checked.error };
     }
-  } else if (rbac.needsSecondFactor(record.role) && mfa.configured()) {
-    /* Only reachable for an account made before the rule, or one whose secret was
-       removed by hand: it is not allowed to sign in without its second factor.
-       On an install with no second factor set at all (OWNER_MFA_SECRET unset) the
-       owner's own sign-in already takes one password, and the owner's account
-       seeded from the key cards was made without a secret: requiring one here
-       would lock the owner out of every account-based page. */
-    return { ok: false, status: 403, mfa: true,
-      error: "this role needs a second factor and the account has none: ask the owner to re-enrol it" };
   }
   record.tries = 0;
   record.lockedUntil = 0;
   record.lastAt = nowMs();
   await save(record);
-  return { ok: true, account: record };
+  return { ok: true, account: record, mfa: Boolean(record.mfaSecret) };
 }
 
-/* The last owner cannot be removed and the seeded owner is not invited twice: seeding
-   reads the owner's two secrets from the key cards, hashes the password, and writes one
-   account record. It runs at start-up, writes only the one record, and changes nothing
-   else; a database and an install that already has the owner keeps its own. */
+async function signin(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const record = await byEmail(body.email);
+  if (!record) return { ok: false, status: 401, error: "wrong address or password" };
+  if (!record.active) {
+    return { ok: false, status: 403,
+      error: record.invite ? "this invitation has not been accepted yet" : "this account is suspended" };
+  }
+  return verifyOrRefuse(record, body, "wrong address or password");
+}
+
+/* The owner's own sign-in, always against the active USR-OWNER account. */
+async function signinOwner(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const record = await find(OWNER_ID);
+  if (!record) {
+    return { ok: false, status: 403, code: "owner_missing",
+      error: "the owner account is not present; run the controlled recovery command" };
+  }
+  if (record.invite) {
+    return { ok: false, status: 403, code: "owner_pending",
+      error: "the owner account is not active yet; run the controlled recovery command" };
+  }
+  if (!record.active) {
+    return { ok: false, status: 403, code: "owner_inactive",
+      error: "the owner account is suspended" };
+  }
+  if (record.role !== "owner") {
+    return { ok: false, status: 403, code: "owner_role_changed",
+      error: "the owner account no longer holds the owner role" };
+  }
+  return verifyOrRefuse(record, body, "wrong password");
+}
+
+/* Once, at first start-up: reads the key-card owner credentials, hashes the
+   password and writes the one USR-OWNER record. It never overwrites a record that
+   exists and never re-creates one after the install has been initialised; that
+   second case is the controlled recovery command's job. The env MFA secret is
+   used at most at this first creation; moving it into an existing account later is
+   the explicit one-time transfer command. */
 async function seedOwner() {
+  await load("sessions");
+  const existing = accounts.get(OWNER_ID) || null;
+  if (existing) {
+    await markOwnerInitialized();
+    return { ok: true, created: false, account: view(existing) };
+  }
+  if (await ownerInitialized()) {
+    return { ok: false, created: false,
+      error: "the owner account is missing; run the controlled recovery command" };
+  }
   if (String(process.env.OWNER_PASSWORD || "").length === 0 &&
       String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") < 1) {
     return { ok: false, created: false, error: "no owner password is set" };
   }
   const email = normalEmail(process.env.OWNER_EMAIL || "owner@irx.trade");
-  const found = await byEmail(email);
-  if (found) return { ok: true, created: false, account: view(found) };
+  const duplicate = await byEmail(email);
+  if (duplicate && duplicate.id !== OWNER_ID) {
+    return { ok: false, created: false,
+      error: "the owner email belongs to another account: " + duplicate.id };
+  }
   const saltText = String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0
     ? String(process.env.OWNER_PASSWORD_HASH).split(":")[0]
     : crypto.randomBytes(16).toString("hex");
@@ -434,14 +540,18 @@ async function seedOwner() {
   let sealedSecret = "";
   if (envSecret) {
     try {
-      sealedSecret = await vault.seal("USR-OWNER", envSecret);
+      sealedSecret = await vault.seal(OWNER_ID, envSecret);
     } catch (err) {
-      return { ok: false, created: false, status: 503, code: "mfa_key_unavailable",
-        error: "the owner's MFA secret could not be encrypted: the vault key is missing or invalid" };
+      /* The first bootstrap still creates the account; without a valid vault key the
+         env MFA secret cannot be stored encrypted, so the account starts without
+         one and the one-time transfer command can set it later. */
+      console.warn("[irx] owner seeded without MFA: " +
+        ((err && (err.reason || err.code)) || "the vault key is missing or invalid"));
+      sealedSecret = "";
     }
   }
   const record = {
-    id: "USR-OWNER",
+    id: OWNER_ID,
     name: cleanText(process.env.OWNER_NAME || "Behzad Nikmanesh", 80),
     email: email,
     role: "owner",
@@ -456,9 +566,11 @@ async function seedOwner() {
     mustChange: false,
     lastAt: 0,
     tries: 0,
-    lockedUntil: 0
+    lockedUntil: 0,
+    credVersion: 0
   };
   await save(record);
+  await markOwnerInitialized();
   return { ok: true, created: true, account: view(record) };
 }
 
@@ -468,15 +580,25 @@ async function setRole(id, role, by) {
   if (rbac.NAMES.indexOf(String(role || "")) === -1) {
     return { ok: false, error: "the role must be one of: " + rbac.NAMES.join(", ") };
   }
+  if (record.id === OWNER_ID && String(role) !== "owner") {
+    return { ok: false, error: "the primary owner account keeps the owner role" };
+  }
   if (record.role === role) return { ok: true, account: view(record) };
+  if (record.role === "owner" && role !== "owner") {
+    const owners = Array.from(accounts.values()).filter(function (one) {
+      return one.role === "owner" && one.active && one.id !== record.id;
+    });
+    if (!owners.length) return { ok: false, error: "the last active owner cannot lose the owner role" };
+  }
   if (rbac.needsSecondFactor(role) && !record.mfaSecret) {
     return { ok: false, error: "that role needs a second factor: enrol one before giving it" };
   }
   const before = record.role;
   record.role = role;
+  bumpCredential(record);
   await save(record);
-  await revokeAll(record.id);
-  return { ok: true, account: view(record),
+  const ended = await revokeAll(record.id);
+  return { ok: true, account: view(record), sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
     audit: [{ action: "account.role", recordTable: "accounts", recordId: record.id,
       before: { role: before }, after: { role: role }, note: "by " + (cleanText(by, 80) || "owner") }] };
 }
@@ -486,15 +608,17 @@ async function setActive(id, active, by) {
   if (!record) return { ok: false, error: "unknown account" };
   if (!record.invite && record.role === "owner" && !active) {
     /* The last owner cannot be switched off: an install with no owner can only be
-       reopened by changing a key card, which is not something a page should cause. */
+       reopened by its recovery command, which is not something a page should cause. */
     const owners = Array.from(accounts.values()).filter(function (one) {
       return one.role === "owner" && one.active && one.id !== record.id;
     });
     if (!owners.length) return { ok: false, error: "the last active owner cannot be suspended" };
   }
+  const changed = Boolean(record.active) !== Boolean(active);
   record.active = Boolean(active);
+  if (changed) bumpCredential(record);
   await save(record);
-  if (!record.active) await revokeAll(record.id);
+  if (changed) await revokeAll(record.id);
   return { ok: true, account: view(record),
     audit: [{ action: active ? "account.activate" : "account.suspend",
       recordTable: "accounts", recordId: record.id, after: { active: Boolean(active) },
@@ -504,6 +628,9 @@ async function setActive(id, active, by) {
 async function remove(id, by) {
   const record = await find(id);
   if (!record) return { ok: false, error: "unknown account" };
+  if (record.id === OWNER_ID) {
+    return { ok: false, error: "the primary owner account cannot be removed; suspend it or use the recovery command" };
+  }
   if (record.role === "owner") {
     const owners = Array.from(accounts.values()).filter(function (one) {
       return one.role === "owner" && one.active && one.id !== record.id;
@@ -530,6 +657,7 @@ async function changePassword(id, current, next) {
   record.salt = crypto.randomBytes(16).toString("hex");
   record.hash = hash(next, record.salt);
   record.mustChange = false;
+  bumpCredential(record);
   await save(record);
   /* A stolen session outlives a password change unless it is ended with it: every
      open session of this account is ended here, as a role change or a suspension
@@ -561,10 +689,12 @@ async function confirmEnrol(id, secret, code) {
     return vaultFailure(err);
   }
   record.mfaSecret = sealed;
+  bumpCredential(record);
   await save(record);
-  return { ok: true, account: view(record),
+  const ended = await revokeAll(record.id);
+  return { ok: true, account: view(record), sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
     audit: [{ action: "account.mfa", recordTable: "accounts", recordId: record.id,
-      after: { mfa: true }, note: "a second factor was proved and set" }] };
+      after: { mfa: true }, note: "a second factor was proved and set; its sessions were ended" }] };
 }
 
 /* ---- sessions ---- */
@@ -577,21 +707,26 @@ function sessionHours() {
 
 async function sessionStart(input) {
   const body = input && typeof input === "object" ? input : {};
+  const uid = cleanText(body.uid, 60) || OWNER_ID;
+  const account = await find(uid);
+  if (!account || !account.active || account.invite) return null;
+  if (uid === OWNER_ID && account.role !== "owner") return null;
   const at = nowMs();
   const record = {
     id: "SES-" + crypto.randomBytes(9).toString("hex"),
-    uid: cleanText(body.uid, 60) || "USR-OWNER",
-    role: cleanText(body.role, 20) || "owner",
+    uid: account.id,
+    role: account.role,
+    credVersion: Number(account.credVersion || 0),
     /* The supplier (or customer) the session acts for: a scoped read compares every
        row with it in server/scope.js, and the cookie never carries it. */
-    supplierId: cleanText(body.supplierId, 80),
+    supplierId: cleanText(account.supplierId, 80),
     /* The buyer or supplier company this account acts for; the session keeps it so
        a page can say which company is signed in without carrying the id in a cookie. */
-    partyId: cleanText(body.partyId, 80),
+    partyId: cleanText(account.partyId, 80),
     /* The supplier file the session reads and answers; the cookie never carries
        it, and the session record is the one source of it. */
-    intakeId: cleanText(body.intakeId, 80),
-    repId: cleanText(body.repId, 80),
+    intakeId: cleanText(account.intakeId, 80),
+    repId: cleanText(account.repId, 80),
     at: at,
     last: at,
     ended: false,
@@ -603,22 +738,38 @@ async function sessionStart(input) {
 }
 
 /* The one question a signed cookie asks before it is believed: is this session still
-   open? An ended session, one older than the session limit, and one this process has
-   never heard of are all "no". */
+   open, and is the account behind it still active with the same role and credential
+   version? A suspension, role change, password change or MFA change raises the
+   account's version and ends its sessions; either way the old cookie is refused. */
+function sessionAccountValid(record) {
+  const account = accounts.get(String(record.uid || ""));
+  if (!account || !account.active || account.invite) return false;
+  if (String(account.role || "") !== String(record.role || "")) return false;
+  if (record.uid === OWNER_ID && account.role !== "owner") return false;
+  if (Number(record.credVersion || 0) !== Number(account.credVersion || 0)) return false;
+  return true;
+}
+
 function live(id) {
   const record = sessions.get(String(id || ""));
   if (!record || record.ended) return null;
   if (Number(record.at || 0) + sessionHours() * 3600 * 1000 < nowMs()) return null;
+  if (!sessionAccountValid(record)) return null;
   return record;
 }
 
 /* A session this process has not seen yet may still be open: it was started before a
    restart, or by another instance of the same preview. Before a cookie is judged, its
    one record is read from the database, so a Run or a second instance does not sign
-   the owner out. An ended or unknown record stays "no". */
+   the account out. The account row is read with it: active, same role, same
+   credential version and for USR-OWNER the owner role. */
 async function refresh(id) {
   const key = String(id || "");
-  if (!pool || !key) return;
+  if (!key) return;
+  if (!pool) {
+    if (sessions.has(key) && !live(key)) sessions.delete(key);
+    return;
+  }
   try {
     const rows = await db.readMeta(pool, SESSION + key);
     const row = rows.filter(function (one) { return one.key === SESSION + key; })[0];
@@ -640,10 +791,13 @@ async function refresh(id) {
       return;
     }
     const account = JSON.parse(accountRow.value);
-    if (!account || !account.active || account.role !== record.role) {
+    if (!account || !account.active || account.invite || account.role !== record.role ||
+        (record.uid === OWNER_ID && account.role !== "owner") ||
+        Number(record.credVersion || 0) !== Number(account.credVersion || 0)) {
       sessions.delete(key);
       return;
     }
+    accounts.set(account.id, account);
     sessions.set(key, record);
     if (!live(key)) sessions.delete(key);
   } catch (err) {
@@ -715,14 +869,38 @@ function forget() {
   accounts.clear();
   sessions.clear();
   loaded = { accounts: false, sessions: false };
+  ownerInitMemory = false;
   vault.forget();
 }
 
-/* ---- the owner-only backup guard ----
-   The backup route asks these before a file is read: the session's account is
-   present, active and an owner; the account has a second factor (its own secret
-   or the owner key-card secret); and the password and a fresh code are checked
-   for this one download. Nothing here returns a secret value. */
+/* Every open session of every account is ended and written back as ended. This is
+   the durable one-time cutover revocation: even the previous release of the code,
+   which knows nothing of credential versions, reads these rows as closed. */
+async function revokeAllSessions() {
+  if (pool) {
+    const rows = await db.readMeta(pool, SESSION);
+    rows.forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (record && record.id && !record.ended) sessions.set(record.id, record);
+      } catch (err) { /* a malformed row is not a session to revoke */ }
+    });
+  }
+  const ended = [];
+  for (const record of sessions.values()) {
+    if (record.ended) continue;
+    record.ended = true;
+    ended.push(record.id);
+    if (pool) await db.writeMeta(pool, SESSION + record.id, JSON.stringify(record));
+  }
+  return { ok: true, ended: ended };
+}
+
+/* ---- the primary-owner backup guard ----
+   The backup route asks these before a file is read: the session's account is the
+   active USR-OWNER primary owner; the account has its own second factor; and the
+   password and a fresh code are checked for this one download. The env owner
+   credentials are not a fallback here. Nothing returns a secret value. */
 async function backupOwner(id) {
   const record = await find(id);
   if (!record) {
@@ -733,17 +911,15 @@ async function backupOwner(id) {
     return { ok: false, status: 403, code: "backup_owner_inactive",
       error: "the owner account is not active" };
   }
-  if (record.role !== "owner") {
+  if (record.id !== OWNER_ID || record.role !== "owner") {
     return { ok: false, status: 403, code: "backup_owner_only",
-      error: "the backup is downloaded only by the owner account" };
+      error: "the backup is downloaded only by the primary owner account" };
   }
   return { ok: true, record: record };
 }
 
 function backupMfaConfigured(record) {
-  if (!record) return false;
-  if (record.mfaSecret) return true;
-  return record.id === "USR-OWNER" && mfa.configured();
+  return Boolean(record && record.mfaSecret);
 }
 
 async function backupReauthAccount(record, password, code) {
@@ -751,19 +927,18 @@ async function backupReauthAccount(record, password, code) {
       !same(hash(password, record.salt), record.hash)) {
     return { ok: false, matched: false };
   }
-  let plain = undefined;
-  if (record.mfaSecret) {
-    try {
-      plain = await vault.open(record.id, record.mfaSecret);
-    } catch (err) {
-      const reason = err && err.reason ? String(err.reason) : "unavailable";
-      console.error("[irx] MFA secret could not be opened for the backup check: " + reason);
-      return { ok: false, matched: true, status: 503, code: "mfa_key_unavailable",
-        error: "the MFA secret cannot be read: the vault key is missing or invalid" };
-    }
-  } else if (!(record.id === "USR-OWNER" && mfa.configured())) {
+  if (!record.mfaSecret) {
     return { ok: false, matched: true, status: 403, code: "backup_mfa_setup",
       error: "the owner account has no second factor set" };
+  }
+  let plain = "";
+  try {
+    plain = await vault.open(record.id, record.mfaSecret);
+  } catch (err) {
+    const reason = err && err.reason ? String(err.reason) : "unavailable";
+    console.error("[irx] MFA secret could not be opened for the backup check: " + reason);
+    return { ok: false, matched: true, status: 503, code: "mfa_key_unavailable",
+      error: "the MFA secret cannot be read: the vault key is missing or invalid" };
   }
   const checked = await mfa.verifyStored(plain, code, nowMs(), "backup:" + record.id);
   if (!checked.ok) {
@@ -777,6 +952,213 @@ async function recoverMfa() {
   return vault.recoverMemory(Array.from(accounts.values()), save);
 }
 
+/* ---- controlled owner recovery and one-time env-MFA transfer ---- */
+
+function envPasswordParts() {
+  const rawHash = String(process.env.OWNER_PASSWORD_HASH || "");
+  if (rawHash.indexOf(":") > 0) {
+    const bits = rawHash.split(":");
+    return { salt: bits[0], hash: bits[1] };
+  }
+  const raw = String(process.env.OWNER_PASSWORD || "");
+  if (!raw) return null;
+  const salt = crypto.randomBytes(16).toString("hex");
+  return { salt: salt, hash: hash(raw, salt) };
+}
+
+function envPasswordConfigured() {
+  return Boolean(String(process.env.OWNER_PASSWORD || "").length ||
+    String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0);
+}
+
+function envMfaSecret() {
+  return cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase();
+}
+
+async function ownerAudit(action, note) {
+  if (!pool) return null;
+  const line = { action: action, recordTable: "accounts", recordId: OWNER_ID,
+    note: note };
+  try {
+    await db.appendAudit(pool, [Object.assign({ actor: "operator", role: "system",
+      source: "recovery", result: "ok" }, line)]);
+  } catch (err) {
+    console.error("[irx] owner recovery audit line was not written:", err.message);
+  }
+  return line;
+}
+
+/* Read-only status for preflight: no password, no hash and no secret is returned. */
+async function ownerStatus() {
+  await load("sessions");
+  const record = accounts.get(OWNER_ID) || null;
+  let mfaReadable = null;
+  let mfaReason = "";
+  if (record && record.mfaSecret) {
+    try {
+      await vault.open(record.id, record.mfaSecret);
+      mfaReadable = true;
+    } catch (err) {
+      mfaReadable = false;
+      mfaReason = String((err && (err.reason || err.code || err.message)) || "unavailable");
+    }
+  }
+  return {
+    ok: Boolean(record),
+    storage: mode(),
+    initialized: await ownerInitialized(),
+    owner: record ? {
+      id: record.id,
+      name: record.name || "",
+      email: record.email || "",
+      role: record.role || "",
+      active: Boolean(record.active),
+      pending: Boolean(record.invite),
+      hasPassword: Boolean(record.salt && record.hash),
+      hasMfa: Boolean(record.mfaSecret),
+      mfaReadable: mfaReadable,
+      mfaReason: mfaReason,
+      credentialVersion: Number(record.credVersion || 0)
+    } : null,
+    env: {
+      passwordConfigured: envPasswordConfigured(),
+      mfaConfigured: Boolean(envMfaSecret())
+    }
+  };
+}
+
+/* The controlled server-side recovery: restores USR-OWNER as the active primary
+   owner, optionally resets its password and/or MFA from the env key-card values,
+   ends every session of the owner and writes an audit line. It creates no session,
+   returns no token and is never reachable through HTTP. */
+async function recoverOwner(input) {
+  const opts = input && typeof input === "object" ? input : {};
+  if (!opts.confirm) return { ok: false, error: "confirmation is required" };
+  await load("sessions");
+  let record = accounts.get(OWNER_ID) || null;
+  let created = false;
+  const parts = envPasswordParts();
+  const envSecret = envMfaSecret();
+  if (!record) {
+    if (!parts) return { ok: false, error: "no owner password is set for recovery" };
+    const duplicate = await byEmail(normalEmail(process.env.OWNER_EMAIL || "owner@irx.trade"));
+    if (duplicate && duplicate.id !== OWNER_ID) {
+      return { ok: false, error: "the owner email belongs to another account: " + duplicate.id };
+    }
+    let sealed = "";
+    if (opts.resetMfa || opts.seedMfa || envSecret) {
+      if (!envSecret) return { ok: false, error: "OWNER_MFA_SECRET is not set for the MFA reset" };
+      try { sealed = await vault.seal(OWNER_ID, envSecret); }
+      catch (err) {
+        return { ok: false, status: 503, code: "mfa_key_unavailable",
+          error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
+      }
+    }
+    const at = nowMs();
+    record = {
+      id: OWNER_ID,
+      name: cleanText(process.env.OWNER_NAME || "Behzad Nikmanesh", 80),
+      email: normalEmail(process.env.OWNER_EMAIL || "owner@irx.trade"),
+      role: "owner",
+      active: true,
+      created: at,
+      createdBy: "recovery",
+      salt: parts.salt,
+      hash: parts.hash,
+      mfaSecret: sealed,
+      supplierId: "SUP-ALL",
+      partyId: "",
+      intakeId: "",
+      repId: "",
+      invite: null,
+      mustChange: false,
+      lastAt: 0,
+      tries: 0,
+      lockedUntil: 0,
+      credVersion: 0
+    };
+    await save(record);
+    created = true;
+  } else {
+    if (opts.resetPassword) {
+      if (!parts) return { ok: false, error: "no owner password is set for the password reset" };
+      record.salt = parts.salt;
+      record.hash = parts.hash;
+      record.mustChange = false;
+    }
+    if (opts.resetMfa) {
+      if (!envSecret) return { ok: false, error: "OWNER_MFA_SECRET is not set for the MFA reset" };
+      let sealed = "";
+      try { sealed = await vault.seal(OWNER_ID, envSecret); }
+      catch (err) {
+        return { ok: false, status: 503, code: "mfa_key_unavailable",
+          error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
+      }
+      record.mfaSecret = sealed;
+    }
+    if (opts.clearMfa) record.mfaSecret = "";
+    if (record.invite) record.invite = null;
+    if (!record.salt || !record.hash) {
+      if (!parts) {
+        return { ok: false, error: "the owner account has no password and no env password is set" };
+      }
+      record.salt = parts.salt;
+      record.hash = parts.hash;
+    }
+    record.role = "owner";
+    record.active = true;
+    record.tries = 0;
+    record.lockedUntil = 0;
+    bumpCredential(record);
+    await save(record);
+  }
+  await markOwnerInitialized();
+  const ended = await revokeAll(OWNER_ID);
+  const audit = await ownerAudit("owner.recover",
+    "the primary owner account was restored by the controlled recovery command" +
+    (created ? " (created)" : ""));
+  return { ok: true, created: created, account: view(record),
+    sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
+    audit: audit ? [audit] : [] };
+}
+
+/* Move the env owner MFA secret into the existing owner account once. It refuses
+   to overwrite an account that already has a second factor, writes a sealed value
+   only, ends the owner's sessions and records the event. No startup path calls it. */
+async function transferOwnerMfa(input) {
+  const opts = input && typeof input === "object" ? input : {};
+  if (!opts.confirm) return { ok: false, error: "confirmation is required" };
+  await load("sessions");
+  const record = accounts.get(OWNER_ID) || null;
+  if (!record) {
+    return { ok: false, status: 404, code: "owner_missing",
+      error: "the owner account is not present on this server" };
+  }
+  if (record.mfaSecret) {
+    return { ok: true, transferred: false, already: true, account: view(record) };
+  }
+  const secret = envMfaSecret();
+  if (!secret) return { ok: false, error: "OWNER_MFA_SECRET is not set" };
+  if (!mfa.code(secret, Date.now())) {
+    return { ok: false, error: "OWNER_MFA_SECRET is not a valid base32 secret" };
+  }
+  let sealed = "";
+  try { sealed = await vault.seal(OWNER_ID, secret); }
+  catch (err) {
+    return { ok: false, status: 503, code: "mfa_key_unavailable",
+      error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
+  }
+  record.mfaSecret = sealed;
+  bumpCredential(record);
+  await save(record);
+  const ended = await revokeAll(OWNER_ID);
+  const audit = await ownerAudit("owner.mfa.transfer",
+    "the env owner MFA secret was sealed into the owner account once");
+  return { ok: true, transferred: true, account: view(record),
+    sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
+    audit: audit ? [audit] : [] };
+}
+
 module.exports = {
   mode: mode,
   attach: attach,
@@ -788,6 +1170,17 @@ module.exports = {
   seedOwner: seedOwner,
   accept: accept,
   signin: signin,
+  signinOwner: signinOwner,
+  ownerPresentSync: ownerPresentSync,
+  ownerMfaConfiguredSync: ownerMfaConfiguredSync,
+  ownerRecordSync: ownerRecordSync,
+  accountSync: accountSync,
+  anyAccountSync: anyAccountSync,
+  ownerAuthoritySync: ownerAuthoritySync,
+  ownerStatus: ownerStatus,
+  recoverOwner: recoverOwner,
+  transferOwnerMfa: transferOwnerMfa,
+  revokeAllSessions: revokeAllSessions,
   setRole: setRole,
   setActive: setActive,
   remove: remove,
@@ -809,6 +1202,7 @@ module.exports = {
   backupReauthAccount: backupReauthAccount,
   recoverMfa: recoverMfa,
   forget: forget,
+  OWNER_ID: OWNER_ID,
   MIN_PASSWORD: MIN_PASSWORD,
   INVITE_HOURS: INVITE_HOURS
 };

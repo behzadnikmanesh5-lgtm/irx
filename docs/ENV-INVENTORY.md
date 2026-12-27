@@ -6,11 +6,11 @@
 |---|---|---|---|---|
 | `DATABASE_URL` | دیتابیس اصلی Postgres | Neon، شاخهٔ اصلی | کارت کلید | بله (برای ذخیرهٔ دائمی) |
 | `DATABASE_URL_DEV` | دیتابیس Dev برای بازیابی آزمایشی | Neon، شاخهٔ `dev` | کارت کلید یا فیلد Dev در برنامه | برای آزمون بازیابی |
-| `OWNER_PASSWORD` | رمز ورود مدیر (متن) | مدیر | کارت کلید | یکی از دو مورد اجباری |
-| `OWNER_PASSWORD_HASH` | هش رمز مدیر به شکل `salt:hash` | `node server/auth.js hash <رمز>` | کارت کلید | جایگزین `OWNER_PASSWORD` |
-| `OWNER_NAME` | نام نشست مدیر | مدیر | کارت کلید | اختیاری (پیش‌فرض در کد) |
-| `SESSION_SECRET` | امضای اضافی کوکی نشست | مدیر، رشتهٔ تصادفی | کارت کلید | اختیاری |
-| `IRX_API_KEY` | کلید نوشتن برای `/api/action` و `/api/reset` | مدیر، رشتهٔ تصادفی | کارت کلید | اختیاری |
+| `OWNER_PASSWORD` | رمز Bootstrap/بازیابی اضطراری مالک (متن)؛ ورود روزمره از حساب USR-OWNER است | مدیر | کارت کلید | برای Bootstrap یا بازیابی |
+| `OWNER_PASSWORD_HASH` | هش رمز Bootstrap/بازیابی مالک به شکل `salt:hash` | `node server/auth.js hash <رمز>` | کارت کلید | جایگزین `OWNER_PASSWORD` |
+| `OWNER_NAME` | نام حساب مالک هنگام Bootstrap | مدیر | کارت کلید | اختیاری (پیش‌فرض در کد) |
+| `SESSION_SECRET` | کلید مستقل امضای کوکی نشست (جدا از رمز مالک و دیتابیس) | مدیر، رشتهٔ تصادفی | کارت کلید | اختیاری؛ توصیه‌شده |
+| `IRX_API_KEY` | کلید سرویس write key: فقط `POST /api/action` با هویت صریح `SERVICE-API-KEY`؛ نه مالک و نه عملیات اختصاصی مالک اصلی (`/api/reset` دیگر با آن نیست) | مدیر، رشتهٔ تصادفی | کارت کلید | اختیاری |
 | `ANTHROPIC_API_KEY` | دستیار با Claude | console.anthropic.com | کارت کلید | اختیاری |
 | `ANTHROPIC_MODEL` | نام مدل Claude | مدیر | کارت کلید یا پیشفرض در کد | اختیاری |
 | `AI_API_KEY` | دستیار و ترجمه با OpenAI | platform.openai.com | کارت کلید | اختیاری |
@@ -50,9 +50,9 @@
 
 این نام‌ها مقدار محرمانه دارند و هیچ‌کدام در این فایل، در کد یا در گزارش نوشته نمی‌شود:
 `DATABASE_URL`، `DATABASE_URL_DEV`، `BACKUP_SIGNING_KEY`، `OWNER_PASSWORD`،
-`OWNER_PASSWORD_HASH`، `SESSION_SECRET`، `IRX_API_KEY`، `ANTHROPIC_API_KEY`،
-`AI_API_KEY`، `TELEGRAM_BOT_TOKEN`، `WHATSAPP_TOKEN`، `INSTAGRAM_TOKEN`، `SMTP_URL`،
-`TRIPO_API_KEY`، `MESHY_API_KEY`، `DIVAR_TOKEN`، `IRX_MFA_KEY`، `IRX_MFA_KEY_PREV`.
+`OWNER_PASSWORD_HASH`، `OWNER_MFA_SECRET`، `SESSION_SECRET`، `IRX_API_KEY`، `IRX_READ_KEY`،
+`ANTHROPIC_API_KEY`، `AI_API_KEY`، `TELEGRAM_BOT_TOKEN`، `WHATSAPP_TOKEN`، `INSTAGRAM_TOKEN`،
+`SMTP_URL`، `TRIPO_API_KEY`، `MESHY_API_KEY`، `DIVAR_TOKEN`، `IRX_MFA_KEY`، `IRX_MFA_KEY_PREV`.
 
 `tools/env-check.js` این فهرست را می‌سنجد: هر نام حساس باید در همین فایل باشد، و اگر
 الگوی یک مقدار (رشتهٔ اتصال، کلید، توکن) در این فایل دیده شود، build شکست می‌خورد.
@@ -106,15 +106,19 @@
 
 | نام متغیر | کاربرد | کجا ساخته می‌شود | کجا وارد می‌شود | اجباری؟ |
 |---|---|---|---|---|
-| `OWNER_MFA_SECRET` | عامل دوم ورود مدیر (TOTP، شش رقم، ۳۰ ثانیه) | `node server/mfa.js enrol` یا اپ Authenticator | کارت کلید | نه — نبودش یعنی فقط رمز |
+| `OWNER_MFA_SECRET` | عامل دوم Bootstrap/بازیابی اضطراری مالک (TOTP، شش رقم، ۳۰ ثانیه)؛ MFA ورود روزمره در حساب USR-OWNER است | `node server/mfa.js enrol` یا اپ Authenticator | کارت کلید | نه — نبودش یعنی فقط رمز |
 | `SESSION_HOURS` | عمر نشست مدیر، پیش‌فرض ۷۲۰ ساعت و حداکثر همان | مدیر | کارت کلید | نه |
-| `IRX_READ_KEY` | کلید فقط‌خواندنی برای بازرس/شریک؛ نوشتن با آن ممکن نیست | مدیر، رشتهٔ تصادفی | کارت کلید | نه |
+| `IRX_READ_KEY` | کلید فقط‌خواندنی برای بازرس/شریک؛ نوشتن با آن ممکن نیست و هویت مالک نیست | مدیر، رشتهٔ تصادفی | کارت کلید | نه |
 
 `OWNER_MFA_SECRET` و `IRX_READ_KEY` مقدار محرمانه دارند و هیچ‌کدام در فایل یا گزارش نوشته نمی‌شوند.
-بدون `OWNER_MFA_SECRET` ورود همان‌طور که بود کار می‌کند (یک رمز)؛ با آن، رمز تنها «ورود» نیست.
+`OWNER_PASSWORD`، `OWNER_PASSWORD_HASH` و `OWNER_MFA_SECRET` فقط برای Bootstrap اولیه (نبود حساب
+USR-OWNER) و بازیابی اضطراری با `node tools/owner-recover.js` به کار می‌روند؛ مسیر ورود دائمی
+یا فال‌بک زمان اجرا نیستند. انتقال یک‌بارهٔ MFA محیطی به حساب موجود فقط با
+`node tools/owner-recover.js transfer-mfa --confirm` انجام می‌شود و در startup خودکار نیست.
 با `IRX_READ_KEY` هر درخواست خواندنی با هدر `x-irx-read-key` پاسخ می‌گیرد و هر نوشتن رد می‌شود (۴۰۱).
-نقش‌ها و مجوزها در `server/rbac.js` هستند؛ دو نقش امروز قابل دسترسی‌اند (`owner` و `auditor`) و
-شش نقش دیگر مجوزهایشان نوشته شده ولی تا ساخته‌شدن حساب کاربری قابل استفاده نیستند.
+نقش‌ها و مجوزها در `server/rbac.js` هستند؛ هشت نقش انسانی با حساب مستقل قابل استفاده‌اند؛
+`service` نقش سرویس write key است و قابل دعوت نیست. عملیات اختصاصی مالک اصلی (بکاپ، restore،
+reset، setup دیتابیس، مدیریت حساب‌ها و ابطال نشست‌ها) فقط با نشست فعال `USR-OWNER` مجاز است.
 
 
 
@@ -124,10 +128,13 @@
 |---|---|---|---|---|
 | `OWNER_EMAIL` | نشانی حساب مدیر که یک‌بار در start-up ساخته می‌شود | مدیر | کارت کلید | نه — پیش‌فرض `owner@irx.trade` |
 
-این حساب یک **رکورد** در جدول `meta` است (کلید `irx:account:USR-OWNER`)، نه یک قاعدهٔ جدا:
-همان رمز `OWNER_PASSWORD`، همان کد `OWNER_MFA_SECRET`، همان نشست در `irx:session:*`، و همان خط
-audit. حساب‌های دیگر با دعوت ساخته می‌شوند (`server/accounts.js`)، رمزشان را خودشان می‌گذارند، و
-رمز فقط به شکل scrypt hash با salt جدا برای هر حساب نگه داشته می‌شود.
+این حساب تنها **منبع هویت مالک اصلی** است: یک **رکورد** در جدول `meta` (کلید
+`irx:account:USR-OWNER`). رمز و MFA ورود روزمره همان رمز و MFA حساب‌اند؛ `OWNER_PASSWORD` و
+`OWNER_MFA_SECRET` فقط Bootstrap اولیه و بازیابی اضطراری‌اند (`tools/owner-recover.js`). با
+تغییر رمز، MFA، نقش یا فعال بودن حساب، همه نشست‌های قبلی باطل می‌شوند. حساب‌های دیگر با دعوت ساخته
+می‌شوند (`server/accounts.js`)، رمزشان را خودشان می‌گذارند، و رمز فقط به شکل scrypt hash با salt
+جدا برای هر حساب نگه داشته می‌شود. حساب‌های دیگر با نقش `owner` مالک ثانویه‌اند و به عملیات
+اختصاصی مالک اصلی دسترسی ندارند.
 `IRX_READ_KEY` و `OWNER_MFA_SECRET` همچنان مقدار محرمانه‌اند و در هیچ فایلی نوشته نمی‌شوند.
 
 

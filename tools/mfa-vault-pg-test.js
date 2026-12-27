@@ -419,15 +419,12 @@ async function main() {
       "status " + missingLogin.status + " " + missingLogin.text.slice(0, 120));
     await clearTotp("irx:totp:owner");
     const ownerMissing = await ownerLogin(8160, mfa.code(OWNER_SECRET, Date.now()));
-    const backupMissing = await ask(8160, "/api/backup", { headers: {
-      cookie: ownerMissing.cookie, "x-irx-reauth-password": OWNER_PASS,
-      "x-irx-reauth-code": mfa.code(OWNER_SECRET, Date.now()) } });
-    ok("with the key missing the owner backup is refused with 503 and no secret is echoed",
-      ownerMissing.status === 200 && backupMissing.status === 503 &&
-      backupMissing.body && backupMissing.body.code === "mfa_key_unavailable" &&
-      backupMissing.text.indexOf(LEGACY_SECRET) === -1 &&
-      backupMissing.text.indexOf(OWNER_SECRET) === -1,
-      "status " + backupMissing.status + " " + backupMissing.text.slice(0, 120));
+    ok("with the key missing the owner sign-in (account MFA) is refused with 503 mfa_key_unavailable and no secret is echoed",
+      ownerMissing.status === 503 && ownerMissing.body &&
+      ownerMissing.body.code === "mfa_key_unavailable" &&
+      ownerMissing.text.indexOf(LEGACY_SECRET) === -1 &&
+      ownerMissing.text.indexOf(OWNER_SECRET) === -1,
+      "status " + ownerMissing.status + " " + ownerMissing.text.slice(0, 120));
     await stopServer(server);
     server = await startServer(8161, { IRX_MFA_KEY: "not-a-valid-key", IRX_MFA_KEY_PREV: "" });
     await clearTotp("irx:totp:acc:" + LEGACY_ID);

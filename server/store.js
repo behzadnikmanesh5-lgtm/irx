@@ -1100,12 +1100,12 @@ async function accountSignin(input) {
   const opened = await accounts.sessionStart({
     uid: checked.account.id,
     role: checked.account.role,
-    supplierId: checked.account.supplierId,
-    partyId: checked.account.partyId,
-    intakeId: checked.account.intakeId,
-    repId: checked.account.repId,
     address: (input && input.address) || ""
   });
+  if (!opened) {
+    return { ok: false, status: 403,
+      error: "this account is not active or no longer exists" };
+  }
   return { ok: true, account: accounts.view(checked.account), role: checked.account.role,
     mfa: Boolean(checked.account.mfaSecret), session: opened.id,
     hours: accounts.sessionHours(), storage: mode };
@@ -1186,8 +1186,8 @@ async function sessionEnd(id) {
   return accounts.sessionEnd(id);
 }
 
-/* The owner's own sign-in also opens a session record, so "end every session" ends
-   the owner's too and a lost phone is one button for everybody. */
+/* The primary owner's sign-in also opens a session record, so "end every session"
+   ends the owner's too and a lost phone is one button for everybody. */
 async function ownerSessionStart(input) {
   const body = input && typeof input === "object" ? input : {};
   return accounts.sessionStart({ uid: body.uid || "USR-OWNER",

@@ -2,21 +2,23 @@
 
    The eight roles are the ones the proposed migration 001 already writes into its
    `roles` table, with the same names: owner, manager, trade, sales, supplier,
-   compliance, finance, auditor. The permissions are the server's own routes, so a
-   permission that is not a route cannot be granted by mistake.
+   compliance, finance, auditor. `service` is the write key's own role below: it is
+   not one of the eight person roles and cannot be invited. The owner's own
+   identity is the active USR-OWNER account; other owner-role accounts are
+   secondary owners and require their own active account session.
+
+   The permissions are the server's own routes, so a permission that is not a
+   route cannot be granted by mistake.
 
    What is true today, and what is not:
-   - two identities reach this table: the owner's session (role `owner`) and the
-     read key `IRX_READ_KEY` (role `auditor`, reads only). Both are enforced on the
-     server: a read the role may not have is refused with 403, and its name is
-     printed, so the page can say which right is missing;
-   - the other six roles have their rights written down and are NOT reachable yet:
-     reaching them needs an account per person and a password per account, which is
-     the next stage. A matrix with no account behind it is a plan, not a control,
-     and this file does not pretend otherwise.
+   - identities reaching this table are account sessions, the read key
+     `IRX_READ_KEY` (role `auditor`, reads only) and the write key `IRX_API_KEY`
+     (role `service`, only `/api/action`). Both keys are enforced on the server;
+   - the other roles have their rights written down and are enforced on routes
+     against real accounts;
 
    The rules of the table:
-   - `*` is the owner only, and the owner is every permission;
+   - `*` is the owner role only, and the owner role is every permission;
    - a role that is not in the table has nothing, rather than everything;
    - a permission that is not in PERMISSIONS fails the test in tools/selftest.js,
      so a route cannot be granted a right that no longer exists. */
@@ -66,7 +68,8 @@ const PERMISSIONS = [
   "doc:write",         // attaching a document and uploading a new version
   "doc:verify",        // marking a document verified or rejected, with its reason
   "held:read",         // /api/held — the held evidence of the bypass scan and its review
-  "assistant:use"     // /api/assistant, /api/translate — the owner's model key
+  "assistant:use",    // /api/assistant, /api/translate — the owner's model key
+  "action:write"      // /api/action — the explicit, limited right of the write key
 ];
 
 const ROLES = {
@@ -140,10 +143,17 @@ const ROLES = {
     "message:read", "system:read", "backup:read", "migration:read", "outbox:read",
     "quote:read", "cost:read", "margin:read", "rate:read", "records:all",
     "service:read", "party:read", "doc:read"
-  ] }
+  ] },
+
+  /* The write key is a service credential, not an owner identity: it holds one
+     explicit right, the single record action route, and none of the owner's
+     exclusive acts (account management, backup, restore, reset, database setup). */
+  service: { fa: "سرویس", en: "Service", permissions: ["action:write", "records:all"] }
 };
 
-const NAMES = Object.keys(ROLES);
+/* The eight account roles a person can be given; `service` is the write key's
+   own identity and is never stored on an account or offered on the invite form. */
+const NAMES = Object.keys(ROLES).filter(function (name) { return name !== "service"; });
 
 /* The one answer to "may this role do this", so a route cannot check it its own
    way and a test can read the same answer. An unknown role, an unknown
@@ -188,7 +198,7 @@ function needsSecondFactor(role) {
    guard (the public form, the sign-in, the health line). One table, so a new route
    has to be given a right on purpose instead of being open by accident. */
 const ROUTES = [
-  ["POST", "/api/action", "records:write"],
+  ["POST", "/api/action", "action:write"],
   ["POST", "/api/message", "message:write"],
   ["POST", "/api/reset", "reset:write"],
   ["POST", "/api/restore", "restore:write"],

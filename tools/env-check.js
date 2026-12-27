@@ -21,7 +21,8 @@ const INVENTORY = path.join(ROOT, "docs", "ENV-INVENTORY.md");
 /* The names whose value is a secret: the inventory must name them, and no file
    may carry one. Kept here once, so a new key is added in one place. */
 const SENSITIVE = ["DATABASE_URL", "DATABASE_URL_DEV", "BACKUP_SIGNING_KEY",
-  "OWNER_PASSWORD", "OWNER_PASSWORD_HASH", "SESSION_SECRET", "IRX_API_KEY",
+  "OWNER_PASSWORD", "OWNER_PASSWORD_HASH", "OWNER_MFA_SECRET", "SESSION_SECRET",
+  "IRX_API_KEY", "IRX_READ_KEY",
   "ANTHROPIC_API_KEY", "AI_API_KEY", "TELEGRAM_BOT_TOKEN", "WHATSAPP_TOKEN",
   "INSTAGRAM_TOKEN", "SMTP_URL", "TRIPO_API_KEY", "MESHY_API_KEY", "DIVAR_TOKEN",
   "IRX_MFA_KEY", "IRX_MFA_KEY_PREV"];

@@ -1,29 +1,21 @@
-/* IRX — the owner's sign-in: one password, kept as a scrypt hash; a second factor
-   when the owner turns it on (server/mfa.js); a signed session in an HttpOnly
-   cookie that carries the role the session acts with; an attempt limit per
-   address; and a short record of every attempt. No dependency, no paid service.
+/* IRX — the owner's sign-in gate: the active USR-OWNER account is the one
+   authority for owner identity; this file keeps the signed HttpOnly cookie, the
+   attempt limit per address, the short record of attempts, CSRF and the session
+   id. No dependency, no paid service.
 
-   Set it in the app's keys, never here:
-   - OWNER_PASSWORD       the password itself (hashed once at start-up), or
-   - OWNER_PASSWORD_HASH  "salt:hash" from `node server/auth.js hash <password>`
-   - OWNER_NAME           the name the session carries (default Behzad Nikmanesh)
-   - SESSION_SECRET       optional extra secret for the cookie's signature
-   - SESSION_HOURS        how long a session lasts (default 720 hours, at most 720)
-   - OWNER_MFA_SECRET     the second factor (server/mfa.js); unset = password only
-
-   Without either password variable the server runs open, as it did before, so
-   nothing that works today stops working. A session signed before this change has
-   no role in it and no second factor, so it is refused and the owner signs in
-   again — a shorter wait is worth more than a session the server cannot describe. */
+   The env owner credentials (OWNER_PASSWORD / OWNER_PASSWORD_HASH /
+   OWNER_MFA_SECRET) are read only by Bootstrap and the controlled recovery
+   command in server/accounts.js and tools/owner-recover.js. They are not a
+   standing login path. The session signing key is independent of the owner's
+   password and is never stored in the database: SESSION_SECRET when set, else a
+   domain-separated key from the install's IRX_MFA_KEY, else a per-process random
+   key. Changing that key invalidates old cookies once, at cutover. */
 
 const crypto = require("crypto");
 const mfa = require("./mfa.js");
 const db = require("./db.js");
 
-const PASSWORD = process.env.OWNER_PASSWORD || "";
-const HASH = process.env.OWNER_PASSWORD_HASH || "";
 const USER = process.env.OWNER_NAME || "Behzad Nikmanesh";
-const EXTRA = process.env.SESSION_SECRET || "";
 const COOKIE = "irx_session";
 const WINDOW = 10 * 60 * 1000;
 const MAX_TRIES = 5;
@@ -35,35 +27,49 @@ const HOURS = (function () {
   return Math.min(Math.max(Math.round(wanted), 1), 720);
 })();
 
-let salt = "";
-let digest = "";
-
-function prepare() {
-  if (HASH && HASH.indexOf(":") > 0) {
-    const parts = HASH.split(":");
-    salt = parts[0];
-    digest = parts[1];
-    return;
-  }
-  if (!PASSWORD) return;
-  /* The salt is fixed, not random: a session signed before a restart must stay
-     valid after it, or every publish would sign the owner out. */
-  salt = "irx-owner-sign-in";
-  digest = hashOf(PASSWORD, salt);
-}
+let signKey = null;
 
 function hashOf(password, saltText) {
   return crypto.scryptSync(String(password || ""), String(saltText), 64).toString("hex");
 }
 
+function envOwnerPresent() {
+  return Boolean(String(process.env.OWNER_PASSWORD || "").length ||
+    String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0);
+}
+
 function enabled() {
-  return Boolean(digest);
+  try {
+    const accounts = require("./accounts.js");
+    if (accounts.ownerPresentSync && accounts.ownerPresentSync()) return true;
+    if (accounts.anyAccountSync && accounts.anyAccountSync()) return true;
+  } catch (err) { /* the owner store is not loaded yet */ }
+  return envOwnerPresent();
+}
+
+function ownerHasMfa() {
+  try {
+    const accounts = require("./accounts.js");
+    return Boolean(accounts.ownerMfaConfiguredSync && accounts.ownerMfaConfiguredSync());
+  } catch (err) { return false; }
+}
+
+function mfaConfigured() {
+  return ownerHasMfa();
 }
 
 function secret() {
-  return crypto.createHash("sha256")
-    .update("irx-session:" + salt + ":" + digest + ":" + EXTRA)
-    .digest();
+  if (signKey) return signKey;
+  const extra = String(process.env.SESSION_SECRET || "");
+  const vaultKey = String(process.env.IRX_MFA_KEY || "").trim();
+  if (extra) {
+    signKey = crypto.createHash("sha256").update("irx-session-key-v2|" + extra).digest();
+  } else if (vaultKey) {
+    signKey = crypto.createHash("sha256").update("irx-session-key-v2|mfa|" + vaultKey).digest();
+  } else {
+    signKey = crypto.randomBytes(32);
+  }
+  return signKey;
 }
 
 function sign(text) {
@@ -109,12 +115,11 @@ function cookieOf(req) {
   return "";
 }
 
-/* The one gate past a signed-in owner: the session's signature, and the record the
-   cookie points at. A session ended in server/accounts.js is gone at once, even
-   though its cookie still verifies — otherwise ending a session would be a note in a
-   list and not a way to stop a lost phone. A cookie signed before session records
-   existed carries no sid; its signature and the role inside it are then the whole
-   story. */
+/* The one gate past a signed-in owner: the session's signature, and the live
+   session record it points at. A cookie without a session id is not a session:
+   the record is what ties it to an active account and what makes revocation,
+   suspension, a role change, a password change or an MFA change take effect on
+   the very next request. Old cookies signed with the former key are refused. */
 function session(req) {
   if (!enabled()) return null;
   const value = cookieOf(req);
@@ -132,22 +137,25 @@ function session(req) {
   const expires = Number(body.exp);
   if (!expires || expires < Date.now()) return null;
   const sid = String(body.sid || "");
-  if (sid) {
-    const record = require("./accounts.js").live(sid);
-    if (!record) return null;
-    return { user: record.uid === "USR-OWNER" ? USER : String(body.user || ""),
-      role: record.role, mfa: Boolean(body.mfa), sid: sid,
-      /* The account's own id, which does not change when the session does: a row
-         stamped with it stays that person's after signing in again. */
-      accountId: String(record.uid || ""),
-      supplierId: String(record.supplierId || ""),
-      partyId: String(record.partyId || ""),
-      intakeId: String(record.intakeId || ""),
-      repId: String(record.repId || ""), expires: expires };
-  }
-  return { user: String(body.user || ""), role: String(body.role || "owner"),
-    mfa: Boolean(body.mfa), sid: "", accountId: "", supplierId: "",
-    partyId: "", intakeId: "", repId: "", expires: expires };
+  if (!sid) return null;
+  const accounts = require("./accounts.js");
+  const record = accounts.live(sid);
+  if (!record) return null;
+  const account = accounts.accountSync ? accounts.accountSync(record.uid) : null;
+  return {
+    user: account && account.name ? String(account.name) : String(body.user || ""),
+    role: record.role,
+    mfa: Boolean(body.mfa),
+    sid: sid,
+    /* The account's own id, which does not change when the session does: a row
+       stamped with it stays that person's after signing in again. */
+    accountId: String(record.uid || ""),
+    supplierId: String(record.supplierId || ""),
+    partyId: String(record.partyId || ""),
+    intakeId: String(record.intakeId || ""),
+    repId: String(record.repId || ""),
+    expires: expires
+  };
 }
 
 /* The session record a correctly signed, unexpired cookie points at, or "". It reads
@@ -236,9 +244,11 @@ function recent() {
   return audit;
 }
 
-/* The password, then the code when a second factor is set. A wrong password and a
-   wrong code are both a failed attempt, and a wrong code does not say whether the
-   password was right: a caller learns one thing at a time. */
+/* The owner signs in against the active USR-OWNER account only: its password and,
+   when the account has one, its own authenticator code. The address window stays
+   here; the account checks (active, role, lockout, hash, MFA) are in
+   server/accounts.js. A wrong password and a wrong code are both a failed attempt,
+   and a wrong code does not say whether the password was right. */
 async function login(password, address, code) {
   if (!enabled()) {
     return { ok: false, status: 400, error: "sign-in is not configured" };
@@ -247,22 +257,29 @@ async function login(password, address, code) {
     note("blocked", address);
     return { ok: false, status: 429, error: "too many attempts; wait ten minutes" };
   }
-  if (!same(hashOf(password, salt), digest)) {
-    await failed(address);
-    note("wrong password", address);
-    return { ok: false, status: 401, error: "wrong password" };
+  let checked = null;
+  try {
+    checked = await require("./accounts.js").signinOwner({ password: password,
+      code: code, address: address });
+  } catch (err) {
+    console.error("[irx] owner sign-in failed:", (err && err.message) || err);
+    return { ok: false, status: 503, error: "the owner account could not be checked" };
   }
-  if (mfa.configured()) {
-    const checked = await mfa.verifyStored(undefined, code, Date.now(), "owner");
-    if (!checked.ok) {
+  if (!checked || !checked.ok) {
+    const res = checked || { status: 401, error: "wrong password" };
+    if (res.status === 401) {
       await failed(address);
-      note("wrong code", address);
-      return { ok: false, status: 401, mfa: true, error: checked.error };
+      note(res.mfa ? "wrong code" : "wrong password", address);
+    } else {
+      note("owner sign-in refused", address);
     }
+    return { ok: false, status: res.status || 401, mfa: Boolean(res.mfa),
+      code: res.code || undefined, error: res.error || "the sign-in was refused" };
   }
   await clearTries(address);
   note("signed in", address);
-  return { ok: true, user: USER, role: "owner", mfa: mfa.configured() };
+  return { ok: true, user: checked.account.name, role: checked.account.role,
+    mfa: Boolean(checked.mfa), account: checked.account };
 }
 
 function secure(req) {
@@ -342,34 +359,43 @@ function readKey(req, key) {
   return same(req.headers["x-irx-read-key"] || "", key);
 }
 
-/* The role a request acts with: the one its session carries, `auditor` for the read
-   key, `owner` for the write key and in open mode, and nothing at all for a caller
-   the server cannot name. An empty role is refused by server/rbac.js. */
+/* The role a request acts with: the one its live account session carries, `auditor`
+   for the read key, `service` for the write key, and `owner` only for the open
+   unconfigured install. The write key is never the owner and the open install is
+   not an owner account session; primary-owner operations ask primaryOwner(req). */
 function roleOf(req, writeKey, readKeyValue) {
   const who = session(req);
-  if (who) return who.role || "owner";
+  if (who) return who.role || "";
   if (readKey(req, readKeyValue)) return "auditor";
-  if (writeKey && same(req.headers["x-irx-key"] || "", writeKey)) return "owner";
+  if (writeKey && same(req.headers["x-irx-key"] || "", writeKey)) return "service";
   if (!enabled() && !writeKey && !readKeyValue) return "owner";
   return "";
 }
 
-/* The owner's key-card password checked on its own, without opening a session:
-   the backup route asks for it again before each download. Never returns the
-   password or the hash, only whether it matches. */
-function ownerPasswordMatches(password) {
-  if (!enabled()) return false;
-  return same(hashOf(password, salt), digest);
+/* The primary owner's session: the active USR-OWNER account only, never the
+   write key, the read key, the open server or a secondary owner-role account. */
+function primaryOwner(req) {
+  const who = session(req);
+  if (!who || who.accountId !== "USR-OWNER" || who.role !== "owner") return null;
+  try {
+    const authority = require("./accounts.js").ownerAuthoritySync();
+    if (!authority.ok) return null;
+  } catch (err) { return null; }
+  return who;
 }
 
-/* A second factor is required for the acts that cannot be undone: a full backup,
-   a restore, the database string, the seed reset. A session signed in without a
-   code — which can only be an older session, since the sign-in refuses without one
-   — is told to sign in again rather than silently given the act. */
+/* The acts that cannot be undone ask for the second factor when the account has
+   one: a full backup, a restore, the database string, the seed reset. The env
+   OWNER_MFA_SECRET is not consulted here; the account's own secret and the
+   session's verified code are the truth. With no second factor on the account the
+   old password-only behaviour stands until Decision 03 sets the wider policy. */
 function strong(req) {
-  if (!mfa.configured()) return true;
+  if (!enabled()) return true;
   const who = session(req);
-  return Boolean(who && who.mfa);
+  if (!who) return false;
+  const account = require("./accounts.js").accountSync(who.accountId);
+  if (!account || !account.mfaSecret) return true;
+  return Boolean(who.mfa);
 }
 
 let pool = null;
@@ -377,8 +403,6 @@ let pool = null;
 async function attach(connection) {
   pool = connection || null;
 }
-
-prepare();
 
 module.exports = {
   enabled: enabled,
@@ -396,10 +420,10 @@ module.exports = {
   sameOrigin: sameOrigin,
   readKey: readKey,
   roleOf: roleOf,
+  primaryOwner: primaryOwner,
   strong: strong,
-  ownerPasswordMatches: ownerPasswordMatches,
   hashOf: hashOf,
-  mfa: function () { return mfa.configured(); },
+  mfa: mfaConfigured,
   hours: function () { return HOURS; },
   USER: USER
 };

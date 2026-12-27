@@ -171,8 +171,8 @@ function reads(req) {
 }
 
 /* The role the request acts with: the session's own, `auditor` for the read key,
-   `owner` for the write key and in open mode, and nothing for a caller the server
-   cannot name. server/rbac.js answers what that role may do. */
+   `service` for the write key, and `owner` for the legacy open install. server/rbac.js
+   answers what that role may do. */
 function roleOf(req) {
   const env = store.environment();
   /* A blocked or live environment with nothing configured has no identity to act
@@ -180,6 +180,13 @@ function roleOf(req) {
      allowed. A signed-in account keeps its own role. */
   if ((env.blocked || env.production) && !auth.enabled() && !WRITE_KEY && !READ_KEY) return "";
   return auth.roleOf(req, WRITE_KEY, READ_KEY);
+}
+
+/* The primary owner's session: active USR-OWNER only. Account management, backup,
+   restore, reset and database setup ask this, never the write key, the read key,
+   the open install or a secondary owner-role account. */
+function primaryOwner(req) {
+  return auth.primaryOwner(req);
 }
 
 /* One gate, named by the right it needs. A refusal is 403 and names the permission,
@@ -902,7 +909,7 @@ async function handler(req, res) {
       /* The representative this session belongs to: read from the session
          record, so the page names the repId its account was invited for. */
       repId: who ? String(who.repId || "") : "",
-      mfa: auth.mfa(),
+      mfa: who ? Boolean(who.mfa) : auth.mfa(),
       csrf: who && who.sid ? auth.csrfToken(who.sid) : "",
       sessionHours: auth.hours(),
       storage: store.mode(),
@@ -952,14 +959,23 @@ async function handler(req, res) {
     const result = await auth.login(body && body.password, address, body && body.code);
     if (!result.ok) {
       sendJSON(res, result.status || 401, { ok: false, mfa: Boolean(result.mfa),
-        error: result.error });
+        code: result.code || undefined, error: result.error });
       return;
     }
-    const opened = await store.sessionStart({ uid: "USR-OWNER", role: result.role,
-      address: address });
-    res.setHeader("set-cookie", [auth.cookieHeader(req, { role: result.role,
-      mfa: result.mfa, sid: opened.id }), auth.csrfHeader(req, opened.id)]);
-    sendJSON(res, 200, { ok: true, user: result.user, role: result.role, mfa: result.mfa,
+    let opened = null;
+    try {
+      opened = await store.sessionStart({ uid: "USR-OWNER", address: address });
+    } catch (err) {
+      console.error("[irx] the owner session could not be opened:", (err && err.message) || err);
+    }
+    if (!opened) {
+      sendJSON(res, 403, { ok: false, code: "owner_inactive",
+        error: "the owner account is not active" });
+      return;
+    }
+    res.setHeader("set-cookie", [auth.cookieHeader(req, { role: opened.role,
+      mfa: result.mfa, sid: opened.id, user: result.user }), auth.csrfHeader(req, opened.id)]);
+    sendJSON(res, 200, { ok: true, user: result.user, role: opened.role, mfa: result.mfa,
       hours: auth.hours(), session: opened.id, csrf: auth.csrfToken(opened.id) });
     return;
   }
@@ -978,11 +994,12 @@ async function handler(req, res) {
           secondFactor: rbac.SECOND_FACTOR, accounts: await store.accountList() });
         return;
       }
-      /* A change to an account is the owner's own act: no role may give itself a
-         role, and the second factor is asked for where one is set. */
-      if (!authorized(req) || roleOf(req) !== "owner") {
+      /* A change to an account is the primary owner's own act: no other role or
+         secondary owner may give itself a role, and the second factor is asked for
+         where the account has one. */
+      if (!authorized(req) || !primaryOwner(req)) {
         sendJSON(res, 403, { ok: false, permission: "account:write",
-          error: "only the owner manages accounts" });
+          error: "only the primary owner manages accounts" });
         return;
       }
       if (needsCode(req, res)) return;
@@ -1088,6 +1105,11 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (!primaryOwner(req)) {
+      sendJSON(res, 403, { ok: false, permission: "account:write",
+        error: "only the primary owner ends sessions" });
+      return;
+    }
     if (refuses(req, res, "account:write")) return;
     if (needsCode(req, res)) return;
     let body = null;
@@ -1122,6 +1144,10 @@ async function handler(req, res) {
     /* Signing out ends the session record as well as clearing the cookie: a list of
        open sessions that still shows the ones that signed out is not a record of who
        is signed in. */
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "same-origin request required" });
+      return;
+    }
     const who = auth.session(req);
     if (who && who.sid) await store.sessionEnd(who.sid);
     auth.note("signed out", clientAddress(req));
@@ -1140,6 +1166,15 @@ async function handler(req, res) {
     }
     if (!auth.enabled() || !auth.session(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "same-origin request required" });
+      return;
+    }
+    if (!primaryOwner(req)) {
+      sendJSON(res, 403, { ok: false, permission: "account:write",
+        error: "only the primary owner changes the database connection" });
       return;
     }
     if (refuses(req, res, "account:write")) return;
@@ -1295,18 +1330,24 @@ async function handler(req, res) {
 
   function actorName(request) {
     const who = auth.session(request);
-    return who && who.user ? who.user : roleOf(request);
+    if (who && who.user) return who.user;
+    const role = roleOf(request);
+    if (role === "service") return "service";
+    if (role === "owner" && !auth.enabled()) return "open";
+    return role;
   }
 
-  /* The stable id of the account behind a request: the session's own account id, or
-     the fixed id of the owner for a request with no account behind it (the owner's
-     password, the write key, the open server). A display name is not an identity:
-     two accounts may carry the same name, and one account has more than one way in. */
+  /* The stable identity behind a request. A session gives its account id; a write
+     key is the explicit service identity, never the owner account; the legacy open
+     install is its own explicit identity. A display name is never used as an id. */
   function actorIdOf(request) {
     const who = auth.session(request);
     const id = who && who.accountId ? String(who.accountId) : "";
     if (id) return id;
-    return roleOf(request) === "owner" ? "USR-OWNER" : "";
+    const role = roleOf(request);
+    if (role === "service") return "SERVICE-API-KEY";
+    if (role === "owner" && !auth.enabled()) return "OPEN-SERVER";
+    return "";
   }
 
   if (pathname === "/api/cost") {
@@ -1469,7 +1510,7 @@ async function handler(req, res) {
         error: "a payable reward is approved by the owner, not by this role" });
       return;
     }
-    const shared = Object.assign({}, body, { who: { id: actorName(req),
+    const shared = Object.assign({}, body, { who: { id: actorIdOf(req),
       role: roleOf(req) }, by: actorName(req) });
     try {
       let made = null;
@@ -3452,7 +3493,7 @@ async function handler(req, res) {
     try {
       sendJSON(res, 200, await store.matchRequest({
         requestId: String(url.searchParams.get("request") || "").trim(),
-        who: { id: actorName(req), role: roleOf(req) }
+        who: { id: actorIdOf(req), role: roleOf(req) }
       }));
     } catch (err) {
       console.error("[irx] the matching could not be read:", err.message);
@@ -3526,7 +3567,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
-    const acqWho = { id: actorName(req), role: roleOf(req),
+    const acqWho = { id: actorIdOf(req), role: roleOf(req),
       repId: String((auth.session(req) || {}).repId || "") };
     if (req.method === "GET") {
       if (refuses(req, res, "party:read")) return;
@@ -3716,7 +3757,7 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
-    const invWho = { id: actorName(req), role: roleOf(req) };
+    const invWho = { id: actorIdOf(req), role: roleOf(req) };
     if (req.method === "GET") {
       if (refuses(req, res, "cost:read")) return;
       try {
@@ -3779,11 +3820,10 @@ async function handler(req, res) {
       return;
     }
     /* The ticket belongs to the account id, never the display name: two accounts
-       with the same name are still two people. With no session behind the owner
-       (a write key or the open server) the owner's fixed id is used. */
+       with the same name are still two people. A request with no session keeps its
+       explicit service/open identity from personOf. */
     const ticketActor = personOf(req);
-    const ticketWho = { id: ticketActor.id ||
-      (ticketActor.role === "owner" ? "USR-OWNER" : ""), role: ticketActor.role };
+    const ticketWho = { id: ticketActor.id, role: ticketActor.role };
     if (req.method === "GET") {
       if (refuses(req, res, "message:read")) return;
       try {
@@ -4028,7 +4068,11 @@ async function handler(req, res) {
      than shown every row or an empty company. ---- */
   function personOf(request) {
     const who = auth.session(request);
-    return scope.person({ id: who ? who.accountId : "", role: roleOf(request),
+    const role = roleOf(request);
+    let id = who ? String(who.accountId || "") : "";
+    if (!id && role === "service") id = "SERVICE-API-KEY";
+    if (!id && role === "owner" && !auth.enabled()) id = "OPEN-SERVER";
+    return scope.person({ id: id, role: role,
       supplierId: who ? who.supplierId : "", intakeId: who ? who.intakeId : "",
       repId: who ? who.repId : "", partyId: who ? who.partyId : "" });
   }
@@ -4875,8 +4919,8 @@ async function handler(req, res) {
     const text = report.csv(out);
     try {
       const exporter = auth.session(req);
-      await store.recordEvent({ action: "report.export", actor: (exporter && (exporter.accountId || exporter.user)) || roleOf(req) || "owner",
-        role: roleOf(req) || "owner", result: "ok", recordTable: "report", source: "api",
+      await store.recordEvent({ action: "report.export", actor: (exporter && (exporter.accountId || exporter.user)) || actorIdOf(req) || "anonymous",
+        role: roleOf(req) || "none", result: "ok", recordTable: "report", source: "api",
         note: "csv export of " + String(report.rows(out).length) + " rows" });
     } catch (err) { /* the export returns its file even if the note fails */ }
     res.writeHead(200, {
@@ -5341,6 +5385,11 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "missing or wrong x-irx-key" });
       return;
     }
+    if (!primaryOwner(req)) {
+      sendJSON(res, 403, { ok: false, permission: "reset:write",
+        error: "only the primary owner resets the records" });
+      return;
+    }
     if (refuses(req, res, "reset:write")) return;
     if (needsCode(req, res)) return;
     try {
@@ -5396,8 +5445,7 @@ async function handler(req, res) {
       return;
     }
     const owner = reads(req);
-    const backup = require("./backup.js");
-    /* The status carries no record and no connection string: without the owner
+    const backup = require("./backup.js");    /* The status carries no record and no connection string: without the owner
        it says only whether the two connections are separate, never a host. */
     if (pathname === "/api/backup/status") {
       try {
@@ -5426,18 +5474,18 @@ async function handler(req, res) {
         error: "the backup is downloaded only by a signed-in owner account; owner sign-in is not configured" });
       return;
     }
-    /* The full backup is the owner's alone. A read key, a write key, an open
-       server and every other role are refused; the session must point at an
-       active owner account. */
+    /* The full backup is the primary owner's alone. A read key, a write key, an
+       open server, a secondary owner and every other role are refused; the session
+       must point at the active USR-OWNER account. */
     const who = auth.session(req);
     if (!who) {
       sendJSON(res, 401, { ok: false, code: "backup_login_required",
         error: "sign in as the owner first" });
       return;
     }
-    if (who.role !== "owner" || !who.accountId) {
+    if (who.role !== "owner" || who.accountId !== "USR-OWNER") {
       sendJSON(res, 403, { ok: false, code: "backup_owner_only",
-        error: "the backup is downloaded only by the owner account" });
+        error: "the backup is downloaded only by the primary owner account" });
       return;
     }
     const actor = await accounts.backupOwner(who.accountId);
@@ -5472,12 +5520,6 @@ async function handler(req, res) {
       sendJSON(res, 503, { ok: false, code: verified.code || "mfa_key_unavailable",
         error: verified.error });
       return;
-    }
-    if (!verified.ok && actor.record.id === "USR-OWNER" &&
-        auth.ownerPasswordMatches(reauthPass) && mfa.configured()) {
-      const envCheck = await mfa.verifyStored(undefined, reauthCode, Date.now(),
-        "backup:" + actor.record.id);
-      if (envCheck.ok) verified = { ok: true };
     }
     if (!verified.ok) {
       auth.note("backup re-verification refused", clientAddress(req));
@@ -5550,11 +5592,16 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    const who = auth.session(req);
+    if (!who) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
     if (refuses(req, res, "backup:write")) return;
     if (needsCode(req, res)) return;
     const backup = require("./backup.js");
     try {
-      sendJSON(res, 200, await backup.selftest(auth.session(req) ? "owner" : "key"));
+      sendJSON(res, 200, await backup.selftest(who.accountId || who.role));
     } catch (err) {
       console.error("[irx] backup selftest failed:", err.message);
       sendJSON(res, 500, { ok: false, error: String((err && err.message) || "selftest failed").slice(0, 200) });
@@ -5580,6 +5627,11 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;
     }
+    if (!primaryOwner(req)) {
+      sendJSON(res, 403, { ok: false, permission: "restore:write",
+        error: "only the primary owner restores the database" });
+      return;
+    }
     if (refuses(req, res, "restore:write")) return;
     if (needsCode(req, res)) return;
     const backup = require("./backup.js");
@@ -5599,7 +5651,9 @@ async function handler(req, res) {
       return;
     }
     try {
-      const result = await backup.restore(backup.dev(), body && body.backup, (body && body.by) || "");
+      const restoreWho = auth.session(req);
+      const result = await backup.restore(backup.dev(), body && body.backup,
+        (restoreWho && restoreWho.accountId) || "USR-OWNER");
       if (!result.ok) {
         sendJSON(res, 400, result);
         return;

@@ -51,13 +51,13 @@ async function read() {
       pool ? indexes + " of 5 indexes are present" : "no database is attached"),
     check("signIn", "Owner sign-in configured", REQUIRED, Boolean(auth.enabled()),
       auth.enabled() ? "the sign-in gate is on"
-        : "OWNER_PASSWORD or OWNER_PASSWORD_HASH is not set"),
+        : "no owner identity is configured (USR-OWNER or bootstrap credentials)"),
     check("auditTrail", "Audit trail in the database", REQUIRED,
       Boolean(audit && audit.ok && audit.storage === "postgres"),
       audit && audit.storage === "postgres" ? "the audit trail is read from the database"
         : "the audit trail is kept in this process only"),
     check("secondFactor", "Second factor for the owner", ADVISORY, Boolean(auth.mfa()),
-      auth.mfa() ? "a sign-in code is asked for" : "OWNER_MFA_SECRET is not set"),
+      auth.mfa() ? "a sign-in code is asked for" : "the owner account has no second factor"),
     check("outboxDurable", "Outbox rows kept in a table", ADVISORY,
       Boolean(outbox.durable),
       outbox.durable ? "outbox rows are written to the database: the PostgreSQL " +

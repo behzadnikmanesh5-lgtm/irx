@@ -2632,7 +2632,7 @@ ok("the audit trail can be read, and only read",
   ok("a role that is not in the table has nothing", matrix.allows("guest", "state:read") === false &&
     matrix.rights("guest").length === 0);
   ok("each write route names the right it needs",
-    matrix.permissionFor("POST", "/api/action") === "records:write" &&
+    matrix.permissionFor("POST", "/api/action") === "action:write" &&
     matrix.permissionFor("POST", "/api/restore") === "restore:write" &&
     matrix.permissionFor("POST", "/api/reset") === "reset:write" &&
     matrix.permissionFor("POST", "/api/message") === "message:write");
@@ -4502,10 +4502,14 @@ queueTest(async function () {
   let where = "portal";
   try {
     const accounts = require("../server/accounts.js");
-    const opened = await accounts.sessionStart({ uid: "USR-B", role: "sales",
+    const portalInvite = await accounts.create({ name: "Buyer Portal", email: "portal.buyer@example.com",
+      role: "sales", partyId: "BUY-1" }, "owner");
+    await accounts.accept({ token: portalInvite.token, password: "portal-buyer-9" });
+    const portalAccount = await accounts.byEmail("portal.buyer@example.com");
+    const opened = await accounts.sessionStart({ uid: portalAccount.id, role: "sales",
       partyId: "BUY-1", supplierId: "" });
     ok("a session keeps the party the account acts for",
-      opened.partyId === "BUY-1" && opened.role === "sales", opened.partyId);
+      opened && opened.partyId === "BUY-1" && opened.role === "sales", opened && opened.partyId);
     const page = require("fs").readFileSync(
       require("path").join(__dirname, "..", "irx-portal.html"), "utf8");
     ok("the portal page signs in and reads the scoped server answers",

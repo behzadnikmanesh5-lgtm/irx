@@ -13219,6 +13219,12 @@ async function securityTest() {
       meVisitor.body.role === "" && meVisitor.body.rights.length === 0,
       meVisitor.text.slice(0, 160));
 
+    const noSidCookie = require("../server/auth.js").cookieHeader({ headers: {} },
+      { role: "owner", mfa: true, user: "owner" }).split(";")[0];
+    const noSidState = await askS("/api/state", { headers: { cookie: noSidCookie } });
+    ok("a signed legacy cookie without a session id is refused", noSidState.status === 401,
+      "status " + noSidState.status);
+
     /* ---- the read key reads, and cannot write ---- */
     const readState = await askS("/api/state", { headers: { "x-irx-read-key": READ } });
     ok("the read key reads the document", readState.status === 200, "status " + readState.status);
@@ -15730,7 +15736,7 @@ async function riskFixTest() {
         ownerChanged.body.sessionsEnded, ownerOldCookie.status, ownerSecondEnded.status]));
     const ownerBack = await askX("/api/auth/login", { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ password: PASSWORD }) });
+      body: JSON.stringify({ password: "fresh-passage-98" }) });
     const ownerBackCookie = String(ownerBack.headers.get("set-cookie") || "").split(";")[0];
     const ownerBackState = await askX("/api/state", { headers: { cookie: ownerBackCookie } });
     ok("the owner signs in again after the change and nothing is locked",
@@ -15743,7 +15749,7 @@ async function riskFixTest() {
     const ownerAfterRevoke = await askX("/api/state", { headers: { cookie: ownerBackCookie } });
     const ownerFinalLogin = await askX("/api/auth/login", { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ password: PASSWORD }) });
+      body: JSON.stringify({ password: "fresh-passage-98" }) });
     ok("revoking the owner's sessions ends them at once and the owner can sign in again",
       ownerRevoked.status === 200 && ownerRevoked.body && ownerRevoked.body.ok === true &&
       ownerAfterRevoke.status === 401 && ownerFinalLogin.status === 200,
@@ -15907,9 +15913,9 @@ async function costIdentityTest() {
     const sameOwnerByKey = await askX("/api/cost", { method: "POST", headers: writeHeaders,
       body: JSON.stringify({ action: "line-verify", dealId: "DEAL-000005",
         lineId: lineOwnerId, documentId: mgrADocId }) });
-    ok("the owner cannot verify its own line through the write key",
-      sameOwnerByKey.status === 400 &&
-      sameOwnerByKey.text.indexOf("verified by someone else") >= 0,
+    ok("the write key is a service credential, not the owner, and is refused the cost route",
+      sameOwnerByKey.status === 403 && sameOwnerByKey.body &&
+      sameOwnerByKey.body.permission === "cost:write",
       sameOwnerByKey.text.slice(0, 200));
 
     const ownerUpload = await askX("/api/documents", { method: "POST", headers: owner,
@@ -15929,11 +15935,16 @@ async function costIdentityTest() {
     const ownUploadByKey = await askX("/api/cost", { method: "POST", headers: writeHeaders,
       body: JSON.stringify({ action: "line-verify", dealId: "DEAL-000005",
         lineId: lineForDocId, documentId: ownerUploadId }) });
-    ok("a document uploaded by the same account is its own upload through the write key",
+    ok("the write key cannot act as the owner on the cost route",
       ownerUpload.status === 200 && lineForDoc.status === 200 &&
-      ownUploadByKey.status === 400 &&
-      ownUploadByKey.text.indexOf("own upload") >= 0,
+      ownUploadByKey.status === 403 && ownUploadByKey.body &&
+      ownUploadByKey.body.permission === "cost:write",
       ownUploadByKey.text.slice(0, 220));
+    const writeProbe = await askX("/api/action", { method: "POST", headers: writeHeaders,
+      body: JSON.stringify({ type: "write-key-probe", requestId: "write-key-probe-1" }) });
+    ok("the write key keeps its explicit action route and is not refused as an owner-only caller",
+      writeProbe.status !== 401 && writeProbe.status !== 403,
+      writeProbe.text.slice(0, 180));
   } catch (err) {
     ok("the cost-identity HTTP test completes", false, err && err.message);
   } finally {

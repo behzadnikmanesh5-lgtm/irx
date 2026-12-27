@@ -74,18 +74,22 @@ Set these in the app's API keys, never in a file:
   its own key would prove nothing, because whoever changed the file could sign it
   again. Without it no backup is made and no restore is accepted — closed, by
   design.
-- `IRX_API_KEY` — optional. When set, `/api/action` and `/api/reset` need the
-  header `x-irx-key`, which the dashboard does not send, so set it only once a
-  sign-in exists.
-- `OWNER_PASSWORD` — the owner's password for the sign-in. Set it and the server
-  keeps a scrypt hash of it, signs a session cookie (HttpOnly, SameSite, Secure
-  on https) and refuses a change without that session. Unset, with no
-  `IRX_API_KEY` either, the server stays open as it was before.
+- `IRX_API_KEY` — optional service credential. When set, `POST /api/action` accepts
+  the header `x-irx-key` as the explicit service identity `SERVICE-API-KEY`. It is
+  not an owner identity: account management, backup, restore, reset and database
+  setup need a live `USR-OWNER` session, and the dashboard does not send the key.
+- `OWNER_PASSWORD` / `OWNER_PASSWORD_HASH` — Bootstrap and emergency-recovery
+  credentials for the primary owner account `USR-OWNER`. On first start-up (when
+  no owner record exists) they seed that account; after that, daily sign-in uses
+  the account's own password and MFA. Change the account password through the
+  account screen, not by editing this value. Unset, with no `IRX_API_KEY` and no
+  owner account, the server stays open as before.
 - `OWNER_PASSWORD_HASH` — instead of the password: `salt:hash`, printed by
   `node server/auth.js hash '<password>'`; the password itself is then nowhere.
-- `OWNER_NAME` — the name the session carries (default Behzad Nikmanesh).
-- `SESSION_SECRET` — optional extra secret for the cookie's signature; change the
-  password to end every session at once.
+- `OWNER_NAME` — the name the owner account is seeded with (default Behzad Nikmanesh).
+- `SESSION_SECRET` — optional independent secret for the session cookie signature;
+  when unset, a key derived from `IRX_MFA_KEY` (or a per-process key) is used, never
+  the owner password or the database.
 - `SESSION_HOURS` — how long a session lasts: 720 by default (thirty days), and
   never more than that. A session carries the role it acts with and whether a
   second factor was given, and both are inside the signature.
