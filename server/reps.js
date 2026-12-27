@@ -352,8 +352,10 @@ async function create(input, by) {
       error: "this address is already a representative (" + twin.id + ")" };
   }
   const at = nowMs();
+  let repId = idOf();
+  while (reps.has(repId)) repId = idOf();
   const record = {
-    id: idOf(),
+    id: repId,
     name: name,
     email: email,
     country: country,

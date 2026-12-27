@@ -1145,6 +1145,8 @@ async function main() {
 
     /* ---- 6b. Two servers, one version, real Postgres: one writer wins, the
        other is refused 409 and the version in the database moves once ---- */
+    const cross = await inviteAccount(port, ownerCookie, "PG Cross Session",
+      "pg.cross@example.com", "sales", "");
     const racePort = 8139;
     raceServer = await startServer(racePort, URL_);
     ok("a second server starts on the same Postgres for the two-writer check",
@@ -1189,8 +1191,6 @@ async function main() {
         raceVersion === versionA + 1, [raceVersion, winner, loser].join("|"));
       /* ---- a session opened on one instance is refused by the other at once
          after the account's sessions are revoked on the first ---- */
-      const cross = await inviteAccount(port, ownerCookie, "PG Cross Session",
-        "pg.cross@example.com", "sales", "");
       const raceB = await login(racePort, "pg.cross@example.com", PASS);
       const raceBBefore = await ask(racePort, "/api/state", {
         headers: { cookie: raceB.cookie } });

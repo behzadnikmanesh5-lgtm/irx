@@ -107,11 +107,61 @@ async function preflight() {
       }
     }
     let vaultKeyValid = false;
+    let mfaReadable = null;
+    let mfaReason = "";
+    let ownerSecret = "";
     try {
       require("../server/mfaVault.js")._parseKey(String(process.env.IRX_MFA_KEY || "").trim(), "IRX_MFA_KEY");
       vaultKeyValid = true;
     } catch (err) {
       vaultKeyValid = false;
+    }
+    if (owner && owner.hasMfa && byKey["irx:account:USR-OWNER"]) {
+      try {
+        const stored = JSON.parse(byKey["irx:account:USR-OWNER"]);
+        ownerSecret = String(stored.mfaSecret || "");
+      } catch (err) { ownerSecret = ""; }
+    }
+    if (ownerSecret && ownerSecret.indexOf("enc:v1:") === 0) {
+      const vault = require("../server/mfaVault.js");
+      const keys = vault.envKeys();
+      if (keys.error) {
+        mfaReadable = false;
+        mfaReason = String((keys.error && (keys.error.reason || keys.error.code)) || "invalid_key");
+      } else if (!keys.current) {
+        mfaReadable = false;
+        mfaReason = "missing_key";
+      } else {
+        try {
+          const vaultRows = await pool.query("select key, value from meta where key = $1 or key = $2",
+            [vault.META_DEK, vault.META_STATE]);
+          const stored = {};
+          (vaultRows.rows || []).forEach(function (row) { stored[row.key] = row.value; });
+          const dekRecord = stored[vault.META_DEK] ? JSON.parse(stored[vault.META_DEK]) : null;
+          const marker = stored[vault.META_STATE] ? JSON.parse(stored[vault.META_STATE]) : null;
+          const candidates = [keys.current];
+          if (keys.previous) candidates.push(keys.previous);
+          let rawDek = null;
+          for (const candidate of candidates) {
+            if (marker && !vault._markerOk(marker, candidate)) continue;
+            const unwrapped = dekRecord ? vault._unwrapDek(dekRecord, candidate) : null;
+            if (unwrapped) { rawDek = unwrapped; break; }
+          }
+          if (!rawDek || !dekRecord) {
+            mfaReadable = false;
+            mfaReason = "vault_key_mismatch";
+          } else {
+            vault._openValue({ dek: rawDek, dekId: dekRecord.dekId }, "USR-OWNER", ownerSecret);
+            mfaReadable = true;
+          }
+        } catch (err) {
+          mfaReadable = false;
+          mfaReason = String((err && (err.reason || err.code || err.message)) || "unreadable");
+        }
+      }
+    } else if (ownerSecret) {
+      mfaReadable = true;
+      mfaReason = "legacy_plaintext";
     }
     const out = {
       ok: Boolean(owner && owner.active && owner.role === "owner"),
@@ -120,6 +170,8 @@ async function preflight() {
       initialized: String(byKey["irx:owner:initialized"] || "") === "1",
       owner: owner,
       ownerError: ownerError,
+      mfaReadable: mfaReadable,
+      mfaReason: mfaReason,
       env: {
         passwordConfigured: Boolean(String(process.env.OWNER_PASSWORD || "").length ||
           String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0),

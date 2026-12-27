@@ -1,17 +1,12 @@
-/* IRX — the second factor of the owner's sign-in: a six-digit code from an
+/* IRX — the second factor of an account's sign-in: a six-digit code from an
    authenticator app, checked here by RFC 6238 (TOTP: HMAC-SHA1, 30 seconds, six
    digits, one step of drift either way). No dependency, no paid service, and the
-   secret never leaves the key cards.
+   secret never leaves the account record or the vault.
 
-   Set in the app's keys, never here:
-   - OWNER_MFA_SECRET   the base32 secret an authenticator app shows beside the QR
-                        code, or the one this file prints with
-                        `node server/mfa.js enrol`
-
-   Without it the sign-in stays as it was: one password. With it, a password alone
-   is not a sign-in, and the sensitive routes (a full backup, a restore, the
-   database string, the seed reset) are refused to a session that was signed in
-   without a code — see `strong()` in server/auth.js.
+   OWNER_MFA_SECRET is the env key-card value used only by Bootstrap and the
+   controlled recovery/one-time transfer command (tools/owner-recover.js). Daily
+   owner sign-in verifies the USR-OWNER account's own sealed secret; this module's
+   verify/verifyStored functions are the shared TOTP rules for every account.
 
    What this file does NOT claim: without a database the step a code was used for
    is kept only in this process (`verify`), so a restart forgets it and the
@@ -20,11 +15,7 @@
    `verifyStored`, which reads `irx:totp:<scope>` from `meta` before checking
    and writes the accepted step after — so a restart or a second instance still
    refuses the code that was just used. On PostgreSQL that is proved by
-   `tools/stage-b-pg-flow-test.js` across a real restart.
-
-   Lost phone: the recovery path of a single-owner install is the key card itself —
-   delete or replace OWNER_MFA_SECRET (which ends every session) and enrol again
-   with `node server/mfa.js enrol`. */
+   `tools/stage-b-pg-flow-test.js` across a real restart. */
 
 const crypto = require("crypto");
 

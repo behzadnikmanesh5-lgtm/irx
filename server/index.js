@@ -477,8 +477,8 @@ function integrations(snap) {
       name: "Owner sign-in",
       status: auth.enabled() || Boolean(WRITE_KEY),
       vars: ["OWNER_PASSWORD", "OWNER_PASSWORD_HASH"],
-      needsFa: "رمز مدیر را در OWNER_PASSWORD بگذار، یا هش آن را در OWNER_PASSWORD_HASH، تا ورود و نشست امن فعال شود.",
-      needsEn: "Put the owner password in OWNER_PASSWORD, or its hash in OWNER_PASSWORD_HASH, to switch on the sign-in and the secure session.",
+      needsFa: "رمز Bootstrap/بازیابی مالک را در OWNER_PASSWORD بگذار، یا هش آن را در OWNER_PASSWORD_HASH، تا حساب USR-OWNER ساخته و ورود حساب‌محور فعال شود.",
+      needsEn: "Put the owner Bootstrap/recovery password in OWNER_PASSWORD, or its hash in OWNER_PASSWORD_HASH, so USR-OWNER is seeded and account sign-in is on.",
       link: "https://github.com/behzadnikmanesh5-lgtm/irx#configuration"
     },
     {
