@@ -7,9 +7,11 @@
    OWNER_MFA_SECRET) are read only by Bootstrap and the controlled recovery
    command in server/accounts.js and tools/owner-recover.js. They are not a
    standing login path. The session signing key is independent of the owner's
-   password and is never stored in the database: SESSION_SECRET when set, else a
-   domain-separated key from the install's IRX_MFA_KEY, else a per-process random
-   key. Changing that key invalidates old cookies once, at cutover. */
+   password and is never stored in the database. Production and multi-instance
+   deployments need a stable, independent SESSION_SECRET of at least 32
+   characters; outside production a domain-separated key from the install's
+   IRX_MFA_KEY, or a per-process random key, remains the documented preview
+   fallback. Changing that key invalidates old cookies once, at cutover. */
 
 const crypto = require("crypto");
 const mfa = require("./mfa.js");
@@ -19,6 +21,7 @@ const USER = process.env.OWNER_NAME || "Behzad Nikmanesh";
 const COOKIE = "irx_session";
 const WINDOW = 10 * 60 * 1000;
 const MAX_TRIES = 5;
+const SESSION_SECRET_MIN = 32;
 /* A session is a key to the owner's records: it lasts thirty days at most, and a
    number outside that is read as the default rather than as "for ever". */
 const HOURS = (function () {
@@ -26,8 +29,6 @@ const HOURS = (function () {
   if (!isFinite(wanted) || wanted <= 0) return 720;
   return Math.min(Math.max(Math.round(wanted), 1), 720);
 })();
-
-let signKey = null;
 
 function hashOf(password, saltText) {
   return crypto.scryptSync(String(password || ""), String(saltText), 64).toString("hex");
@@ -58,17 +59,85 @@ function mfaConfigured() {
   return ownerHasMfa();
 }
 
-function secret() {
-  if (signKey) return signKey;
-  const extra = String(process.env.SESSION_SECRET || "");
+function production() {
+  return process.env.IRX_ENV === "production";
+}
+
+/* The one answer about the signing secret, without its value: whether it is
+   configured, long enough, independent of the other install secrets, and which
+   source a request would use. A production process never counts the fallback
+   sources as a valid signing key. */
+function sessionSecretStatus() {
+  const raw = String(process.env.SESSION_SECRET || "");
+  const value = raw.trim();
   const vaultKey = String(process.env.IRX_MFA_KEY || "").trim();
-  if (extra) {
-    signKey = crypto.createHash("sha256").update("irx-session-key-v2|" + extra).digest();
+  const source = value ? "SESSION_SECRET"
+    : (production() ? "missing" : (vaultKey ? "IRX_MFA_KEY" : "process-random"));
+  const base = { ok: false, configured: Boolean(value), valid: false, independent: true,
+    source: source, reason: "", minLength: SESSION_SECRET_MIN,
+    required: production() };
+  if (!value) {
+    base.reason = "missing";
+    return base;
+  }
+  if (value.length < SESSION_SECRET_MIN) {
+    base.reason = "too_short";
+    return base;
+  }
+  if (/[\u0000-\u001f\u007f]/.test(value)) {
+    base.reason = "invalid_characters";
+    return base;
+  }
+  const others = [
+    vaultKey,
+    String(process.env.OWNER_MFA_SECRET || "").trim(),
+    String(process.env.OWNER_PASSWORD || ""),
+    String(process.env.OWNER_PASSWORD_HASH || "").trim()
+  ].filter(function (one) { return Boolean(one); });
+  if (others.indexOf(value) !== -1) {
+    base.independent = false;
+    base.reason = "not_independent";
+    return base;
+  }
+  if (new Set(value).size < 8) {
+    base.reason = "too_weak";
+    return base;
+  }
+  return Object.assign(base, { ok: true, valid: true, reason: "" });
+}
+
+/* In production sign-in and session checks refuse to fall back to a key derived
+   from IRX_MFA_KEY or to a per-process random key: a missing or invalid
+   SESSION_SECRET is a closed gate, not a silent replacement. */
+function signingReady() {
+  if (!production()) return true;
+  return sessionSecretStatus().ok;
+}
+
+let signKey = null;
+let signSig = "";
+
+function secret() {
+  const value = String(process.env.SESSION_SECRET || "").trim();
+  const vaultKey = String(process.env.IRX_MFA_KEY || "").trim();
+  const sig = process.env.IRX_ENV + "\n" + value + "\n" + vaultKey;
+  if (signKey && signSig === sig) return signKey;
+  if (production()) {
+    const status = sessionSecretStatus();
+    if (!status.ok) {
+      const err = new Error("SESSION_SECRET is required in production: " + status.reason);
+      err.code = "session_secret_unavailable";
+      throw err;
+    }
+    signKey = crypto.createHash("sha256").update("irx-session-key-v2|" + value).digest();
+  } else if (value) {
+    signKey = crypto.createHash("sha256").update("irx-session-key-v2|" + value).digest();
   } else if (vaultKey) {
     signKey = crypto.createHash("sha256").update("irx-session-key-v2|mfa|" + vaultKey).digest();
   } else {
     signKey = crypto.randomBytes(32);
   }
+  signSig = sig;
   return signKey;
 }
 
@@ -122,6 +191,7 @@ function cookieOf(req) {
    the very next request. Old cookies signed with the former key are refused. */
 function session(req) {
   if (!enabled()) return null;
+  if (!signingReady()) return null;
   const value = cookieOf(req);
   const cut = value.lastIndexOf(".");
   if (cut < 1) return null;
@@ -162,6 +232,7 @@ function session(req) {
    no record, so the server can load that record before `session()` judges it. */
 function sidOf(req) {
   if (!enabled()) return "";
+  if (!signingReady()) return "";
   const value = cookieOf(req);
   const cut = value.lastIndexOf(".");
   if (cut < 1) return "";
@@ -252,6 +323,12 @@ function recent() {
 async function login(password, address, code) {
   if (!enabled()) {
     return { ok: false, status: 400, error: "sign-in is not configured" };
+  }
+  if (!signingReady()) {
+    const status = sessionSecretStatus();
+    return { ok: false, status: 503, code: "session_secret_unavailable",
+      error: "SESSION_SECRET is required in production and must be an independent secret of " +
+        SESSION_SECRET_MIN + " characters or more (" + status.reason + ")" };
   }
   if (!(await allowed(address))) {
     note("blocked", address);
@@ -424,6 +501,8 @@ module.exports = {
   strong: strong,
   hashOf: hashOf,
   mfa: mfaConfigured,
+  sessionSecretStatus: sessionSecretStatus,
+  signingReady: signingReady,
   hours: function () { return HOURS; },
   USER: USER
 };

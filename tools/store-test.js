@@ -975,6 +975,27 @@ async function main() {
   assert.strictEqual(JSON.stringify(readyMemory).indexOf("postgresql://"), -1,
     "no connection string is in the reading");
 
+  /* The session signing secret is a required readiness check: missing fails,
+     an independent 32+ character value passes, and no value is in the answer. */
+  const savedSessionSecret = process.env.SESSION_SECRET;
+  delete process.env.SESSION_SECRET;
+  const readyNoSecret = await store.readinessRead({ who: stageOwner });
+  const noSecretCheck = (readyNoSecret.checks || []).filter(function (one) {
+    return one.key === "sessionSecret";
+  })[0] || {};
+  assert.strictEqual(noSecretCheck.level, "required", "the session secret check is required");
+  assert.strictEqual(noSecretCheck.ok, false, "missing SESSION_SECRET fails the readiness check");
+  process.env.SESSION_SECRET = "irx-store-test-session-secret-not-real-0123456789";
+  const readyWithSecret = await store.readinessRead({ who: stageOwner });
+  const withSecretCheck = (readyWithSecret.checks || []).filter(function (one) {
+    return one.key === "sessionSecret";
+  })[0] || {};
+  assert.strictEqual(withSecretCheck.ok, true, "a valid independent SESSION_SECRET passes the check");
+  assert.strictEqual(JSON.stringify(readyWithSecret).indexOf(process.env.SESSION_SECRET), -1,
+    "the readiness answer carries no SESSION_SECRET value");
+  if (savedSessionSecret === undefined) delete process.env.SESSION_SECRET;
+  else process.env.SESSION_SECRET = savedSessionSecret;
+
   /* ---- round 43: the accounts roster and the service request road in memory ---- */
   const rosterInvite = await store.accountInvite({ name: "Round 43 Roster",
     email: "round43.roster@example.com", role: "sales" });

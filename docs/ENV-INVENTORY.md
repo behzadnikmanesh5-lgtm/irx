@@ -9,7 +9,7 @@
 | `OWNER_PASSWORD` | رمز Bootstrap/بازیابی اضطراری مالک (متن)؛ ورود روزمره از حساب USR-OWNER است | مدیر | کارت کلید | برای Bootstrap یا بازیابی |
 | `OWNER_PASSWORD_HASH` | هش رمز Bootstrap/بازیابی مالک به شکل `salt:hash` | `node server/auth.js hash <رمز>` | کارت کلید | جایگزین `OWNER_PASSWORD` |
 | `OWNER_NAME` | نام حساب مالک هنگام Bootstrap | مدیر | کارت کلید | اختیاری (پیش‌فرض در کد) |
-| `SESSION_SECRET` | کلید مستقل امضای کوکی نشست (جدا از رمز مالک و دیتابیس) | مدیر، رشتهٔ تصادفی | کارت کلید | اختیاری؛ توصیه‌شده |
+| `SESSION_SECRET` | کلید مستقل و پایدار امضای کوکی نشست (جدا از رمز مالک، `IRX_MFA_KEY` و دیتابیس؛ حداقل ۳۲ کاراکتر) | مدیر، رشتهٔ تصادفی | کارت کلید | در production و چند نمونه‌ای بله؛ بدون آن readiness و Preflight مسدود است |
 | `IRX_API_KEY` | کلید سرویس write key: فقط `POST /api/action` با هویت صریح `SERVICE-API-KEY`؛ نه مالک و نه عملیات اختصاصی مالک اصلی (`/api/reset` دیگر با آن نیست) | مدیر، رشتهٔ تصادفی | کارت کلید | اختیاری |
 | `ANTHROPIC_API_KEY` | دستیار با Claude | console.anthropic.com | کارت کلید | اختیاری |
 | `ANTHROPIC_MODEL` | نام مدل Claude | مدیر | کارت کلید یا پیشفرض در کد | اختیاری |
@@ -106,7 +106,8 @@
 
 | نام متغیر | کاربرد | کجا ساخته می‌شود | کجا وارد می‌شود | اجباری؟ |
 |---|---|---|---|---|
-| `OWNER_MFA_SECRET` | عامل دوم Bootstrap/بازیابی اضطراری مالک (TOTP، شش رقم، ۳۰ ثانیه)؛ MFA ورود روزمره در حساب USR-OWNER است | `node server/mfa.js enrol` یا اپ Authenticator | کارت کلید | نه — نبودش یعنی فقط رمز |
+| `OWNER_MFA_SECRET` | عامل دوم Bootstrap/بازیابی اضطراری مالک (TOTP، شش رقم، ۳۰ ثانیه)؛ MFA ورود روزمره در حساب USR-OWNER است | `node server/mfa.js enrol` یا اپ Authenticator | کارت کلید | در production بله؛ فقط در preview/test با `OWNER_ALLOW_NO_MFA=1` می‌تواند نباشد |
+| `OWNER_ALLOW_NO_MFA` | استثنای صریح و محدود preview/test برای Bootstrap/بازیابی مالک بدون MFA؛ مقدار درست فقط `1` و در production نادیده گرفته می‌شود | مدیر | کارت کلید یا محیط آزمون | نه — فقط برای preview/test |
 | `SESSION_HOURS` | عمر نشست مدیر، پیش‌فرض ۷۲۰ ساعت و حداکثر همان | مدیر | کارت کلید | نه |
 | `IRX_READ_KEY` | کلید فقط‌خواندنی برای بازرس/شریک؛ نوشتن با آن ممکن نیست و هویت مالک نیست | مدیر، رشتهٔ تصادفی | کارت کلید | نه |
 
@@ -114,7 +115,7 @@
 `OWNER_PASSWORD`، `OWNER_PASSWORD_HASH` و `OWNER_MFA_SECRET` فقط برای Bootstrap اولیه (نبود حساب
 USR-OWNER) و بازیابی اضطراری با `node tools/owner-recover.js` به کار می‌روند؛ مسیر ورود دائمی
 یا فال‌بک زمان اجرا نیستند. انتقال یک‌بارهٔ MFA محیطی به حساب موجود فقط با
-`node tools/owner-recover.js transfer-mfa --confirm` انجام می‌شود و در startup خودکار نیست.
+`node tools/owner-recover.js transfer-mfa --confirm --expect-fingerprint <fingerprint>` انجام می‌شود و در startup خودکار نیست.
 با `IRX_READ_KEY` هر درخواست خواندنی با هدر `x-irx-read-key` پاسخ می‌گیرد و هر نوشتن رد می‌شود (۴۰۱).
 نقش‌ها و مجوزها در `server/rbac.js` هستند؛ هشت نقش انسانی با حساب مستقل قابل استفاده‌اند؛
 `service` نقش سرویس write key است و قابل دعوت نیست. عملیات اختصاصی مالک اصلی (بکاپ، restore،

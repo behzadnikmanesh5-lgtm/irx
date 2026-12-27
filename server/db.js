@@ -1814,6 +1814,17 @@ async function auditRow(client, entry) {
   );
 }
 
+/* Write audit lines directly, without the tradeReady gate: a maintenance command
+   that needs the audit row to be present must hear an error from the database
+   itself when audit_event is missing, not a silent false. */
+async function writeAudit(pool, entries) {
+  if (!pool) return false;
+  for (const entry of (Array.isArray(entries) ? entries : [])) {
+    await auditRow(pool, entry);
+  }
+  return true;
+}
+
 /* An audit line for a change that is not a change to the document — an account, a
    role, a session. It goes into the same table as the rest of the trail, in its own
    transaction, so one screen shows everything that happened. A database without the
@@ -1907,6 +1918,7 @@ module.exports = {
   deleteMeta: deleteMeta,
   claimMeta: claimMeta,
   appendAudit: appendAudit,
+  writeAudit: writeAudit,
   writeMetaAudited: writeMetaAudited,
   swapMetaAudited: swapMetaAudited,
   tradeReady: function () { return tradeReady; },

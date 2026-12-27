@@ -35,6 +35,7 @@ async function read() {
   const outbox = snap.outbox || {};
   const stored = snap.storage === "postgres";
   const indexes = Number(snap.indexes || 0);
+  const secret = auth.sessionSecretStatus();
   const checks = [
     check("storage", "Records kept in PostgreSQL", REQUIRED, stored,
       stored ? "the records are written to the database"
@@ -52,6 +53,12 @@ async function read() {
     check("signIn", "Owner sign-in configured", REQUIRED, Boolean(auth.enabled()),
       auth.enabled() ? "the sign-in gate is on"
         : "no owner identity is configured (USR-OWNER or bootstrap credentials)"),
+    check("sessionSecret", "Stable independent session signing key", REQUIRED, secret.ok,
+      secret.ok ? "SESSION_SECRET is configured and independent of the vault key"
+        : secret.reason === "missing"
+          ? "SESSION_SECRET is missing: production sign-in and multi-instance sessions need a stable independent secret"
+          : "SESSION_SECRET is " + secret.reason + ": it must be an independent secret of at least " +
+            secret.minLength + " characters"),
     check("auditTrail", "Audit trail in the database", REQUIRED,
       Boolean(audit && audit.ok && audit.storage === "postgres"),
       audit && audit.storage === "postgres" ? "the audit trail is read from the database"

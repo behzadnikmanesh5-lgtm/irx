@@ -9,6 +9,10 @@ const nodePath = require("path");
 
 /* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
 if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+/* Synthetic preview/test opt-in and session signing secret, not real secrets. */
+if (!process.env.OWNER_ALLOW_NO_MFA) process.env.OWNER_ALLOW_NO_MFA = "1";
+if (!process.env.SESSION_SECRET) process.env.SESSION_SECRET =
+  "irx-test-session-secret-not-real-0123456789abcdef";
 
 const PORT = 8099;
 const BASE = "http://127.0.0.1:" + PORT;
@@ -328,11 +332,14 @@ async function productionCutTest() {
 async function productionNoDbTest() {
   const port = 8111;
   const base = "http://127.0.0.1:" + port;
+  const mfaRule = require("../server/mfa.js");
+  const liveMfaSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
   const env = Object.assign({}, process.env, {
     PORT: String(port),
     IRX_ENV: "production",
     OWNER_PASSWORD: PASSWORD,
     OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: liveMfaSecret,
     DATABASE_URL: "",
     DATABASE_URL_DEV: "",
     BACKUP_SIGNING_KEY: "",
@@ -385,7 +392,8 @@ async function productionNoDbTest() {
       "status " + health.status + " " + health.text.slice(0, 180));
     const login = await askLive("/api/auth/login", { method: "POST",
       headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ password: PASSWORD }) });
+      body: JSON.stringify({ password: PASSWORD,
+        code: mfaRule.code(liveMfaSecret, Date.now()) }) });
     ok("the owner signs in to read the sample records", login.status === 200,
       "status " + login.status);
     const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];

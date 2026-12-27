@@ -221,7 +221,8 @@ function pruneSessions() {
   });
 }
 
-async function attach(connection) {
+async function attach(connection, options) {
+  const opts = options && typeof options === "object" ? options : {};
   pool = connection || null;
   loaded = { accounts: false, sessions: false };
   if (pool) {
@@ -231,15 +232,20 @@ async function attach(connection) {
       console.error("[irx] accounts could not be loaded:", err.message);
     }
   }
+  if (opts.vault === false) return;
   /* The MFA vault is attached to the same connection and the legacy secrets are
      migrated before any account is served: the marker is written only after
      every record is encrypted and verified. A failure leaves the vault closed
-     (503 for the acts that need a secret), never a silent plaintext fallback. */
+     (503 for the acts that need a secret), never a silent plaintext fallback.
+     A maintenance command that must not rewrite account records can skip the
+     migration with `{ migrateVault: false }`; it still gets the vault attached
+     so sealing and opening stay the same rules. */
   try {
     await vault.attach(pool);
   } catch (err) {
     console.error("[irx] the MFA vault could not be attached:", (err && err.message) || err);
   }
+  if (opts.migrateVault === false) return;
   try {
     await vault.migrateRecords(Array.from(accounts.values()), save);
   } catch (err) {
@@ -529,6 +535,28 @@ async function seedOwner() {
     return { ok: false, created: false,
       error: "the owner email belongs to another account: " + duplicate.id };
   }
+  const envSecret = envMfaSecret();
+  if (!envSecret && ownerMfaRequired()) {
+    return { ok: false, created: false, code: "owner_mfa_required",
+      error: "OWNER_MFA_SECRET is required to create the owner account" +
+        " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1; production may not)" };
+  }
+  if (envSecret && !validMfaSecret(envSecret)) {
+    return { ok: false, created: false, code: "owner_mfa_invalid",
+      error: "OWNER_MFA_SECRET is not a valid base32 secret (at least ten bytes)" };
+  }
+  /* Every validation above runs before the vault is written, and the account and
+     the initialized marker are saved only after the secret is sealed: a missing
+     key, an invalid secret or a seal failure leaves no partial owner and no marker. */
+  let sealedSecret = "";
+  if (envSecret) {
+    try {
+      sealedSecret = await vault.seal(OWNER_ID, envSecret);
+    } catch (err) {
+      return { ok: false, created: false, status: 503, code: "mfa_key_unavailable",
+        error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
+    }
+  }
   const saltText = String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0
     ? String(process.env.OWNER_PASSWORD_HASH).split(":")[0]
     : crypto.randomBytes(16).toString("hex");
@@ -536,20 +564,6 @@ async function seedOwner() {
     ? String(process.env.OWNER_PASSWORD_HASH).split(":")[1]
     : hash(process.env.OWNER_PASSWORD, saltText);
   const at = nowMs();
-  const envSecret = cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase();
-  let sealedSecret = "";
-  if (envSecret) {
-    try {
-      sealedSecret = await vault.seal(OWNER_ID, envSecret);
-    } catch (err) {
-      /* The first bootstrap still creates the account; without a valid vault key the
-         env MFA secret cannot be stored encrypted, so the account starts without
-         one and the one-time transfer command can set it later. */
-      console.warn("[irx] owner seeded without MFA: " +
-        ((err && (err.reason || err.code)) || "the vault key is missing or invalid"));
-      sealedSecret = "";
-    }
-  }
   const record = {
     id: OWNER_ID,
     name: cleanText(process.env.OWNER_NAME || "Behzad Nikmanesh", 80),
@@ -975,17 +989,81 @@ function envMfaSecret() {
   return cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase();
 }
 
-async function ownerAudit(action, note) {
-  if (!pool) return null;
-  const line = { action: action, recordTable: "accounts", recordId: OWNER_ID,
-    note: note };
+/* Production must have a valid second factor; outside production the explicit
+   opt-in OWNER_ALLOW_NO_MFA=1 is the limited preview/test exception. */
+function ownerMfaPolicy() {
+  const production = process.env.IRX_ENV === "production";
+  const allowNoMfa = !production && process.env.OWNER_ALLOW_NO_MFA === "1";
+  return { production: production, allowNoMfa: allowNoMfa, required: !allowNoMfa };
+}
+
+function ownerMfaRequired() {
+  return ownerMfaPolicy().required;
+}
+
+function validMfaSecret(secret) {
+  const value = cleanText(secret, 80).toUpperCase();
+  return Boolean(value && mfa.code(value, 0));
+}
+
+async function sealOwnerMfa(secret) {
+  const value = cleanText(secret, 80).toUpperCase();
+  if (!value) {
+    return { ok: false, code: "owner_mfa_required",
+      error: "OWNER_MFA_SECRET is not set for the owner second factor" };
+  }
+  if (!validMfaSecret(value)) {
+    return { ok: false, code: "owner_mfa_invalid",
+      error: "OWNER_MFA_SECRET is not a valid base32 secret (at least ten bytes)" };
+  }
   try {
-    await db.appendAudit(pool, [Object.assign({ actor: "operator", role: "system",
-      source: "recovery", result: "ok" }, line)]);
+    return { ok: true, sealed: await vault.seal(OWNER_ID, value) };
+  } catch (err) {
+    return { ok: false, status: 503, code: "mfa_key_unavailable",
+      error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
+  }
+}
+
+async function storedOwnerMfaProblem(record) {
+  const stored = String((record && record.mfaSecret) || "");
+  if (!stored) {
+    return { ok: false, missing: true, code: "owner_mfa_required",
+      error: "OWNER_MFA_SECRET is required to recover the owner account in production" +
+        " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1)" };
+  }
+  let plain = stored;
+  if (stored.indexOf("enc:") === 0) {
+    try {
+      plain = await vault.open(OWNER_ID, stored);
+    } catch (err) {
+      return { ok: false, status: 503, code: "mfa_key_unavailable",
+        error: "the existing owner MFA secret cannot be read: the vault key is missing or invalid" };
+    }
+  }
+  if (!validMfaSecret(plain)) {
+    return { ok: false, code: "owner_mfa_invalid",
+      error: "the existing owner MFA secret is not a valid base32 secret" };
+  }
+  return { ok: true };
+}
+
+async function ownerAudit(action, note) {
+  const line = { actor: "operator", role: "system", action: action, source: "recovery",
+    result: "ok", recordTable: "accounts", recordId: OWNER_ID, note: note };
+  if (!pool) return { ok: true, recorded: false, line: line };
+  try {
+    const written = await db.writeAudit(pool, [line]);
+    if (!written) {
+      console.error("[irx] owner recovery audit line was not written");
+      return { ok: false, recorded: false, line: line,
+        error: "the audit line could not be written" };
+    }
+    return { ok: true, recorded: true, line: line };
   } catch (err) {
     console.error("[irx] owner recovery audit line was not written:", err.message);
+    return { ok: false, recorded: false, line: line,
+      error: "the audit line could not be written to the database" };
   }
-  return line;
 }
 
 /* Read-only status for preflight: no password, no hash and no secret is returned. */
@@ -1030,35 +1108,42 @@ async function ownerStatus() {
 /* The controlled server-side recovery: restores USR-OWNER as the active primary
    owner, optionally resets its password and/or MFA from the env key-card values,
    ends every session of the owner and writes an audit line. It creates no session,
-   returns no token and is never reachable through HTTP. */
+   returns no token and is never reachable through HTTP. Production never creates
+   or recovers the owner without a valid, sealed second factor; every check and the
+   seal run before any record, marker or session is changed. */
 async function recoverOwner(input) {
   const opts = input && typeof input === "object" ? input : {};
   if (!opts.confirm) return { ok: false, error: "confirmation is required" };
   await load("sessions");
-  let record = accounts.get(OWNER_ID) || null;
+  const existing = accounts.get(OWNER_ID) || null;
+  let record = null;
   let created = false;
   const parts = envPasswordParts();
   const envSecret = envMfaSecret();
-  if (!record) {
+  if (!existing) {
     if (!parts) return { ok: false, error: "no owner password is set for recovery" };
     const duplicate = await byEmail(normalEmail(process.env.OWNER_EMAIL || "owner@irx.trade"));
     if (duplicate && duplicate.id !== OWNER_ID) {
       return { ok: false, error: "the owner email belongs to another account: " + duplicate.id };
     }
     let sealed = "";
-    if (opts.resetMfa || opts.seedMfa || envSecret) {
-      if (!envSecret) return { ok: false, error: "OWNER_MFA_SECRET is not set for the MFA reset" };
-      if (!mfa.code(envSecret, Date.now())) {
-        return { ok: false, error: "OWNER_MFA_SECRET is not a valid base32 secret" };
-      }
-      try { sealed = await vault.seal(OWNER_ID, envSecret); }
-      catch (err) {
-        return { ok: false, status: 503, code: "mfa_key_unavailable",
-          error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
+    let mfaMode = "none";
+    if (opts.clearMfa) mfaMode = "clear";
+    else if (opts.resetMfa || opts.seedMfa || envSecret) mfaMode = "set";
+    else if (ownerMfaRequired()) mfaMode = "set";
+    if (mfaMode === "set") {
+      const sealedMfa = await sealOwnerMfa(envSecret);
+      if (!sealedMfa.ok) return sealedMfa;
+      sealed = sealedMfa.sealed;
+    } else if (mfaMode === "clear" || mfaMode === "none") {
+      if (ownerMfaRequired()) {
+        return { ok: false, code: "owner_mfa_required",
+          error: "OWNER_MFA_SECRET is required to create the owner account in production" +
+            " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1)" };
       }
     }
     const at = nowMs();
-    record = {
+    const staged = {
       id: OWNER_ID,
       name: cleanText(process.env.OWNER_NAME || "Behzad Nikmanesh", 80),
       email: normalEmail(process.env.OWNER_EMAIL || "owner@irx.trade"),
@@ -1080,52 +1165,75 @@ async function recoverOwner(input) {
       lockedUntil: 0,
       credVersion: 0
     };
-    await save(record);
+    await save(staged);
+    record = staged;
     created = true;
   } else {
+    const staged = Object.assign({}, existing);
     if (opts.resetPassword) {
       if (!parts) return { ok: false, error: "no owner password is set for the password reset" };
-      record.salt = parts.salt;
-      record.hash = parts.hash;
-      record.mustChange = false;
+      staged.salt = parts.salt;
+      staged.hash = parts.hash;
+      staged.mustChange = false;
     }
-    if (opts.resetMfa) {
-      if (!envSecret) return { ok: false, error: "OWNER_MFA_SECRET is not set for the MFA reset" };
-      if (!mfa.code(envSecret, Date.now())) {
-        return { ok: false, error: "OWNER_MFA_SECRET is not a valid base32 secret" };
-      }
-      let sealed = "";
-      try { sealed = await vault.seal(OWNER_ID, envSecret); }
-      catch (err) {
-        return { ok: false, status: 503, code: "mfa_key_unavailable",
-          error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
-      }
-      record.mfaSecret = sealed;
-    }
-    if (opts.clearMfa) record.mfaSecret = "";
-    if (record.invite) record.invite = null;
-    if (!record.salt || !record.hash) {
+    if (!staged.salt || !staged.hash) {
       if (!parts) {
         return { ok: false, error: "the owner account has no password and no env password is set" };
       }
-      record.salt = parts.salt;
-      record.hash = parts.hash;
+      staged.salt = parts.salt;
+      staged.hash = parts.hash;
     }
-    record.role = "owner";
-    record.active = true;
-    record.tries = 0;
-    record.lockedUntil = 0;
-    bumpCredential(record);
-    await save(record);
+    const hasExistingMfa = Boolean(existing.mfaSecret);
+    let mfaMode = "";
+    if (opts.clearMfa) mfaMode = "clear";
+    else if (opts.resetMfa) mfaMode = "set";
+    else if (!hasExistingMfa && envSecret) mfaMode = "set";
+    else if (hasExistingMfa) mfaMode = "keep";
+    else mfaMode = ownerMfaRequired() ? "set" : "none";
+    if (mfaMode === "set") {
+      const sealedMfa = await sealOwnerMfa(envSecret);
+      if (!sealedMfa.ok) return sealedMfa;
+      staged.mfaSecret = sealedMfa.sealed;
+    } else if (mfaMode === "clear") {
+      if (ownerMfaRequired()) {
+        return { ok: false, code: "owner_mfa_required",
+          error: "production recovery cannot clear the owner second factor" };
+      }
+      staged.mfaSecret = "";
+    } else if (mfaMode === "keep") {
+      const mfaProblem = await storedOwnerMfaProblem(existing);
+      if (!mfaProblem.ok) return mfaProblem;
+    } else {
+      if (ownerMfaRequired()) {
+        return { ok: false, code: "owner_mfa_required",
+          error: "OWNER_MFA_SECRET is required to recover the owner account in production" };
+      }
+      staged.mfaSecret = "";
+    }
+    if (staged.invite) staged.invite = null;
+    staged.role = "owner";
+    staged.active = true;
+    staged.tries = 0;
+    staged.lockedUntil = 0;
+    bumpCredential(staged);
+    await save(staged);
+    record = staged;
   }
   await markOwnerInitialized();
   const ended = await revokeAll(OWNER_ID);
   const audit = await ownerAudit("owner.recover",
     "the primary owner account was restored by the controlled recovery command" +
     (created ? " (created)" : ""));
-  return { ok: true, created: created, account: view(record),
+  const result = { ok: audit.ok, created: created, account: view(record),
+    auditRecorded: audit.recorded,
     sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
-    audit: audit ? [audit] : [] };
+    audit: [audit.line] };
+  if (!audit.ok) {
+    result.code = "audit_not_recorded";
+    result.error = "the owner account was restored but the audit line was not recorded: " +
+      (audit.error || "the audit table could not be written");
+  }
+  return result;
 }
 
 /* Move the env owner MFA secret into the existing owner account once. It refuses
@@ -1144,25 +1252,25 @@ async function transferOwnerMfa(input) {
     return { ok: true, transferred: false, already: true, account: view(record) };
   }
   const secret = envMfaSecret();
-  if (!secret) return { ok: false, error: "OWNER_MFA_SECRET is not set" };
-  if (!mfa.code(secret, Date.now())) {
-    return { ok: false, error: "OWNER_MFA_SECRET is not a valid base32 secret" };
-  }
-  let sealed = "";
-  try { sealed = await vault.seal(OWNER_ID, secret); }
-  catch (err) {
-    return { ok: false, status: 503, code: "mfa_key_unavailable",
-      error: "the owner MFA secret could not be encrypted: the vault key is missing or invalid" };
-  }
-  record.mfaSecret = sealed;
-  bumpCredential(record);
-  await save(record);
+  const sealedMfa = await sealOwnerMfa(secret);
+  if (!sealedMfa.ok) return sealedMfa;
+  const staged = Object.assign({}, record);
+  staged.mfaSecret = sealedMfa.sealed;
+  bumpCredential(staged);
+  await save(staged);
   const ended = await revokeAll(OWNER_ID);
   const audit = await ownerAudit("owner.mfa.transfer",
     "the env owner MFA secret was sealed into the owner account once");
-  return { ok: true, transferred: true, account: view(record),
+  const result = { ok: audit.ok, transferred: true, account: view(staged),
+    auditRecorded: audit.recorded,
     sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
-    audit: audit ? [audit] : [] };
+    audit: [audit.line] };
+  if (!audit.ok) {
+    result.code = "audit_not_recorded";
+    result.error = "the MFA secret was transferred but the audit line was not recorded: " +
+      (audit.error || "the audit table could not be written");
+  }
+  return result;
 }
 
 module.exports = {
@@ -1183,6 +1291,7 @@ module.exports = {
   accountSync: accountSync,
   anyAccountSync: anyAccountSync,
   ownerAuthoritySync: ownerAuthoritySync,
+  ownerMfaPolicy: ownerMfaPolicy,
   ownerStatus: ownerStatus,
   recoverOwner: recoverOwner,
   transferOwnerMfa: transferOwnerMfa,

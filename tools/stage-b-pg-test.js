@@ -16,6 +16,10 @@ const nodePath = require("path");
 
 /* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
 if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+/* Synthetic preview/test opt-in and session signing secret, not real secrets. */
+if (!process.env.OWNER_ALLOW_NO_MFA) process.env.OWNER_ALLOW_NO_MFA = "1";
+if (!process.env.SESSION_SECRET) process.env.SESSION_SECRET =
+  "irx-test-session-secret-not-real-0123456789abcdef";
 
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
 const OWNER = { email: "owner@example.com", password: "stage-b-pg-owner-pass-9" };
@@ -239,7 +243,7 @@ async function main() {
     const owner = await login(port, OWNER.email, OWNER.password);
     ok("the owner signs in against Postgres", owner.status === 200 && Boolean(owner.cookie),
       "status " + owner.status);
-    const ownerCookie = owner.cookie;
+    let ownerCookie = owner.cookie;
 
     /* ---- 3. The supplier's own file: answer, persistence, isolation ---- */
     const fileA = await ask(port, "/api/public/supplier", { method: "POST",
@@ -3134,9 +3138,229 @@ async function main() {
     await stopServer(capServer);
     capServer = null;
 
-    /* ---- 10. A database without the trade tables refuses before writing ---- */
+    /* ---- Decision 02: the controlled owner recovery command on this disposable DB ---- */
     await stopServer(server2);
     server2 = null;
+    const recoverTool = nodePath.join(__dirname, "owner-recover.js");
+    const recoveryFingerprint = require("./migrate.js").fingerprint(URL_);
+    const runOwnerTool = function (args, overrides) {
+      return new Promise(function (resolve) {
+        const tool = spawn(process.execPath, [recoverTool].concat(args), {
+          env: Object.assign({}, process.env, {
+            IRX_ENV: "preview", DATABASE_URL: "", DATABASE_URL_DEV: URL_,
+            OWNER_PASSWORD: OWNER.password, OWNER_PASSWORD_HASH: "",
+            OWNER_MFA_SECRET: "", OWNER_EMAIL: OWNER.email,
+            OWNER_ALLOW_NO_MFA: "1",
+            SESSION_SECRET: process.env.SESSION_SECRET ||
+              "irx-test-session-secret-not-real-0123456789abcdef",
+            IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
+          }, overrides || {}),
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+        let out = "";
+        let err = "";
+        tool.stdout.on("data", function (chunk) { out += String(chunk); });
+        tool.stderr.on("data", function (chunk) { err += String(chunk); });
+        tool.on("close", function (code) { resolve({ code: code, out: out, err: err,
+          text: out + err }); });
+      });
+    };
+    const jsonFromTool = function (printed) {
+      const at = String(printed || "").indexOf("{");
+      if (at < 0) return {};
+      try { return JSON.parse(String(printed).slice(at)); } catch (err) { return {}; }
+    };
+    const recOwnerBeforeRow = await one(
+      "select value from meta where key = $1", ["irx:account:USR-OWNER"]);
+    const recInitBefore = await one(
+      "select value from meta where key = $1", ["irx:owner:initialized"]);
+    const recVaultBefore = Number((await one(
+      "select count(*)::int as n from meta where key in ('irx:mfa:dek','irx:mfa:state')")).n);
+    const recAuditBefore = Number((await one(
+      "select count(*)::int as n from audit_event where action = $1", ["owner.recover"])).n);
+    const preflightTool = await runOwnerTool(["preflight"]);
+    const preflightBody = jsonFromTool(preflightTool.out);
+    const recOwnerAfterPreflight = await one(
+      "select value from meta where key = $1", ["irx:account:USR-OWNER"]);
+    const recVaultAfterPreflight = Number((await one(
+      "select count(*)::int as n from meta where key in ('irx:mfa:dek','irx:mfa:state')")).n);
+    ok("owner-recover preflight reports the active USR-OWNER without any secret value",
+      preflightTool.code === 0 && preflightBody.ok === true && preflightBody.owner &&
+      preflightBody.owner.id === "USR-OWNER" && preflightBody.owner.active === true &&
+      preflightBody.owner.role === "owner" && preflightBody.owner.hasPassword === true &&
+      preflightBody.sessions && typeof preflightBody.sessions.total === "number" &&
+      typeof preflightBody.sessionKeySource === "string" &&
+      preflightBody.sessionSecret && preflightBody.sessionSecret.ok === true &&
+      preflightBody.vault && preflightBody.vault.keyValid === true &&
+      preflightBody.vault.plaintextMfaSecrets === 0 &&
+      Array.isArray(preflightBody.blockers) && preflightBody.blockers.length === 0 &&
+      preflightTool.text.indexOf(OWNER.password) === -1,
+      preflightTool.out.slice(0, 260));
+    ok("owner-recover preflight is read-only and leaves the owner record and vault metadata unchanged",
+      recOwnerBeforeRow && recOwnerAfterPreflight &&
+      recOwnerBeforeRow.value === recOwnerAfterPreflight.value &&
+      recVaultAfterPreflight === recVaultBefore && recInitBefore !== null);
+    const contradictTool = await runOwnerTool(["preflight"], {
+      IRX_ENV: "production", DATABASE_URL: URL_, DATABASE_URL_DEV: URL_
+    });
+    const contradictBody = jsonFromTool(contradictTool.out);
+    ok("owner-recover rejects production with DATABASE_URL_DEV set as contradictory",
+      contradictTool.code !== 0 && contradictBody.ok === false &&
+      contradictBody.code === "env_contradicted" &&
+      Array.isArray(contradictBody.blockers) &&
+      contradictBody.blockers.indexOf("env_contradicted") >= 0,
+      contradictTool.out.slice(0, 200));
+    const invalidEnvTool = await runOwnerTool(["preflight"], { IRX_ENV: "dev" });
+    const invalidEnvBody = jsonFromTool(invalidEnvTool.out);
+    ok("owner-recover rejects an invalid IRX_ENV instead of choosing a database",
+      invalidEnvTool.code !== 0 && invalidEnvBody.ok === false &&
+      invalidEnvBody.code === "env_invalid",
+      invalidEnvTool.out.slice(0, 180));
+    const missingSecretTool = await runOwnerTool(["preflight"], { SESSION_SECRET: "" });
+    const missingSecretBody = jsonFromTool(missingSecretTool.out);
+    ok("owner-recover preflight blocks when SESSION_SECRET is missing",
+      missingSecretTool.code !== 0 && missingSecretBody.ok === false &&
+      missingSecretBody.sessionSecret && missingSecretBody.sessionSecret.ok === false &&
+      missingSecretBody.sessionSecret.reason === "missing" &&
+      missingSecretBody.blockers.indexOf("session_secret_missing") >= 0,
+      missingSecretTool.out.slice(0, 220));
+    const shortSecretTool = await runOwnerTool(["preflight"], { SESSION_SECRET: "too-short" });
+    const shortSecretBody = jsonFromTool(shortSecretTool.out);
+    ok("owner-recover preflight blocks when SESSION_SECRET is too short",
+      shortSecretTool.code !== 0 && shortSecretBody.ok === false &&
+      shortSecretBody.sessionSecret && shortSecretBody.sessionSecret.reason === "too_short" &&
+      shortSecretBody.blockers.indexOf("session_secret_invalid") >= 0,
+      shortSecretTool.out.slice(0, 220));
+    const notIndependentTool = await runOwnerTool(["preflight"], {
+      SESSION_SECRET: process.env.IRX_MFA_KEY || ""
+    });
+    const notIndependentBody = jsonFromTool(notIndependentTool.out);
+    ok("owner-recover preflight blocks a SESSION_SECRET that reuses IRX_MFA_KEY",
+      notIndependentTool.code !== 0 && notIndependentBody.ok === false &&
+      notIndependentBody.sessionSecret &&
+      notIndependentBody.sessionSecret.reason === "not_independent" &&
+      notIndependentBody.blockers.indexOf("session_secret_invalid") >= 0,
+      notIndependentTool.out.slice(0, 220));
+    const missingExpectTool = await runOwnerTool(["recover", "--confirm"]);
+    const missingExpectBody = jsonFromTool(missingExpectTool.out);
+    const wrongExpectTool = await runOwnerTool(["recover", "--confirm",
+      "--expect-fingerprint", "0000000000"]);
+    const wrongExpectBody = jsonFromTool(wrongExpectTool.out);
+    const recOwnerAfterNeg = await one(
+      "select value from meta where key = $1", ["irx:account:USR-OWNER"]);
+    const recVaultAfterNeg = Number((await one(
+      "select count(*)::int as n from meta where key in ('irx:mfa:dek','irx:mfa:state')")).n);
+    const recAuditAfterNeg = Number((await one(
+      "select count(*)::int as n from audit_event where action = $1", ["owner.recover"])).n);
+    ok("owner-recover mutations require a matching expected database fingerprint and change nothing when refused",
+      missingExpectTool.code !== 0 &&
+      missingExpectBody.code === "expected_fingerprint_required" &&
+      wrongExpectTool.code !== 0 &&
+      wrongExpectBody.code === "target_fingerprint_mismatch" &&
+      recOwnerAfterNeg && recOwnerBeforeRow &&
+      recOwnerAfterNeg.value === recOwnerBeforeRow.value &&
+      recVaultAfterNeg === recVaultBefore &&
+      recAuditAfterNeg === recAuditBefore,
+      JSON.stringify([missingExpectBody.code, wrongExpectBody.code]).slice(0, 180));
+    const productionNoMfaTool = await runOwnerTool(["recover", "--confirm",
+      "--expect-fingerprint", recoveryFingerprint], {
+      IRX_ENV: "production", DATABASE_URL: URL_, DATABASE_URL_DEV: "",
+      OWNER_MFA_SECRET: "", IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
+    });
+    const productionNoMfaBody = jsonFromTool(productionNoMfaTool.out);
+    const recOwnerAfterNoMfa = await one(
+      "select value from meta where key = $1", ["irx:account:USR-OWNER"]);
+    const recAuditAfterNoMfa = Number((await one(
+      "select count(*)::int as n from audit_event where action = $1", ["owner.recover"])).n);
+    ok("production recovery refuses to recover the owner without a valid MFA secret and leaves no partial change",
+      productionNoMfaTool.code !== 0 && productionNoMfaBody.ok === false &&
+      productionNoMfaBody.code === "owner_mfa_required" &&
+      recOwnerAfterNoMfa && recOwnerBeforeRow &&
+      recOwnerAfterNoMfa.value === recOwnerBeforeRow.value &&
+      recAuditAfterNoMfa === recAuditBefore,
+      productionNoMfaTool.out.slice(0, 220));
+    const badVaultTool = await runOwnerTool(["recover", "--confirm",
+      "--expect-fingerprint", recoveryFingerprint], {
+      IRX_ENV: "production", DATABASE_URL: URL_, DATABASE_URL_DEV: "",
+      OWNER_MFA_SECRET: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+      IRX_MFA_KEY: "not-a-valid-key"
+    });
+    const badVaultBody = jsonFromTool(badVaultTool.out);
+    const recOwnerAfterBadVault = await one(
+      "select value from meta where key = $1", ["irx:account:USR-OWNER"]);
+    ok("production recovery fails closed when the vault key cannot seal the MFA secret",
+      badVaultTool.code !== 0 && badVaultBody.ok === false &&
+      badVaultBody.code === "mfa_key_unavailable" &&
+      recOwnerAfterBadVault && recOwnerBeforeRow &&
+      recOwnerAfterBadVault.value === recOwnerBeforeRow.value,
+      badVaultTool.out.slice(0, 220));
+    const recoverySecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    const recovered = await runOwnerTool(["recover", "--confirm",
+      "--expect-fingerprint", recoveryFingerprint], {
+      IRX_ENV: "production", DATABASE_URL: URL_, DATABASE_URL_DEV: "",
+      OWNER_MFA_SECRET: recoverySecret,
+      IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
+    });
+    const recoveredBody = jsonFromTool(recovered.out);
+    const recOwnerAfterRecovery = await one(
+      "select value from meta where key = $1", ["irx:account:USR-OWNER"]);
+    const recOwnerAfterObj = recOwnerAfterRecovery ?
+      JSON.parse(recOwnerAfterRecovery.value) : null;
+    ok("owner-recover shows the target and plan before mutation and restores the primary owner with a sealed MFA secret",
+      recovered.code === 0 && recoveredBody.ok === true && recoveredBody.account &&
+      recoveredBody.account.id === "USR-OWNER" && recoveredBody.account.active === true &&
+      recoveredBody.account.role === "owner" && recoveredBody.account.mfa === true &&
+      !("session" in recoveredBody) &&
+      recoveredBody.plan && recoveredBody.plan.target &&
+      recoveredBody.plan.target.fingerprint === recoveryFingerprint &&
+      recoveredBody.plan.attach && recoveredBody.plan.attach.migrateVault === false &&
+      recoveredBody.plan.attach.vaultMigrationNeeded === false &&
+      Array.isArray(recoveredBody.audit) && recoveredBody.audit[0].action === "owner.recover" &&
+      recoveredBody.auditRecorded === true &&
+      recovered.out.indexOf("[irx] target ") >= 0 &&
+      recovered.out.indexOf("[irx] plan recover ") >= 0 &&
+      recovered.out.indexOf("[irx] target ") < recovered.out.indexOf("{\n") &&
+      recOwnerAfterObj && String(recOwnerAfterObj.mfaSecret || "").indexOf("enc:v1:") === 0 &&
+      String(recOwnerAfterObj.mfaSecret || "").indexOf(recoverySecret) === -1 &&
+      recovered.text.indexOf(OWNER.password) === -1 &&
+      recovered.text.indexOf(recoverySecret) === -1,
+      JSON.stringify([recovered.code, recoveredBody.ok, recoveredBody.plan &&
+        recoveredBody.plan.effect, recoveredBody.audit]).slice(0, 260));
+    const recAuditRow = await one(
+      "select id, actor, role, action, source, record_table, record_id, result, before, after, note " +
+      "from audit_event where action = $1 order by id desc limit 1", ["owner.recover"]);
+    const recAuditRowText = recAuditRow ? await one(
+      "select row_to_json(a)::text as row from audit_event a where id = $1", [recAuditRow.id]) : null;
+    ok("the owner.recover audit row is proven by a direct SELECT and carries no secret or sensitive value",
+      recAuditRow && recAuditRow.actor === "operator" && recAuditRow.role === "system" &&
+      recAuditRow.source === "recovery" && recAuditRow.record_table === "accounts" &&
+      recAuditRow.record_id === "USR-OWNER" && recAuditRow.result === "ok" &&
+      recAuditRow.before === null && recAuditRow.after === null &&
+      typeof recAuditRow.note === "string" &&
+      recAuditRow.note.indexOf("restored by the controlled recovery command") >= 0 &&
+      recAuditRowText &&
+      recAuditRowText.row.indexOf(OWNER.password) === -1 &&
+      recAuditRowText.row.indexOf(recoverySecret) === -1 &&
+      recAuditRowText.row.indexOf("enc:v1:") === -1,
+      JSON.stringify(recAuditRow).slice(0, 240));
+    await pool.query("alter table audit_event rename to audit_event_hold");
+    let auditFailed = null;
+    try {
+      auditFailed = await runOwnerTool(["recover", "--confirm",
+        "--expect-fingerprint", recoveryFingerprint]);
+    } finally {
+      await pool.query("alter table audit_event_hold rename to audit_event");
+    }
+    const auditFailedBody = jsonFromTool(auditFailed ? auditFailed.out : "");
+    ok("owner-recover does not report full success when its audit row cannot be written",
+      auditFailed && auditFailed.code !== 0 && auditFailedBody.ok === false &&
+      auditFailedBody.code === "audit_not_recorded" &&
+      auditFailedBody.auditRecorded === false &&
+      auditFailedBody.account && auditFailedBody.account.id === "USR-OWNER" &&
+      auditFailedBody.account.active === true,
+      auditFailed ? auditFailed.out.slice(0, 240) : "the audit failure probe did not run");
+
+    /* ---- 10. A database without the trade tables refuses before writing ---- */
     await pool.query("drop table if exists outbox, audit_event, auction_bids, " +
       "auction_participants, auctions, offers, request_suppliers, requests cascade");
     const port3 = 8137;
@@ -3145,6 +3369,18 @@ async function main() {
       server3.up === true && server3.health.storage === "postgres" &&
       server3.health.trade === false, JSON.stringify(server3.health));
     if (!server3.up) return;
+    /* The recovery tests above ended every owner session and set the owner's
+       second factor; sign the test owner in again for the rest of this run. */
+    await pool.query("delete from meta where key = $1", ["irx:totp:owner"]);
+    const reloginMfa = require("../server/mfa.js");
+    const ownerRelogin = await ask(port3, "/api/auth/login", { method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ email: OWNER.email, password: OWNER.password,
+        code: reloginMfa.code(recoverySecret, Date.now()) }) });
+    ownerCookie = String(ownerRelogin.headers.get("set-cookie") || "").split(";")[0];
+    ok("the owner can sign in again after recovery with the sealed MFA code",
+      ownerRelogin.status === 200 && Boolean(ownerCookie),
+      ownerRelogin.status + " " + ownerRelogin.text.slice(0, 120));
     const fileC = await ask(port3, "/api/public/supplier", { method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ product: "Dates", country: "IR", category: "Nuts",
@@ -3187,52 +3423,6 @@ async function main() {
     ok("a provider whose audit line cannot be written is refused and its meta row rolls back",
       failedProvider.status !== 200 && providersAfter === providersBefore,
       failedProvider.status + " / " + providersBefore + " to " + providersAfter);
-
-    /* ---- Decision 02: the controlled owner recovery command on this disposable DB ---- */
-    const recoverTool = nodePath.join(__dirname, "owner-recover.js");
-    const runOwnerTool = function (args) {
-      return new Promise(function (resolve) {
-        const tool = spawn(process.execPath, [recoverTool].concat(args), {
-          env: Object.assign({}, process.env, {
-            IRX_ENV: "preview", DATABASE_URL_DEV: URL_,
-            OWNER_PASSWORD: OWNER.password, OWNER_PASSWORD_HASH: "",
-            OWNER_MFA_SECRET: "", OWNER_EMAIL: OWNER.email,
-            IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
-          }),
-          stdio: ["ignore", "pipe", "pipe"]
-        });
-        let out = "";
-        let err = "";
-        tool.stdout.on("data", function (chunk) { out += String(chunk); });
-        tool.stderr.on("data", function (chunk) { err += String(chunk); });
-        tool.on("close", function (code) { resolve({ code: code, out: out, err: err,
-          text: out + err }); });
-      });
-    };
-    const jsonFromTool = function (printed) {
-      const at = String(printed || "").indexOf("{");
-      if (at < 0) return {};
-      try { return JSON.parse(String(printed).slice(at)); } catch (err) { return {}; }
-    };
-    const preflightTool = await runOwnerTool(["preflight"]);
-    const preflightBody = jsonFromTool(preflightTool.out);
-    ok("owner-recover preflight reports the active USR-OWNER without any secret value",
-      preflightTool.code === 0 && preflightBody.ok === true && preflightBody.owner &&
-      preflightBody.owner.id === "USR-OWNER" && preflightBody.owner.active === true &&
-      preflightBody.owner.role === "owner" && preflightBody.owner.hasPassword === true &&
-      preflightBody.sessions && typeof preflightBody.sessions.total === "number" &&
-      typeof preflightBody.sessionKeySource === "string" &&
-      preflightTool.text.indexOf(OWNER.password) === -1,
-      preflightTool.out.slice(0, 220));
-    const recovered = await runOwnerTool(["recover", "--confirm"]);
-    const recoveredBody = jsonFromTool(recovered.out);
-    ok("owner-recover restores the primary owner, records its event and creates no session",
-      recovered.code === 0 && recoveredBody.ok === true && recoveredBody.account &&
-      recoveredBody.account.id === "USR-OWNER" && recoveredBody.account.active === true &&
-      recoveredBody.account.role === "owner" && !("session" in recoveredBody) &&
-      Array.isArray(recoveredBody.audit) && recoveredBody.audit[0].action === "owner.recover" &&
-      recovered.text.indexOf(OWNER.password) === -1,
-      JSON.stringify([recovered.code, recoveredBody.ok, recoveredBody.audit]).slice(0, 220));
   } catch (err) {
     ok("the Stage B Postgres test completes", false,
       stageBStep + ": " + ((err && err.stack) || err));

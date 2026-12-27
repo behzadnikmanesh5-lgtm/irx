@@ -25,6 +25,10 @@ const nodePath = require("path");
 
 /* A synthetic 32-byte MFA vault key for this test run only; not a real secret. */
 if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+/* Synthetic preview/test opt-in and session signing secret, not real secrets. */
+if (!process.env.OWNER_ALLOW_NO_MFA) process.env.OWNER_ALLOW_NO_MFA = "1";
+if (!process.env.SESSION_SECRET) process.env.SESSION_SECRET =
+  "irx-test-session-secret-not-real-0123456789abcdef";
 
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
 const OWNER_PASS = "pg-flow-owner-44";

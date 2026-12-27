@@ -5,28 +5,53 @@
    already set in the environment:
 
      node tools/owner-recover.js preflight
-     node tools/owner-recover.js recover --confirm
-     node tools/owner-recover.js recover --confirm --reset-password
-     node tools/owner-recover.js recover --confirm --reset-mfa
-     node tools/owner-recover.js transfer-mfa --confirm
+     node tools/owner-recover.js recover --confirm --expect-fingerprint <fingerprint>
+     node tools/owner-recover.js recover --confirm --expect-fingerprint <fingerprint> --reset-password
+     node tools/owner-recover.js recover --confirm --expect-fingerprint <fingerprint> --reset-mfa
+     node tools/owner-recover.js transfer-mfa --confirm --expect-fingerprint <fingerprint>
 
    - preflight is read-only: it reports whether USR-OWNER exists, is active, holds
-     the owner role, has a password and MFA, and whether the env vault key parses.
-     It never prints a secret, a salt, a hash or a connection string.
+     the owner role, has a password and MFA, whether the env vault key parses and
+     the vault records are consistent, how many sessions are open, and whether
+     SESSION_SECRET is present, valid and independent. It prints blockers and
+     warnings, never a secret, a salt, a hash or a connection string.
    - recover restores USR-OWNER as the active primary owner, ends every owner
      session, and records an audit line. It creates no session or token and never
      returns a credential. --reset-password and --reset-mfa are explicit choices.
+     A mutating command requires --expect-fingerprint matching the target computed
+     by the same environment and database rules as server/store.js; the target and
+     effect are printed before any change. accounts.attach is called with vault
+     migration disabled so the command never rewrites unrelated account records;
+     a vault key rotation is refused unless --allow-vault-rotation is passed.
    - transfer-mfa seals the env OWNER_MFA_SECRET into an owner account that has
      no MFA yet, once; it refuses to overwrite an existing secret.
 
    The database is the deployment's own: DATABASE_URL_DEV for IRX_ENV=preview,
-   DATABASE_URL for IRX_ENV=production. The target host and database name are
-   printed in shortened form, never the full connection string. */
+   DATABASE_URL for IRX_ENV=production, with the same contradiction rules as
+   server/store.js (production with DATABASE_URL_DEV set is refused). The target
+   host and database name are printed in shortened form, never the connection
+   string. */
 
 function usage() {
   console.log("usage: node tools/owner-recover.js preflight");
-  console.log("       node tools/owner-recover.js recover --confirm [--reset-password] [--reset-mfa] [--clear-mfa]");
-  console.log("       node tools/owner-recover.js transfer-mfa --confirm");
+  console.log("       node tools/owner-recover.js recover --confirm --expect-fingerprint <fingerprint>" +
+    " [--reset-password] [--reset-mfa] [--clear-mfa] [--allow-vault-rotation] [--migrate-vault]");
+  console.log("       node tools/owner-recover.js transfer-mfa --confirm" +
+    " --expect-fingerprint <fingerprint> [--allow-vault-rotation] [--migrate-vault]");
+}
+
+function argValue(args, name) {
+  const list = Array.isArray(args) ? args : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const value = String(list[i] || "");
+    if (value === name) return String(list[i + 1] || "");
+    if (value.indexOf(name + "=") === 0) return value.slice(name.length + 1);
+  }
+  return "";
+}
+
+function hasArg(args, name) {
+  return (Array.isArray(args) ? args : []).indexOf(name) !== -1;
 }
 
 function poolFor(url) {
@@ -51,176 +76,495 @@ function targetOf(url) {
   }
 }
 
+function targetInfo(target) {
+  const short = targetOf(target.url);
+  return {
+    host: short.host,
+    database: short.database,
+    fingerprint: target.fingerprint,
+    spec: target.env + ":" + short.database + "@" + short.host
+  };
+}
+
+/* The database is chosen by store.environment() and store.targetUrl(), the same
+   functions the server uses: invalid IRX_ENV and a production host that also
+   carries DATABASE_URL_DEV are refused before a connection is made. */
 function databaseUrl() {
-  const env = String(process.env.IRX_ENV || "").trim();
-  if (env !== "production" && env !== "preview") {
-    return { ok: false, why: "IRX_ENV must be production or preview for the recovery command" };
+  const store = require("../server/store.js");
+  const env = store.environment();
+  if (env.blocked) {
+    if (env.contradicted) {
+      return { ok: false, code: "env_contradicted",
+        why: "IRX_ENV is production but DATABASE_URL_DEV is also set: the environment is contradictory, so no database is chosen" };
+    }
+    return { ok: false, code: "env_invalid",
+      why: "IRX_ENV must be exactly production or preview for the recovery command" };
   }
-  const value = env === "preview"
-    ? String(process.env.DATABASE_URL_DEV || "").trim()
-    : String(process.env.DATABASE_URL || "").trim();
-  if (!value) {
-    return { ok: false, why: (env === "preview" ? "DATABASE_URL_DEV" : "DATABASE_URL") + " is not set" };
+  const url = String(store.targetUrl() || "").trim();
+  if (!url) {
+    return { ok: false, code: "database_missing",
+      why: (env.mode === "preview" ? "DATABASE_URL_DEV" : "DATABASE_URL") + " is not set" };
   }
-  if (!/^postgres(ql)?:\/\//i.test(value)) {
-    return { ok: false, why: "the database string is not a postgres URL" };
+  if (!/^postgres(ql)?:\/\//i.test(url)) {
+    return { ok: false, code: "database_invalid", why: "the database string is not a postgres URL" };
   }
-  return { ok: true, url: value, env: env };
+  const fingerprint = require("./migrate.js").fingerprint(url);
+  if (!fingerprint) {
+    return { ok: false, code: "target_invalid",
+      why: "the database target cannot be read as a host and a database" };
+  }
+  return { ok: true, url: url, env: env.mode, fingerprint: fingerprint };
+}
+
+function parseObject(text) {
+  try {
+    const parsed = JSON.parse(String(text));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function readVault(pool) {
+  const vault = require("../server/mfaVault.js");
+  const cfg = vault.envKeys();
+  const rawKey = String(process.env.IRX_MFA_KEY || "").trim();
+  const out = {
+    keyConfigured: rawKey.length > 0,
+    keyValid: Boolean(cfg.current) && !cfg.error,
+    keyReason: cfg.error ? String(cfg.error.reason || cfg.error.code || "invalid_key")
+      : (rawKey ? (cfg.current ? "" : "invalid_key") : "missing_key"),
+    hasDekRecord: false,
+    hasStateMarker: false,
+    consistent: true,
+    reason: "",
+    rotationNeeded: false,
+    dekRaw: null,
+    dekRecord: null
+  };
+  const rows = await pool.query("select key, value from meta where key = $1 or key = $2",
+    [vault.META_DEK, vault.META_STATE]);
+  const stored = {};
+  (rows.rows || []).forEach(function (row) { stored[row.key] = row.value; });
+  out.hasDekRecord = Boolean(stored[vault.META_DEK]);
+  out.hasStateMarker = Boolean(stored[vault.META_STATE]);
+  const dekRecord = out.hasDekRecord ? parseObject(stored[vault.META_DEK]) : null;
+  const marker = out.hasStateMarker ? parseObject(stored[vault.META_STATE]) : null;
+  if (out.hasDekRecord && !dekRecord) {
+    out.consistent = false;
+    out.reason = "dek_unreadable";
+  }
+  if (out.hasStateMarker && !marker) {
+    out.consistent = false;
+    out.reason = out.reason || "marker_unreadable";
+  }
+  if (marker && !dekRecord && out.consistent) {
+    out.consistent = false;
+    out.reason = "marker_without_dek";
+  }
+  if (!out.keyValid && (out.hasDekRecord || out.hasStateMarker)) {
+    out.consistent = false;
+    out.reason = out.reason || out.keyReason || "invalid_key";
+  } else if (out.keyValid && (out.hasDekRecord || out.hasStateMarker) && out.consistent) {
+    const candidates = [cfg.current];
+    if (cfg.previous && cfg.previous.keyId !== cfg.current.keyId) candidates.push(cfg.previous);
+    let chosen = null;
+    let rawDek = null;
+    for (const candidate of candidates) {
+      const markerOk = marker ? vault._markerOk(marker, candidate) : true;
+      const unwrapped = dekRecord ? vault._unwrapDek(dekRecord, candidate) : null;
+      const okDek = dekRecord ? Boolean(unwrapped) : true;
+      if (markerOk && okDek) {
+        chosen = candidate;
+        rawDek = unwrapped;
+        break;
+      }
+    }
+    if (!chosen) {
+      out.consistent = false;
+      out.reason = "vault_key_mismatch";
+    } else {
+      if (chosen.keyId !== cfg.current.keyId) out.rotationNeeded = true;
+      out.dekRaw = rawDek;
+      out.dekRecord = dekRecord;
+    }
+  }
+  if (!out.consistent && !out.reason) out.reason = "vault_records_inconsistent";
+  return out;
+}
+
+function openOwnerMfa(vaultInfo, storedSecret) {
+  if (!storedSecret) return { readable: null, reason: "" };
+  const value = String(storedSecret);
+  if (value.indexOf("enc:v1:") === 0) {
+    if (!vaultInfo.keyValid || !vaultInfo.consistent || !vaultInfo.dekRaw ||
+        !vaultInfo.dekRecord) {
+      return { readable: false,
+        reason: vaultInfo.reason || vaultInfo.keyReason || "vault_key_mismatch" };
+    }
+    try {
+      const vault = require("../server/mfaVault.js");
+      vault._openValue({ dek: vaultInfo.dekRaw, dekId: vaultInfo.dekRecord.dekId },
+        "USR-OWNER", value);
+      return { readable: true, reason: "" };
+    } catch (err) {
+      return { readable: false,
+        reason: String((err && (err.reason || err.code || err.message)) || "unreadable") };
+    }
+  }
+  if (value.indexOf("enc:") === 0) {
+    return { readable: false, reason: "malformed_encrypted_secret" };
+  }
+  return { readable: true, reason: "legacy_plaintext" };
+}
+
+async function inspectDatabase(pool) {
+  const exists = await pool.query("select to_regclass('public.meta') as table_name");
+  if (!exists.rows.length || !exists.rows[0].table_name) {
+    return { ok: false, error: "the meta table is not present" };
+  }
+  const rows = await pool.query(
+    "select key, value from meta where key = $1 or key = $2",
+    ["irx:account:USR-OWNER", "irx:owner:initialized"]);
+  const byKey = {};
+  (rows.rows || []).forEach(function (row) { byKey[row.key] = row.value; });
+  let record = null;
+  let owner = null;
+  let ownerError = "";
+  if (byKey["irx:account:USR-OWNER"]) {
+    try {
+      record = parseObject(byKey["irx:account:USR-OWNER"]);
+      if (!record) throw new Error("not an object");
+      owner = {
+        id: record.id || "",
+        name: record.name || "",
+        email: record.email || "",
+        role: record.role || "",
+        active: Boolean(record.active),
+        pending: Boolean(record.invite),
+        hasPassword: Boolean(record.salt && record.hash),
+        hasMfa: Boolean(record.mfaSecret),
+        credentialVersion: Number(record.credVersion || 0)
+      };
+    } catch (err) {
+      record = null;
+      owner = null;
+      ownerError = "the stored owner record is not valid JSON";
+    }
+  }
+  const sessionRows = await pool.query(
+    "select value from meta where key like 'irx:session:%'");
+  let sessionCount = 0;
+  let sessionOpen = 0;
+  let ownerOpen = 0;
+  (sessionRows.rows || []).forEach(function (row) {
+    try {
+      const session = JSON.parse(row.value);
+      if (!session || !session.id) return;
+      sessionCount += 1;
+      if (!session.ended) {
+        sessionOpen += 1;
+        if (session.uid === "USR-OWNER") ownerOpen += 1;
+      }
+    } catch (err) { /* a malformed row is not counted as a session */ }
+  });
+  const vault = await readVault(pool);
+  const accountRows = await pool.query(
+    "select value from meta where key like 'irx:account:%'");
+  const scanVault = require("../server/mfaVault.js").scan;
+  let plaintextMfaSecrets = 0;
+  (accountRows.rows || []).forEach(function (row) {
+    try {
+      const record = JSON.parse(String(row.value));
+      if (record && typeof record === "object") {
+        plaintextMfaSecrets += scanVault(record).plaintext.length;
+      }
+    } catch (err) { /* a malformed account row is left to the vault itself */ }
+  });
+  return {
+    ok: true,
+    record: record,
+    owner: owner,
+    ownerError: ownerError,
+    initialized: String(byKey["irx:owner:initialized"] || "") === "1",
+    sessions: { total: sessionCount, open: sessionOpen, ownerOpen: ownerOpen },
+    vault: vault,
+    plaintextMfaSecrets: plaintextMfaSecrets
+  };
 }
 
 async function preflight() {
   const target = databaseUrl();
   if (!target.ok) {
-    console.log(JSON.stringify({ ok: false, error: target.why }, null, 2));
+    console.log(JSON.stringify({ ok: false, code: target.code, error: target.why,
+      blockers: [target.code] }, null, 2));
     return 1;
   }
   const pool = poolFor(target.url);
   try {
-    const exists = await pool.query("select to_regclass('public.meta') as table_name");
-    if (!exists.rows.length || !exists.rows[0].table_name) {
-      console.log(JSON.stringify({ ok: false, error: "the meta table is not present" }, null, 2));
+    const snapshot = await inspectDatabase(pool);
+    if (!snapshot.ok) {
+      console.log(JSON.stringify({ ok: false, code: "meta_missing",
+        error: snapshot.error, target: targetInfo(target), blockers: ["meta_missing"] }, null, 2));
       return 1;
     }
-    const rows = await pool.query(
-      "select key, value from meta where key = $1 or key = $2",
-      ["irx:account:USR-OWNER", "irx:owner:initialized"]);
-    const byKey = {};
-    (rows.rows || []).forEach(function (row) { byKey[row.key] = row.value; });
-    let owner = null;
-    let ownerError = "";
-    if (byKey["irx:account:USR-OWNER"]) {
-      try {
-        const record = JSON.parse(byKey["irx:account:USR-OWNER"]);
-        owner = {
-          id: record.id || "",
-          name: record.name || "",
-          email: record.email || "",
-          role: record.role || "",
-          active: Boolean(record.active),
-          pending: Boolean(record.invite),
-          hasPassword: Boolean(record.salt && record.hash),
-          hasMfa: Boolean(record.mfaSecret),
-          credentialVersion: Number(record.credVersion || 0)
-        };
-      } catch (err) {
-        ownerError = "the stored owner record is not valid JSON";
+    const auth = require("../server/auth.js");
+    const accounts = require("../server/accounts.js");
+    const sessionSecret = auth.sessionSecretStatus();
+    const policy = accounts.ownerMfaPolicy();
+    const owner = snapshot.owner;
+    const storedOwner = snapshot.record;
+    const mfa = openOwnerMfa(snapshot.vault,
+      owner && storedOwner ? String(storedOwner.mfaSecret || "") : "");
+    const envMfaConfigured = Boolean(String(process.env.OWNER_MFA_SECRET || "").trim());
+    const envPasswordConfigured = Boolean(String(process.env.OWNER_PASSWORD || "").length ||
+      String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0);
+    const blockers = [];
+    const warnings = [];
+    if (!sessionSecret.ok) {
+      blockers.push(sessionSecret.reason === "missing"
+        ? "session_secret_missing" : "session_secret_invalid");
+    }
+    if (!owner) {
+      if (snapshot.ownerError) blockers.push("owner_record_unreadable");
+      else blockers.push("owner_missing");
+    } else {
+      if (owner.pending) blockers.push("owner_pending");
+      if (!owner.active) blockers.push("owner_inactive");
+      if (owner.role !== "owner") blockers.push("owner_role_changed");
+      if (!owner.hasPassword) blockers.push("owner_no_password");
+      if (owner.hasMfa) {
+        if (mfa.readable !== true) blockers.push("owner_mfa_unreadable");
+      } else if (policy.required) {
+        blockers.push("owner_mfa_missing");
+      } else if (policy.allowNoMfa) {
+        warnings.push("owner_mfa_missing_allowed");
       }
     }
-    const sessionRows = await pool.query(
-      "select value from meta where key like 'irx:session:%'");
-    let sessionCount = 0;
-    let sessionOpen = 0;
-    (sessionRows.rows || []).forEach(function (row) {
-      try {
-        const record = JSON.parse(row.value);
-        if (!record || !record.id) return;
-        sessionCount += 1;
-        if (!record.ended) sessionOpen += 1;
-      } catch (err) { /* a malformed row is not counted as a session */ }
-    });
-    let vaultKeyValid = false;
-    let mfaReadable = null;
-    let mfaReason = "";
-    let ownerSecret = "";
-    try {
-      require("../server/mfaVault.js")._parseKey(String(process.env.IRX_MFA_KEY || "").trim(), "IRX_MFA_KEY");
-      vaultKeyValid = true;
-    } catch (err) {
-      vaultKeyValid = false;
+    if (!snapshot.vault.keyValid) {
+      const keyBlocker = snapshot.vault.keyConfigured ? "vault_key_invalid" : "vault_key_missing";
+      if (policy.production || (owner && owner.hasMfa) || envMfaConfigured) blockers.push(keyBlocker);
+      else warnings.push(keyBlocker);
+    } else if (!snapshot.vault.consistent) {
+      blockers.push("vault_records_inconsistent");
     }
-    if (owner && owner.hasMfa && byKey["irx:account:USR-OWNER"]) {
-      try {
-        const stored = JSON.parse(byKey["irx:account:USR-OWNER"]);
-        ownerSecret = String(stored.mfaSecret || "");
-      } catch (err) { ownerSecret = ""; }
-    }
-    if (ownerSecret && ownerSecret.indexOf("enc:v1:") === 0) {
-      const vault = require("../server/mfaVault.js");
-      const keys = vault.envKeys();
-      if (keys.error) {
-        mfaReadable = false;
-        mfaReason = String((keys.error && (keys.error.reason || keys.error.code)) || "invalid_key");
-      } else if (!keys.current) {
-        mfaReadable = false;
-        mfaReason = "missing_key";
-      } else {
-        try {
-          const vaultRows = await pool.query("select key, value from meta where key = $1 or key = $2",
-            [vault.META_DEK, vault.META_STATE]);
-          const stored = {};
-          (vaultRows.rows || []).forEach(function (row) { stored[row.key] = row.value; });
-          const dekRecord = stored[vault.META_DEK] ? JSON.parse(stored[vault.META_DEK]) : null;
-          const marker = stored[vault.META_STATE] ? JSON.parse(stored[vault.META_STATE]) : null;
-          const candidates = [keys.current];
-          if (keys.previous) candidates.push(keys.previous);
-          let rawDek = null;
-          for (const candidate of candidates) {
-            if (marker && !vault._markerOk(marker, candidate)) continue;
-            const unwrapped = dekRecord ? vault._unwrapDek(dekRecord, candidate) : null;
-            if (unwrapped) { rawDek = unwrapped; break; }
-          }
-          if (!rawDek || !dekRecord) {
-            mfaReadable = false;
-            mfaReason = "vault_key_mismatch";
-          } else {
-            vault._openValue({ dek: rawDek, dekId: dekRecord.dekId }, "USR-OWNER", ownerSecret);
-            mfaReadable = true;
-          }
-        } catch (err) {
-          mfaReadable = false;
-          mfaReason = String((err && (err.reason || err.code || err.message)) || "unreadable");
-        }
-      }
-    } else if (ownerSecret) {
-      mfaReadable = true;
-      mfaReason = "legacy_plaintext";
+    if (snapshot.plaintextMfaSecrets > 0) {
+      warnings.push("vault_plaintext_secrets_present");
     }
     const out = {
-      ok: Boolean(owner && owner.active && owner.role === "owner"),
+      ok: blockers.length === 0,
+      ownerOk: Boolean(owner && owner.active && owner.role === "owner" && !owner.pending &&
+        owner.hasPassword),
       environment: target.env,
-      target: targetOf(target.url),
-      initialized: String(byKey["irx:owner:initialized"] || "") === "1",
+      target: targetInfo(target),
+      initialized: snapshot.initialized,
       owner: owner,
-      ownerError: ownerError,
-      mfaReadable: mfaReadable,
-      mfaReason: mfaReason,
-      sessions: { total: sessionCount, open: sessionOpen },
-      sessionKeySource: String(process.env.SESSION_SECRET || "").length ? "SESSION_SECRET"
-        : (String(process.env.IRX_MFA_KEY || "").trim().length ? "IRX_MFA_KEY" : "process-random"),
+      ownerError: snapshot.ownerError,
+      mfaReadable: mfa.readable,
+      mfaReason: mfa.reason,
+      sessions: snapshot.sessions,
+      sessionSecret: {
+        ok: sessionSecret.ok,
+        configured: sessionSecret.configured,
+        valid: sessionSecret.valid,
+        independent: sessionSecret.independent,
+        required: sessionSecret.required,
+        source: sessionSecret.source,
+        reason: sessionSecret.reason,
+        minLength: sessionSecret.minLength
+      },
+      sessionKeySource: sessionSecret.source,
+      vault: {
+        keyConfigured: snapshot.vault.keyConfigured,
+        keyValid: snapshot.vault.keyValid,
+        keyReason: snapshot.vault.keyReason,
+        hasDekRecord: snapshot.vault.hasDekRecord,
+        hasStateMarker: snapshot.vault.hasStateMarker,
+        consistent: snapshot.vault.consistent,
+        reason: snapshot.vault.reason,
+        rotationNeeded: snapshot.vault.rotationNeeded,
+        plaintextMfaSecrets: snapshot.plaintextMfaSecrets
+      },
       env: {
-        passwordConfigured: Boolean(String(process.env.OWNER_PASSWORD || "").length ||
-          String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") > 0),
-        mfaConfigured: Boolean(String(process.env.OWNER_MFA_SECRET || "").trim()),
-        vaultKeyValid: vaultKeyValid
-      }
+        passwordConfigured: envPasswordConfigured,
+        mfaConfigured: envMfaConfigured,
+        vaultKeyValid: snapshot.vault.keyValid,
+        vaultKeyConfigured: snapshot.vault.keyConfigured
+      },
+      mfaPolicy: {
+        production: policy.production,
+        allowNoMfa: policy.allowNoMfa,
+        required: policy.required
+      },
+      blockers: blockers,
+      warnings: warnings
     };
     console.log(JSON.stringify(out, null, 2));
     return out.ok ? 0 : 2;
   } catch (err) {
-    console.log(JSON.stringify({ ok: false, error: String((err && err.message) || err).slice(0, 200) }, null, 2));
+    console.log(JSON.stringify({ ok: false,
+      error: String((err && err.message) || err).slice(0, 200), target: targetInfo(target) }, null, 2));
     return 1;
   } finally {
     try { await pool.end(); } catch (err) {}
   }
 }
 
-async function withAccounts(fn) {
+function predictMfaMode(command, opts, owner, policy, envSecret) {
+  if (command === "transfer-mfa") {
+    if (owner && owner.hasMfa) return "keep";
+    return envSecret ? "seal_env" : "none";
+  }
+  if (!owner) {
+    if (opts.clearMfa) return "none";
+    if (opts.resetMfa || opts.seedMfa || envSecret) return "seal_env";
+    return policy.required ? "seal_env" : "none";
+  }
+  if (opts.clearMfa) return "clear";
+  if (opts.resetMfa) return "seal_env";
+  if (!owner.hasMfa && envSecret) return "seal_env";
+  if (owner.hasMfa) return "keep";
+  return policy.required ? "seal_env" : "none";
+}
+
+function buildPlan(command, args, target, snapshot) {
+  const accounts = require("../server/accounts.js");
+  const policy = accounts.ownerMfaPolicy();
+  const opts = {
+    resetPassword: hasArg(args, "--reset-password"),
+    resetMfa: hasArg(args, "--reset-mfa"),
+    clearMfa: hasArg(args, "--clear-mfa"),
+    seedMfa: false
+  };
+  const envSecret = String(process.env.OWNER_MFA_SECRET || "").trim();
+  const mfaMode = predictMfaMode(command, opts, snapshot.owner, policy, envSecret);
+  const effect = command === "transfer-mfa" ? {
+    action: "owner.mfa.transfer",
+    alreadyConfigured: Boolean(snapshot.owner && snapshot.owner.hasMfa),
+    mfaMode: mfaMode,
+    mfaWillBeSet: mfaMode === "seal_env",
+    vaultSeal: mfaMode === "seal_env",
+    sessionsOwnerOpen: snapshot.sessions.ownerOpen,
+    sessionsWillEnd: snapshot.sessions.ownerOpen,
+    auditAction: "owner.mfa.transfer"
+  } : {
+    action: "owner.recover",
+    create: !snapshot.owner,
+    previousOwnerPresent: Boolean(snapshot.owner),
+    resetPassword: opts.resetPassword,
+    resetMfa: opts.resetMfa,
+    clearMfa: opts.clearMfa,
+    mfaMode: mfaMode,
+    mfaRequired: policy.required,
+    mfaWillBeSet: mfaMode === "seal_env" ||
+      (mfaMode === "keep" && Boolean(snapshot.owner && snapshot.owner.hasMfa)),
+    vaultSeal: mfaMode === "seal_env",
+    vaultProvisioning: mfaMode === "seal_env" && !snapshot.vault.hasDekRecord &&
+      !snapshot.vault.hasStateMarker,
+    sessionsOwnerOpen: snapshot.sessions.ownerOpen,
+    sessionsWillEnd: snapshot.sessions.ownerOpen,
+    auditAction: "owner.recover"
+  };
+  const short = targetOf(target.url);
+  return {
+    command: command,
+    environment: target.env,
+    target: Object.assign({}, short, { fingerprint: target.fingerprint,
+      spec: target.env + ":" + short.database + "@" + short.host }),
+    owner: snapshot.owner,
+    initialized: snapshot.initialized,
+    effect: effect,
+    vault: {
+      keyConfigured: snapshot.vault.keyConfigured,
+      keyValid: snapshot.vault.keyValid,
+      keyReason: snapshot.vault.keyReason,
+      hasDekRecord: snapshot.vault.hasDekRecord,
+      hasStateMarker: snapshot.vault.hasStateMarker,
+      consistent: snapshot.vault.consistent,
+      reason: snapshot.vault.reason,
+      rotationNeeded: snapshot.vault.rotationNeeded,
+      plaintextMfaSecrets: snapshot.plaintextMfaSecrets
+    },
+    attach: {
+      migrateVault: hasArg(args, "--migrate-vault"),
+      vaultMigrationNeeded: snapshot.plaintextMfaSecrets > 0,
+      rotateVaultKey: snapshot.vault.rotationNeeded
+    }
+  };
+}
+
+function planLine(effect) {
+  const parts = [];
+  Object.keys(effect || {}).sort().forEach(function (key) {
+    const value = effect[key];
+    if (typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
+      parts.push(key + "=" + String(value));
+    }
+  });
+  return parts.join(" ");
+}
+
+async function mutate(command, args, fn) {
   const target = databaseUrl();
   if (!target.ok) {
-    console.log(JSON.stringify({ ok: false, error: target.why }, null, 2));
+    console.log(JSON.stringify({ ok: false, code: target.code, error: target.why,
+      blockers: [target.code] }, null, 2));
     return 1;
   }
-  const accounts = require("../server/accounts.js");
+  const expected = argValue(args, "--expect-fingerprint");
+  if (!expected) {
+    console.log(JSON.stringify({ ok: false, code: "expected_fingerprint_required",
+      error: "a mutating command needs --expect-fingerprint <fingerprint> from preflight; nothing was changed",
+      target: targetInfo(target) }, null, 2));
+    return 1;
+  }
+  if (expected !== target.fingerprint) {
+    console.log(JSON.stringify({ ok: false, code: "target_fingerprint_mismatch",
+      error: "the target fingerprint does not match --expect-fingerprint; nothing was changed",
+      expected: expected, target: targetInfo(target) }, null, 2));
+    return 1;
+  }
   const pool = poolFor(target.url);
   try {
-    await pool.query("select 1 from meta limit 1");
-    await accounts.attach(pool);
-    const result = await fn(accounts, target);
-    console.log(JSON.stringify(Object.assign({ environment: target.env, target: targetOf(target.url) },
-      result), null, 2));
+    const snapshot = await inspectDatabase(pool);
+    if (!snapshot.ok) {
+      console.log(JSON.stringify({ ok: false, code: "meta_missing",
+        error: snapshot.error, target: targetInfo(target) }, null, 2));
+      return 1;
+    }
+    const plan = buildPlan(command, args, target, snapshot);
+    const info = targetInfo(target);
+    console.log("[irx] target environment=" + target.env + " host=" + info.host +
+      " database=" + info.database + " fingerprint=" + target.fingerprint);
+    console.log("[irx] plan " + command + " " + planLine(plan.effect));
+    console.log("[irx] attach migrateVault=" + (plan.attach.migrateVault ? "true" : "false") +
+      " vaultMigrationNeeded=" + (plan.attach.vaultMigrationNeeded ? "true" : "false") +
+      " rotateVaultKey=" + (plan.attach.rotateVaultKey ? "true" : "false") +
+      " vaultKeyValid=" + (plan.vault.keyValid ? "true" : "false") +
+      " vaultConsistent=" + (plan.vault.consistent ? "true" : "false"));
+    if (plan.attach.rotateVaultKey && !hasArg(args, "--allow-vault-rotation")) {
+      console.log(JSON.stringify({ ok: false, code: "vault_rotation_needs_approval",
+        error: "attaching the MFA vault would rotate the vault key; pass --allow-vault-rotation to confirm, nothing was changed",
+        target: info, plan: plan }, null, 2));
+      return 1;
+    }
+    if (plan.effect.vaultSeal && plan.attach.vaultMigrationNeeded &&
+        !plan.attach.migrateVault) {
+      console.log(JSON.stringify({ ok: false, code: "vault_migration_needed",
+        error: "plaintext MFA secrets exist and sealing a new secret would write the vault marker before they are migrated; pass --migrate-vault to confirm, nothing was changed",
+        target: info, plan: plan }, null, 2));
+      return 1;
+    }
+    const accounts = require("../server/accounts.js");
+    await accounts.attach(pool, { migrateVault: plan.attach.migrateVault });
+    const result = await fn(accounts, target, plan);
+    const output = Object.assign({ environment: target.env, target: info, plan: plan }, result);
+    console.log(JSON.stringify(output, null, 2));
     return result && result.ok ? 0 : 1;
   } catch (err) {
-    console.log(JSON.stringify({ ok: false, error: String((err && err.message) || err).slice(0, 200) }, null, 2));
+    console.log(JSON.stringify({ ok: false,
+      error: String((err && err.message) || err).slice(0, 200),
+      target: targetInfo(target) }, null, 2));
     return 1;
   } finally {
     try { await pool.end(); } catch (err) {}
@@ -230,7 +574,7 @@ async function withAccounts(fn) {
 async function main() {
   const args = process.argv.slice(2);
   const command = String(args[0] || "");
-  const confirm = args.indexOf("--confirm") !== -1;
+  const confirm = hasArg(args, "--confirm");
   if (!command || command === "--help" || command === "-h") {
     usage();
     return 0;
@@ -241,12 +585,12 @@ async function main() {
       console.log("recover needs --confirm; nothing was changed");
       return 1;
     }
-    return withAccounts(function (accounts) {
+    return mutate("recover", args, function (accounts) {
       return accounts.recoverOwner({
         confirm: true,
-        resetPassword: args.indexOf("--reset-password") !== -1,
-        resetMfa: args.indexOf("--reset-mfa") !== -1,
-        clearMfa: args.indexOf("--clear-mfa") !== -1
+        resetPassword: hasArg(args, "--reset-password"),
+        resetMfa: hasArg(args, "--reset-mfa"),
+        clearMfa: hasArg(args, "--clear-mfa")
       });
     });
   }
@@ -255,7 +599,7 @@ async function main() {
       console.log("transfer-mfa needs --confirm; nothing was changed");
       return 1;
     }
-    return withAccounts(function (accounts) {
+    return mutate("transfer-mfa", args, function (accounts) {
       return accounts.transferOwnerMfa({ confirm: true });
     });
   }

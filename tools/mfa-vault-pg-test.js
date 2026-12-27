@@ -33,6 +33,9 @@ let passed = 0;
 /* A synthetic key for the test process itself (backup.validate and the vault's
    stateless calls); not a real secret. */
 if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = KEY_A;
+/* A synthetic session signing secret for this test run only; not a real secret. */
+if (!process.env.SESSION_SECRET) process.env.SESSION_SECRET =
+  "irx-test-session-secret-not-real-0123456789abcdef";
 
 function ok(name, condition, detail) {
   if (condition) { passed += 1; return; }

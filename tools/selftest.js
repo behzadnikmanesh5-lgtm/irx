@@ -7,6 +7,10 @@ const p1 = require("../shared/p1.js");
    not a real secret. Missing or invalid key behaviour is tested by overriding it
    inside its own check. */
 if (!process.env.IRX_MFA_KEY) process.env.IRX_MFA_KEY = Buffer.alloc(32, 7).toString("base64");
+/* Synthetic preview/test opt-in and session signing secret, not real secrets. */
+if (!process.env.OWNER_ALLOW_NO_MFA) process.env.OWNER_ALLOW_NO_MFA = "1";
+if (!process.env.SESSION_SECRET) process.env.SESSION_SECRET =
+  "irx-test-session-secret-not-real-0123456789abcdef";
 
 const failures = [];
 let passed = 0;
@@ -3118,6 +3122,222 @@ queueTest(async function () {
     mfa.verify(secret, "287082", at, "acc:restart", 0).ok === true,
     "the stored step 1 refuses the code of step 1; with no stored step it is accepted");
 })();
+
+/* ---- Decision 02 blockers: production owner MFA bootstrap/recovery and the
+   stable independent SESSION_SECRET. In memory only; all values are synthetic. */
+queueTest(async function () {
+  const accounts = require("../server/accounts.js");
+  const auth = require("../server/auth.js");
+  const mfa = require("../server/mfa.js");
+  const saved = {
+    IRX_ENV: process.env.IRX_ENV,
+    OWNER_PASSWORD: process.env.OWNER_PASSWORD,
+    OWNER_PASSWORD_HASH: process.env.OWNER_PASSWORD_HASH,
+    OWNER_MFA_SECRET: process.env.OWNER_MFA_SECRET,
+    OWNER_EMAIL: process.env.OWNER_EMAIL,
+    OWNER_ALLOW_NO_MFA: process.env.OWNER_ALLOW_NO_MFA,
+    IRX_MFA_KEY: process.env.IRX_MFA_KEY,
+    SESSION_SECRET: process.env.SESSION_SECRET
+  };
+  const vaultKey = Buffer.alloc(32, 19).toString("hex");
+  const ownerMfa = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const sessionSecret = "irx-session-secret-test-value-0123456789abcdef";
+  try {
+    accounts.forget();
+    await accounts.attach(null);
+    process.env.IRX_MFA_KEY = vaultKey;
+    process.env.IRX_ENV = "preview";
+    process.env.OWNER_PASSWORD = "owner-blocker-pass-9";
+    process.env.OWNER_PASSWORD_HASH = "";
+    process.env.OWNER_EMAIL = "owner.blocker@irx.test";
+    process.env.OWNER_MFA_SECRET = "";
+    process.env.OWNER_ALLOW_NO_MFA = "0";
+
+    const previewNoOptIn = await accounts.seedOwner();
+    const previewNoOptInStatus = await accounts.ownerStatus();
+    ok("preview Bootstrap without MFA needs the explicit OWNER_ALLOW_NO_MFA opt-in and leaves no account or marker",
+      previewNoOptIn.ok === false && previewNoOptIn.code === "owner_mfa_required" &&
+      accounts.ownerPresentSync() === false && previewNoOptInStatus.initialized === false &&
+      previewNoOptInStatus.owner === null,
+      JSON.stringify(previewNoOptIn).slice(0, 140));
+
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    const previewOptIn = await accounts.seedOwner();
+    ok("preview Bootstrap with OWNER_ALLOW_NO_MFA=1 creates the owner without MFA",
+      previewOptIn.ok === true && previewOptIn.created === true &&
+      previewOptIn.account.mfa === false,
+      JSON.stringify(previewOptIn).slice(0, 140));
+
+    accounts.forget();
+    process.env.IRX_ENV = "production";
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_MFA_SECRET = "";
+    const productionNoMfa = await accounts.seedOwner();
+    const productionNoMfaStatus = await accounts.ownerStatus();
+    ok("production Bootstrap ignores OWNER_ALLOW_NO_MFA and refuses missing MFA without creating account or marker",
+      productionNoMfa.ok === false && productionNoMfa.code === "owner_mfa_required" &&
+      accounts.ownerPresentSync() === false && productionNoMfaStatus.initialized === false,
+      JSON.stringify(productionNoMfa).slice(0, 140));
+
+    process.env.OWNER_MFA_SECRET = "NOT-BASE32-!!";
+    const productionBadMfa = await accounts.seedOwner();
+    const productionBadMfaStatus = await accounts.ownerStatus();
+    ok("production Bootstrap refuses invalid Base32 MFA before creating the owner or marker",
+      productionBadMfa.ok === false && productionBadMfa.code === "owner_mfa_invalid" &&
+      accounts.ownerPresentSync() === false && productionBadMfaStatus.initialized === false,
+      JSON.stringify(productionBadMfa).slice(0, 140));
+
+    accounts.forget();
+    process.env.OWNER_MFA_SECRET = ownerMfa;
+    process.env.IRX_MFA_KEY = "not-a-valid-vault-key";
+    const productionBadVault = await accounts.seedOwner();
+    const productionBadVaultStatus = await accounts.ownerStatus();
+    ok("production Bootstrap fails closed on an invalid vault key with no partial owner or marker",
+      productionBadVault.ok === false && productionBadVault.code === "mfa_key_unavailable" &&
+      accounts.ownerPresentSync() === false && productionBadVaultStatus.initialized === false,
+      JSON.stringify(productionBadVault).slice(0, 140));
+
+    accounts.forget();
+    process.env.IRX_MFA_KEY = vaultKey;
+    process.env.OWNER_MFA_SECRET = ownerMfa;
+    const productionGood = await accounts.seedOwner();
+    const productionGoodStatus = await accounts.ownerStatus();
+    mfa.forget("owner");
+    const ownerNoCode = await accounts.signinOwner({ password: "owner-blocker-pass-9" });
+    mfa.forget("owner");
+    const ownerWithCode = await accounts.signinOwner({ password: "owner-blocker-pass-9",
+      code: mfa.code(ownerMfa, Date.now()) });
+    ok("production Bootstrap with a valid Base32 secret and vault key creates a sealed-MFA owner",
+      productionGood.ok === true && productionGood.created === true &&
+      productionGood.account.mfa === true && productionGoodStatus.initialized === true &&
+      productionGoodStatus.owner && productionGoodStatus.owner.hasMfa === true &&
+      productionGoodStatus.owner.mfaReadable === true &&
+      String(accounts.ownerRecordSync().mfaSecret || "").indexOf("enc:v1:") === 0 &&
+      String(accounts.ownerRecordSync().mfaSecret || "").indexOf(ownerMfa) === -1,
+      JSON.stringify(productionGoodStatus).slice(0, 160));
+    ok("the production owner signs in only with its second factor after Bootstrap",
+      ownerNoCode.ok === false && ownerNoCode.mfa === true && ownerWithCode.ok === true,
+      JSON.stringify([ownerNoCode.status, ownerWithCode.ok]).slice(0, 120));
+
+    /* Recovery: an existing password-only owner in a preview account, then
+       production rules applied to the same record. */
+    accounts.forget();
+    process.env.IRX_ENV = "preview";
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_MFA_SECRET = "";
+    await accounts.seedOwner();
+    const recoveryBefore = JSON.stringify(await accounts.find("USR-OWNER"));
+    process.env.IRX_ENV = "production";
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_MFA_SECRET = "";
+    const recoveryNoMfa = await accounts.recoverOwner({ confirm: true });
+    ok("production Recovery refuses a missing MFA secret and leaves the owner record unchanged",
+      recoveryNoMfa.ok === false && recoveryNoMfa.code === "owner_mfa_required" &&
+      JSON.stringify(await accounts.find("USR-OWNER")) === recoveryBefore,
+      JSON.stringify(recoveryNoMfa).slice(0, 140));
+
+    process.env.OWNER_MFA_SECRET = "NOT-BASE32-!!";
+    const recoveryBadMfa = await accounts.recoverOwner({ confirm: true });
+    ok("production Recovery refuses invalid Base32 MFA and leaves the owner record unchanged",
+      recoveryBadMfa.ok === false && recoveryBadMfa.code === "owner_mfa_invalid" &&
+      JSON.stringify(await accounts.find("USR-OWNER")) === recoveryBefore,
+      JSON.stringify(recoveryBadMfa).slice(0, 140));
+
+    process.env.OWNER_MFA_SECRET = ownerMfa;
+    process.env.IRX_MFA_KEY = "not-a-valid-vault-key";
+    const recoveryBadVault = await accounts.recoverOwner({ confirm: true });
+    ok("production Recovery fails closed on an invalid vault key and leaves the owner record unchanged",
+      recoveryBadVault.ok === false && recoveryBadVault.code === "mfa_key_unavailable" &&
+      JSON.stringify(await accounts.find("USR-OWNER")) === recoveryBefore,
+      JSON.stringify(recoveryBadVault).slice(0, 140));
+
+    process.env.IRX_MFA_KEY = vaultKey;
+    process.env.OWNER_MFA_SECRET = ownerMfa;
+    const recoveryGood = await accounts.recoverOwner({ confirm: true });
+    mfa.forget("owner");
+    const recoveredSignIn = await accounts.signinOwner({ password: "owner-blocker-pass-9",
+      code: mfa.code(ownerMfa, Date.now()) });
+    ok("production Recovery with a valid Base32 secret and vault key seals the MFA and restores the owner",
+      recoveryGood.ok === true && recoveryGood.account &&
+      recoveryGood.account.id === "USR-OWNER" && recoveryGood.account.active === true &&
+      recoveryGood.account.mfa === true && recoveryGood.auditRecorded === false &&
+      JSON.stringify(await accounts.find("USR-OWNER")).indexOf("enc:v1:") >= 0 &&
+      recoveredSignIn.ok === true,
+      JSON.stringify(recoveryGood).slice(0, 160));
+
+    accounts.forget();
+    process.env.IRX_ENV = "production";
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_MFA_SECRET = "";
+    const recoveryCreateNoMfa = await accounts.recoverOwner({ confirm: true });
+    const recoveryCreateStatus = await accounts.ownerStatus();
+    ok("production Recovery creating an owner refuses a missing MFA secret with no account or marker",
+      recoveryCreateNoMfa.ok === false && recoveryCreateNoMfa.code === "owner_mfa_required" &&
+      accounts.ownerPresentSync() === false && recoveryCreateStatus.initialized === false,
+      JSON.stringify(recoveryCreateNoMfa).slice(0, 140));
+
+    accounts.forget();
+    process.env.IRX_ENV = "preview";
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_MFA_SECRET = "";
+    const recoveryPreview = await accounts.recoverOwner({ confirm: true });
+    ok("preview Recovery with the explicit opt-in can create the owner without MFA",
+      recoveryPreview.ok === true && recoveryPreview.created === true &&
+      recoveryPreview.account.mfa === false,
+      JSON.stringify(recoveryPreview).slice(0, 140));
+
+    /* SESSION_SECRET: stable, independent and valid in production; fallback
+       sources stay accepted only outside production. */
+    process.env.IRX_ENV = "production";
+    process.env.IRX_MFA_KEY = vaultKey;
+    delete process.env.SESSION_SECRET;
+    const missingSecret = auth.sessionSecretStatus();
+    const loginMissing = await auth.login("any-password", "127.0.0.1");
+    ok("production session signing refuses a missing SESSION_SECRET instead of the fallback key",
+      missingSecret.ok === false && missingSecret.reason === "missing" &&
+      missingSecret.source === "missing" && missingSecret.required === true &&
+      auth.signingReady() === false &&
+      loginMissing.ok === false && loginMissing.status === 503 &&
+      loginMissing.code === "session_secret_unavailable",
+      JSON.stringify([missingSecret, loginMissing]).slice(0, 180));
+
+    process.env.SESSION_SECRET = "too-short";
+    const shortSecret = auth.sessionSecretStatus();
+    ok("a short SESSION_SECRET is invalid",
+      shortSecret.ok === false && shortSecret.reason === "too_short" &&
+      auth.signingReady() === false, JSON.stringify(shortSecret).slice(0, 140));
+
+    process.env.SESSION_SECRET = vaultKey;
+    const derivedSecret = auth.sessionSecretStatus();
+    const loginDerived = await auth.login("any-password", "127.0.0.1");
+    ok("production rejects a SESSION_SECRET equal to IRX_MFA_KEY as not independent",
+      derivedSecret.ok === false && derivedSecret.independent === false &&
+      derivedSecret.reason === "not_independent" && auth.signingReady() === false &&
+      loginDerived.ok === false && loginDerived.status === 503,
+      JSON.stringify(derivedSecret).slice(0, 140));
+
+    process.env.SESSION_SECRET = sessionSecret;
+    const goodSecret = auth.sessionSecretStatus();
+    ok("a long independent SESSION_SECRET is valid in production",
+      goodSecret.ok === true && goodSecret.source === "SESSION_SECRET" &&
+      goodSecret.required === true && auth.signingReady() === true,
+      JSON.stringify(goodSecret).slice(0, 140));
+
+    process.env.IRX_ENV = "preview";
+    delete process.env.SESSION_SECRET;
+    const previewFallback = auth.sessionSecretStatus();
+    ok("outside production the fallback source is reported and signing stays available",
+      previewFallback.ok === false && previewFallback.reason === "missing" &&
+      previewFallback.source === "IRX_MFA_KEY" && auth.signingReady() === true,
+      JSON.stringify(previewFallback).slice(0, 140));
+  } finally {
+    Object.keys(saved).forEach(function (key) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    });
+    accounts.forget();
+  }
+});
 
 /* ---- the money of a deal: currencies, rates, the cost file and the three prices ----
    Every rule runs without a database and without a clock: the moment is passed in. */
