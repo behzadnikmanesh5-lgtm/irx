@@ -1048,6 +1048,9 @@ async function recoverOwner(input) {
     let sealed = "";
     if (opts.resetMfa || opts.seedMfa || envSecret) {
       if (!envSecret) return { ok: false, error: "OWNER_MFA_SECRET is not set for the MFA reset" };
+      if (!mfa.code(envSecret, Date.now())) {
+        return { ok: false, error: "OWNER_MFA_SECRET is not a valid base32 secret" };
+      }
       try { sealed = await vault.seal(OWNER_ID, envSecret); }
       catch (err) {
         return { ok: false, status: 503, code: "mfa_key_unavailable",
@@ -1088,6 +1091,9 @@ async function recoverOwner(input) {
     }
     if (opts.resetMfa) {
       if (!envSecret) return { ok: false, error: "OWNER_MFA_SECRET is not set for the MFA reset" };
+      if (!mfa.code(envSecret, Date.now())) {
+        return { ok: false, error: "OWNER_MFA_SECRET is not a valid base32 secret" };
+      }
       let sealed = "";
       try { sealed = await vault.seal(OWNER_ID, envSecret); }
       catch (err) {

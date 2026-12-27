@@ -1189,11 +1189,13 @@ async function main() {
         raceVersion === versionA + 1, [raceVersion, winner, loser].join("|"));
       /* ---- a session opened on one instance is refused by the other at once
          after the account's sessions are revoked on the first ---- */
-      const raceB = await login(racePort, "pg.b@example.com", PASS);
+      const cross = await inviteAccount(port, ownerCookie, "PG Cross Session",
+        "pg.cross@example.com", "sales", "");
+      const raceB = await login(racePort, "pg.cross@example.com", PASS);
       const raceBBefore = await ask(racePort, "/api/state", {
         headers: { cookie: raceB.cookie } });
       const raceBRevoke = await ask(port, "/api/accounts/revoke", { method: "POST",
-        headers: headers(ownerCookie), body: JSON.stringify({ uid: b.id }) });
+        headers: headers(ownerCookie), body: JSON.stringify({ uid: cross.id }) });
       const raceBAfter = await ask(racePort, "/api/state", {
         headers: { cookie: raceB.cookie } });
       ok("a session opened on one instance is refused by the other after revocation on PostgreSQL",
