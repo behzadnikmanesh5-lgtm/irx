@@ -13224,6 +13224,18 @@ async function securityTest() {
     const noSidState = await askS("/api/state", { headers: { cookie: noSidCookie } });
     ok("a signed legacy cookie without a session id is refused", noSidState.status === 401,
       "status " + noSidState.status);
+    const cryptoOld = require("crypto");
+    const oldSalt = "irx-owner-sign-in";
+    const oldDigest = cryptoOld.scryptSync(PASSWORD, oldSalt, 64).toString("hex");
+    const oldSecret = cryptoOld.createHash("sha256")
+      .update("irx-session:" + oldSalt + ":" + oldDigest + ":").digest();
+    const oldPayload = Buffer.from(JSON.stringify({ exp: Date.now() + 3600000,
+      user: "owner", role: "owner", mfa: 1, sid: "SES-OLD-CUTOVER" })).toString("base64url");
+    const oldCookie = "irx_session=" + encodeURIComponent(oldPayload + "." +
+      cryptoOld.createHmac("sha256", oldSecret).update(oldPayload).digest("hex"));
+    const oldKeyState = await askS("/api/state", { headers: { cookie: oldCookie } });
+    ok("a cookie signed with the previous cutover key is refused after the switch",
+      oldKeyState.status === 401, "status " + oldKeyState.status);
 
     /* ---- the read key reads, and cannot write ---- */
     const readState = await askS("/api/state", { headers: { "x-irx-read-key": READ } });
@@ -16017,9 +16029,14 @@ async function costIdentityTest() {
       ownUploadByKey.text.slice(0, 220));
     const writeProbe = await askX("/api/action", { method: "POST", headers: writeHeaders,
       body: JSON.stringify({ type: "write-key-probe", requestId: "write-key-probe-1" }) });
-    ok("the write key keeps its explicit action route and is not refused as an owner-only caller",
-      writeProbe.status !== 401 && writeProbe.status !== 403,
-      writeProbe.text.slice(0, 180));
+    const writeReset = await askX("/api/reset", { method: "POST", headers: writeHeaders,
+      body: "{}" });
+    ok("the write key keeps its explicit action route and is not the primary owner",
+      writeProbe.status !== 401 && writeProbe.status !== 403 &&
+      writeReset.status === 403 && writeReset.body &&
+      writeReset.body.permission === "reset:write",
+      JSON.stringify([writeProbe.status, writeReset.status,
+        writeReset.body && writeReset.body.permission]).slice(0, 180));
   } catch (err) {
     ok("the cost-identity HTTP test completes", false, err && err.message);
   } finally {

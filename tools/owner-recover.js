@@ -23,9 +23,6 @@
    DATABASE_URL for IRX_ENV=production. The target host and database name are
    printed in shortened form, never the full connection string. */
 
-const fs = require("fs");
-const path = require("path");
-
 function usage() {
   console.log("usage: node tools/owner-recover.js preflight");
   console.log("       node tools/owner-recover.js recover --confirm [--reset-password] [--reset-mfa] [--clear-mfa]");

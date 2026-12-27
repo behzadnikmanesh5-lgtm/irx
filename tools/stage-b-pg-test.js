@@ -1187,6 +1187,20 @@ async function main() {
       ok("the winner's row is in Postgres, the loser's is not, and the version moved once",
         raceIds.indexOf(winner) >= 0 && raceIds.indexOf(loser) === -1 &&
         raceVersion === versionA + 1, [raceVersion, winner, loser].join("|"));
+      /* ---- a session opened on one instance is refused by the other at once
+         after the account's sessions are revoked on the first ---- */
+      const raceB = await login(racePort, "pg.b@example.com", PASS);
+      const raceBBefore = await ask(racePort, "/api/state", {
+        headers: { cookie: raceB.cookie } });
+      const raceBRevoke = await ask(port, "/api/accounts/revoke", { method: "POST",
+        headers: headers(ownerCookie), body: JSON.stringify({ uid: b.id }) });
+      const raceBAfter = await ask(racePort, "/api/state", {
+        headers: { cookie: raceB.cookie } });
+      ok("a session opened on one instance is refused by the other after revocation on PostgreSQL",
+        raceB.status === 200 && raceBBefore.status === 200 && raceBRevoke.status === 200 &&
+        raceBAfter.status === 401,
+        JSON.stringify([raceB.status, raceBBefore.status, raceBRevoke.status,
+          raceBAfter.status]).slice(0, 160));
       await stopServer(raceServer);
       raceServer = null;
     }
@@ -3186,23 +3200,28 @@ async function main() {
           stdio: ["ignore", "pipe", "pipe"]
         });
         let out = "";
+        let err = "";
         tool.stdout.on("data", function (chunk) { out += String(chunk); });
-        tool.stderr.on("data", function (chunk) { out += String(chunk); });
-        tool.on("close", function (code) { resolve({ code: code, text: out }); });
+        tool.stderr.on("data", function (chunk) { err += String(chunk); });
+        tool.on("close", function (code) { resolve({ code: code, out: out, err: err,
+          text: out + err }); });
       });
     };
+    const jsonFromTool = function (printed) {
+      const at = String(printed || "").indexOf("{");
+      if (at < 0) return {};
+      try { return JSON.parse(String(printed).slice(at)); } catch (err) { return {}; }
+    };
     const preflightTool = await runOwnerTool(["preflight"]);
-    let preflightBody = {};
-    try { preflightBody = JSON.parse(preflightTool.text); } catch (err) {}
+    const preflightBody = jsonFromTool(preflightTool.out);
     ok("owner-recover preflight reports the active USR-OWNER without any secret value",
       preflightTool.code === 0 && preflightBody.ok === true && preflightBody.owner &&
       preflightBody.owner.id === "USR-OWNER" && preflightBody.owner.active === true &&
       preflightBody.owner.role === "owner" && preflightBody.owner.hasPassword === true &&
       preflightTool.text.indexOf(OWNER.password) === -1,
-      preflightTool.text.slice(0, 220));
+      preflightTool.out.slice(0, 220));
     const recovered = await runOwnerTool(["recover", "--confirm"]);
-    let recoveredBody = {};
-    try { recoveredBody = JSON.parse(recovered.text); } catch (err) {}
+    const recoveredBody = jsonFromTool(recovered.out);
     ok("owner-recover restores the primary owner, records its event and creates no session",
       recovered.code === 0 && recoveredBody.ok === true && recoveredBody.account &&
       recoveredBody.account.id === "USR-OWNER" && recoveredBody.account.active === true &&

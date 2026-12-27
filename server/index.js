@@ -5445,7 +5445,8 @@ async function handler(req, res) {
       return;
     }
     const owner = reads(req);
-    const backup = require("./backup.js");    /* The status carries no record and no connection string: without the owner
+    const backup = require("./backup.js");
+    /* The status carries no record and no connection string: without the owner
        it says only whether the two connections are separate, never a host. */
     if (pathname === "/api/backup/status") {
       try {
@@ -5800,9 +5801,9 @@ async function main() {
   console.log("[irx] store ready: " + info.mode + " version " + info.version);
 
   /* The owner's own account record is seeded once, from the key cards and never from
-     a file: the owner exists as an account like everyone else, with a role, a session
-     and an audit line, so there is not one rule for "me" and another for everybody.
-     It signs in with OWNER_PASSWORD, and its second factor is OWNER_MFA_SECRET. */
+     a file: USR-OWNER is the one identity authority for the owner, with a role, a
+     session and an audit line. The env owner credentials are Bootstrap/recovery
+     only; daily sign-in uses the account's own password and MFA. */
   try {
     const seeded = await store.seedOwner();
     if (seeded.created) {
