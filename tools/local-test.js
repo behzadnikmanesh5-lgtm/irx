@@ -556,7 +556,6 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
   parsed.pathname = "/" + restoreDb;
   const restoreUrl = parsed.toString();
   const customFile = path.join(os.tmpdir(), "irx-local-test-" + process.pid + ".dump");
-  const sqlFile = path.join(os.tmpdir(), "irx-local-test-" + process.pid + ".sql");
   try {
     try { await maintenance.query("drop database if exists " + restoreDb + " with (force)"); } catch (err) {
       try { await maintenance.query("drop database if exists " + restoreDb); } catch (err2) {}
@@ -564,36 +563,27 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
     await maintenance.query("create database " + restoreDb);
     const customDump = await runCommand("pg_dump",
       ["--format=custom", "--no-owner", "--file=" + customFile, sourceUrl]);
-    const customList = customDump.code === 0
-      ? await runCommand("pg_restore", ["--list", customFile])
-      : { code: null, out: "", err: "" };
-    ok("pg_dump makes a custom-format local demo backup that pg_restore can read",
-      customDump.code === 0 && fs.existsSync(customFile) && customList.code === 0 &&
-      /public\s+meta\b/.test(customList.out),
-      (customDump.err + customList.err).slice(0, 220));
-    /* A plain SQL backup with INSERTs is restored through the same driver the app
-       uses. A pg_dump newer than the server may emit a SET for a server parameter
-       the older server does not know (for example transaction_timeout); that line
-       and pg_dump's psql meta-commands are filtered. The data check below proves
-       the backup really restored. */
-    const dumped = await runCommand("pg_dump",
-      ["--format=plain", "--inserts", "--no-owner", "--file=" + sqlFile, sourceUrl]);
-    ok("pg_dump makes a plain SQL local demo backup with inserts",
-      dumped.code === 0 && fs.existsSync(sqlFile), dumped.err.slice(0, 220));
-    if (dumped.code !== 0 || !fs.existsSync(sqlFile)) return;
-    const sql = fs.readFileSync(sqlFile, "utf8").split("\n").filter(function (line) {
-      return !/^SET transaction_timeout\b/.test(line) &&
-        !/^CREATE SCHEMA public;\s*$/.test(line) &&
-        !/^\\restrict\b/.test(line) && !/^\\unrestrict\b/.test(line);
-    }).join("\n");
-    ok("the SQL backup is readable", sql.length > 0);
-    if (!sql.length) return;
+    ok("pg_dump makes a custom-format local demo backup", customDump.code === 0 &&
+      fs.existsSync(customFile), customDump.err.slice(0, 220));
+    if (customDump.code !== 0 || !fs.existsSync(customFile)) return;
+    const restored = await runCommand("pg_restore",
+      ["--no-owner", "--dbname=" + restoreUrl, customFile]);
+    /* A pg_restore newer than the PostgreSQL server may reject a SET for a
+       server parameter the older server does not know (transaction_timeout was
+       added in PostgreSQL 17). That single version note is ignored; the data
+       check below proves every table and row really restored. */
+    const errors = String(restored.err || "").split("\n").filter(function (line) {
+      return /ERROR:/.test(line);
+    });
+    const onlyVersionNote = errors.length === 1 && /transaction_timeout/.test(errors[0]);
+    ok("pg_restore restores the backup into a fresh database",
+      restored.code === 0 || onlyVersionNote, restored.err.slice(0, 220));
+    if (restored.code !== 0 && !onlyVersionNote) return;
     const { Client } = require("pg");
     const reader = new Client({ connectionString: restoreUrl, ssl: false });
     reader.on("error", function () {});
     await reader.connect();
     try {
-      await reader.query(sql);
       const ownerRow = await reader.query("select value from meta where key = $1",
         ["irx:account:USR-OWNER"]);
       const buyerRow = await reader.query(
@@ -609,7 +599,6 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
     }
   } finally {
     try { fs.unlinkSync(customFile); } catch (err) {}
-    try { fs.unlinkSync(sqlFile); } catch (err) {}
     try { await maintenance.query("drop database if exists " + restoreDb + " with (force)"); } catch (err) {
       try { await maintenance.query("drop database if exists " + restoreDb); } catch (err2) {}
     }
