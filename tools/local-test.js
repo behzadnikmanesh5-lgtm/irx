@@ -123,6 +123,7 @@ function startLocal(port, extraArgs, overrides) {
 function startProduction(port, overrides) {
   const env = cleanBaseEnv();
   Object.assign(env, overrides || {});
+  env.PORT = String(port);
   const child = spawn(process.execPath,
     [path.join(ROOT, "server", "index.js")], {
       cwd: ROOT,
