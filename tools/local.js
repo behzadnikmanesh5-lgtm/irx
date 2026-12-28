@@ -114,6 +114,10 @@ function buildLocalEnv(base, options) {
     if (!/^postgres(ql)?:\/\//i.test(db)) {
       throw new Error("--db must be a postgres:// or postgresql:// connection string");
     }
+    const live = String(source.DATABASE_URL || "").trim();
+    if (live && live === db) {
+      throw new Error("--db is the same as the live DATABASE_URL: pass a separate demo/dev database so preview never writes to the live one");
+    }
     env.DATABASE_URL_DEV = db;
   }
   return env;
@@ -180,6 +184,14 @@ function selfCheck() {
     refused = /postgres/.test(String((err && err.message) || err));
   }
   check("a non-postgres --db is refused", refused);
+  let sameAsLive = false;
+  try {
+    buildLocalEnv({ DATABASE_URL: "postgresql://user:pass@live-host.example/neondb" },
+      { db: "postgresql://user:pass@live-host.example/neondb" });
+  } catch (err) {
+    sameAsLive = /DATABASE_URL/.test(String((err && err.message) || err));
+  }
+  check("a --db equal to the live DATABASE_URL is refused", sameAsLive);
   return {
     ok: failures.length === 0,
     failures: failures,

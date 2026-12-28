@@ -56,8 +56,11 @@ npm run local -- --db postgresql://postgres:postgres@127.0.0.1:5432/irx_demo
 The same preview sandbox rules apply, but records now persist in that database;
 a fresh empty database gets the base tables and sample rows automatically. The
 local-demo keys are stable across runs, so the same synthetic owner password and
-saved vault/backup records keep working after a restart. The
-trade-core tables (migrations 001–005) still come only from the explicit
+saved vault/backup records keep working after a restart. The launcher refuses a
+`--db` string identical to an inherited live `DATABASE_URL`, so a demo cannot
+write into the live database by accident. The demo listens on all interfaces
+like the normal server: use it on a trusted network and stop it after the demo.
+The trade-core tables (migrations 001–005) still come only from the explicit
 migration command described under “The trade core's tables” below, using
 `IRX_ENV=preview`, `DATABASE_URL_DEV`, `BACKUP_SIGNING_KEY` and the approved
 fingerprint. Use a database made for demo/dev only.
@@ -79,14 +82,15 @@ fail-closed:
 
 ### 4. Free hosted options and their limits
 
-The following options were free when checked; confirm current terms before
-relying on any of them and never treat a free tier as a production SLA:
+The following options were free when checked (December 2026); confirm current
+terms before relying on any of them and never treat a free tier as a production
+SLA:
 
-- **Neon Free Postgres** (no card): 100 CU-hours and 1 GB storage per project
-  per month, 5 GB egress, compute scales to zero after 5 minutes. Hitting a
-  limit suspends compute or blocks writes until the next month (data is not
-  deleted). No paid-grade backups/SLA; can serve as `DATABASE_URL` (real) or
-  `DATABASE_URL_DEV` (demo).
+- **Neon Free Postgres** (no card): 100 CU-hours per project per month and 1 GB
+  storage per project, 5 GB egress, compute scales to zero after 5 minutes.
+  Hitting a limit suspends compute or blocks writes until the next month (data
+  is not deleted). No paid-grade backups/SLA; can serve as `DATABASE_URL` (real)
+  or `DATABASE_URL_DEV` (demo).
 - **Supabase Free Postgres**: 500 MB database per project, 2 active projects,
   5 GB egress; projects pause after one week of inactivity; no automatic
   backups or point-in-time recovery.
