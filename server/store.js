@@ -1,6 +1,9 @@
-/* IRX — the central store. Postgres when DATABASE_URL is set, an in-memory
-   copy otherwise. The API always edits one document, and every change bumps the
-   version so a client can tell whether it is looking at fresh data. */
+/* IRX — the central store. Postgres when the environment's connection string is
+   set; an in-memory copy otherwise in a preview or a blocked environment. A live
+   production process with no database (missing or malformed DATABASE_URL, or a
+   contradictory development string) fails closed at start-up and serves nothing.
+   The API always edits one document, and every change bumps the version so a
+   client can tell whether it is looking at fresh data. */
 
 const { irxSeedState } = require("../irx-data.js");
 const { applyAction, submitRFQ } = require("./actions.js");
@@ -189,6 +192,29 @@ async function init() {
 
   const url = databaseUrl();
 
+  /* A live process fails closed when its database is missing or malformed: it is
+     never started on the sample records, so an absent or wrong value can no
+     longer be mistaken for the company's own data. A production word beside a
+     development string is contradictory and also stops the process: nothing is
+     served from memory under a production label. The process stops with its
+     reason and serves nothing; a preview without its own database keeps its
+     documented memory copy, and a blocked environment (invalid or missing
+     IRX_ENV) keeps its refusal. */
+  if (env.contradicted) {
+    throw new Error("IRX_ENV is production but DATABASE_URL_DEV is also set: " +
+      "no record is served from memory");
+  }
+  if (env.production) {
+    if (!url) {
+      throw new Error("IRX_ENV is production and DATABASE_URL is not set: " +
+        "no record is served from memory");
+    }
+    if (!/^postgres(ql)?:\/\//i.test(url)) {
+      throw new Error("IRX_ENV is production and DATABASE_URL is not a postgres " +
+        "connection string: no record is served from memory");
+    }
+  }
+
   if (url) {
     try {
       const { Pool } = require("pg");
@@ -307,14 +333,6 @@ async function init() {
       mode = "memory";
       reason = why(err);
     }
-  }
-
-  /* A live process with no database configured still answers, and says plainly
-     that what it keeps lives in this process only: nothing is silent about the
-     restart that loses it. */
-  if (!url && env.production) {
-    console.warn("[irx] IRX_ENV is production and DATABASE_URL is not set: " +
-      "the records are kept in this process only and every change is lost on restart");
   }
 
   if (!doc) {
@@ -3920,10 +3938,10 @@ async function documentReview(input) {
 /* A live process with no database accepts no change: a change kept in this
    process only is lost on the next restart, and the page that made it would have
    been told it succeeded. The refusal is 503, names the reason, and leaves the
-   document as it was. A session may still be opened in this process so the owner
-   can read the sample records (the answer says `storage: memory`), but nothing of
-   the company's is written. A preview with no database of its own is the one place
-   a memory copy is written, and it never touches the live database. */
+   document as it was. A production process without a database no longer starts
+   (see init), so this guard stays as a defence for a process that holds no pool.
+   A preview with no database of its own is the one place a memory copy is
+   written, and it never touches the live database. */
 function storageRefusal() {
   if (!environment().production || pool) return null;
   return { ok: false, status: 503, storage: true,

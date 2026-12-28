@@ -121,26 +121,23 @@ async function ask(path, options) {
   return { status: res.status, headers: res.headers, text: text };
 }
 
-/* A live process with no identity: no owner password and no write key. Every
-   write route is closed, while the public site and the public form keep working.
-   A live process with no identity is closed to its own records as well: the document,
-   the supplier queue and the report answer 401, because a process nobody signed into
-   is a process that has not been set up, and its records are not for the public.
-   Nothing is written here, so the version must not move, and no database is opened. */
-async function productionOpenTest() {
-  const port = 8101;
+/* A live process (IRX_ENV=production) whose database is missing or malformed no
+   longer starts on the sample records: it fails closed, stops with its reason and
+   serves nothing. One process is started on 127.0.0.1 with no outside host; the
+   caller checks that it never answers, exits non-zero and names its reason. */
+async function productionStartRefusal(port, overrides) {
   const base = "http://127.0.0.1:" + port;
   const env = Object.assign({}, process.env, {
     PORT: String(port),
     IRX_ENV: "production",
-    OWNER_PASSWORD: "",
+    OWNER_PASSWORD: PASSWORD,
     OWNER_PASSWORD_HASH: "",
     DATABASE_URL: "",
     DATABASE_URL_DEV: "",
     BACKUP_SIGNING_KEY: "",
     TELEGRAM_BOT_TOKEN: "",
     IRX_API_KEY: ""
-  });
+  }, overrides || {});
   const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
     env: env,
     stdio: ["ignore", "pipe", "pipe"]
@@ -148,127 +145,21 @@ async function productionOpenTest() {
   let log = "";
   child.stdout.on("data", function (chunk) { log += String(chunk); });
   child.stderr.on("data", function (chunk) { log += String(chunk); });
-
-  async function askOpen(path, options) {
-    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
-    return { status: res.status, headers: res.headers, text: await res.text() };
-  }
-
-  let up = false;
+  let exited = false;
+  let code = null;
+  child.on("exit", function (value) { exited = true; code = value; });
   try {
-    for (let i = 0; i < 60; i += 1) {
+    let answered = false;
+    for (let i = 0; i < 40 && !exited; i += 1) {
       try {
-        /* The health line answers 503 when a required dependency — the database
-           of a live process — is not there, so the process being up is an answer
-           with the dependency block, not only a 200. */
-        const res = await askOpen("/api/health");
-        if (res.status === 200 || res.status === 503) { up = true; break; }
-      } catch (err) {}
+        await fetch(base + "/api/health");
+        answered = true;
+      } catch (err) { /* the port is not open: the process is stopping */ }
       await wait(250);
     }
-    if (!up) {
-      ok("the live process without an identity starts", false, log);
-      return;
-    }
-
-    const health = await askOpen("/api/health");
-    let healthBody = {};
-    try { healthBody = JSON.parse(health.text); } catch (err) {}
-    ok("the live process without an identity says it is open", healthBody.auth === false,
-      health.text.slice(0, 120));
-    ok("a live process with no database answers its health 503 and names the missing dependency",
-      health.status === 503 && healthBody.ok === false &&
-      healthBody.dependencies && healthBody.dependencies.database &&
-      healthBody.dependencies.database.required === true &&
-      healthBody.dependencies.database.ok === false &&
-      healthBody.dependencies.database.storage === "memory",
-      "status " + health.status + " " + health.text.slice(0, 160));
-    ok("the failed health answer carries its request id and no connection string",
-      /^RQ-/.test(String(health.headers.get("x-irx-request-id") || "")) &&
-      healthBody.requestId === health.headers.get("x-irx-request-id") &&
-      health.text.indexOf("postgresql://") === -1,
-      health.text.slice(0, 140));
-
-    const home = await askOpen("/");
-    ok("the public catalogue still answers", home.status === 200, "status " + home.status);
-
-    const showcase = await askOpen("/api/public/showcase");
-    ok("the public showcase still answers", showcase.status === 200, "status " + showcase.status);
-
-    const rfq = await askOpen("/api/public/rfq", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ product: "pistachio", email: "buyer@example.com",
-        company: "Nordhandel", country: "Germany", quantity: "500 kg" })
-    });
-    ok("a live process with no database accepts no request from the public form",
-      rfq.status === 503 && rfq.text.indexOf('"storage":true') >= 0 &&
-      rfq.text.indexOf("no database") >= 0, "status " + rfq.status + " " + rfq.text.slice(0, 90));
-    ok("the refusal gives no request number", rfq.text.indexOf('"id":"RFQ-') === -1,
-      rfq.text.slice(0, 90));
-    ok("a public intake hands out no session",
-      !rfq.headers.get("set-cookie"), String(rfq.headers.get("set-cookie") || "none"));
-
-    const badRFQ = await askOpen("/api/public/rfq", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ product: "pistachio", company: "Nordhandel", country: "Germany" })
-    });
-    ok("a request without an address is refused", badRFQ.status === 503,
-      "status " + badRFQ.status);
-
-    const weapons = await askOpen("/api/public/rfq", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ product: "weapons", email: "buyer@example.com",
-        company: "Nordhandel", country: "Germany" })
-    });
-    ok("a weapons request is refused", weapons.status === 422, "status " + weapons.status);
-
-    const before = await askOpen("/api/state");
-    ok("the document is refused on a live process with no identity", before.status === 401,
-      "status " + before.status);
-    const healthBefore = await askOpen("/api/health");
-    let versionBefore = -1;
-    try { versionBefore = JSON.parse(healthBefore.text).version; } catch (err) {}
-
-    const write = await askOpen("/api/action", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ type: "unit-toggle", id: "u01", requestId: "T-OPEN-1" })
-    });
-    ok("a change is refused on a live process with no identity", write.status === 401,
-      "status " + write.status + ", body " + write.text.slice(0, 100));
-
-    const reset = await askOpen("/api/reset", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: "{}"
-    });
-    ok("the seed reset is refused on a live process with no identity", reset.status === 401,
-      "status " + reset.status);
-
-    const intake = await askOpen("/api/intake");
-    ok("the supplier queue is refused on a live process with no identity", intake.status === 401,
-      "status " + intake.status);
-
-    const report = await askOpen("/api/report");
-    ok("the owner's report is refused on a live process with no identity", report.status === 401,
-      "status " + report.status);
-
-    const after = await askOpen("/api/state");
-    ok("the document is still refused after a refused write", after.status === 401,
-      "status " + after.status);
-    const healthAfter = await askOpen("/api/health");
-    let versionAfter = -2;
-    try { versionAfter = JSON.parse(healthAfter.text).version; } catch (err) {}
-    ok("a refused write on the open live process moves no version",
-      versionAfter === versionBefore && versionBefore > 0,
-      String(versionBefore) + " to " + String(versionAfter));
-  } catch (err) {
-    ok("the live process without an identity test completes", false, err.message);
+    return { answered: answered, exited: exited, code: code, log: log };
   } finally {
-    child.kill("SIGKILL");
+    if (!exited) child.kill("SIGKILL");
   }
 }
 
@@ -323,129 +214,58 @@ async function productionCutTest() {
   }
 }
 
-/* A live process with no database: IRX_ENV=production and DATABASE_URL is not
-   set. It serves the sample records and says where they are, and it accepts no
-   change of the company's: a change kept in this process only would be lost on
-   the next restart and the page that made it would have been told it succeeded.
-   The seed reset stays closed with 403. Nothing is written, so the version does
-   not move. */
+/* A live process with no DATABASE_URL at all fails closed: it never starts on the
+   sample records. The process stops with its reason, serves nothing from memory,
+   and no seed or demo record reaches a client. A blank value is refused the same
+   way, and a preview without its own database keeps its documented memory copy. */
 async function productionNoDbTest() {
-  const port = 8111;
-  const base = "http://127.0.0.1:" + port;
-  const mfaRule = require("../server/mfa.js");
-  const liveMfaSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-  const env = Object.assign({}, process.env, {
-    PORT: String(port),
-    IRX_ENV: "production",
-    OWNER_PASSWORD: PASSWORD,
-    OWNER_PASSWORD_HASH: "",
-    OWNER_MFA_SECRET: liveMfaSecret,
-    DATABASE_URL: "",
-    DATABASE_URL_DEV: "",
-    BACKUP_SIGNING_KEY: "",
-    TELEGRAM_BOT_TOKEN: "",
-    IRX_API_KEY: ""
-  });
-  const child = spawn(process.execPath, [nodePath.join(__dirname, "..", "server", "index.js")], {
-    env: env,
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-  let log = "";
-  child.stdout.on("data", function (chunk) { log += String(chunk); });
-  child.stderr.on("data", function (chunk) { log += String(chunk); });
-  async function askLive(path, options) {
-    const res = await fetch(base + path, Object.assign({ redirect: "manual" }, options || {}));
-    let text = "";
-    try { text = await res.text(); } catch (err) { text = ""; }
-    return { status: res.status, headers: res.headers, text: text };
-  }
-  let up = false;
-  for (let i = 0; i < 60; i += 1) {
-    try {
-      /* A live process with no database is up and answers 503 on its health
-         line, naming the required database it does not have. */
-      const res = await askLive("/api/health");
-      if (res.status === 200 || res.status === 503) { up = true; break; }
-    } catch (err) {}
-    await wait(250);
-  }
-  if (!up) {
-    ok("the live process without a database starts", false, log);
-    child.kill("SIGKILL");
-    return;
-  }
-  try {
-    const health = await askLive("/api/health");
-    ok("the live process without a database says where its records are",
-      health.text.indexOf('"storage":"memory"') >= 0 &&
-      health.text.indexOf('"pool":false') >= 0, health.text.slice(0, 160));
-    let healthBody = {};
-    try { healthBody = JSON.parse(health.text); } catch (err) {}
-    ok("the live process without a database answers 503 with its dependency block",
-      health.status === 503 && healthBody.ok === false &&
-      healthBody.dependencies && healthBody.dependencies.database &&
-      healthBody.dependencies.database.required === true &&
-      healthBody.dependencies.database.ok === false &&
-      healthBody.dependencies.database.storage === "memory" &&
-      Boolean(healthBody.requestId) &&
-      healthBody.requestId === health.headers.get("x-irx-request-id"),
-      "status " + health.status + " " + health.text.slice(0, 180));
-    const login = await askLive("/api/auth/login", { method: "POST",
-      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-      body: JSON.stringify({ password: PASSWORD,
-        code: mfaRule.code(liveMfaSecret, Date.now()) }) });
-    ok("the owner signs in to read the sample records", login.status === 200,
-      "status " + login.status);
-    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
-    const headers = { "content-type": "application/json", "x-irx-csrf": "1", cookie: cookie };
-    const before = await askLive("/api/state", { headers: { cookie: cookie } });
-    let versionBefore = 0;
-    try { versionBefore = JSON.parse(before.text).version; } catch (err) {}
-    ok("the sample records are read on the live process",
-      before.status === 200 && versionBefore > 0, "status " + before.status);
+  const one = await productionStartRefusal(8111, { DATABASE_URL: "" });
+  ok("a live process without DATABASE_URL never answers: no record is served",
+    one.answered === false, one.log.slice(0, 160));
+  ok("a live process without DATABASE_URL stops", one.exited === true, "still running");
+  ok("the stop is not a success", one.code !== 0, "exit code " + String(one.code));
+  ok("the stop names the missing DATABASE_URL",
+    one.log.indexOf("DATABASE_URL is not set") >= 0, one.log.slice(0, 160));
+  ok("nothing is said to fall back to memory",
+    one.log.indexOf("falling back to memory") === -1, one.log.slice(0, 160));
+  ok("the store never reports ready on the sample records",
+    one.log.indexOf("store ready") === -1, one.log.slice(0, 160));
 
-    const changes = [
-      ["/api/action", { type: "records", list: "contacts", requestId: "prod-nodb-1",
-        rows: [{ id: "C-PROD-NODB", name: "Never kept", title: "x", channel: "x" }] }],
-      ["/api/message", { fa: "پیام آزمایشی", en: "A test message", requestId: "prod-nodb-2" }],
-      ["/api/action", { type: "contact-create", requestId: "prod-nodb-3",
-        id: "C-PROD-NODB-2", name: "Never kept", title: "x", channel: "x" }],
-      ["/api/rates", { action: "add", from: "USD", to: "EUR", rate: "0.92" }],
-      ["/api/cost", { action: "open", dealId: "DEAL-000005" }],
-      ["/api/reps", { action: "create", name: "Never kept",
-        email: "never@example.com", country: "AE" }],
-      ["/api/services", { action: "create", kind: "freight_sea", title: "Never kept",
-        destination: "Hamburg", currency: "USD" }],
-      ["/api/public/rfq", { product: "pistachio", email: "buyer@example.com",
-        company: "Nordhandel", country: "Germany", quantity: "500 kg" }]
-    ];
-    for (const [path, body] of changes) {
-      const answer = await askLive(path, { method: "POST", headers: headers,
-        body: JSON.stringify(body) });
-      let parsed = {};
-      try { parsed = JSON.parse(answer.text); } catch (err) { parsed = {}; }
-      ok("a live process without a database accepts no change: " + path,
-        answer.status === 503 && parsed.ok === false && parsed.storage === true &&
-        String(parsed.error || "").indexOf("no database") >= 0,
-        "status " + answer.status + ", " + answer.text.slice(0, 120));
-    }
-    const liveReset = await askLive("/api/reset", { method: "POST", headers: headers,
-      body: "{}" });
-    let liveResetBody = {};
-    try { liveResetBody = JSON.parse(liveReset.text); } catch (err) {}
-    ok("the seed reset is refused on the live process",
-      liveReset.status === 403 && liveResetBody.closed === true,
-      "status " + liveReset.status + ", body " + liveReset.text.slice(0, 100));
-    const after = await askLive("/api/state", { headers: { cookie: cookie } });
-    let versionAfter = -1;
-    try { versionAfter = JSON.parse(after.text).version; } catch (err) {}
-    ok("no refused change moved the live document", versionAfter === versionBefore,
-      String(versionBefore) + " to " + String(versionAfter));
-  } catch (err) {
-    ok("the live process without a database test completes", false, err.message);
-  } finally {
-    child.kill("SIGKILL");
-  }
+  const blank = await productionStartRefusal(8117, { DATABASE_URL: "   " });
+  ok("a blank DATABASE_URL is refused the same way",
+    blank.answered === false && blank.exited === true && blank.code !== 0 &&
+    blank.log.indexOf("DATABASE_URL is not set") >= 0, blank.log.slice(0, 160));
+
+  /* A production word beside a development string is contradictory: it fails
+     closed too and never starts on the sample records. The strings are made up
+     and nothing is connected to because the process stops before it opens one. */
+  const contradicted = await productionStartRefusal(8119, {
+    DATABASE_URL: "postgresql://user:pass@ep-live-host.example/neondb",
+    DATABASE_URL_DEV: "postgresql://user:pass@ep-dev-host.example/neondb"
+  });
+  ok("a live process with DATABASE_URL_DEV set fails closed as contradictory",
+    contradicted.answered === false && contradicted.exited === true &&
+    contradicted.code !== 0 &&
+    contradicted.log.indexOf("DATABASE_URL_DEV is also set") >= 0,
+    contradicted.log.slice(0, 160));
+}
+
+/* A malformed DATABASE_URL in production fails closed as well: a value that is
+   not a postgres connection string stops the process before any connection is
+   made, and the value itself is not printed. */
+async function productionInvalidUrlTest() {
+  const one = await productionStartRefusal(8118, { DATABASE_URL: "not-a-database-url" });
+  ok("a live process with an invalid DATABASE_URL never answers",
+    one.answered === false, one.log.slice(0, 160));
+  ok("a live process with an invalid DATABASE_URL stops",
+    one.exited === true, "still running");
+  ok("the stop is not a success", one.code !== 0, "exit code " + String(one.code));
+  ok("the stop names DATABASE_URL as invalid",
+    one.log.indexOf("not a postgres connection string") >= 0, one.log.slice(0, 160));
+  ok("the invalid value is not printed in the log",
+    one.log.indexOf("not-a-database-url") === -1, one.log.slice(0, 160));
+  ok("nothing is said to fall back to memory",
+    one.log.indexOf("falling back to memory") === -1, one.log.slice(0, 160));
 }
 
 /* Errors are traceable without exposing information: every answer carries a
@@ -9841,7 +9661,7 @@ async function main() {
          sample records in memory and never reads the live one. Memory is written
          only in a non-production process, so this is the one mode the routes
          below are tested in; the live process is tested apart (see
-         productionNoDbTest, productionOpenTest and productionCutTest). */
+         productionNoDbTest, productionInvalidUrlTest and productionCutTest). */
       IRX_ENV: "preview",
       OWNER_PASSWORD: PASSWORD,
       OWNER_PASSWORD_HASH: "",
@@ -10074,8 +9894,8 @@ async function main() {
       "status " + crossSiteWrite.status);
 
     /* ---- the seed reset is closed on the live process ----
-       That rule is asserted by productionNoDbTest: on a live process no change is
-       accepted at all, and the seed reset is refused with 403 and closed. */
+       That rule is asserted in tools/store-test.js (reset refused with closed on
+       IRX_ENV=production); a live process now starts only with a database. */
 
     /* ---- a list written from a page that read an older version ----
        The page sends the version it read with its list. The first write is
@@ -11084,9 +10904,9 @@ async function main() {
   }
 
   await blockedResetTest();
-  await productionOpenTest();
   await productionCutTest();
   await productionNoDbTest();
+  await productionInvalidUrlTest();
   await traceableErrorTest();
   await collectionLedgerTest();
   await ownerListsTest();

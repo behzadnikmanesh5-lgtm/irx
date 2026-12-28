@@ -1105,6 +1105,41 @@ async function main() {
   assert.strictEqual(JSON.stringify(store.snapshot().data), liveBefore,
     "a refused live reset leaves the document unchanged");
 
+  /* A live process with no database fails closed at start-up: a missing or a
+     malformed DATABASE_URL raises before any connection is made, so the process
+     is never started on the sample records. Nothing is opened and the document
+     is unchanged; the preview memory copy checked earlier is the one exception. */
+  process.env.DATABASE_URL = "";
+  await assert.rejects(function () { return store.init(); },
+    /DATABASE_URL is not set/);
+  assert.strictEqual(JSON.stringify(store.snapshot().data), liveBefore,
+    "a refused live start leaves the document unchanged");
+  assert.strictEqual(store.snapshot().pool, false,
+    "a refused live start opens no pool");
+
+  process.env.DATABASE_URL = "not-a-database-url";
+  await assert.rejects(function () { return store.init(); },
+    /not a postgres connection string/);
+  assert.strictEqual(JSON.stringify(store.snapshot().data), liveBefore,
+    "a malformed live string leaves the document unchanged");
+  assert.strictEqual(store.snapshot().pool, false,
+    "a malformed live string opens no pool");
+
+  /* A production word beside a development string is contradictory and fails
+     closed as well: it is never started on the sample records. */
+  process.env.DATABASE_URL = "";
+  process.env.DATABASE_URL_DEV = DEV;
+  await assert.rejects(function () { return store.init(); },
+    /DATABASE_URL_DEV is also set/);
+  assert.strictEqual(JSON.stringify(store.snapshot().data), liveBefore,
+    "a contradictory live start leaves the document unchanged");
+  assert.strictEqual(store.snapshot().pool, false,
+    "a contradictory live start opens no pool");
+
+  process.env.IRX_ENV = "preview";
+  process.env.DATABASE_URL = LIVE;
+  process.env.DATABASE_URL_DEV = DEV;
+
   process.env.IRX_ENV = "dev";
   assert.strictEqual(store.targetUrl(), "", "a development word is blocked, not sandboxed");
 
