@@ -330,8 +330,9 @@ async function main() {
         "irx:referral:" + referralId, "irx:offering:%"]);
     const keys = meta.rows.map(function (one) { return one.key; });
     const count = await pool.query(
-      "select count(*)::int as n from meta where key like $1 or key like $2 or key like $3 or key like $4 or key like $5",
-      ["irx:product:%", "irx:offering:%", "irx:demandintel:%", "irx:outreach:%", "irx:contactrelease:%"]);
+      "select count(*)::int as n from meta where key like $1 or key like $2 or key like $3 or key like $4 or key like $5 or key like $6",
+      ["irx:product:%", "irx:offering:%", "irx:demandintel:%", "irx:outreach:%",
+        "irx:contactrelease:%", "irx:referral:%"]);
     const audit = await pool.query(
       "select action from audit_event where action in ('product.discover','product.supplierConfirmed'," +
       "'demand.add','contact.release','outreach.prepare','referral.create','referral.eligible','referral.receipt')");
