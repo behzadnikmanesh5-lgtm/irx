@@ -555,30 +555,39 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
   const parsed = new URL(sourceUrl);
   parsed.pathname = "/" + restoreDb;
   const restoreUrl = parsed.toString();
-  const file = path.join(os.tmpdir(), "irx-local-test-" + process.pid + ".dump");
+  const customFile = path.join(os.tmpdir(), "irx-local-test-" + process.pid + ".dump");
+  const sqlFile = path.join(os.tmpdir(), "irx-local-test-" + process.pid + ".sql");
   try {
     try { await maintenance.query("drop database if exists " + restoreDb + " with (force)"); } catch (err) {
       try { await maintenance.query("drop database if exists " + restoreDb); } catch (err2) {}
     }
     await maintenance.query("create database " + restoreDb);
+    const customDump = await runCommand("pg_dump",
+      ["--format=custom", "--no-owner", "--file=" + customFile, sourceUrl]);
+    const customList = customDump.code === 0
+      ? await runCommand("pg_restore", ["--list", customFile])
+      : { code: null, out: "", err: "" };
+    ok("pg_dump makes a custom-format local demo backup that pg_restore can read",
+      customDump.code === 0 && fs.existsSync(customFile) && customList.code === 0 &&
+      /public\s+meta\b/.test(customList.out),
+      (customDump.err + customList.err).slice(0, 220));
+    /* A plain SQL backup with INSERTs is restored through the same driver the app
+       uses. A pg_dump newer than the server may emit a SET for a server parameter
+       the older server does not know (for example transaction_timeout); that line
+       and pg_dump's psql meta-commands are filtered. The data check below proves
+       the backup really restored. */
     const dumped = await runCommand("pg_dump",
-      ["--format=custom", "--no-owner", "--file=" + file, sourceUrl]);
-    ok("pg_dump makes a local demo backup", dumped.code === 0 && fs.existsSync(file),
-      dumped.err.slice(0, 220));
-    if (dumped.code !== 0 || !fs.existsSync(file)) return;
-    /* pg_restore on a runner newer than the PostgreSQL server may emit a SET
-       for a server parameter the older server does not know (for example
-       transaction_timeout). The SQL is filtered to the server's own statements
-       and executed through the same driver the app uses; the data check below
-       still proves the backup restored. */
-    const restoredScript = await runCommand("pg_restore", ["--no-owner", "--inserts", "--file=-", file]);
-    const sql = String(restoredScript.out || "").split("\n").filter(function (line) {
+      ["--format=plain", "--inserts", "--no-owner", "--file=" + sqlFile, sourceUrl]);
+    ok("pg_dump makes a plain SQL local demo backup with inserts",
+      dumped.code === 0 && fs.existsSync(sqlFile), dumped.err.slice(0, 220));
+    if (dumped.code !== 0 || !fs.existsSync(sqlFile)) return;
+    const sql = fs.readFileSync(sqlFile, "utf8").split("\n").filter(function (line) {
       return !/^SET transaction_timeout\b/.test(line) &&
+        !/^CREATE SCHEMA public;\s*$/.test(line) &&
         !/^\\restrict\b/.test(line) && !/^\\unrestrict\b/.test(line);
     }).join("\n");
-    ok("pg_restore reads the backup into SQL", restoredScript.code === 0 && sql.length > 0,
-      restoredScript.err.slice(0, 220));
-    if (restoredScript.code !== 0 || !sql.length) return;
+    ok("the SQL backup is readable", sql.length > 0);
+    if (!sql.length) return;
     const { Client } = require("pg");
     const reader = new Client({ connectionString: restoreUrl, ssl: false });
     reader.on("error", function () {});
@@ -599,7 +608,8 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
       try { await reader.end(); } catch (err) {}
     }
   } finally {
-    try { fs.unlinkSync(file); } catch (err) {}
+    try { fs.unlinkSync(customFile); } catch (err) {}
+    try { fs.unlinkSync(sqlFile); } catch (err) {}
     try { await maintenance.query("drop database if exists " + restoreDb + " with (force)"); } catch (err) {
       try { await maintenance.query("drop database if exists " + restoreDb); } catch (err2) {}
     }
