@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install dependencies
-        run: npm install --omit=dev --no-audit --no-fund
+        run: npm ci --omit=dev --no-audit --no-fund
       - name: Build the pages from content
         run: node tools/pages.js
       - name: Secret scan
