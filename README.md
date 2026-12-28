@@ -17,6 +17,108 @@ cached copy of one version. This is a free proxy over GitHub files, enough to
 show the site and take inquiries by email or Formester; Netlify or a domain of
 your own is the permanent address.
 
+## Zero-budget operation (no paid services)
+
+The application can be run and demonstrated with no paid hosting, database or AI
+service. The three zero-cost paths, from lightest to closest to production, are:
+
+### 1. Local demo — one command, no database
+
+Requires Node 22 and npm only:
+
+```
+npm ci
+npm run local
+```
+
+`npm run local` starts the real server in the preview sandbox (`IRX_ENV=preview`)
+with the synthetic sample records in memory. It clears any inherited live
+`DATABASE_URL`, external channel and AI keys for that process, sets `IRX_AI_OFF=1`,
+and uses clearly synthetic local-demo credentials (`owner@local.test` /
+`local-demo-owner-pass`) plus synthetic session, vault and backup keys — never
+production secrets — then prints the local address and credentials. Nothing is
+sent outside and no paid service is called.
+The data exists only in that process: restarting loses changes and restores the
+sample records. The Command Center labels sample rows `SAMPLE DATA`, and
+`/api/health` reports `storage: "memory"`, `env: "preview"`, `sandboxed: true`.
+`node tools/local.js --check` validates the launcher without opening a port or a
+database (run in CI). Production fail-closed controls are untouched.
+
+### 2. Local demo with persistence — a free local PostgreSQL
+
+Install PostgreSQL from your OS package manager (free, open source), create an
+empty database for IRX, then pass its connection string:
+
+```
+npm run local -- --db postgresql://postgres:postgres@127.0.0.1:5432/irx_demo
+```
+
+The same preview sandbox rules apply, but records now persist in that database;
+a fresh empty database gets the base tables and sample rows automatically. The
+local-demo keys are stable across runs, so the same synthetic owner password and
+saved vault/backup records keep working after a restart. The
+trade-core tables (migrations 001–005) still come only from the explicit
+migration command described under “The trade core's tables” below, using
+`IRX_ENV=preview`, `DATABASE_URL_DEV`, `BACKUP_SIGNING_KEY` and the approved
+fingerprint. Use a database made for demo/dev only.
+
+### 3. Production-grade run on a machine you already own (no hosting fee)
+
+A controlled pilot does not require paid cloud hosting: the same server can run
+on a local computer with local PostgreSQL. Production rules stay exact and
+fail-closed:
+
+- `IRX_ENV=production` and a valid `DATABASE_URL` (missing or malformed stops the
+  process at start-up);
+- an independent `SESSION_SECRET` of at least 32 characters (production sign-in
+  answers 503 without it);
+- real owner credentials (`OWNER_PASSWORD` or `OWNER_PASSWORD_HASH`,
+  `OWNER_MFA_SECRET`, `IRX_MFA_KEY`) and `BACKUP_SIGNING_KEY`;
+- the owner-confirmed target database, migrations 001–005, read-only preflight
+  and a signed backup/restore proof before real data.
+
+### 4. Free hosted options and their limits
+
+The following options were free when checked; confirm current terms before
+relying on any of them and never treat a free tier as a production SLA:
+
+- **Neon Free Postgres** (no card): 100 CU-hours and 1 GB storage per project
+  per month, 5 GB egress, compute scales to zero after 5 minutes. Hitting a
+  limit suspends compute or blocks writes until the next month (data is not
+  deleted). No paid-grade backups/SLA; can serve as `DATABASE_URL` (real) or
+  `DATABASE_URL_DEV` (demo).
+- **Supabase Free Postgres**: 500 MB database per project, 2 active projects,
+  5 GB egress; projects pause after one week of inactivity; no automatic
+  backups or point-in-time recovery.
+- **Render Free web service**: spins down after 15 minutes without traffic
+  (about one minute cold start), ephemeral filesystem, 750 instance-hours per
+  month, SMTP ports blocked, may restart at any time; Render Free Postgres
+  expires 30 days after creation and has no backups — fine for a demo, not for
+  durable real trade data.
+- **Fly.io Free plan**: requires a card for the $5 monthly usage allowance
+  (without it only a one-time $1 credit expiring in 7 days); the smallest
+  always-on Machine plus managed Postgres can cost more than that allowance.
+- **Koyeb**: current pricing starts at a paid Pro plan. **Vercel Hobby** is
+  serverless rather than one long-lived process; this app relies on one process
+  for single-writer serialization and its outbox timers.
+- **Static pages** (GitHub Pages, Netlify) remain free for the catalogue only;
+  they do not run the API or database.
+
+### 5. Demonstration data vs real trade data
+
+- Local demo/preview data is the synthetic seed: sample rows carry `sample` and
+  the Command Center shows `SAMPLE DATA` while storage is memory. Never enter
+  real party, contract or payment data into a demo instance. The local-demo
+  owner password and keys are published synthetic values for local use only,
+  never production secrets.
+- Preview reads only `DATABASE_URL_DEV` and never the live database; a
+  production process requires its own confirmed database and fails closed
+  without it. Keep demo/dev and real production on separate databases/branches.
+- Free hosting removes the hosting bill, not the production controls: real
+  trade still needs the owner's confirmed target, real key-card secrets,
+  applied migrations, preflight, backup/restore proof and the legal/compliance
+  decisions.
+
 ## Run
 
 Tap **Run**. The server builds from the `Dockerfile` and serves:
@@ -58,10 +160,14 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 
 Set these in the app's API keys, never in a file:
 
-- `DATABASE_URL` — Postgres connection string. Without it the API keeps
-  everything in memory and loses it on restart; the dashboard shows
-  `Storage: memory`. With it, the tables are made at the first connection and
-  the sample records written once, so nothing has to be migrated by hand.
+- `DATABASE_URL` — Postgres connection string for a production process
+  (`IRX_ENV=production`). Without a valid `DATABASE_URL` a production process
+  fails closed at start-up and serves nothing. A preview without
+  `DATABASE_URL_DEV` keeps the sample records in memory and loses changes on
+  restart; the dashboard shows `Storage: memory`. With a database, a fresh empty
+  database gets the base tables at the first connection and the sample records
+  are written once; the trade tables and columns 001–005 still come from the
+  migrations below.
 - The Command Center's own records follow the same setting: it reads them from
   `/api/state` at start-up and sends each list it changes back to `/api/action`
   (`type: "records"`), so with `DATABASE_URL` and a signed-in owner its lists
@@ -87,9 +193,11 @@ Set these in the app's API keys, never in a file:
 - `OWNER_PASSWORD_HASH` — instead of the password: `salt:hash`, printed by
   `node server/auth.js hash '<password>'`; the password itself is then nowhere.
 - `OWNER_NAME` — the name the owner account is seeded with (default Behzad Nikmanesh).
-- `SESSION_SECRET` — optional independent secret for the session cookie signature;
-  when unset, a key derived from `IRX_MFA_KEY` (or a per-process key) is used, never
-  the owner password or the database.
+- `SESSION_SECRET` — independent secret of at least 32 characters for the session
+  cookie signature; required in production (missing or invalid closes sign-in
+  with 503), and independent of the owner password, `IRX_MFA_KEY` and the
+  database. Outside production an unset value falls back to a key derived from
+  `IRX_MFA_KEY` or a per-process key.
 - `SESSION_HOURS` — how long a session lasts: 720 by default (thirty days), and
   never more than that. A session carries the role it acts with and whether a
   second factor was given, and both are inside the signature.

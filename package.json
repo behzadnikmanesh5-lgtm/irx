@@ -5,7 +5,8 @@
   "description": "IRX — command center, API and static site",
   "main": "server/index.js",
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "local": "node tools/local.js"
   },
   "engines": {
     "node": ">=20"
