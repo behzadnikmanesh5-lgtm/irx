@@ -1,8 +1,11 @@
-/* IRX — the controlled run of migrations 001 to 005 on the development
+/* IRX — the controlled run of migrations 001 to 005 on the approved
    database, and nowhere else. It runs only when the owner has turned it on:
 
-     IRX_ENV=preview, IRX_MIGRATE=1, DATABASE_URL_DEV, BACKUP_SIGNING_KEY,
-     and IRX_DEV_DB_FINGERPRINT — the fingerprint the owner approved.
+     IRX_MIGRATE=1, BACKUP_SIGNING_KEY (32+ characters),
+     IRX_DEV_DB_FINGERPRINT — the fingerprint the owner approved, and
+       IRX_ENV=preview with DATABASE_URL_DEV (the development database), or
+       IRX_ENV=production with DATABASE_URL only (no DATABASE_URL_DEV, which
+       would contradict a production environment).
      The two files that add columns (004, 005) are a second key of their own,
      IRX_MIGRATE_COLUMNS=1; without it they are held, and the tables of 001 to
      003 still apply.
@@ -120,19 +123,34 @@ async function read(client, key) {
 
 async function run() {
   if (process.env.IRX_MIGRATE !== "1") stop("IRX_MIGRATE is not 1");
-  if (process.env.IRX_ENV !== "preview") stop("IRX_ENV is not preview");
-  const url = String(process.env.DATABASE_URL_DEV || "").trim();
-  if (!url) stop("DATABASE_URL_DEV is not set: there is no separate database to migrate");
-  if (!/^postgres(ql)?:\/\//i.test(url)) stop("DATABASE_URL_DEV is not a connection string");
+  const targetEnv = String(process.env.IRX_ENV || "");
+  let url = "";
+  let urlName = "";
+  if (targetEnv === "preview") {
+    url = String(process.env.DATABASE_URL_DEV || "").trim();
+    urlName = "DATABASE_URL_DEV";
+    if (!url) stop("DATABASE_URL_DEV is not set: there is no separate database to migrate");
+  } else if (targetEnv === "production") {
+    if (String(process.env.DATABASE_URL_DEV || "").trim()) {
+      stop("IRX_ENV is production but DATABASE_URL_DEV is also set: " +
+        "the environment is contradictory, so nothing runs");
+    }
+    url = String(process.env.DATABASE_URL || "").trim();
+    urlName = "DATABASE_URL";
+    if (!url) stop("DATABASE_URL is not set: there is no database to migrate");
+  } else {
+    stop("IRX_ENV is not preview or production");
+  }
+  if (!/^postgres(ql)?:\/\//i.test(url)) stop(urlName + " is not a connection string");
   const approved = String(process.env.IRX_DEV_DB_FINGERPRINT || "").trim();
   if (!approved) {
     stop("IRX_DEV_DB_FINGERPRINT is not set: the destination is not approved, so nothing runs " +
-      "(read the fingerprint from /api/health and set it once you have checked it)");
+      "(read the fingerprint for the target database and set it once you have checked it)");
   }
   const target = fingerprint(url);
-  if (!target) stop("DATABASE_URL_DEV cannot be read as a host and a database");
+  if (!target) stop(urlName + " cannot be read as a host and a database");
   if (target !== approved) {
-    stop("DATABASE_URL_DEV is not the database the owner approved (" + target + " is not " + approved + ")");
+    stop(urlName + " is not the database the owner approved (" + target + " is not " + approved + ")");
   }
   const key = String(process.env.BACKUP_SIGNING_KEY || "");
   if (key.length < 32) {
@@ -147,7 +165,8 @@ async function run() {
   const { Client } = require("pg");
   const client = new Client({
     connectionString: url,
-    ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }
+    ssl: /localhost|127\.0\.0\.1/.test(url) ? false
+      : { rejectUnauthorized: String(process.env.IRX_DB_TLS_INSECURE || "").trim() !== "1" }
   });
 
   await client.connect();
@@ -159,6 +178,10 @@ async function run() {
       stop("another migration run holds the lock; nothing ran here");
     }
     try {
+      /* The additive migrations alter the base tables the server owns. On a
+         fresh database those tables do not exist yet, so the base schema is
+         made (or verified) here before the first migration runs. */
+      await require("../server/db.js").ensure(client);
       const before = await identity(client);
       await client.query("create table if not exists meta (key text primary key, value text not null)");
       const recorded = await read(client, "irx:dev:fingerprint");
@@ -250,13 +273,26 @@ async function run() {
    table also holds the accounts (their password hashes and second-factor secrets)
    and the sessions, which no reader of this status may see. */
 async function status() {
-  if (process.env.IRX_ENV !== "preview") stop("IRX_ENV is not preview");
-  const url = String(process.env.DATABASE_URL_DEV || "").trim();
-  if (!url) stop("DATABASE_URL_DEV is not set");
+  const targetEnv = String(process.env.IRX_ENV || "");
+  let url = "";
+  if (targetEnv === "preview") {
+    url = String(process.env.DATABASE_URL_DEV || "").trim();
+    if (!url) stop("DATABASE_URL_DEV is not set");
+  } else if (targetEnv === "production") {
+    if (String(process.env.DATABASE_URL_DEV || "").trim()) {
+      stop("IRX_ENV is production but DATABASE_URL_DEV is also set");
+    }
+    url = String(process.env.DATABASE_URL || "").trim();
+    if (!url) stop("DATABASE_URL is not set");
+  } else {
+    stop("IRX_ENV is not preview or production");
+  }
+  if (!/^postgres(ql)?:\/\//i.test(url)) stop("the database URL is not a connection string");
   const { Client } = require("pg");
   const client = new Client({
     connectionString: url,
-    ssl: /localhost|127\.0\.0\.1/.test(url) ? false : { rejectUnauthorized: false }
+    ssl: /localhost|127\.0\.0\.1/.test(url) ? false
+      : { rejectUnauthorized: String(process.env.IRX_DB_TLS_INSECURE || "").trim() !== "1" }
   });
   await client.connect();
   try {

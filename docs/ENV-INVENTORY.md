@@ -91,9 +91,9 @@
 
 | نام متغیر | کاربرد | کجا ساخته می‌شود | کجا وارد می‌شود | اجباری؟ |
 |---|---|---|---|---|
-| `IRX_MIGRATE` | اجازهٔ اجرای Migrationهای 001–003 فقط روی شاخهٔ Dev؛ فقط با `IRX_ENV=preview` و `DATABASE_URL_DEV` و `BACKUP_SIGNING_KEY` | مدیر | تنظیم میزبان (کارت کلید) | نه — پیش‌فرض: هیچ Migrationی اجرا نمی‌شود |
+| `IRX_MIGRATE` | اجازهٔ اجرای Migrationهای 001–005 فقط روی پایگاه‌دادهٔ تأییدشده؛ با `IRX_ENV=preview` و `DATABASE_URL_DEV` یا با `IRX_ENV=production` و `DATABASE_URL` (در production نباید `DATABASE_URL_DEV` تنظیم باشد)، همراه `BACKUP_SIGNING_KEY` و `IRX_DEV_DB_FINGERPRINT` | مدیر | تنظیم میزبان (کارت کلید) | نه — پیش‌فرض: هیچ Migrationی اجرا نمی‌شود |
 
-مقدار درست فقط `1` است؛ هر مقدار دیگر، خالی، یا تنظیم‌نشده یعنی ابزار اجرا را رد می‌کند (Fail-Closed). این متغیر فقط برای اجرای صریح `node tools/migrate.js` پس از تأیید مالک کاربرد دارد؛ Run، راه‌اندازی و Restart فایل‌های Migration را اجرا نمی‌کنند. روی Production هیچ اثری ندارد.
+مقدار درست فقط `1` است؛ هر مقدار دیگر، خالی، یا تنظیم‌نشده یعنی ابزار اجرا را رد می‌کند (Fail-Closed). این متغیر فقط برای اجرای صریح `node tools/migrate.js` پس از تأیید مالک کاربرد دارد؛ Run، راه‌اندازی و Restart فایل‌های Migration را اجرا نمی‌کنند. در production نیز همین ابزار صریح روی `DATABASE_URL` اجرا می‌شود و پس از آن یک Restart لازم است تا پروسهٔ سرور وجود جدول‌های trade را دوباره بخواند.
 
 ## نام تازه — `IRX_MIGRATE_COLUMNS`
 
@@ -101,7 +101,7 @@
 |---|---|---|---|---|
 | `IRX_MIGRATE_COLUMNS` | اجازهٔ جداگانه برای دو Migration ستونی: `004` (`deals.road`، `offers.cost`) و `005` (`owner_id` روی `messages`، `contacts`، `tasks`، `requests`، `deals`) — فقط روی همان پایگاه‌دادهٔ تأییدشده | مدیر | تنظیم میزبان (کارت کلید) | نه — تنظیم‌نشده یعنی این دو فایل «نگه‌داشته» می‌شوند و 001–003 همچنان اجرا می‌شوند |
 
-مقدار درست فقط `1` است و تنها در کنار `IRX_MIGRATE=1`، `IRX_ENV=preview`، `DATABASE_URL_DEV`، `IRX_DEV_DB_FINGERPRINT` و `BACKUP_SIGNING_KEY` اثر دارد. هر دو فایل فقط `add column if not exists` هستند؛ rollback (حذف ستون) بخشی از این فایل‌ها نیست و یک مرحلهٔ جدا و تأییدشده است.
+مقدار درست فقط `1` است و تنها در کنار `IRX_MIGRATE=1`، `IRX_DEV_DB_FINGERPRINT` و `BACKUP_SIGNING_KEY` و پایگاه‌دادهٔ هدفِ محیط (`IRX_ENV=preview` با `DATABASE_URL_DEV` یا `IRX_ENV=production` با `DATABASE_URL`) اثر دارد. هر دو فایل فقط `add column if not exists` هستند؛ rollback (حذف ستون) بخشی از این فایل‌ها نیست و یک مرحلهٔ جدا و تأییدشده است.
 
 
 

@@ -2,8 +2,11 @@
 --
 -- QUEUED, NOT EXECUTED: this file is in the list tools/migrate.js runs, and it
 -- applies only when the owner turns the column pass on with its own key —
--- IRX_MIGRATE_COLUMNS=1, beside IRX_MIGRATE=1, IRX_ENV=preview, DATABASE_URL_DEV
--- and IRX_DEV_DB_FINGERPRINT. Without that key it is held; no build, no publish
+-- IRX_MIGRATE_COLUMNS=1, beside IRX_MIGRATE=1, the approved fingerprint in
+-- IRX_DEV_DB_FINGERPRINT, BACKUP_SIGNING_KEY, and the target of the chosen
+-- environment (IRX_ENV=preview with DATABASE_URL_DEV, or IRX_ENV=production
+-- with DATABASE_URL and DATABASE_URL_DEV empty). Without that key it is held;
+-- no build, no publish
 -- and no hand run applies it.
 --
 -- Additive only: five `add column if not exists`. No drop, no delete, no

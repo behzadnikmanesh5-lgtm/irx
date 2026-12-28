@@ -1,0 +1,46 @@
+# IRX — Render Blueprint for the zero-budget public launch (prepared, not deployed).
+#
+# Free Docker web service on Render, with PostgreSQL on Neon Free (created in
+# the Neon console and pasted into DATABASE_URL; Render Free Postgres expires
+# after 30 days and has no backups, so it is not used here).
+#
+# No secret value is written in this file. Variables marked `sync: false` are
+# prompted for in the Render dashboard on the first Blueprint sync. See README
+# section "Zero-budget public launch on Render Free + Neon Free" for the exact
+# owner steps (Neon database, secrets, first deploy, migrations, restart).
+#
+# Render Free limits: spins down after 15 min idle (~1 min cold start),
+# ephemeral filesystem, 750 instance-hours/month, SMTP ports 25/465/587 blocked,
+# one instance, no Shell and no one-off jobs. IRX keeps all records in Neon.
+
+services:
+  - type: web
+    name: irx
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: stage-b/verify
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: off
+    envVars:
+      - key: IRX_ENV
+        value: production
+      - key: IRX_AI_OFF
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: IRX_MFA_KEY
+        sync: false
+      - key: BACKUP_SIGNING_KEY
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: OWNER_PASSWORD_HASH
+        sync: false
+      - key: OWNER_MFA_SECRET
+        sync: false
+      - key: OWNER_EMAIL
+        sync: false

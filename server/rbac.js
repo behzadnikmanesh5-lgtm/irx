@@ -39,8 +39,9 @@ const PERMISSIONS = [
   "restore:write",    // /api/restore — replaces a database's records
   "migration:read",   // /api/migration-status
   /* Turning the controlled migration on is not a role's right: it is the key card
-     `IRX_MIGRATE` (with IRX_ENV=preview and the approved fingerprint), which no
-     role can grant itself, so it is not in this table. */
+     `IRX_MIGRATE` (with the approved fingerprint and the target database of the
+     chosen IRX_ENV — preview or production), which no role can grant itself, so
+     it is not in this table. */
   "outbox:read",      // /api/outbox
   "outbox:relay",     // /api/outbox/relay — tries to deliver what is waiting
   "quote:read",       // /api/quote-compare

@@ -141,25 +141,41 @@ fail-closed:
 - the owner-confirmed target database, migrations 001–005, read-only preflight
   and a signed backup/restore proof before real data.
 
-### 4. Free hosted options and their limits
+### 4. Free hosted options and their limits (checked 23 December 2026)
 
-The following options were free when checked (December 2026); confirm current
-terms before relying on any of them and never treat a free tier as a production
-SLA:
+These were free on the official pages on 23 December 2026 (Render Docs: Deploy
+for Free; Neon: Plans and pricing). Confirm them again before relying on any of
+them and never treat a free tier as a production SLA.
 
-- **Neon Free Postgres** (no card): 100 CU-hours per project per month and 1 GB
-  storage per project, 5 GB egress, compute scales to zero after 5 minutes.
-  Hitting a limit suspends compute or blocks writes until the next month (data
-  is not deleted). No paid-grade backups/SLA; can serve as `DATABASE_URL` (real)
-  or `DATABASE_URL_DEV` (demo).
+- **Selected pair: Render Free web service + Neon Free Postgres** (neither needs
+  a payment card).
+  - **Render Free web service** (Docker supported): spins down after 15 minutes
+    without inbound traffic and takes about one minute to spin back up; the
+    filesystem is ephemeral and lost on redeploy, restart or spin-down (IRX
+    keeps all its records in PostgreSQL, so nothing is kept on that disk); 750
+    free instance hours per workspace per calendar month (exhausting them
+    suspends free services until the next month); outbound ports 25, 465 and
+    587 (SMTP) are blocked; Render may restart it at any time; one instance
+    only (no scaling, no persistent disk, no Shell, no one-off jobs, no private
+    network inbound). Custom domains and TLS are supported.
+  - **Neon Free Postgres** (no card, permanent plan): 100 projects, 10 branches
+    per project, 100 CU-hours per project per month, 1 GB storage per project
+    (20 GB across the account), 5 GB public network transfer per project per
+    month, up to 2 CU (8 GB RAM) autoscaling, scale-to-zero after 5 minutes
+    (cannot be disabled), six-hour instant restore (1 GB change history), one
+    manual snapshot, no scheduled backups, no uptime SLA. When the 100 CU-hours
+    or 5 GB transfer are used, that project's compute is suspended until the
+    next month; reaching 1 GB blocks writes; **no limit deletes the data**.
+  - Compatibility: one long-lived Node 22 process (`0.0.0.0:$PORT`), direct
+    `pg` connections (pool max 4), in-process write serialization and outbox
+    timer, `Dockerfile` at the root. Use the Neon **direct** connection string
+    (not the `-pooler` one) in `DATABASE_URL`; `sslmode=require` is accepted and
+    certificate validation stays on. The Render service needs no local disk.
+- **Render Free Postgres**: expires 30 days after creation, no backups, no
+  connection pooling — only a demo, not durable real trade data.
 - **Supabase Free Postgres**: 500 MB database per project, 2 active projects,
   5 GB egress; projects pause after one week of inactivity; no automatic
   backups or point-in-time recovery.
-- **Render Free web service**: spins down after 15 minutes without traffic
-  (about one minute cold start), ephemeral filesystem, 750 instance-hours per
-  month, SMTP ports blocked, may restart at any time; Render Free Postgres
-  expires 30 days after creation and has no backups — fine for a demo, not for
-  durable real trade data.
 - **Fly.io Free plan**: requires a card for the $5 monthly usage allowance
   (without it only a one-time $1 credit expiring in 7 days); the smallest
   always-on Machine plus managed Postgres can cost more than that allowance.
@@ -176,6 +192,12 @@ SLA:
   real party, contract or payment data into a demo instance. The local-demo
   owner password and keys are published synthetic values for local use only,
   never production secrets; production refuses them as credentials.
+- **Production never seeds the sample records.** A production process
+  (`IRX_ENV=production`) starts from the database's own rows only: an empty
+  database has no sample buyer, supplier, RFQ, deal, product, channel, unit,
+  alert, task, message or activity row, no seed catalogue fallback and no
+  `sample` mark on real rows. Only a preview (`IRX_ENV=preview`) seeds the
+  synthetic sample records on an empty database for demonstration.
 - Local PostgreSQL demo backup uses `pg_dump` / `pg_restore` (section 2). The
   signed `/api/backup` and `/api/restore` routes need the production owner
   password + MFA and a separate live/dev pair.
@@ -186,6 +208,113 @@ SLA:
   trade still needs the owner's confirmed target, real key-card secrets,
   applied migrations, preflight, backup/restore proof and the legal/compliance
   decisions.
+
+### 6. Zero-budget public launch on Render Free + Neon Free (prepared, not deployed)
+
+`render.yaml` is the Render Blueprint for the Docker service on the free plan.
+It contains no secret values: the secret variables are `sync: false` and are
+entered in Render's dashboard on first Blueprint sync. Nothing is deployed and
+no production database, secret or migration is created by this repository.
+
+**Owner actions to publish (in this order):**
+
+1. **Create the Neon database** at https://console.neon.tech (Free plan, no
+   card). Choose the region closest to the Render region (for example Neon
+   Frankfurt with Render `frankfurt`). Create a project/branch for production;
+   open **Connect**, choose the **direct** connection (not pooled), press
+   **Copy**, and keep that `postgresql://…` string for step 3. Optionally create
+   a second branch for backups/restores later. Remember the Free limits: 100
+   CU-hours, 1 GB storage, 5 GB egress per month, scale-to-zero after 5 minutes
+   (no data loss on limit, but compute suspends until the next month).
+2. **Prepare owner secrets on a computer you trust** (none goes into a file or
+   chat):
+   - `SESSION_SECRET`: a random string of at least 32 characters, independent of
+     the other keys.
+   - `IRX_MFA_KEY`: 32 random bytes as 64 hex characters or Base64.
+   - `BACKUP_SIGNING_KEY`: a random string of at least 32 characters, saved
+     somewhere safe (needed to verify/restore backups).
+   - `OWNER_PASSWORD` (or `OWNER_PASSWORD_HASH` from
+     `node server/auth.js hash '<password>'`), and `OWNER_MFA_SECRET` (the
+     base32 secret from `node server/mfa.js enrol` or an authenticator app's
+     manual setup key).
+   - `OWNER_EMAIL`: the address the owner account uses.
+   These must not be any of the published local-demo values; production refuses
+   them.
+3. **Create the Render web service** at https://dashboard.render.com →
+   **New → Blueprint** → connect
+   `behzadnikmanesh5-lgtm/irx` and choose this branch (`stage-b/verify`) while
+   `main` has not been merged. Render reads `render.yaml` and prompts for the
+   `sync: false` variables: enter `DATABASE_URL` (the Neon direct string),
+   `OWNER_PASSWORD` (or `OWNER_PASSWORD_HASH`), `OWNER_MFA_SECRET`,
+   `OWNER_EMAIL`, `SESSION_SECRET`, `IRX_MFA_KEY` and `BACKUP_SIGNING_KEY`.
+   Do not enter any paid-service key (AI, Telegram, WhatsApp, payments); they
+   are off by default. Deploy. The first start creates the base tables and the
+   `USR-OWNER` account; `/api/health` answers 200 with `storage: "postgres"`
+   and `trade: false` until the migrations run.
+4. **Apply migrations 001–005 to the Neon production database.** Because
+   Render Free has no Shell and no one-off jobs, use either:
+   - **Neon SQL Editor (no terminal needed):** open the Neon project → **SQL
+     Editor**, paste and run each file from `docs/migrations/` in order:
+     `001-row-storage.sql`, `002-auction.sql`, `003-market.sql`,
+     `004-deal-road.sql`, `005-row-owner.sql`. Each file is one transaction of
+     additive statements (`if not exists`), safe to run once; and/or
+   - **On a computer with Node:** from this repository run (with your own
+     values):
+     ```
+     IRX_ENV=production IRX_MIGRATE=1 IRX_MIGRATE_COLUMNS=1 \
+     DATABASE_URL="<Neon direct connection string>" \
+     BACKUP_SIGNING_KEY="<your 32+ character key>" \
+     IRX_DEV_DB_FINGERPRINT="<10-character target fingerprint>" \
+     node tools/migrate.js
+     ```
+     The fingerprint is the first 10 hex characters of `sha256(host + "/" +
+     database)`; the owner can read it as `irx:target` from
+     `/api/migration-status` after signing in, or compute it with
+     `node -e "console.log(require('./tools/migrate.js').fingerprint('postgresql://…'))"`.
+     The tool now accepts both `IRX_ENV=preview` (`DATABASE_URL_DEV`) and
+     `IRX_ENV=production` (`DATABASE_URL`, with `DATABASE_URL_DEV` empty).
+5. **Restart the Render service once** (Manual Deploy → deploy the same commit)
+   so the running process reads the new trade tables. Check `/api/health`:
+   `storage: "postgres"`, `env: "production"`, `trade: true`, `road: true`,
+   `cost: true`, `owner: true`, `ownerIndexes.present: 5`, `outbox.durable:
+   true`. Sign in at `/irx-command.html` with the owner password and MFA code;
+   open Settings → Readiness and confirm every required check passes. Check
+   that the owner state shows no sample rows.
+6. **Test one synthetic inquiry end to end before announcing**: submit a test
+   inquiry through the public form (or `POST /api/public/rfq`), confirm the
+   reference, reload the owner Command Center and confirm the buyer, RFQ, case,
+   task, alert and audit line; restart the service and confirm the inquiry is
+   still there. Then delete/replace the synthetic record only if you have a
+   deliberate cleanup step (there is no production seed reset; `/api/reset` is
+   closed in production).
+7. **Decide the legal/owner items before inviting real customers** (terms,
+   privacy notice, commission/settlement policy, sanctions/KYC stance,
+   liability text, response promise). Do not start real data collection until
+   you approve them; this repository does not make those decisions.
+
+**Known zero-cost limitations (honest):**
+
+- **Email:** Render Free blocks SMTP ports 25/465/587, and this server has no
+  working SMTP sender implemented (`SMTP_URL` is only reported in status). No
+  confirmation or notification email is sent at zero cost; an inquiry is only
+  stored in PostgreSQL and shown in the owner dashboard. The public form's
+  `mailto:` fallback uses the visitor's own email app, not server delivery.
+  Free HTTP email APIs exist (for example Resend/Brevo free tiers) but activating
+  one is a separate owner decision and requires an API key; it is not switched
+  on here.
+- **Cold starts:** Render Free spins down after 15 minutes idle; the first
+  request can take about one minute. The public form may wait or time out and
+  show its mailto/error fallback; the database write happens only after the
+  process wakes and accepts it.
+- **Outbox/timers:** the in-process outbox relay runs while the service is
+  awake; rows are durable in PostgreSQL and wait until the service wakes. With
+  no channel key set nothing is sent (the outbox says so).
+- **Free-tier limits:** Render 750 instance hours/month and Neon 100 CU-hours,
+  1 GB storage, 5 GB egress/month; hitting Neon compute/egress suspends that
+  project until the next month (data kept, new inquiries fail until wake/limit
+  reset); hitting 1 GB blocks writes. No SLA, no scheduled backups on Neon
+  Free (one manual snapshot; six-hour instant restore); take manual backups
+  and keep an independent copy.
 
 ## Run
 
@@ -233,9 +362,10 @@ Set these in the app's API keys, never in a file:
   fails closed at start-up and serves nothing. A preview without
   `DATABASE_URL_DEV` keeps the sample records in memory and loses changes on
   restart; the dashboard shows `Storage: memory`. With a database, a fresh empty
-  database gets the base tables at the first connection and the sample records
-  are written once; the trade tables and columns 001–005 still come from the
-  migrations below.
+  database gets the base tables at the first connection; a preview also writes
+  the synthetic sample records once, whereas **production seeds no sample
+  records** and starts from its own empty tables (the trade tables and columns
+  001–005 still come from the migrations below).
 - The Command Center's own records follow the same setting: it reads them from
   `/api/state` at start-up and sends each list it changes back to `/api/action`
   (`type: "records"`), so with `DATABASE_URL` and a signed-in owner its lists
@@ -322,8 +452,10 @@ The dashboard shows which of these the server can actually see, under
 
 - **The site's own content: `content.js`** — brand line, contact details
   (email, Gmail, Telegram, WhatsApp, phone) and every product with its photo,
-  specs, price and MOQ. An empty field is hidden, so a channel or a photo that
-  is not ready yet never shows up empty on the site.
+  specs, MOQ and internal `price` note. No price is rendered on the public site
+  (every product is quoted on request; `tools/pages.js` and `app.js` show
+  "Price on request" and never the `price` field). An empty field is hidden, so
+  a channel or a photo that is not ready yet never shows up empty on the site.
 - **The order form: `content.js` → `SITE.form`.** Paste the embed link from
   Formester (your form → Share/Publish → Embed → the iframe `src`) and the site
   shows that form in place of its own. Or paste Formester's POST endpoint in
@@ -351,10 +483,13 @@ The dashboard shows which of these the server can actually see, under
   node tools/migrate.js        # explicit maintenance command; only after owner approval
   ```
 
-  `tools/migrate.js` refuses unless the environment is `preview`, the string is
-  `DATABASE_URL_DEV`, the database's fingerprint matches
-  `IRX_DEV_DB_FINGERPRINT`, and `BACKUP_SIGNING_KEY` is set; it records each
-  file's state (`applied`/`failed`/`held`) and never runs one twice.
+  `tools/migrate.js` refuses unless `IRX_MIGRATE=1`, the approved fingerprint
+  matches `IRX_DEV_DB_FINGERPRINT`, and `BACKUP_SIGNING_KEY` is set; the target
+  is `DATABASE_URL_DEV` in `preview` or `DATABASE_URL` in `production` (with
+  `DATABASE_URL_DEV` empty). It records each file's state
+  (`applied`/`failed`/`held`) and never runs one twice. `IRX_MIGRATE_COLUMNS=1`
+  applies the column files `004` and `005` as well. The command is still
+  explicit: startup never runs it.
 - The deal's road and an offer's cost lines: `docs/migrations/004-deal-road.sql`
   adds `deals.road` (the side status, the reason a lost deal keeps, and the sealed
   history) and `offers.cost` (freight, insurance, packing, handling and documents

@@ -288,11 +288,14 @@ async function init() {
       /* The local market watch list: a market watched with its previous reading. */
       await watchlist.attach(pool);
 
-      if (await db.isEmpty(pool)) {
+      /* Only a preview seeds the sample records: a production database starts
+         from its own empty tables and holds no synthetic buyer, supplier, RFQ,
+         deal, product or activity row. */
+      if (!env.production && await db.isEmpty(pool)) {
         await db.seed(pool);
       }
 
-      doc = await db.read(pool);
+      doc = await db.read(pool, { production: env.production });
       version = await db.readVersion(pool);
       stored = version;
       fresh = true;
@@ -381,7 +384,7 @@ async function init() {
 async function reload() {
   if (!pool) return;
   try {
-    const next = await db.read(pool);
+    const next = await db.read(pool, { production: environment().production });
     const nextVersion = await db.readVersion(pool);
     /* The copy and the generation change in one step, with no await between them:
        any change made on the old copy carries the old generation and is refused

@@ -120,6 +120,41 @@ function startLocal(port, extraArgs, overrides) {
   };
 }
 
+function startProduction(port, overrides) {
+  const env = cleanBaseEnv();
+  Object.assign(env, overrides || {});
+  const child = spawn(process.execPath,
+    [path.join(ROOT, "server", "index.js")], {
+      cwd: ROOT,
+      env: env,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+  let log = "";
+  child.stdout.on("data", function (chunk) { log += String(chunk); });
+  child.stderr.on("data", function (chunk) { log += String(chunk); });
+  let exited = false;
+  let code = null;
+  let signal = null;
+  child.on("exit", function (value, sig) { exited = true; code = value; signal = sig; });
+  const base = "http://127.0.0.1:" + port;
+  return {
+    child: child,
+    base: base,
+    log: function () { return log; },
+    exited: function () { return exited; },
+    code: function () { return code; },
+    signal: function () { return signal; },
+    waitReady: async function () {
+      for (let i = 0; i < 160 && !exited; i += 1) {
+        const res = await ask(base, "/api/health");
+        if (res.status === 200) return res;
+        await wait(100);
+      }
+      return null;
+    }
+  };
+}
+
 function stop(child, sig) {
   return new Promise(function (resolve) {
     if (!child || child.exitCode !== null || child.signalCode !== null) {
@@ -218,6 +253,291 @@ function integrationOf(body, key) {
 function pageHasHtml(res) {
   return res.status === 200 && /text\/html/i.test(String(res.headers.get("content-type") || "")) &&
     res.text.length > 100;
+}
+
+async function productionFreshDatabaseTest() {
+  if (!PG_URL) {
+    console.log("[irx] local-test: production fresh database portion skipped (IRX_PG_TEST_URL is not set)");
+    return;
+  }
+  const checked = safePg(PG_URL);
+  if (!checked.ok) {
+    ok("the production PostgreSQL test URL is a local disposable database", false, checked.why);
+    return;
+  }
+  const { Client } = require("pg");
+  const migrate = require("./migrate.js");
+  const mfa = require("../server/mfa.js");
+  const DB_NAME = "irx_prod_fresh_test";
+  const parsed = new URL(PG_URL);
+  parsed.pathname = "/" + DB_NAME;
+  const prodUrl = parsed.toString();
+  const SESSION = "irx-prod-test-session-secret-0123456789abcdef";
+  const VAULT = Buffer.alloc(32, 41).toString("hex");
+  const BACKUP = "irx-prod-test-backup-signing-key-0123456789";
+  const OWNER_PASS = "prod-test-owner-pass-9";
+  const OWNER_MFA = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+  const OWNER_EMAIL = "production.owner@irx.test";
+  const prodEnv = {
+    IRX_ENV: "production", DATABASE_URL: prodUrl, DATABASE_URL_DEV: "",
+    OWNER_PASSWORD: OWNER_PASS, OWNER_PASSWORD_HASH: "",
+    OWNER_MFA_SECRET: OWNER_MFA, OWNER_EMAIL: OWNER_EMAIL,
+    OWNER_NAME: "Production Fresh Owner",
+    SESSION_SECRET: SESSION, IRX_MFA_KEY: VAULT, BACKUP_SIGNING_KEY: BACKUP,
+    IRX_AI_OFF: "1", TELEGRAM_BOT_TOKEN: "", IRX_API_KEY: "", IRX_READ_KEY: "",
+    IRX_MIGRATE: "", IRX_MIGRATE_COLUMNS: "", IRX_DEV_DB_FINGERPRINT: "",
+    IRX_SCHEMA_INIT: "", IRX_DB_TLS_INSECURE: ""
+  };
+  const maintenance = new Client({ connectionString: PG_URL, ssl: false });
+  maintenance.on("error", function () {});
+  let server = null;
+  let query = null;
+  async function dropDb() {
+    try {
+      await maintenance.query(
+        "select pg_terminate_backend(pid) from pg_stat_activity " +
+        "where datname = $1 and pid <> pg_backend_pid()", [DB_NAME]);
+    } catch (err) {}
+    try {
+      await maintenance.query("drop database if exists " + DB_NAME + " with (force)");
+    } catch (err) {
+      try { await maintenance.query("drop database if exists " + DB_NAME); } catch (err2) {}
+    }
+  }
+  async function countOf(table) {
+    const result = await query.query("select count(*)::int as n from " + table);
+    return Number(result.rows[0].n);
+  }
+  try {
+    await maintenance.connect();
+    await dropDb();
+    await maintenance.query("create database " + DB_NAME);
+    query = new Client({ connectionString: prodUrl, ssl: false });
+    query.on("error", function () {});
+    await query.connect();
+    const port = await freePort();
+
+    server = startProduction(port, prodEnv);
+    const health = await server.waitReady();
+    ok("a production server starts on a fresh empty database",
+      Boolean(health) && health.body && health.body.storage === "postgres" &&
+      health.body.env === "production" && health.body.pool === true,
+      server.log().slice(-300));
+    if (!health) return;
+    const emptyTables = ["units", "buyers", "suppliers", "rfqs", "deals", "tasks",
+      "alerts", "messages", "products", "channels"];
+    const counts = {};
+    for (const table of emptyTables) counts[table] = await countOf(table);
+    ok("production startup writes no sample/demo record into an empty database",
+      emptyTables.every(function (table) { return counts[table] === 0; }),
+      JSON.stringify(counts));
+    const emptyShowcase = await ask(server.base, "/api/public/showcase");
+    ok("the public showcase is empty on a production database with no approved file",
+      emptyShowcase.status === 200 && emptyShowcase.body &&
+      emptyShowcase.body.ok === true && emptyShowcase.body.count === 0 &&
+      Array.isArray(emptyShowcase.body.items) && emptyShowcase.body.items.length === 0,
+      emptyShowcase.text.slice(0, 160));
+    const anonState = await ask(server.base, "/api/state");
+    ok("a public visitor cannot read internal state or inquiries", anonState.status === 401,
+      "status " + anonState.status);
+    await stop(server.child, "SIGTERM");
+    server = null;
+
+    const migRun = await runNode([MIGRATE], Object.assign({}, prodEnv, {
+      IRX_MIGRATE: "1", IRX_MIGRATE_COLUMNS: "1",
+      IRX_DEV_DB_FINGERPRINT: migrate.fingerprint(prodUrl)
+    }));
+    ok("the approved production migration applies 001-005 to a fresh database",
+      migRun.code === 0 && /001 applied/.test(migRun.out) &&
+      /005 applied/.test(migRun.out) && /migrations done/.test(migRun.out),
+      (migRun.out + migRun.err).slice(0, 320));
+    if (migRun.code !== 0) return;
+
+    server = startProduction(port, prodEnv);
+    const health2 = await server.waitReady();
+    ok("the production server starts after migration with the trade core, road, cost, owner and indexes",
+      Boolean(health2) && health2.body && health2.body.storage === "postgres" &&
+      health2.body.trade === true && health2.body.road === true &&
+      health2.body.cost === true && health2.body.owner === true &&
+      health2.body.ownerIndexes && health2.body.ownerIndexes.present === 5,
+      JSON.stringify(health2 && health2.body).slice(0, 300));
+    if (!health2) return;
+
+    const login = await ask(server.base, "/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-irx-csrf": "1" },
+      body: JSON.stringify({ password: OWNER_PASS, code: mfa.code(OWNER_MFA, Date.now()) })
+    });
+    const cookie = String(login.headers.get("set-cookie") || "").split(";")[0];
+    ok("the production owner signs in with password and MFA",
+      login.status === 200 && login.body && login.body.ok === true &&
+      login.body.role === "owner" && login.body.mfa === true &&
+      cookie.indexOf("irx_session=") === 0,
+      "status " + login.status + " " + login.text.slice(0, 160));
+    if (!cookie) return;
+
+    const state0 = await ask(server.base, "/api/state", { headers: { cookie: cookie } });
+    const data0 = (state0.body && state0.body.data) || {};
+    const beforeLists = ["units", "buyers", "suppliers", "rfqs", "deals", "tasks",
+      "alerts", "messages", "products", "channels", "intake", "requests"];
+    const beforeSample = beforeLists.some(function (list) {
+      return (data0[list] || []).some(function (one) { return one && one.sample === true; });
+    });
+    ok("the production owner state holds no sample record, sample mark or seed catalogue before real data",
+      state0.status === 200 &&
+      beforeLists.every(function (list) { return (data0[list] || []).length === 0; }) &&
+      beforeSample === false && Number(data0.fixedCost) === 0 &&
+      Array.isArray(data0.regions) && data0.regions.length === 0 &&
+      Object.keys(data0.seq || {}).length === 0,
+      JSON.stringify({ lists: beforeLists.map(function (list) {
+        return [list, (data0[list] || []).length];
+      }), fixedCost: data0.fixedCost, sample: beforeSample }).slice(0, 260));
+
+    const readiness = await ask(server.base, "/api/pilot-readiness", { headers: { cookie: cookie } });
+    ok("the production readiness reading passes every required check on the fresh migrated database",
+      readiness.status === 200 && readiness.body && readiness.body.ok === true &&
+      readiness.body.ready === true &&
+      readiness.body.summary && readiness.body.summary.required &&
+      readiness.body.summary.required.passed === readiness.body.summary.required.total,
+      JSON.stringify(readiness.body && { ready: readiness.body.ready,
+        summary: readiness.body.summary, failed: (readiness.body.checks || [])
+          .filter(function (one) { return !one.ok; }).map(function (one) { return one.key; }) })
+        .slice(0, 240));
+
+    const inquiry = {
+      name: "Synthetic Production Buyer",
+      company: "Synthetic Production Buyer Ltd",
+      email: "synthetic.production.buyer@example.test",
+      country: "Germany",
+      product: "Saffron, Negin grade 1",
+      quantity: "12 kg",
+      message: "Synthetic production-path inquiry. Not a real customer."
+    };
+    const first = await ask(server.base, "/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(inquiry)
+    });
+    const rfqId = String((first.body && first.body.id) || "");
+    ok("a public inquiry is accepted on the production database with its reference and case",
+      first.status === 200 && first.body && first.body.ok === true &&
+      /^RFQ-\d+$/.test(rfqId) && first.body.caseId === "REQ-" + rfqId &&
+      first.text.indexOf(inquiry.email) === -1 &&
+      Object.keys(first.body).sort().join(",") === "caseId,id,ok",
+      "status " + first.status + " " + first.text.slice(0, 160));
+    if (!rfqId) return;
+
+    const dbRows = await query.query(
+      "select (select count(*)::int from buyers) as buyers, " +
+      "(select count(*)::int from rfqs) as rfqs, " +
+      "(select count(*)::int from requests) as requests, " +
+      "(select count(*)::int from audit_event where action = 'rfq.create') as audit");
+    const row = dbRows.rows[0] || {};
+    ok("the accepted inquiry is persisted in PostgreSQL with its case and audit row in the same transaction",
+      Number(row.buyers) === 1 && Number(row.rfqs) === 1 &&
+      Number(row.requests) === 1 && Number(row.audit) === 1,
+      JSON.stringify(row));
+    const storedEmail = await query.query("select email from buyers where company = $1",
+      [inquiry.company]);
+    ok("the inquiry contact is stored privately in the database, not in a public answer",
+      storedEmail.rows.length === 1 &&
+      storedEmail.rows[0].email === inquiry.email);
+
+    const state1 = await ask(server.base, "/api/state", { headers: { cookie: cookie } });
+    const data1 = (state1.body && state1.body.data) || {};
+    const realBuyer = (data1.buyers || []).filter(function (one) {
+      return one && one.company === inquiry.company;
+    })[0] || null;
+    const anySample = beforeLists.some(function (list) {
+      return (data1[list] || []).some(function (one) { return one && one.sample === true; });
+    });
+    ok("the owner sees the real inquiry and case, with no sample row or sample mark beside it",
+      state1.status === 200 && Boolean(realBuyer) && anySample === false &&
+      (data1.rfqs || []).length === 1 && (data1.rfqs || [])[0].id === rfqId &&
+      (data1.requests || []).length === 1 && (data1.requests || [])[0].id === "REQ-" + rfqId &&
+      (data1.products || []).length === 0,
+      JSON.stringify({ buyer: Boolean(realBuyer), sample: anySample,
+        rfqs: (data1.rfqs || []).length, requests: (data1.requests || []).length })
+        .slice(0, 220));
+
+    const publicShow = await ask(server.base, "/api/public/showcase");
+    const publicLeak = publicShow.text.indexOf(inquiry.email) !== -1 ||
+      publicShow.text.indexOf(inquiry.name) !== -1 ||
+      publicShow.text.indexOf(inquiry.company) !== -1;
+    ok("the public showcase stays empty and never reveals the inquiry contact",
+      publicShow.status === 200 && publicShow.body && publicShow.body.count === 0 &&
+      publicLeak === false, publicShow.text.slice(0, 160));
+
+    const anonAudit = await ask(server.base, "/api/audit");
+    const anonIntake = await ask(server.base, "/api/intake");
+    ok("a public visitor cannot read the owner audit trail or supplier files",
+      anonAudit.status === 401 && anonIntake.status === 401,
+      anonAudit.status + "/" + anonIntake.status);
+
+    /* The public form has its own ceiling: ten accepted requests per address per
+       hour. This test has used one; nine more fill it and the next is refused. */
+    let rateLimited = 0;
+    for (let i = 0; i < 9; i += 1) {
+      const extra = await ask(server.base, "/api/public/rfq", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(Object.assign({}, inquiry, {
+          quantity: String(100 + i) + " kg",
+          message: "Synthetic production-path inquiry " + i
+        }))
+      });
+      if (extra.status !== 200) rateLimited = extra.status;
+    }
+    const eleventh = await ask(server.base, "/api/public/rfq", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.assign({}, inquiry, {
+        quantity: "999 kg", message: "Synthetic production-path inquiry over the ceiling"
+      }))
+    });
+    ok("the public inquiry form accepts ten requests per address per hour and refuses the next",
+      rateLimited === 0 && eleventh.status === 429 && eleventh.body &&
+      eleventh.body.ok === false, "last " + rateLimited + " eleventh " + eleventh.status);
+
+    await stop(server.child, "SIGTERM");
+    server = null;
+    server = startProduction(port, prodEnv);
+    const health3 = await server.waitReady();
+    ok("the production server restarts on the same database", Boolean(health3) &&
+      health3.body && health3.body.storage === "postgres",
+      server.log().slice(-240));
+    if (!health3) return;
+    const state2 = await ask(server.base, "/api/state", { headers: { cookie: cookie } });
+    const data2 = (state2.body && state2.body.data) || {};
+    ok("the inquiry, its case and its owner session survive a real production restart",
+      state2.status === 200 &&
+      (data2.rfqs || []).some(function (one) { return one && one.id === rfqId; }) &&
+      (data2.buyers || []).some(function (one) {
+        return one && one.company === inquiry.company;
+      }) &&
+      (data2.requests || []).some(function (one) { return one && one.id === "REQ-" + rfqId; }),
+      "status " + state2.status);
+
+    const migStatus = await ask(server.base, "/api/migration-status", {
+      headers: { cookie: cookie, "x-irx-csrf": "1" }
+    });
+    ok("the owner migration status reads the production database after a real production migration",
+      migStatus.status === 200 && migStatus.body && migStatus.body.ok === true &&
+      migStatus.body["irx:target"] === migrate.fingerprint(prodUrl) &&
+      migStatus.body["irx:migration:005:status"].indexOf("applied@") === 0,
+      migStatus.status + " " + migStatus.text.slice(0, 160));
+  } catch (err) {
+    ok("the production fresh database test completes", false, (err && err.message) || err);
+  } finally {
+    if (server && !server.exited()) {
+      try { await stop(server.child, "SIGKILL"); } catch (err) {}
+    }
+    if (query) { try { await query.end(); } catch (err) {} }
+    if (maintenance) {
+      try { await dropDb(); } catch (err) {}
+      try { await maintenance.end(); } catch (err) {}
+    }
+  }
 }
 
 async function memoryModeTest() {
@@ -787,12 +1107,14 @@ async function main() {
   await negativeStartTests();
   await productionDemoRefusalTests();
   await postgresModeTest();
+  await productionFreshDatabaseTest();
   if (failures.length) {
     console.error("[irx] local test FAILED: " + failures.join(" | "));
     process.exit(1);
   }
   console.log("[irx] local test: " + passed + " checks passed (memory demo, PostgreSQL demo, " +
-    "owner login/session, pages, migration, trade write, shutdown, demo-secret refusal)");
+    "production fresh database without samples, owner login/session, pages, migration, " +
+    "trade write, restart, rate limit, shutdown, demo-secret refusal)");
 }
 
 main().catch(function (err) {

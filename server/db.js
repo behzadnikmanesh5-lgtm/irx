@@ -1239,7 +1239,12 @@ function readResultSets(results) {
   };
 }
 
-async function read(pool) {
+async function read(pool, options) {
+  /* In production the document is the database's own records only: the seed's
+     fixed cost, regions, sequences, product catalogue and `sample` marks are not
+     filled in when a table is empty. A fresh production database therefore shows
+     no demo record and the first real rows are never labelled as samples. */
+  const production = Boolean(options && options.production);
   const seedDoc = irxSeedState();
   /* The sample rows of the seed are marked in Postgres too: a row whose id is
      one of the seed's own is sample data and the command page labels it; a row
@@ -1254,7 +1259,9 @@ async function read(pool) {
     seedIds[list] = set;
   });
   function sampleOf(list, record) {
-    if (record && seedIds[list][String(record.id)] === true) record.sample = true;
+    if (!production && record && seedIds[list][String(record.id)] === true) {
+      record.sample = true;
+    }
     return record;
   }
   /* A capped list is read one row past its cap and the extra row is dropped:
@@ -1354,8 +1361,8 @@ async function read(pool) {
 
   const doc = {
     version: 2,
-    fixedCost: seedDoc.fixedCost,
-    regions: seedDoc.regions,
+    fixedCost: production ? 0 : seedDoc.fixedCost,
+    regions: production ? [] : seedDoc.regions,
     seq: {},
     units: units.rows.map(function (row) {
       return sampleOf("units", {
@@ -1649,8 +1656,12 @@ async function read(pool) {
     doc.seq[row.kind] = row.value;
   });
 
-  if (!Object.keys(doc.seq).length) doc.seq = Object.assign({}, seedDoc.seq);
-  if (!doc.products.length) doc.products = seedDoc.products;
+  if (!production) {
+    if (!Object.keys(doc.seq).length) doc.seq = Object.assign({}, seedDoc.seq);
+    if (!doc.products.length) doc.products = seedDoc.products;
+  } else if (!doc.seq) {
+    doc.seq = {};
+  }
 
   /* A list read inside a window says so: the page knows it is looking at the
      newest rows and not the whole table (D3-10). */
