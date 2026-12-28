@@ -21,6 +21,7 @@ if (!process.env.SESSION_SECRET) process.env.SESSION_SECRET =
 const URL_ = String(process.env.IRX_PG_TEST_URL || "").trim();
 const OWNER_EMAIL = "arch-owner@irx.test";
 const OWNER_PASS = "arch-pg-owner-pass-9";
+const SIGNING_KEY = "arch-pg-signing-key-000000000000";
 const failures = [];
 let passed = 0;
 
@@ -129,6 +130,41 @@ async function main() {
     } finally {
       await client.end();
     }
+
+    /* A fresh schema, then migrations 001 to 005 by the real command, so the
+       audit table and trade tables exist as they do on a deployed database. */
+    const db = require("../server/db.js");
+    await db.ensure(pool);
+    const migrate = require("./migrate.js");
+    const savedEnv = {
+      IRX_ENV: process.env.IRX_ENV,
+      DATABASE_URL_DEV: process.env.DATABASE_URL_DEV,
+      IRX_MIGRATE: process.env.IRX_MIGRATE,
+      IRX_DEV_DB_FINGERPRINT: process.env.IRX_DEV_DB_FINGERPRINT,
+      BACKUP_SIGNING_KEY: process.env.BACKUP_SIGNING_KEY,
+      IRX_MIGRATE_COLUMNS: process.env.IRX_MIGRATE_COLUMNS
+    };
+    process.env.IRX_ENV = "preview";
+    process.env.IRX_MIGRATE = "1";
+    process.env.DATABASE_URL_DEV = URL_;
+    process.env.IRX_DEV_DB_FINGERPRINT = migrate.fingerprint(URL_);
+    process.env.BACKUP_SIGNING_KEY = SIGNING_KEY;
+    process.env.IRX_MIGRATE_COLUMNS = "1";
+    let migrated = "";
+    try { await migrate.run(); }
+    catch (err) { migrated = String((err && err.message) || err); }
+    function restoreEnv(key, value) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    restoreEnv("IRX_ENV", savedEnv.IRX_ENV);
+    restoreEnv("DATABASE_URL_DEV", savedEnv.DATABASE_URL_DEV);
+    restoreEnv("IRX_MIGRATE", savedEnv.IRX_MIGRATE);
+    restoreEnv("IRX_DEV_DB_FINGERPRINT", savedEnv.IRX_DEV_DB_FINGERPRINT);
+    restoreEnv("BACKUP_SIGNING_KEY", savedEnv.BACKUP_SIGNING_KEY);
+    restoreEnv("IRX_MIGRATE_COLUMNS", savedEnv.IRX_MIGRATE_COLUMNS);
+    ok("architecture-pg: migrations 001 to 005 run on the disposable database",
+      migrated === "", migrated);
 
     server = await startServer(port, URL_);
     ok("architecture-pg: the server starts on the disposable database",

@@ -312,7 +312,9 @@ function viewProduct(record, who) {
     category: record.category || "", unit: record.unit || "",
     origin: record.origin ? Object.assign({}, record.origin) : { kind: "supplier_confirmed" },
     sources: (record.sources || []).slice(0, 30),
-    history: (record.history || []).slice(0, 30),
+    history: (record.history || []).filter(function (one) {
+      return full || !one || one.action !== "product.offering";
+    }).slice(0, 30),
     status: record.status || "discovered",
     offerings: list,
     confirmedSuppliers: list.filter(function (one) {

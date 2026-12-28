@@ -493,7 +493,7 @@ async function moduleSuite() {
     opp.opportunity.suppliers[0].deals[0].id === "DEAL-A" &&
     opp.opportunity.suppliers[1].deals[0].id === "DEAL-B" &&
     opp.opportunity.suppliers[0].collectedByCurrency.USD === 1000 &&
-    opp.opportunity.suppliers[1].collectedByCurrency.USD === undefined,
+    opp.opportunity.suppliers[1].collectedByCurrency.USD === 0,
     JSON.stringify(opp.opportunity.suppliers).slice(0, 260));
   ok("a match or introduction is not a completed transaction, and receipts come only from the ledger",
     opp.opportunity.outcome === "negotiated" &&
