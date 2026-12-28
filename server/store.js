@@ -38,6 +38,11 @@ const contracts = require("./contracts.js");
 const marketstore = require("./marketstore.js");
 const disclosure = require("./disclosure.js");
 const reveal = require("./reveal.js");
+const products = require("./products.js");
+const demandintel = require("./demandintel.js");
+const outreach = require("./outreach.js");
+const referrals = require("./referrals.js");
+const opportunity = require("./opportunity.js");
 const discovery = require("./discovery.js");
 const discoverysaves = require("./discoverysaves.js");
 const discoveryreport = require("./discoveryreport.js");
@@ -273,6 +278,10 @@ async function init() {
       await contracts.attach(pool);
       await marketstore.attach(pool);
       await disclosure.attach(pool);
+      await products.attach(pool);
+      await demandintel.attach(pool);
+      await outreach.attach(pool);
+      await referrals.attach(pool);
       await listings.attach(pool);
       await policy.attach(pool);
       /* The company's own operating costs and the profit statement over them. */
@@ -367,6 +376,10 @@ async function init() {
   if (!pool) await contracts.attach(null);
   if (!pool) await marketstore.attach(null);
   if (!pool) await disclosure.attach(null);
+  if (!pool) await products.attach(null);
+  if (!pool) await demandintel.attach(null);
+  if (!pool) await outreach.attach(null);
+  if (!pool) await referrals.attach(null);
   if (!pool) await listings.attach(null);
   if (!pool) await policy.attach(null);
   if (!pool) await expenses.attach(null);
@@ -766,11 +779,26 @@ async function act(action) {
     if (!change.saved) return change.result;
 
     remember(requestId, { id: change.result.id || null });
+    /* A supplier file approved in the queue confirms its product offering in the
+       product registry; the public supplier count therefore changes only after a
+       real approval, never on a bare submission. */
+    let productRegistry = null;
+    if (dispatch && dispatch.type === "intake-move" && dispatch.status === "approved") {
+      const rows = doc && Array.isArray(doc.intake) ? doc.intake : [];
+      const item = rows.filter(function (one) {
+        return one && one.id === String(dispatch.id || "");
+      })[0] || null;
+      if (item) productRegistry = await syncIntakeProduct(item, actor || { id: "owner", role: "owner" });
+    }
     /* The answer of the change is kept whole under `answer`, beside the version
        of the document: a page reads what the rule said (the status of an
        auction, the version of a bid) without a second route to ask for it. */
     return { ok: true, id: change.result.id || null, version: version,
-      answer: change.result, data: doc };
+      answer: change.result, data: doc,
+      productRegistry: productRegistry ? { ok: productRegistry.ok === true,
+        matched: Boolean(productRegistry.matched), probable: Boolean(productRegistry.probable),
+        productId: productRegistry.product ? productRegistry.product.id : "",
+        reviewId: productRegistry.review ? productRegistry.review.id : "" } : null };
   });
 }
 
@@ -858,9 +886,14 @@ async function registerSupplier(payload) {
     });
     if (!change.saved) return change.result;
     const record = change.result.record;
+    const registry = await syncIntakeProduct(record, null);
 
     return { ok: true, code: record.code, product: record.product, country: record.country,
-      status: record.status };
+      status: record.status,
+      productRegistry: registry ? { ok: registry.ok === true,
+        matched: Boolean(registry.matched), probable: Boolean(registry.probable),
+        productId: registry.product ? registry.product.id : "",
+        reviewId: registry.review ? registry.review.id : "" } : null };
   });
 }
 
@@ -2643,6 +2676,340 @@ async function caseToolRun(input) {
   return Object.assign({ storage: storage }, out);
 }
 
+/* ---- architecture: the product registry, demand intelligence, partner
+   outreach, logistics referrals and the central opportunity view. These modules
+   keep their own durable records under their own meta prefixes and their own
+   audit lines; this file only gathers the context each needs from the records it
+   already owns and never copies a second truth. ---- */
+
+function noteModuleAudit(result) {
+  if (!pool && result && result.ok === true && Array.isArray(result.audit) &&
+      result.audit.length) {
+    remember_audit(result.audit);
+  }
+  return result;
+}
+
+function intakeSupplierKey(record) {
+  const raw = (record && record.private && (record.private.email || record.private.company)) ||
+    (record && record.id) || "";
+  return "intake:" + String(raw).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+async function syncIntakeProduct(record, who) {
+  if (!record || !record.product) return null;
+  const approved = record.status === "approved";
+  const actor = who && (who.id || who.role) ? who : { id: "public-supplier", role: "supplier" };
+  try {
+    const made = await products.register({
+      product: record.product,
+      category: record.category || "",
+      unit: record.unit || "",
+      supplierName: (record.private && (record.private.company || record.private.email)) ||
+        record.publicAlias || ("supplier file " + (record.code || record.id)),
+      supplierKey: intakeSupplierKey(record),
+      email: record.private && record.private.email || "",
+      moq: record.moq || "",
+      levels: record.levels || [],
+      certificates: record.certificates || [],
+      specs: record.description ? [{ label: "description", value: record.description }] : [],
+      intakeId: record.id,
+      source: "supplier registration",
+      confirmed: approved,
+      state: approved ? "supplier_confirmed" : "registered",
+      note: approved ? "supplier file " + (record.code || record.id) + " approved"
+        : "supplier file " + (record.code || record.id) + " submitted"
+    }, actor, { source: "supplier registration" });
+    noteModuleAudit(made);
+    return made;
+  } catch (err) {
+    console.error("[irx] the supplier file could not be linked to the product registry:", err.message);
+    return { ok: false, error: "the product registry could not be updated" };
+  }
+}
+
+async function syncPartyProduct(partyId, productName, status, body, who) {
+  const party = await parties.find(partyId);
+  if (!party || ["supplier", "provider", "forwarder"].indexOf(String(party.kind || "")) === -1) {
+    return null;
+  }
+  if (!productName || status === "rejected") return null;
+  try {
+    const made = await products.register({
+      product: productName,
+      category: party.category || "",
+      partyId: party.id,
+      supplierName: party.company,
+      email: party.contact && party.contact.email || "",
+      levels: body && (body.levels !== undefined ? body.levels : body.incoterms) || [],
+      source: "party product verification",
+      confirmed: status === "verified",
+      state: status === "verified" ? "supplier_confirmed" : "registered",
+      note: "party product " + status
+    }, who || { id: "owner", role: "owner" }, {
+      party: party, parties: await parties.every()
+    });
+    noteModuleAudit(made);
+    return made;
+  } catch (err) {
+    console.error("[irx] the party product could not be linked to the product registry:", err.message);
+    return { ok: false, error: "the product registry could not be updated" };
+  }
+}
+
+async function syncLeadProducts(lead, who) {
+  if (!lead) return [];
+  const names = [];
+  (Array.isArray(lead.products) ? lead.products : []).forEach(function (one) {
+    const name = String(one || "").trim();
+    if (name && names.indexOf(name) === -1) names.push(name);
+  });
+  const single = String(lead.product || "").trim();
+  if (single && names.indexOf(single) === -1) names.unshift(single);
+  const out = [];
+  for (const name of names.slice(0, 20)) {
+    try {
+      const made = await products.discover({
+        product: name,
+        category: lead.category || "",
+        source: lead.source || "discovery register",
+        sourceUrl: lead.sourceUrl || "",
+        evidence: lead.evidence || "discovered in the acquisition register",
+        originKind: lead.origin === "source" ? "ai_discovered" : "manual"
+      }, who || { id: "owner", role: "owner" });
+      noteModuleAudit(made);
+      out.push({ product: name, ok: made.ok === true, matched: Boolean(made.matched),
+        probable: Boolean(made.probable), productId: made.product ? made.product.id : "",
+        reviewId: made.review ? made.review.id : "" });
+    } catch (err) {
+      console.error("[irx] the discovered product could not be recorded:", err.message);
+      out.push({ product: name, ok: false, error: "the product registry could not be updated" });
+    }
+  }
+  return out;
+}
+
+async function productList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return products.list(body.who || {}, body);
+}
+
+async function productAct(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const action = String(body.action || body.act || "list").trim().toLowerCase();
+  if (!action || action === "list") return products.list(who, body);
+  if (action === "discover") return noteModuleAudit(await products.discover(body, who));
+  if (action === "review" || action === "decide") {
+    return noteModuleAudit(await products.reviewDecide(body, who));
+  }
+  if (action === "register" || action === "offering") {
+    const shared = Object.assign({}, body);
+    if (!rbac.allows(who.role, "records:all")) {
+      if (!who.partyId) {
+        return { ok: false, status: 403, permission: "records:own",
+          error: "a scoped account registers an offering for the company linked to it" };
+      }
+      shared.partyId = who.partyId;
+    }
+    return noteModuleAudit(await products.register(shared, who, {
+      parties: await parties.every()
+    }));
+  }
+  return { ok: false, status: 400,
+    error: "action must be list, discover, register or review" };
+}
+
+async function productPublic(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return products.publicRead(body);
+}
+
+async function demandIntelRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the internal demand desk is read by roles that see every row" };
+  }
+  if (body.raw === true || body.raw === "1" || body.raw === 1) {
+    return Object.assign({ storage: mode }, await demandintel.list());
+  }
+  const context = {
+    products: await products.every(),
+    parties: await parties.every(),
+    markets: await markets.every()
+  };
+  return Object.assign({ storage: mode }, await demandintel.readAll(body, context));
+}
+
+async function demandIntelAct(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const action = String(body.action || "list").trim().toLowerCase();
+  if (action === "list") return Object.assign({ storage: mode }, await demandintel.list());
+  if (action === "add" || action === "record") {
+    return noteModuleAudit(await demandintel.add(body, who));
+  }
+  if (action === "close") return noteModuleAudit(await demandintel.close(body, who));
+  return { ok: false, status: 400, error: "action must be add, close or list" };
+}
+
+async function outreachList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return outreach.list(body.who || {}, body);
+}
+
+async function outreachPrepare(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const prepared = await outreach.prepare(body, who, {
+    parties: await parties.every(),
+    leads: await acquisition.every(true),
+    availability: outreach.availability()
+  });
+  return noteModuleAudit(prepared);
+}
+
+async function outreachSend(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const plan = await outreach.sendPlan(body, who, {
+    availability: outreach.availability()
+  });
+  if (!plan.ok) return plan;
+  const picked = plan.plan;
+  const queueable = ["email", "telegram", "whatsapp", "instagram"].indexOf(picked.channel) !== -1;
+  let sent = null;
+  if (queueable) {
+    sent = await send({
+      fa: picked.fa,
+      en: picked.en,
+      buyer: picked.record.partner && picked.record.partner.company || "",
+      to: picked.to,
+      channel: picked.channel,
+      requestId: picked.requestId,
+      person: who
+    });
+    if (!sent.ok) return sent;
+  }
+  const marked = await outreach.markQueued({
+    id: picked.record.id,
+    messageId: picked.message.id,
+    channel: picked.channel,
+    to: picked.to
+  }, who, sent
+    ? { outbox: sent.outbox, messageId: sent.id, held: Boolean(sent.held) }
+    : { manual: true });
+  if (!marked.ok) return marked;
+  return Object.assign({}, marked, {
+    plan: { channel: picked.channel, to: picked.to,
+      outbox: sent && sent.outbox || "", messageId: sent && sent.id || "",
+      queued: Boolean(sent && sent.queued), held: Boolean(sent && sent.held),
+      manual: !queueable },
+    outbox: sent || null,
+    held: Boolean(sent && sent.held)
+  });
+}
+
+async function outreachRespond(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await outreach.respond(body, body.who || {}));
+}
+
+async function outreachFollowUp(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await outreach.followUp(body, body.who || {}));
+}
+
+async function outreachEscalate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await outreach.escalate(body, body.who || {}));
+}
+
+async function outreachRegistration(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await outreach.registration(body, body.who || {}));
+}
+
+async function outreachConfirm(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await outreach.confirm(body, body.who || {}));
+}
+
+async function outreachFaqAdd(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await outreach.faqAdd(body, body.who || {}));
+}
+
+async function outreachFaqList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return outreach.faqList(body.who || {});
+}
+
+async function referralList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return referrals.list(body.who || {}, body);
+}
+
+async function referralCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const source = doc || {};
+  return noteModuleAudit(await referrals.create(body, body.who || {}, {
+    provider: await providers.find(body.providerId),
+    parties: await parties.every(),
+    requests: source.requests || [],
+    disclosures: await disclosure.every()
+  }));
+}
+
+async function referralEligible(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await referrals.eligible(body, body.who || {}));
+}
+
+async function referralReceive(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await referrals.receive(body, body.who || {}));
+}
+
+async function referralCancel(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return noteModuleAudit(await referrals.cancel(body, body.who || {}));
+}
+
+async function opportunityRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "records:all")) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the central opportunity view is read by roles that see every row" };
+  }
+  const source = doc || {};
+  const provide = await providers.list({ role: "owner" }, {}, services.KINDS);
+  const serviceRows = await services.list({ role: "owner" }, source);
+  const shipmentRows = await logistics.list({ who: { role: "owner" },
+    deals: Array.isArray(source.deals) ? source.deals : [] });
+  const referralRows = await referrals.list({ role: "owner" }, {});
+  const context = {
+    requests: Array.isArray(source.requests) ? source.requests : [],
+    buyers: Array.isArray(source.buyers) ? source.buyers : [],
+    offers: Array.isArray(source.offers) ? source.offers : [],
+    deals: Array.isArray(source.deals) ? source.deals : [],
+    parties: await parties.every(),
+    products: await products.every(),
+    collections: await collections.every(),
+    negotiations: await negotiations.every(),
+    services: serviceRows && serviceRows.ok ? serviceRows.requests : [],
+    shipments: shipmentRows && shipmentRows.ok ? shipmentRows.shipments : [],
+    providers: provide && provide.ok ? provide.providers : [],
+    referrals: referralRows && referralRows.ok ? referralRows.referrals : [],
+    disclosures: await disclosure.every()
+  };
+  const out = opportunity.view(body, context);
+  return Object.assign({ storage: mode }, out);
+}
+
 /* ---- the acquisition register: discovered, reviewed, promoted or rejected ---- */
 async function acqList(input) {
   const body = input && typeof input === "object" ? input : {};
@@ -2653,7 +3020,11 @@ async function acqDiscover(input) {
   const body = input && typeof input === "object" ? input : {};
   /* The whole central registry is handed: the discovered leads and the
      companies (server/parties.js), so a candidate is compared with both. */
-  return acquisition.discover(body, body.who || {}, await parties.every());
+  const who = body.who || {};
+  const found = await acquisition.discover(body, who, await parties.every());
+  if (!found || !found.ok || !found.lead) return found;
+  const productRegistry = await syncLeadProducts(found.lead, who);
+  return Object.assign({}, found, { productRegistry: productRegistry });
 }
 
 async function acqMove(input) {
@@ -2809,8 +3180,41 @@ async function acqPromote(input) {
   if (flagged && flagged.held) {
     party = Object.assign({}, party, { sanctionHold: true, sanctionFlag: flagged.id });
   }
+  /* The promoted company's discovered products become registered offerings, not
+     confirmed ones: the company is registered and its products still wait for
+     verification. An ambiguous match waits for the product review. */
+  const productRegistry = [];
+  if (["supplier", "provider", "forwarder"].indexOf(String(made.party.kind || "")) !== -1) {
+    const names = [];
+    (Array.isArray(lead.products) ? lead.products : []).forEach(function (one) {
+      const name = String(one || "").trim();
+      if (name && names.indexOf(name) === -1) names.push(name);
+    });
+    if (lead.product && names.indexOf(lead.product) === -1) names.unshift(lead.product);
+    for (const name of names.slice(0, 20)) {
+      try {
+        const linked = await products.register({
+          product: name,
+          category: lead.category || "",
+          partyId: made.party.id,
+          supplierName: made.party.company,
+          confirmed: false,
+          state: "registered",
+          source: "lead promotion",
+          note: "promoted from lead " + lead.id + "; awaiting verification"
+        }, who, { party: made.party, parties: await parties.every() });
+        noteModuleAudit(linked);
+        productRegistry.push({ product: name, ok: linked.ok === true,
+          matched: Boolean(linked.matched), probable: Boolean(linked.probable),
+          productId: linked.product ? linked.product.id : "",
+          reviewId: linked.review ? linked.review.id : "" });
+      } catch (err) {
+        productRegistry.push({ product: name, ok: false });
+      }
+    }
+  }
   return { ok: true, lead: marked.lead, party: party, requestId: requestId,
-    storage: mode };
+    productRegistry: productRegistry, storage: mode };
 }
 
 /* ---- the logistics register and cargo beacon: one shipment of one deal, its
@@ -3397,6 +3801,20 @@ async function disclosureRead(input) {
   return disclosure.read(body, body.who || {});
 }
 
+/* ---- explicit contact release: one company's contact details released by the
+   owner or the manager to one named recipient. It is not produced by a match,
+   a registration or an invitation, and a recipient reads only its own release. */
+async function contactReleaseMark(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await disclosure.contactMark(body, body.who || {});
+  return noteModuleAudit(made);
+}
+
+async function contactReleaseRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return disclosure.contactRead(body, body.who || {});
+}
+
 /* ---- the one disclosure ladder as a written policy (server/reveal.js): the
    levels and what each allows, the steps of a case with the rung each proves,
    every kind of subject with the fields it adds at each rung, and the coverage
@@ -3666,8 +4084,18 @@ async function partyMove(input) {
 
 async function partyProduct(input) {
   const body = input && typeof input === "object" ? input : {};
-  return parties.product(Object.assign({}, body, { requests: (doc && doc.requests) || [],
-    deals: (doc && doc.deals) || [] }), body.who || {});
+  const who = body.who || {};
+  const made = await parties.product(Object.assign({}, body, { requests: (doc && doc.requests) || [],
+    deals: (doc && doc.deals) || [] }), who);
+  if (!made || !made.ok) return made;
+  const registry = await syncPartyProduct(String(body.id || ""), String(body.product || ""),
+    String(body.status || "pending"), body, who);
+  return Object.assign({}, made, { productRegistry: registry ? {
+    ok: registry.ok === true, matched: Boolean(registry.matched),
+    probable: Boolean(registry.probable),
+    productId: registry.product ? registry.product.id : "",
+    reviewId: registry.review ? registry.review.id : ""
+  } : null });
 }
 
 async function partyLink(input) {
@@ -3823,6 +4251,17 @@ async function companyView(input) {
     }
     out[pair[0]] = visible.rows;
   });
+  /* A scoped account reaches a company only when it is linked to it (the
+     registry's own rule) or when its own visible case or deal is the relationship
+     to that company. A direct id never opens another party's identity file. */
+  if (!scope.everything(who)) {
+    const linked = parties.sees(party, who, source);
+    const ownRelation = (out.requests || []).length > 0 || (out.deals || []).length > 0;
+    if (!linked && !ownRelation) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this company belongs to another account" };
+    }
+  }
   return out;
 }
 
@@ -4097,6 +4536,29 @@ module.exports = {
   disclosureRelease: guarded(disclosureRelease),
   disclosureRead: disclosureRead,
   disclosurePolicyRead: disclosurePolicyRead,
+  contactReleaseMark: guarded(contactReleaseMark),
+  contactReleaseRead: contactReleaseRead,
+  productList: productList,
+  productAct: guarded(productAct),
+  productPublic: productPublic,
+  demandIntelRead: demandIntelRead,
+  demandIntelAct: guarded(demandIntelAct),
+  outreachList: outreachList,
+  outreachPrepare: guarded(outreachPrepare),
+  outreachSend: guarded(outreachSend),
+  outreachRespond: guarded(outreachRespond),
+  outreachFollowUp: guarded(outreachFollowUp),
+  outreachEscalate: guarded(outreachEscalate),
+  outreachRegistration: guarded(outreachRegistration),
+  outreachConfirm: guarded(outreachConfirm),
+  outreachFaqAdd: guarded(outreachFaqAdd),
+  outreachFaqList: outreachFaqList,
+  referralList: referralList,
+  referralCreate: guarded(referralCreate),
+  referralEligible: guarded(referralEligible),
+  referralReceive: guarded(referralReceive),
+  referralCancel: guarded(referralCancel),
+  opportunityRead: opportunityRead,
   listingRead: listingRead,
   listingAct: guarded(listingAct),
   myListRead: myListRead,

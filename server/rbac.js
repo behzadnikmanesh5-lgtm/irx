@@ -299,6 +299,28 @@ const ROUTES = [
   ["GET", "/api/rep-status", "rep:read"],
   ["GET", "/api/acquisition", "party:read"],
   ["POST", "/api/acquisition", "records:write"],
+  /* The canonical product registry: every signed-in account reads the list it
+     may see (a scoped account only its own offerings); the change route asks the
+     change right, and the module keeps review decisions to the owner or manager. */
+  ["GET", "/api/products", "state:read"],
+  ["POST", "/api/products", "records:write"],
+  /* The internal global demand desk: ranked public demand joined to the supply
+     registry. Only roles that read every row see it; the module keeps writes to
+     owner, manager or trade operations. */
+  ["GET", "/api/demand-intel", "records:all"],
+  ["POST", "/api/demand-intel", "records:write"],
+  /* Partner acquisition and communication: one thread per partner and purpose.
+     Read with the message right, write with its change right; the module keeps
+     the writer roles and the owner of each record. */
+  ["GET", "/api/outreach", "message:read"],
+  ["POST", "/api/outreach", "message:write"],
+  /* Logistics referral records and their commission receipts: the money right
+     reads them and the change right writes them; the module keeps each act. */
+  ["GET", "/api/referrals", "cost:read"],
+  ["POST", "/api/referrals", "records:write"],
+  /* The central opportunity view over the durable case, offers, negotiations,
+     disclosures, services, referrals, deals and ledgers: company-wide rows. */
+  ["GET", "/api/opportunity", "records:all"],
   ["GET", "/api/ai-usage", "cost:read"],
   ["GET", "/api/policy", "state:read"],
   ["POST", "/api/policy", "state:read"],

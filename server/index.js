@@ -1841,6 +1841,17 @@ async function handler(req, res) {
     const dscWho = personOf(req);
     if (req.method === "GET") {
       try {
+        if (url.searchParams.get("contact") === "1" || url.searchParams.get("contactId")) {
+          const readContact = await store.contactReleaseRead({
+            contactId: String(url.searchParams.get("contactId") ||
+              url.searchParams.get("id") || "").trim(),
+            subjectId: String(url.searchParams.get("subjectId") || "").trim(),
+            recipientId: String(url.searchParams.get("recipientId") || "").trim(),
+            who: dscWho
+          });
+          sendJSON(res, readContact.ok ? 200 : (readContact.status || 403), readContact);
+          return;
+        }
         const listed = await store.disclosureRead({
           id: String(url.searchParams.get("id") || "").trim(),
           subjectKind: String(url.searchParams.get("subjectKind") ||
@@ -1872,14 +1883,18 @@ async function handler(req, res) {
       return;
     }
     const dscAction = String((dscBody && dscBody.action) || "");
-    if (["mark", "release"].indexOf(dscAction) === -1) {
-      sendJSON(res, 400, { ok: false, error: "action must be mark or release" });
+    if (["mark", "release", "contact-release", "contact-mark", "contact"]
+      .indexOf(dscAction) === -1) {
+      sendJSON(res, 400, { ok: false,
+        error: "action must be mark, release, contact-release or contact-mark" });
       return;
     }
     const dscShared = Object.assign({}, dscBody, { who: dscWho });
     try {
-      const made = dscAction === "mark" ? await store.disclosureMark(dscShared)
-        : await store.disclosureRelease(dscShared);
+      let made = null;
+      if (dscAction === "mark") made = await store.disclosureMark(dscShared);
+      else if (dscAction === "release") made = await store.disclosureRelease(dscShared);
+      else made = await store.contactReleaseMark(dscShared);
       sendJSON(res, made.ok ? 200 : (made.conflict ? 409 : (made.status || 400)), made);
     } catch (err) {
       console.error("[irx] the disclosure could not be changed:", err.message);
@@ -3550,6 +3565,333 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the case tool could not be run:", err.message);
       sendJSON(res, 500, { ok: false, error: "the case tool could not be run" });
+    }
+    return;
+  }
+
+  /* ---- the canonical product registry (server/products.js): one product per
+     canonical identity, one offering per supplier and product, and the owner or
+     manager review of a probable match. The public view is an allow-list without
+     a company name or contact. ---- */
+  if (pathname === "/api/public/products") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    try {
+      const listed = await store.productPublic({
+        id: String(url.searchParams.get("id") || "").trim(),
+        q: String(url.searchParams.get("q") || url.searchParams.get("product") || "").trim(),
+        category: String(url.searchParams.get("category") || "").trim()
+      });
+      sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+    } catch (err) {
+      console.error("[irx] the public product registry could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the public product registry could not be read" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/products") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const prodWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "state:read")) return;
+      try {
+        const listed = await store.productList({
+          who: prodWho,
+          q: String(url.searchParams.get("q") || url.searchParams.get("product") || "").trim(),
+          category: String(url.searchParams.get("category") || "").trim(),
+          state: String(url.searchParams.get("state") || url.searchParams.get("status") || "").trim()
+        });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the product registry could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the product registry could not be read" });
+      }
+      return;
+    }
+    if (refuses(req, res, "records:write")) return;
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let prodBody = null;
+    try {
+      const rawProd = await readBody(req);
+      prodBody = rawProd ? JSON.parse(rawProd) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.productAct(Object.assign({}, prodBody || {}, { who: prodWho }));
+      const status = made.ok ? 200 : (made.probable || made.status === 202 ? 202
+        : (made.duplicate ? 409 : (made.permission ? 403 : (made.status || 400))));
+      sendJSON(res, status, made);
+    } catch (err) {
+      console.error("[irx] the product registry could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the product registry could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- global demand intelligence (server/demandintel.js): public purchasing
+     demand recorded with source, day and quality, ranked for the internal desk
+     and joined read-only to the supply registry. Private customer inquiries are
+     never read here. ---- */
+  if (pathname === "/api/demand-intel") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const dmdWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "records:all")) return;
+      try {
+        const read = await store.demandIntelRead({
+          who: dmdWho,
+          status: String(url.searchParams.get("status") || "").trim(),
+          product: String(url.searchParams.get("product") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          path: String(url.searchParams.get("path") || "").trim(),
+          limit: String(url.searchParams.get("limit") || "").trim(),
+          now: String(url.searchParams.get("now") || "").trim(),
+          includeClosedMarkets: url.searchParams.get("includeClosedMarkets") === "1",
+          raw: url.searchParams.get("raw") === "1"
+        });
+        sendJSON(res, read.ok ? 200 : (read.status || 403), read);
+      } catch (err) {
+        console.error("[irx] the demand intelligence could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the demand intelligence could not be read" });
+      }
+      return;
+    }
+    if (refuses(req, res, "records:write")) return;
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let dmdBody = null;
+    try {
+      const rawDmd = await readBody(req);
+      dmdBody = rawDmd ? JSON.parse(rawDmd) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.demandIntelAct(Object.assign({}, dmdBody || {}, { who: dmdWho }));
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.permission ? 403 : (made.status || 400))), made);
+    } catch (err) {
+      console.error("[irx] the demand intelligence could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the demand intelligence could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- partner acquisition and communication (server/outreach.js): one thread
+     per partner and purpose across channels, a bilingual prepared message, the
+     configured channel check, response classification, approved FAQ answers,
+     follow-ups, registration and confirmation. Nothing is sent outside unless a
+     channel is configured; the channel itself is the outbox's own relay. ---- */
+  if (pathname === "/api/outreach") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const outWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "message:read")) return;
+      try {
+        if (url.searchParams.get("faqs") === "1") {
+          sendJSON(res, 200, await store.outreachFaqList({ who: outWho }));
+          return;
+        }
+        const listed = await store.outreachList({
+          who: outWho,
+          id: String(url.searchParams.get("id") || "").trim(),
+          state: String(url.searchParams.get("state") || "").trim()
+        });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the partner outreach could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the partner outreach could not be read" });
+      }
+      return;
+    }
+    if (refuses(req, res, "message:write")) return;
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let outBody = null;
+    try {
+      const rawOut = await readBody(req);
+      outBody = rawOut ? JSON.parse(rawOut) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const outAction = String((outBody && outBody.action) || "prepare").trim().toLowerCase();
+    const outShared = Object.assign({}, outBody || {}, { who: outWho });
+    try {
+      let made = null;
+      if (outAction === "prepare") made = await store.outreachPrepare(outShared);
+      else if (outAction === "send") made = await store.outreachSend(outShared);
+      else if (outAction === "respond") made = await store.outreachRespond(outShared);
+      else if (outAction === "follow-up" || outAction === "followup") made = await store.outreachFollowUp(outShared);
+      else if (outAction === "escalate") made = await store.outreachEscalate(outShared);
+      else if (outAction === "registration") made = await store.outreachRegistration(outShared);
+      else if (outAction === "confirm") made = await store.outreachConfirm(outShared);
+      else if (outAction === "faq" || outAction === "faq-add") made = await store.outreachFaqAdd(outShared);
+      else if (outAction === "faq-list") made = await store.outreachFaqList(outShared);
+      else {
+        sendJSON(res, 400, { ok: false, error: "action must be prepare, send, respond, " +
+          "follow-up, escalate, registration, confirm, faq, faq-add or faq-list" });
+        return;
+      }
+      const status = made.ok ? 200 : (made.duplicate || made.code === "channel_unavailable" ? 409
+        : (made.permission ? 403 : (made.status || 400)));
+      sendJSON(res, status, made);
+    } catch (err) {
+      console.error("[irx] the partner outreach could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the partner outreach could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- logistics referral records (server/referrals.js): IRX introduces a
+     provider to a customer, the provider alone contracts and performs, and the
+     agreed commission, eligibility and actual receipts stay on this record. ---- */
+  if (pathname === "/api/referrals") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const refWho = personOf(req);
+    if (req.method === "GET") {
+      if (refuses(req, res, "cost:read")) return;
+      try {
+        const listed = await store.referralList({
+          who: refWho,
+          id: String(url.searchParams.get("id") || "").trim()
+        });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 403), listed);
+      } catch (err) {
+        console.error("[irx] the referrals could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the referrals could not be read" });
+      }
+      return;
+    }
+    if (refuses(req, res, "records:write")) return;
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (!auth.sameOrigin(req)) {
+      sendJSON(res, 403, { ok: false, error: "the change is not from this page" });
+      return;
+    }
+    if (tooManyRoomWrites(clientAddress(req))) {
+      sendJSON(res, 429, { ok: false, error: "too many changes; wait a minute" });
+      return;
+    }
+    let refBody = null;
+    try {
+      const rawRef = await readBody(req);
+      refBody = rawRef ? JSON.parse(rawRef) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    const refAction = String((refBody && refBody.action) || "create").trim().toLowerCase();
+    const refShared = Object.assign({}, refBody || {}, { who: refWho });
+    try {
+      let made = null;
+      if (refAction === "create") made = await store.referralCreate(refShared);
+      else if (refAction === "eligible") made = await store.referralEligible(refShared);
+      else if (refAction === "receive") made = await store.referralReceive(refShared);
+      else if (refAction === "cancel") made = await store.referralCancel(refShared);
+      else if (refAction === "list") made = await store.referralList(refShared);
+      else {
+        sendJSON(res, 400, { ok: false, error: "action must be create, eligible, receive, cancel or list" });
+        return;
+      }
+      sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.permission ? 403 : (made.status || 400))), made);
+    } catch (err) {
+      console.error("[irx] the referral could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the referral could not be changed" });
+    }
+    return;
+  }
+
+  /* ---- the central opportunity view (server/opportunity.js): one case joined
+     read-only with its offers, negotiations, disclosures, services, referrals,
+     deals and ledgers. Every supplier and provider stays apart; a match or an
+     introduction is never counted as a completed transaction or a receipt. ---- */
+  if (pathname === "/api/opportunity") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "records:all")) return;
+    try {
+      const viewed = await store.opportunityRead({
+        caseId: String(url.searchParams.get("caseId") || url.searchParams.get("id") || "").trim(),
+        who: personOf(req)
+      });
+      sendJSON(res, viewed.ok ? 200 : (viewed.status || 403), viewed);
+    } catch (err) {
+      console.error("[irx] the opportunity view could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the opportunity view could not be read" });
     }
     return;
   }

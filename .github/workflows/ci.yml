@@ -73,6 +73,13 @@ jobs:
             if [ "$code" -ne 0 ]; then status=1; fi
           done
           exit $status
+      # The release-candidate architecture and Zero-Exposure suite: product
+      # identity and match review, demand intelligence, partner outreach,
+      # logistics referrals, the opportunity view, explicit contact release and
+      # the scoped HTTP access paths. No database and no external message.
+      - name: Release-candidate architecture and Zero-Exposure suite
+        if: ${{ !cancelled() }}
+        run: node tools/architecture-test.js
       # The async gate of the self-test: tools/selftest.js used to print its summary
       # before its async checks settled. This runs the same file with one async check
       # forced to fail and requires a non-zero exit code and the failure named. The
@@ -140,6 +147,14 @@ jobs:
         env:
           IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
         run: node tools/stage-b-pg-flow-test.js
+      # The architecture records on the disposable database: product and offering,
+      # public demand, outreach, explicit contact release and a referral receipt
+      # written through the API, then read back after a real process restart.
+      - name: Architecture persistence suite (disposable test database)
+        if: ${{ !cancelled() }}
+        env:
+          IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
+        run: node tools/architecture-pg-test.js
       # The Stage B browser suite: the Chrome already on the runner, driven over
       # the DevTools protocol, at the phone (430x932) and desktop (1280x800)
       # sizes. No page is published and no preview changes; the screenshots are

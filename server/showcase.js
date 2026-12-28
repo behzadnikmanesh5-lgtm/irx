@@ -230,6 +230,7 @@ function project(records) {
       if (value) card[field] = value;
     });
     card.suppliers = 1;
+    card.supplierCountBasis = "approved supplier files in the IRX showcase intake; one approved file is one supplier";
     const twin = out.filter(function (card2) {
       return card2.code === card.code ||
         (card2.product.toLowerCase() === card.product.toLowerCase() &&

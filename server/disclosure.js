@@ -34,6 +34,12 @@ const parties = require("./parties.js");
 const reveal = require("./reveal.js");
 
 const PREFIX = "irx:disclose:";
+/* A company's contact details are not a field of the staged ladder (see
+   server/reveal.js). They leave by their own explicit, scoped and audited
+   release record, made by the owner or the manager for one recipient. */
+const CONTACT_PREFIX = "irx:contactrelease:";
+const CONTACT_FIELDS = ["name", "email", "phone", "website"];
+const CONTACT_APPROVERS = ["owner", "manager"];
 /* The allow-list of each subject kind is the top rung of the one disclosure
    ladder (server/reveal.js): this module cannot carry a field the ladder does
    not, and the same table narrows it for a record that has not reached the top
@@ -49,6 +55,7 @@ const MAX_FIELDS = 20;
 
 let pool = null;
 const records = new Map();
+const contactRecords = new Map();
 
 function mode() {
   return pool ? "postgres" : "memory";
@@ -70,6 +77,7 @@ function idOf() {
 async function attach(connection) {
   pool = connection || null;
   records.clear();
+  contactRecords.clear();
 }
 
 async function load(id) {
@@ -371,13 +379,219 @@ async function read(input, who) {
   return { ok: true, storage: mode(), disclosures: rows.slice(0, KEEP).map(view) };
 }
 
+/* ---- explicit contact release: a party's contact details leave only by this
+   record, made by the owner or the manager for one named recipient. It is
+   separate from the staged ladder on purpose: reveal.js keeps a company's
+   contact out of every rung, and a match, a registration or a cooperation
+   invitation never creates this record by itself. ---- */
+
+function contactIdOf() {
+  return "CNR-" + nowMs().toString(36).toUpperCase() + "-" +
+    crypto.randomBytes(2).toString("hex").toUpperCase();
+}
+
+function contactView(record) {
+  if (!record) return null;
+  return {
+    id: record.id,
+    subjectId: record.subjectId,
+    subjectCompany: record.subjectCompany || "",
+    recipientId: record.recipientId,
+    recipientCompany: record.recipientCompany || "",
+    recipientAccounts: (record.recipientAccounts || []).slice(),
+    fields: (record.fields || []).slice(),
+    purpose: record.purpose || "",
+    status: record.status || "released",
+    by: record.by || "",
+    at: Number(record.at) || 0,
+    updated: Number(record.updated) || 0,
+    history: (record.history || []).slice(0, 20)
+  };
+}
+
+function contactEntry(record, actor, extra) {
+  return Object.assign({ action: "contact.release", recordTable: "contact_releases",
+    recordId: record.id, requestId: "", source: "disclosure",
+    actor: text(actor && actor.id, 80) || "owner",
+    role: text(actor && actor.role, 40) || "owner" }, extra || {});
+}
+
+async function saveContact(record, audit) {
+  contactRecords.set(record.id, record);
+  if (pool) await db.writeMetaAudited(pool, CONTACT_PREFIX + record.id,
+    JSON.stringify(record), audit);
+  return audit;
+}
+
+async function loadContact(id) {
+  const key = text(id, 80);
+  if (!key) return null;
+  if (!pool) return contactRecords.get(key) || null;
+  try {
+    const rows = await db.readMeta(pool, CONTACT_PREFIX + key);
+    const found = rows.filter(function (row) { return row.key === CONTACT_PREFIX + key; })[0];
+    if (!found) return null;
+    const record = JSON.parse(found.value);
+    if (record && record.id) contactRecords.set(record.id, record);
+    return record;
+  } catch (err) {
+    console.error("[irx] the contact release could not be read:", err.message);
+    return null;
+  }
+}
+
+async function everyContact() {
+  if (!pool) return Array.from(contactRecords.values());
+  try {
+    const rows = await db.readMeta(pool, CONTACT_PREFIX);
+    const out = [];
+    rows.forEach(function (row) {
+      try {
+        const record = JSON.parse(row.value);
+        if (record && record.id) { contactRecords.set(record.id, record); out.push(record); }
+      } catch (err) { /* a value this file did not write is left alone */ }
+    });
+    return out;
+  } catch (err) {
+    console.error("[irx] the contact releases could not be read:", err.message);
+    return Array.from(contactRecords.values());
+  }
+}
+
+function contactSees(record, who) {
+  const actor = who || {};
+  const role = text(actor.role, 20);
+  if (["owner", "manager", "compliance"].indexOf(role) !== -1) return true;
+  if (!record) return false;
+  if (actor.id && String(actor.id) === String(record.recipientAccountId || "")) return true;
+  if (actor.id && (record.recipientAccounts || []).indexOf(String(actor.id)) !== -1) return true;
+  if (actor.partyId && String(actor.partyId) === String(record.recipientId || "")) return true;
+  return false;
+}
+
+function valuesOfContact(record) {
+  const out = {};
+  (record.fields || []).forEach(function (field) {
+    if (record.values && record.values[field] !== undefined) {
+      out[field] = record.values[field];
+    }
+  });
+  return out;
+}
+
+async function contactMark(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (CONTACT_APPROVERS.indexOf(text(actor.role, 20)) === -1) {
+    return denied("only the owner or the manager authorizes a contact release", "party:write");
+  }
+  const subjectId = text(body.subjectId || body.partyId || body.id, 80);
+  if (!subjectId) return { ok: false, status: 400, error: "a contact release names its subject: subjectId" };
+  const subject = await parties.find(subjectId);
+  if (!subject) return { ok: false, status: 404, error: "unknown company: " + subjectId };
+  const recipientId = text(body.recipientId || body.toPartyId, 80);
+  if (!recipientId) {
+    return { ok: false, status: 400, error: "a contact release names one recipient: recipientId" };
+  }
+  const recipient = await parties.find(recipientId);
+  if (!recipient) return { ok: false, status: 404, error: "unknown recipient company: " + recipientId };
+  const fields = fieldsOf("party", body.fields);
+  if (!fields.fields.length) {
+    return { ok: false, status: 400, error: "a contact release names the fields it releases" };
+  }
+  const outside = fields.fields.filter(function (one) {
+    return CONTACT_FIELDS.indexOf(one) === -1;
+  });
+  if (outside.length) {
+    return { ok: false, status: 400,
+      error: "the contact fields are: " + CONTACT_FIELDS.join(", ") + "; not " + outside.join(", ") };
+  }
+  const contact = subject.contact && typeof subject.contact === "object" ? subject.contact : {};
+  const values = {};
+  const missing = [];
+  fields.fields.forEach(function (field) {
+    const value = text(field === "website"
+      ? (contact[field] || subject.website) : contact[field], 300);
+    if (!value) missing.push(field);
+    else values[field] = value;
+  });
+  if (missing.length) {
+    return { ok: false, status: 400,
+      error: "the company carries no contact field: " + missing.join(", ") };
+  }
+  const purpose = text(body.purpose || body.why, 200);
+  if (!purpose) return { ok: false, status: 400, error: "a contact release names its purpose" };
+  const recipientAccountId = text(body.recipientAccountId || body.toAccountId, 80);
+  const recipientAccounts = (Array.isArray(recipient.accounts) ? recipient.accounts : []).slice(0, 50);
+  if (recipientAccountId && recipientAccounts.indexOf(recipientAccountId) === -1 &&
+      recipient.id !== recipientAccountId) {
+    return { ok: false, status: 400,
+      error: "the recipient account is not linked to the recipient company" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const record = {
+    id: contactIdOf(), subjectId: subject.id, subjectCompany: subject.company || "",
+    recipientId: recipient.id, recipientCompany: recipient.company || "",
+    recipientAccountId: recipientAccountId, recipientAccounts: recipientAccounts,
+    fields: fields.fields, values: values, purpose: purpose, status: "released",
+    by: by, at: at, updated: at,
+    history: [{ at: at, by: by, action: "contact.release",
+      note: purpose + " → " + recipient.id }]
+  };
+  const audit = [contactEntry(record, actor, {
+    after: { subjectId: subject.id, recipientId: recipient.id, fields: fields.fields,
+      purpose: purpose, recipientAccountId: recipientAccountId },
+    note: purpose
+  })];
+  await saveContact(record, audit);
+  return { ok: true, contactRelease: contactView(record), released: Object.assign({}, values),
+    storage: mode(), audit: audit };
+}
+
+async function contactRead(input, who) {
+  const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!actor.id && !actor.role) {
+    return denied("a contact release is read by a signed-in account", "state:read");
+  }
+  const id = text(body.contactId || body.id, 80);
+  if (id) {
+    const record = await loadContact(id);
+    if (!record) return { ok: false, status: 404, error: "unknown contact release" };
+    if (!contactSees(record, actor)) {
+      return denied("this contact release belongs to another recipient");
+    }
+    return { ok: true, contactRelease: contactView(record),
+      released: valuesOfContact(record), storage: mode(),
+      note: "only the fields this release named are given, and only to its recipient" };
+  }
+  const subjectId = text(body.subjectId || body.partyId, 80);
+  const recipientId = text(body.recipientId, 80);
+  const rows = (await everyContact()).filter(function (one) {
+    if (!contactSees(one, actor)) return false;
+    if (subjectId && one.subjectId !== subjectId) return false;
+    if (recipientId && one.recipientId !== recipientId) return false;
+    return true;
+  }).sort(function (left, right) {
+    return Number(right.at || 0) - Number(left.at || 0);
+  });
+  return { ok: true, storage: mode(),
+    contactReleases: rows.slice(0, KEEP).map(contactView) };
+}
+
 function forget() {
   records.clear();
+  contactRecords.clear();
 }
 
 module.exports = {
   PREFIX: PREFIX, KIND_FIELDS: KIND_FIELDS, MARKERS: MARKERS, REVIEWERS: REVIEWERS,
+  CONTACT_PREFIX: CONTACT_PREFIX, CONTACT_FIELDS: CONTACT_FIELDS,
+  CONTACT_APPROVERS: CONTACT_APPROVERS,
   mode: mode, attach: attach, load: load, every: every, view: view, sees: sees,
   owns: owns, scanOf: scanOf, fieldsOf: fieldsOf, project: project,
+  contactView: contactView, contactSees: contactSees, contactMark: contactMark,
+  contactRead: contactRead,
   mark: mark, release: release, read: read, forget: forget
 };

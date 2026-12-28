@@ -129,7 +129,7 @@ const LADDERS = {
   listing: {
     public: ["id", "code", "product", "country", "category", "publicAlias", "taxonomy",
       "path", "description", "moq", "unit", "specs", "levels", "status", "publishedAt",
-      "views", "inquiries", "rank", "suppliers"],
+      "views", "inquiries", "rank", "suppliers", "supplierCountBasis"],
     alias: [],
     identity: [],
     contact: [],

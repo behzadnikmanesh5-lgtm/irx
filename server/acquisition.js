@@ -2102,13 +2102,26 @@ async function list(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
   if (!rbac.allows(who.role, "party:read")) return denied("party:read");
-  const rows = (await every()).sort(function (left, right) {
+  const full = rbac.allows(who.role, "records:all") || who.role === "system";
+  const actorId = text(who.id, 80);
+  const rows = (await every()).filter(function (one) {
+    if (full) return true;
+    if (!actorId) return false;
+    return String(one.by || "") === actorId || String(one.registrant || "") === actorId;
+  }).sort(function (left, right) {
     return Number(right.at || 0) - Number(left.at || 0);
   });
-  const reviewRows = (await loadEvery(REVIEW_PREFIX, reviews)).sort(function (left, right) {
+  const reviewRows = (await loadEvery(REVIEW_PREFIX, reviews)).filter(function (one) {
+    if (full) return true;
+    return Boolean(actorId) && String(one.by || "") === actorId;
+  }).sort(function (left, right) {
     return Number(right.at || 0) - Number(left.at || 0);
   });
-  const activityRows = (await loadEvery(ACTIVITY_PREFIX, activities)).sort(function (left, right) {
+  const activityRows = (await loadEvery(ACTIVITY_PREFIX, activities)).filter(function (one) {
+    if (full) return true;
+    if (who.repId && String(one.repId || "") === String(who.repId)) return true;
+    return Boolean(actorId) && String(one.by || "") === actorId;
+  }).sort(function (left, right) {
     return Number(right.at || 0) - Number(left.at || 0);
   });
   await loadEvery(CATEGORY_PREFIX, categories);
