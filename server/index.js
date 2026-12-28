@@ -5710,6 +5710,7 @@ async function handler(req, res) {
         answer: result.answer || null,
         data: visible.ok ? visible.data : undefined,
         withheld: visible.ok ? visible.withheld : [], repeated: Boolean(result.repeated),
+        productRegistry: result.productRegistry || null,
         storage: (store.snapshot() || {}).storage || "memory" });
     } catch (err) {
       console.error("[irx] action failed:", err.message);

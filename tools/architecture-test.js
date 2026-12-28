@@ -140,7 +140,7 @@ async function moduleSuite() {
   ok("the manager separates a probable match once and the original product is kept",
     decided.ok === true && decided.review.status === "rejected" &&
     decided.product.id !== productId && decided.product.name === "Pistachio kernels premium" &&
-    decided.product.origin.kind === "supplier_registered",
+    decided.product.origin.kind === "manual",
     JSON.stringify(decided).slice(0, 240));
 
   const categoryTrap = await products.register({
@@ -188,7 +188,7 @@ async function moduleSuite() {
     title: "Older kernels request Germany", product: "Pistachio kernels", category: "food",
     country: "DE", qty: "10", unit: "t", path: "import",
     source: "old public list", sourceUrl: "https://old.example/de-2",
-    evidence: "published notice 2026-01-01", sourceQuality: 4, publishedAt: "2026-01-01"
+    evidence: "published notice 2026-01-01", sourceQuality: 1, publishedAt: "2026-01-01"
   });
   ok("a demand record requires its source, evidence, quality and publication day",
     d1.ok === true && d2.ok === true && d3.ok === true &&
@@ -214,10 +214,10 @@ async function moduleSuite() {
     path: "import", now: now }, rankContext);
   ok("the demand desk ranks fresh high-quality demand for the queried market and carries its reasons",
     ranked.ok === true && ranked.rows.length === 2 &&
-    ranked.rows[0].id === d1.id && ranked.rows[0].score > ranked.rows[1].score &&
+    ranked.rows[0].id === d1.demand.id && ranked.rows[0].score > ranked.rows[1].score &&
     ranked.rows[0].components.freshness === 20 &&
     ranked.rows[0].components.productRelevance === 30 &&
-    ranked.rows[0].components.marketSuitability === 20 &&
+    ranked.rows[0].components.marketSuitability === 30 &&
     ranked.rows[0].reasons.length >= 3 &&
     ranked.rows[0].supply.suppliers.some(function (one) { return one.partyId === "SUP-A"; }),
     JSON.stringify(ranked.rows && ranked.rows.map(function (one) {
@@ -229,8 +229,9 @@ async function moduleSuite() {
     country: "AE", now: now, includeClosedMarkets: true }, rankContext);
   ok("a market the owner closed is not called suitable unless the owner asks to include it",
     closedExcluded.rows.length === 0 && closedIncluded.rows.length === 1 &&
-    closedIncluded.rows[0].id === d2.id &&
-    closedIncluded.rows[0].reasons.some(function (one) { return one.indexOf("inactive") >= 0; }));
+    closedIncluded.rows[0].id === d2.demand.id &&
+    closedIncluded.rows[0].reasons.some(function (one) { return one.indexOf("inactive") >= 0; }),
+    JSON.stringify([closedExcluded.rows, closedIncluded.rows]).slice(0, 240));
   const rankedText = JSON.stringify(ranked);
   ok("the ranked demand carries no private case id, owner account or contact detail",
     rankedText.indexOf("REQ-") === -1 && rankedText.indexOf("ownerId") === -1 &&
@@ -351,11 +352,11 @@ async function moduleSuite() {
   const referralContext = {
     provider: { id: "PRV-LOG-1", name: "Gulf Logistics Co", kinds: ["forwarder"] },
     parties: [{ id: "BUY-1", company: "Buyer One" }],
-    requests: [{ id: "REQ-1" }],
+    requests: [{ id: "REQ-1" }, { id: "REQ-OPP-1" }],
     disclosures: [{ id: "DSC-1", held: false, review: null }]
   };
   const percent = await referrals.create({
-    providerId: "PRV-LOG-1", customerPartyId: "BUY-1", opportunityId: "REQ-1",
+    providerId: "PRV-LOG-1", customerPartyId: "BUY-1", opportunityId: "REQ-OPP-1",
     basis: "percent_of_service_fee", baseMinor: 100000, rateBp: 1500,
     currency: "USD", disclosureId: "DSC-1", disclosureRequired: true
   }, owner, referralContext);

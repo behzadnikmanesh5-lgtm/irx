@@ -847,8 +847,8 @@ async function reviewDecide(input, who) {
 async function list(who, input) {
   await load();
   const actor = who || {};
-  if (!rbac.allows(actor.role, "party:read")) {
-    return { ok: false, status: 403, permission: "party:read",
+  if (!rbac.allows(actor.role, "party:read") && !rbac.allows(actor.role, "state:read")) {
+    return { ok: false, status: 403, permission: "state:read",
       error: "this role may not read the product registry" };
   }
   const body = input && typeof input === "object" ? input : {};

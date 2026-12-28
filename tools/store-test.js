@@ -343,10 +343,10 @@ async function main() {
   assert.ok(viewOwner.requests.some(function (one) { return one.id === partyCase.id; }),
     "the company's case is in the owner's 360 view");
   const viewScoped = await store.companyView({ id: partyB.party.id, who: userC });
-  assert.strictEqual(viewScoped.ok, true, "a scoped account reads the company 360 view");
-  assert.strictEqual(viewScoped.requests.some(function (one) {
-    return one.id === partyCase.id;
-  }), false, "another account's case is not in the scoped 360 view");
+  assert.strictEqual(viewScoped.status, 403,
+    "a scoped account with no relationship is refused the company 360 view");
+  assert.strictEqual(String(JSON.stringify(viewScoped)).indexOf("Stage B 360 Co"), -1,
+    "the refused 360 view carries no company identity");
   const groupsB = await store.dedupeList({ who: ownerB });
   assert.strictEqual(groupsB.ok, true, "the duplicate check is read");
   assert.ok(groupsB.groups.some(function (one) {

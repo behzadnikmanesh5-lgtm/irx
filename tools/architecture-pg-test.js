@@ -154,7 +154,9 @@ async function main() {
       buyerParty.body.party.id || "");
     ok("architecture-pg: the supplier and buyer companies are written",
       supplierParty.status === 200 && supplierId.indexOf("SUP-") === 0 &&
-      buyerParty.status === 200 && buyerId.indexOf("BUY-") === 0);
+      buyerParty.status === 200 && buyerId.indexOf("BUY-") === 0,
+      JSON.stringify([supplierParty.status, supplierId, supplierParty.body,
+        buyerParty.status, buyerId, buyerParty.body]).slice(0, 240));
 
     const pDiscover = await ask(port, "/api/products", { method: "POST", headers: headers(owner),
       body: JSON.stringify({ action: "discover", product: "PG Persistent Pistachio",
@@ -197,7 +199,8 @@ async function main() {
     const releaseId = String(contactRelease.body && contactRelease.body.contactRelease &&
       contactRelease.body.contactRelease.id || "");
     ok("architecture-pg: the explicit contact release is written",
-      contactRelease.status === 200 && releaseId.indexOf("CNR-") === 0);
+      contactRelease.status === 200 && releaseId.indexOf("CNR-") === 0,
+      JSON.stringify([contactRelease.status, contactRelease.body]).slice(0, 240));
 
     const provider = await ask(port, "/api/providers", { method: "POST", headers: headers(owner),
       body: JSON.stringify({ name: "PG Arch Logistics Co", country: "IR",
@@ -267,10 +270,11 @@ async function main() {
     const releaseAfter = await ask(port, "/api/disclosure?contactId=" + encodeURIComponent(releaseId),
       { headers: { cookie: cookie } });
     ok("architecture-pg: the explicit contact release and its fields read back after restart",
-      releaseAfter.status === 200 &&
+      releaseAfter.status === 200 && releaseAfter.body && releaseAfter.body.contactRelease &&
       releaseAfter.body.contactRelease.id === releaseId &&
-      releaseAfter.body.released.email === "pg.arch.supplier@example.com" &&
-      releaseAfter.body.released.phone === "+98 912 555 8001");
+      releaseAfter.body.released && releaseAfter.body.released.email === "pg.arch.supplier@example.com" &&
+      releaseAfter.body.released.phone === "+98 912 555 8001",
+      JSON.stringify([releaseId, releaseAfter.status, releaseAfter.body]).slice(0, 240));
     const referralAfter = await ask(port, "/api/referrals?id=" + encodeURIComponent(referralId),
       { headers: { cookie: cookie } });
     ok("architecture-pg: the referral, expected commission and actual receipt read back after restart",
