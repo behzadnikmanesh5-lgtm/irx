@@ -3353,7 +3353,7 @@ queueTest(async function () {
 
     let demoVaultRefused = false;
     try { vault._parseKey(localdemo.VAULT_KEY, "IRX_MFA_KEY"); } catch (err) {
-      demoVaultRefused = err && err.code === "invalid_key" &&
+      demoVaultRefused = err && err.reason === "invalid_key" &&
         /synthetic local-demo/.test(String(err.message || ""));
     }
     ok("production refuses the synthetic local-demo vault key", demoVaultRefused);
@@ -3384,6 +3384,14 @@ queueTest(async function () {
       demoHashSeed.ok === false && demoHashSeed.code === "owner_demo_credential" &&
       accounts.ownerPresentSync() === false,
       JSON.stringify(demoHashSeed).slice(0, 140));
+
+    process.env.OWNER_PASSWORD = localdemo.BACKUP_SIGNING_KEY;
+    process.env.OWNER_PASSWORD_HASH = "";
+    const demoKeyAsPassword = await accounts.seedOwner();
+    ok("production Bootstrap refuses a synthetic local-demo key used as the owner password",
+      demoKeyAsPassword.ok === false && demoKeyAsPassword.code === "owner_demo_credential" &&
+      accounts.ownerPresentSync() === false,
+      JSON.stringify(demoKeyAsPassword).slice(0, 140));
   } finally {
     Object.keys(saved).forEach(function (key) {
       if (saved[key] === undefined) delete process.env[key];

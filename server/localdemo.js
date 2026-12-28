@@ -21,6 +21,7 @@ function demoBytes(label, bytes) {
 const SESSION_SECRET = demoBytes("session", 32).toString("hex");
 const VAULT_KEY = demoBytes("vault", 32).toString("base64");
 const BACKUP_SIGNING_KEY = demoBytes("backup", 32).toString("hex");
+const DEMO_SECRETS = [OWNER_PASSWORD, SESSION_SECRET, VAULT_KEY, BACKUP_SIGNING_KEY];
 
 function text(value) {
   return String(value === undefined || value === null ? "" : value).trim();
@@ -46,6 +47,7 @@ module.exports = {
   SESSION_SECRET: SESSION_SECRET,
   VAULT_KEY: VAULT_KEY,
   BACKUP_SIGNING_KEY: BACKUP_SIGNING_KEY,
+  DEMO_SECRETS: DEMO_SECRETS,
   isDemoPassword: isDemoPassword,
   isDemoSecret: isDemoSecret
 };

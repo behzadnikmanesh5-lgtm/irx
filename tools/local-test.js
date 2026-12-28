@@ -467,14 +467,14 @@ async function productionDemoRefusalTests() {
   const vaultScript =
     "const v=require('./server/mfaVault.js');" +
     "try{v._parseKey(process.env.IRX_MFA_KEY,'IRX_MFA_KEY');console.log('ACCEPTED')}" +
-    "catch(e){console.log(JSON.stringify({code:e.code,message:e.message}))}";
+    "catch(e){console.log(JSON.stringify({code:e.code,reason:e.reason,message:e.message}))}";
   const vaultRun = await runNode(["-e", vaultScript], {
     IRX_ENV: "production",
     IRX_MFA_KEY: localdemo.VAULT_KEY
   });
   const vaultBody = parse((vaultRun.out.trim().split("\n").pop()) || "");
   ok("production refuses the synthetic local-demo vault key",
-    vaultRun.code === 0 && vaultBody && vaultBody.code === "invalid_key" &&
+    vaultRun.code === 0 && vaultBody && vaultBody.reason === "invalid_key" &&
     /synthetic local-demo/.test(String(vaultBody.message || "")),
     vaultRun.out + vaultRun.err);
 
@@ -566,16 +566,25 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
     ok("pg_dump makes a local demo backup", dumped.code === 0 && fs.existsSync(file),
       dumped.err.slice(0, 220));
     if (dumped.code !== 0 || !fs.existsSync(file)) return;
-    const restored = await runCommand("pg_restore",
-      ["--no-owner", "--dbname=" + restoreUrl, file]);
-    ok("pg_restore restores the backup into a fresh database", restored.code === 0,
-      restored.err.slice(0, 220));
-    if (restored.code !== 0) return;
+    /* pg_restore on a runner newer than the PostgreSQL server may emit a SET
+       for a server parameter the older server does not know (for example
+       transaction_timeout). The SQL is filtered to the server's own statements
+       and executed through the same driver the app uses; the data check below
+       still proves the backup restored. */
+    const restoredScript = await runCommand("pg_restore", ["--no-owner", file]);
+    const sql = String(restoredScript.out || "").split("\n").filter(function (line) {
+      return !/^SET transaction_timeout\b/.test(line) &&
+        !/^\\restrict\b/.test(line) && !/^\\unrestrict\b/.test(line);
+    }).join("\n");
+    ok("pg_restore reads the backup into SQL", restoredScript.code === 0 && sql.length > 0,
+      restoredScript.err.slice(0, 220));
+    if (restoredScript.code !== 0 || !sql.length) return;
     const { Client } = require("pg");
     const reader = new Client({ connectionString: restoreUrl, ssl: false });
     reader.on("error", function () {});
     await reader.connect();
     try {
+      await reader.query(sql);
       const ownerRow = await reader.query("select value from meta where key = $1",
         ["irx:account:USR-OWNER"]);
       const buyerRow = await reader.query(

@@ -137,11 +137,13 @@ function hash(text, salt) {
 /* The local demo's owner password is public; production must never accept it,
    whether it arrives as OWNER_PASSWORD or as a hash of the same value. */
 function usesDemoOwnerPassword() {
-  if (localdemo.isDemoPassword(process.env.OWNER_PASSWORD)) return true;
+  if (localdemo.isDemoSecret(process.env.OWNER_PASSWORD)) return true;
   const rawHash = String(process.env.OWNER_PASSWORD_HASH || "");
   if (rawHash.indexOf(":") > 0) {
     const bits = rawHash.split(":");
-    if (hash(localdemo.OWNER_PASSWORD, bits[0]) === bits[1]) return true;
+    if (localdemo.DEMO_SECRETS.some(function (secret) {
+      return hash(secret, bits[0]) === bits[1];
+    })) return true;
   }
   return false;
 }
