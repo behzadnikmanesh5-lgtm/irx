@@ -98,7 +98,7 @@ function stopServer(server) {
 async function login(port) {
   const out = await ask(port, "/api/auth/login", { method: "POST",
     headers: { "content-type": "application/json", "x-irx-csrf": "1" },
-    body: JSON.stringify({ password: OWNER_PASS }) });
+    body: JSON.stringify({ email: OWNER_EMAIL, password: OWNER_PASS }) });
   return { status: out.status, body: out.body,
     cookie: String(out.headers.get("set-cookie") || "").split(";")[0] };
 }

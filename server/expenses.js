@@ -72,7 +72,7 @@ function today() {
 
 function idOf() {
   return "EXP-" + nowMs().toString(36).toUpperCase() + "-" +
-    crypto.randomBytes(2).toString("hex").toUpperCase();
+    crypto.randomBytes(3).toString("hex").toUpperCase();
 }
 
 async function attach(connection) {

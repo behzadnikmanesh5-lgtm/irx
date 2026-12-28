@@ -203,7 +203,7 @@ function lower(value, max) {
 
 function idOf(prefix) {
   return prefix + "-" + nowMs().toString(36).toUpperCase() + "-" +
-    crypto.randomBytes(2).toString("hex").toUpperCase();
+    crypto.randomBytes(3).toString("hex").toUpperCase();
 }
 
 /* The number a quantity begins with: "20 tons" is 20, "to be confirmed" is
