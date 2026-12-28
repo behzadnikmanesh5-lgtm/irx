@@ -27,6 +27,7 @@
 
 const crypto = require("crypto");
 const db = require("./db.js");
+const localdemo = require("./localdemo.js");
 
 const PREFIX = "enc:v1:";
 const META_DEK = "irx:mfa:dek";
@@ -55,6 +56,10 @@ function normalizeError(err) {
 function parseKey(text, label) {
   const value = String(text === undefined || text === null ? "" : text).trim();
   if (!value) return null;
+  if (process.env.IRX_ENV === "production" && localdemo.isDemoSecret(value)) {
+    throw vaultError("invalid_key", label +
+      " is the synthetic local-demo key and cannot be used in production");
+  }
   let key = null;
   if (/^[0-9a-fA-F]{64}$/.test(value)) {
     key = Buffer.from(value, "hex");

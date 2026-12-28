@@ -24,12 +24,24 @@ service. The three zero-cost paths, from lightest to closest to production, are:
 
 ### 1. Local demo — one command, no database
 
-Requires Node 22 and npm only:
+Requires Node 22 and npm only.
 
-```
-npm ci
-npm run local
-```
+1. Install dependencies once:
+   ```
+   npm ci
+   ```
+2. Start the local demo (port 8080 by default; use `-- --port 8081` if 8080 is busy):
+   ```
+   npm run local
+   ```
+3. Open `http://localhost:8080/` (public site) and
+   `http://localhost:8080/irx-command.html` (Command Center), or the other
+   owner screens: `/irx.html`, `/irx-board.html`, `/irx-trade.html`,
+   `/irx-db.html`, `/irx-accounts.html`, `/irx-cost.html`, `/irx-reps.html`.
+4. Sign in with the local-demo owner account: `owner@local.test` and password
+   `local-demo-owner-pass`. MFA is off for this preview-only demo.
+5. Stop with `Ctrl+C` in the terminal. Changes are lost and the sample records
+   return on the next start.
 
 `npm run local` starts the real server in the preview sandbox (`IRX_ENV=preview`)
 with the synthetic sample records in memory. It clears any inherited live
@@ -37,7 +49,9 @@ with the synthetic sample records in memory. It clears any inherited live
 and uses clearly synthetic local-demo credentials (`owner@local.test` /
 `local-demo-owner-pass`) plus synthetic session, vault and backup keys — never
 production secrets — then prints the local address and credentials. Nothing is
-sent outside and no paid service is called.
+sent outside and no paid service is called. Production refuses the local-demo
+password and synthetic keys, so they cannot become production credentials by
+accident.
 The data exists only in that process: restarting loses changes and restores the
 sample records. The Command Center labels sample rows `SAMPLE DATA`, and
 `/api/health` reports `storage: "memory"`, `env: "preview"`, `sandboxed: true`.
@@ -46,24 +60,69 @@ database (run in CI). Production fail-closed controls are untouched.
 
 ### 2. Local demo with persistence — a free local PostgreSQL
 
-Install PostgreSQL from your OS package manager (free, open source), create an
-empty database for IRX, then pass its connection string:
-
-```
-npm run local -- --db postgresql://postgres:postgres@127.0.0.1:5432/irx_demo
-```
-
-The same preview sandbox rules apply, but records now persist in that database;
-a fresh empty database gets the base tables and sample rows automatically. The
-local-demo keys are stable across runs, so the same synthetic owner password and
-saved vault/backup records keep working after a restart. The launcher refuses a
-`--db` string identical to an inherited live `DATABASE_URL`, so a demo cannot
-write into the live database by accident. The demo listens on all interfaces
-like the normal server: use it on a trusted network and stop it after the demo.
-The trade-core tables (migrations 001–005) still come only from the explicit
-migration command described under “The trade core's tables” below, using
-`IRX_ENV=preview`, `DATABASE_URL_DEV`, `BACKUP_SIGNING_KEY` and the approved
-fingerprint. Use a database made for demo/dev only.
+1. Install PostgreSQL (free, open source) and start it. Examples:
+   - macOS (Homebrew): `brew install postgresql@16 && brew services start postgresql@16`
+   - Ubuntu/Debian: `sudo apt-get install postgresql && sudo systemctl start postgresql`
+2. Create an empty database for the demo (adjust to your PostgreSQL user):
+   ```
+   createdb irx_demo
+   ```
+   or, from `psql`: `CREATE DATABASE irx_demo;`
+3. Start IRX against it (adjust user, password, host and port):
+   ```
+   npm run local -- --db "postgresql://postgres:postgres@127.0.0.1:5432/irx_demo"
+   ```
+   The launcher checks the database first: if it cannot be reached it stops with
+   an error instead of silently falling back to memory. On a fresh empty database
+   the base tables and sample rows are created automatically; sign in with the
+   same local-demo account. Records now persist across restarts, and the
+   local-demo keys are stable so saved vault/backup records keep working. The
+   launcher refuses a `--db` that reaches the same host and database as an
+   inherited live `DATABASE_URL`, so a demo cannot write into the live database
+   by accident. The demo listens on all interfaces like the normal server: use
+   it on a trusted network and stop it after the demo.
+4. For the trade tables (requests, offers, deals, audit trail, outbox, and the
+   owner column/indexes), run the explicit migration once:
+   - While the demo runs, read the 10-character `dev` fingerprint from
+     `http://localhost:8080/api/health` (or run
+     `node -e "console.log(require('./tools/migrate.js').fingerprint('postgresql://…'))"`).
+   - Stop the demo with `Ctrl+C`.
+   - Run the migration with a 32+ character signing key (generate a local demo
+     key with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`):
+     macOS/Linux:
+     ```
+     IRX_ENV=preview IRX_MIGRATE=1 \
+     DATABASE_URL_DEV="postgresql://postgres:postgres@127.0.0.1:5432/irx_demo" \
+     BACKUP_SIGNING_KEY="<your 32+ character key>" \
+     IRX_DEV_DB_FINGERPRINT="<fingerprint from /api/health>" \
+     IRX_MIGRATE_COLUMNS=1 \
+     node tools/migrate.js
+     ```
+     Windows PowerShell:
+     ```
+     $env:IRX_ENV="preview"; $env:IRX_MIGRATE="1"
+     $env:DATABASE_URL_DEV="postgresql://postgres:postgres@127.0.0.1:5432/irx_demo"
+     $env:BACKUP_SIGNING_KEY="<your 32+ character key>"
+     $env:IRX_DEV_DB_FINGERPRINT="<fingerprint from /api/health>"
+     $env:IRX_MIGRATE_COLUMNS="1"
+     node tools/migrate.js
+     ```
+   - Start the demo again. `/api/health` should now report `storage: "postgres"`,
+     `trade: true`, `road: true`, `cost: true`, `owner: true` and
+     `ownerIndexes.present: 5`.
+5. Backup and restore the local demo database with PostgreSQL's own tools (the
+   signed `/api/backup` and `/api/restore` routes belong to production with
+   owner MFA and a separate live/dev pair, not to the preview demo):
+   ```
+   pg_dump --format=custom --file="irx-demo-$(date +%Y%m%d).dump" \
+     "postgresql://postgres:postgres@127.0.0.1:5432/irx_demo"
+   createdb irx_demo_restore
+   pg_restore --no-owner \
+     --dbname="postgresql://postgres:postgres@127.0.0.1:5432/irx_demo_restore" \
+     "irx-demo-YYYYMMDD.dump"
+   ```
+6. Shutdown: press `Ctrl+C` in the terminal. PostgreSQL mode keeps the records;
+   memory mode loses them.
 
 ### 3. Production-grade run on a machine you already own (no hosting fee)
 
@@ -77,6 +136,8 @@ fail-closed:
   answers 503 without it);
 - real owner credentials (`OWNER_PASSWORD` or `OWNER_PASSWORD_HASH`,
   `OWNER_MFA_SECRET`, `IRX_MFA_KEY`) and `BACKUP_SIGNING_KEY`;
+- the synthetic local-demo password, session secret, vault key and backup key are
+  refused in production;
 - the owner-confirmed target database, migrations 001–005, read-only preflight
   and a signed backup/restore proof before real data.
 
@@ -114,7 +175,10 @@ SLA:
   the Command Center shows `SAMPLE DATA` while storage is memory. Never enter
   real party, contract or payment data into a demo instance. The local-demo
   owner password and keys are published synthetic values for local use only,
-  never production secrets.
+  never production secrets; production refuses them as credentials.
+- Local PostgreSQL demo backup uses `pg_dump` / `pg_restore` (section 2). The
+  signed `/api/backup` and `/api/restore` routes need the production owner
+  password + MFA and a separate live/dev pair.
 - Preview reads only `DATABASE_URL_DEV` and never the live database; a
   production process requires its own confirmed database and fails closed
   without it. Keep demo/dev and real production on separate databases/branches.

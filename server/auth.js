@@ -16,6 +16,7 @@
 const crypto = require("crypto");
 const mfa = require("./mfa.js");
 const db = require("./db.js");
+const localdemo = require("./localdemo.js");
 
 const USER = process.env.OWNER_NAME || "Behzad Nikmanesh";
 const COOKIE = "irx_session";
@@ -86,6 +87,10 @@ function sessionSecretStatus() {
   }
   if (/[\u0000-\u001f\u007f]/.test(value)) {
     base.reason = "invalid_characters";
+    return base;
+  }
+  if (production() && localdemo.isDemoSecret(value)) {
+    base.reason = "synthetic_demo_value";
     return base;
   }
   const others = [

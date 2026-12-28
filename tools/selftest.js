@@ -3137,8 +3137,11 @@ queueTest(async function () {
     OWNER_EMAIL: process.env.OWNER_EMAIL,
     OWNER_ALLOW_NO_MFA: process.env.OWNER_ALLOW_NO_MFA,
     IRX_MFA_KEY: process.env.IRX_MFA_KEY,
-    SESSION_SECRET: process.env.SESSION_SECRET
+    SESSION_SECRET: process.env.SESSION_SECRET,
+    BACKUP_SIGNING_KEY: process.env.BACKUP_SIGNING_KEY
   };
+  const localdemo = require("../server/localdemo.js");
+  const vault = require("../server/mfaVault.js");
   const vaultKey = Buffer.alloc(32, 19).toString("hex");
   const ownerMfa = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
   const sessionSecret = "irx-session-secret-test-value-0123456789abcdef";
@@ -3330,6 +3333,57 @@ queueTest(async function () {
       previewFallback.ok === false && previewFallback.reason === "missing" &&
       previewFallback.source === "IRX_MFA_KEY" && auth.signingReady() === true,
       JSON.stringify(previewFallback).slice(0, 140));
+
+    /* The synthetic local-demo values are public; production must refuse them. */
+    process.env.IRX_ENV = "production";
+    process.env.SESSION_SECRET = localdemo.SESSION_SECRET;
+    process.env.IRX_MFA_KEY = vaultKey;
+    const demoSession = auth.sessionSecretStatus();
+    const demoLogin = await auth.login("any-password", "127.0.0.1");
+    ok("production refuses the synthetic local-demo SESSION_SECRET",
+      demoSession.ok === false && demoSession.reason === "synthetic_demo_value" &&
+      auth.signingReady() === false && demoLogin.ok === false && demoLogin.status === 503,
+      JSON.stringify([demoSession, demoLogin]).slice(0, 180));
+
+    process.env.BACKUP_SIGNING_KEY = localdemo.BACKUP_SIGNING_KEY;
+    ok("production refuses the synthetic local-demo backup signing key",
+      backup.signing() === false &&
+      backup.signatureOf("local-demo-test") === "",
+      JSON.stringify(backup.signing()));
+
+    let demoVaultRefused = false;
+    try { vault._parseKey(localdemo.VAULT_KEY, "IRX_MFA_KEY"); } catch (err) {
+      demoVaultRefused = err && err.code === "invalid_key" &&
+        /synthetic local-demo/.test(String(err.message || ""));
+    }
+    ok("production refuses the synthetic local-demo vault key", demoVaultRefused);
+
+    accounts.forget();
+    process.env.OWNER_PASSWORD = localdemo.OWNER_PASSWORD;
+    process.env.OWNER_PASSWORD_HASH = "";
+    process.env.OWNER_MFA_SECRET = ownerMfa;
+    process.env.IRX_MFA_KEY = vaultKey;
+    const demoOwnerSeed = await accounts.seedOwner();
+    ok("production Bootstrap refuses the local-demo owner password",
+      demoOwnerSeed.ok === false && demoOwnerSeed.code === "owner_demo_credential" &&
+      accounts.ownerPresentSync() === false,
+      JSON.stringify(demoOwnerSeed).slice(0, 140));
+
+    const demoOwnerRecovery = await accounts.recoverOwner({ confirm: true });
+    ok("production Recovery refuses the local-demo owner password",
+      demoOwnerRecovery.ok === false && demoOwnerRecovery.code === "owner_demo_credential" &&
+      accounts.ownerPresentSync() === false,
+      JSON.stringify(demoOwnerRecovery).slice(0, 140));
+
+    const demoHashSalt = "local-demo-test-salt";
+    process.env.OWNER_PASSWORD = "";
+    process.env.OWNER_PASSWORD_HASH = demoHashSalt + ":" +
+      require("crypto").scryptSync(localdemo.OWNER_PASSWORD, demoHashSalt, 64).toString("hex");
+    const demoHashSeed = await accounts.seedOwner();
+    ok("production Bootstrap refuses a hash of the local-demo owner password",
+      demoHashSeed.ok === false && demoHashSeed.code === "owner_demo_credential" &&
+      accounts.ownerPresentSync() === false,
+      JSON.stringify(demoHashSeed).slice(0, 140));
   } finally {
     Object.keys(saved).forEach(function (key) {
       if (saved[key] === undefined) delete process.env[key];

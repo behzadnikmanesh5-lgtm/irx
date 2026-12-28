@@ -33,6 +33,7 @@ const rbac = require("./rbac.js");
 const mfa = require("./mfa.js");
 const vault = require("./mfaVault.js");
 const db = require("./db.js");
+const localdemo = require("./localdemo.js");
 
 const ACCOUNT = "irx:account:";
 const SESSION = "irx:session:";
@@ -131,6 +132,25 @@ function nowMs() {
 
 function hash(text, salt) {
   return crypto.scryptSync(String(text || ""), String(salt || ""), 64).toString("hex");
+}
+
+/* The local demo's owner password is public; production must never accept it,
+   whether it arrives as OWNER_PASSWORD or as a hash of the same value. */
+function usesDemoOwnerPassword() {
+  if (localdemo.isDemoPassword(process.env.OWNER_PASSWORD)) return true;
+  const rawHash = String(process.env.OWNER_PASSWORD_HASH || "");
+  if (rawHash.indexOf(":") > 0) {
+    const bits = rawHash.split(":");
+    if (hash(localdemo.OWNER_PASSWORD, bits[0]) === bits[1]) return true;
+  }
+  return false;
+}
+
+function productionDemoOwnerRefusal() {
+  if (process.env.IRX_ENV !== "production") return null;
+  if (!usesDemoOwnerPassword()) return null;
+  return { ok: false, created: false, code: "owner_demo_credential",
+    error: "the synthetic local-demo owner password cannot be used in production" };
 }
 
 function same(left, right) {
@@ -529,6 +549,8 @@ async function seedOwner() {
       String(process.env.OWNER_PASSWORD_HASH || "").indexOf(":") < 1) {
     return { ok: false, created: false, error: "no owner password is set" };
   }
+  const demoRefusal = productionDemoOwnerRefusal();
+  if (demoRefusal) return demoRefusal;
   const email = normalEmail(process.env.OWNER_EMAIL || "owner@irx.trade");
   const duplicate = await byEmail(email);
   if (duplicate && duplicate.id !== OWNER_ID) {
@@ -969,6 +991,7 @@ async function recoverMfa() {
 /* ---- controlled owner recovery and one-time env-MFA transfer ---- */
 
 function envPasswordParts() {
+  if (productionDemoOwnerRefusal()) return null;
   const rawHash = String(process.env.OWNER_PASSWORD_HASH || "");
   if (rawHash.indexOf(":") > 0) {
     const bits = rawHash.split(":");
@@ -1114,6 +1137,8 @@ async function ownerStatus() {
 async function recoverOwner(input) {
   const opts = input && typeof input === "object" ? input : {};
   if (!opts.confirm) return { ok: false, error: "confirmation is required" };
+  const demoRefusal = productionDemoOwnerRefusal();
+  if (demoRefusal) return demoRefusal;
   await load("sessions");
   const existing = accounts.get(OWNER_ID) || null;
   let record = null;

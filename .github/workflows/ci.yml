@@ -86,6 +86,16 @@ jobs:
       - name: Offline scenario
         if: ${{ !cancelled() }}
         run: node tools/offline-test.js
+      # The zero-budget local operating path: the real tools/local.js launcher in
+      # memory mode and on a disposable PostgreSQL sandbox database, owner login,
+      # session, pages, migration, a trade write, restart, shutdown and the refusal
+      # of the synthetic local-demo values in production. No live database, no
+      # secret, no external service.
+      - name: Zero-budget local operating path suite (memory and disposable PostgreSQL)
+        if: ${{ !cancelled() }}
+        env:
+          IRX_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/irx_test
+        run: node tools/local-test.js
       # The Stage B PostgreSQL suite: the real server against the disposable
       # Postgres service above, with migrations 001 to 005 run in it. It proves
       # persistence after a real process restart, a failed commit rolling back,

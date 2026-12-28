@@ -10,13 +10,12 @@
    Production fail-closed controls are unchanged; this is a local demonstration,
    not production. */
 
-const crypto = require("crypto");
 const path = require("path");
+const localdemo = require("../server/localdemo.js");
 
-const OWNER_EMAIL = "owner@local.test";
-const OWNER_NAME = "Local Demo Owner";
-const OWNER_PASSWORD = "local-demo-owner-pass";
-const DEMO_KEY_LABEL = "irx-local-demo-v2|";
+const OWNER_EMAIL = localdemo.OWNER_EMAIL;
+const OWNER_NAME = localdemo.OWNER_NAME;
+const OWNER_PASSWORD = localdemo.OWNER_PASSWORD;
 
 /* Every variable that can reach a paid API, send a real message or open a
    database other than the one explicitly passed with --db. */
@@ -27,7 +26,7 @@ const CLEARED = [
   "TRIPO_API_KEY", "MESHY_API_KEY", "DIVAR_TOKEN",
   "IRX_API_KEY", "IRX_READ_KEY",
   "IRX_MIGRATE", "IRX_MIGRATE_COLUMNS", "IRX_DEV_DB_FINGERPRINT", "IRX_SCHEMA_INIT",
-  "IRX_AI_BUDGET_USD", "IRX_MFA_KEY_PREV", "SESSION_HOURS"
+  "IRX_AI_BUDGET_USD", "IRX_MFA_KEY_PREV", "SESSION_HOURS", "IRX_DB_TLS_INSECURE"
 ];
 
 function usage() {
@@ -76,8 +75,22 @@ function parseArgs(argv) {
   return out;
 }
 
-function demoBytes(label, bytes) {
-  return crypto.createHash("sha256").update(DEMO_KEY_LABEL + label).digest().subarray(0, bytes || 32);
+/* A connection's host, port and database name, without its user, password or
+   query string: the identity two strings share when they reach one database. */
+function dbIdentity(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(value);
+    if (!/^postgres(ql)?:$/i.test(parsed.protocol)) return "";
+    const host = String(parsed.hostname || "").toLowerCase();
+    const port = String(parsed.port || "5432");
+    const database = String(parsed.pathname || "").replace(/^\//, "");
+    if (!host || !database) return "";
+    return host + ":" + port + "/" + database;
+  } catch (err) {
+    return "";
+  }
 }
 
 /* Builds the preview-only environment from a base environment and options.
@@ -105,18 +118,22 @@ function buildLocalEnv(base, options) {
   env.OWNER_PASSWORD_HASH = "";
   env.OWNER_MFA_SECRET = "";
   env.OWNER_ALLOW_NO_MFA = "1";
-  env.SESSION_SECRET = demoBytes("session", 32).toString("hex");
-  env.IRX_MFA_KEY = demoBytes("vault", 32).toString("base64");
-  env.BACKUP_SIGNING_KEY = demoBytes("backup", 32).toString("hex");
+  env.SESSION_SECRET = localdemo.SESSION_SECRET;
+  env.IRX_MFA_KEY = localdemo.VAULT_KEY;
+  env.BACKUP_SIGNING_KEY = localdemo.BACKUP_SIGNING_KEY;
   env.IRX_AI_OFF = "1";
   if (opts.db) {
     const db = String(opts.db).trim();
     if (!/^postgres(ql)?:\/\//i.test(db)) {
       throw new Error("--db must be a postgres:// or postgresql:// connection string");
     }
+    const identity = dbIdentity(db);
+    if (!identity) {
+      throw new Error("--db must be a full postgres connection string with a host and a database name");
+    }
     const live = String(source.DATABASE_URL || "").trim();
-    if (live && live === db) {
-      throw new Error("--db is the same as the live DATABASE_URL: pass a separate demo/dev database so preview never writes to the live one");
+    if (live && dbIdentity(live) && dbIdentity(live) === identity) {
+      throw new Error("--db is the same database as the live DATABASE_URL: pass a separate demo/dev database so preview never writes to the live one");
     }
     env.DATABASE_URL_DEV = db;
   }
@@ -192,6 +209,21 @@ function selfCheck() {
     sameAsLive = /DATABASE_URL/.test(String((err && err.message) || err));
   }
   check("a --db equal to the live DATABASE_URL is refused", sameAsLive);
+  let sameDbVariant = false;
+  try {
+    buildLocalEnv({ DATABASE_URL: "postgresql://user:pass@live-host.example:5432/neondb?sslmode=require" },
+      { db: "postgres://another:secret@live-host.example/neondb" });
+  } catch (err) {
+    sameDbVariant = /same database as the live DATABASE_URL/.test(String((err && err.message) || err));
+  }
+  check("a --db reaching the same host and database as the live DATABASE_URL is refused", sameDbVariant);
+  let incompleteDb = false;
+  try { buildLocalEnv({}, { db: "postgresql://user:pass@localhost" }); } catch (err) {
+    incompleteDb = /host and a database name/.test(String((err && err.message) || err));
+  }
+  check("a --db without a database name is refused", incompleteDb);
+  check("the inherited TLS exception is cleared",
+    buildLocalEnv({ IRX_DB_TLS_INSECURE: "1" }).IRX_DB_TLS_INSECURE === undefined);
   return {
     ok: failures.length === 0,
     failures: failures,
@@ -204,7 +236,32 @@ function selfCheck() {
   };
 }
 
-function main() {
+/* Confirms the database given with --db answers before the server starts, so a
+   mistyped or unreachable string stops the launcher instead of letting the
+   preview fall back to memory and look like it is persisting when it is not.
+   No password or connection string is printed. */
+async function verifyDatabase(db) {
+  const { Client } = require("pg");
+  const client = new Client({
+    connectionString: db,
+    ssl: /localhost|127\.0\.0\.1/.test(db) ? false : { rejectUnauthorized: true }
+  });
+  if (typeof client.on === "function") client.on("error", function () {});
+  try {
+    await client.connect();
+    await client.query("select 1");
+  } finally {
+    try { await client.end(); } catch (err) { /* already closed */ }
+  }
+}
+
+function safeError(err) {
+  return String((err && err.message) || err || "unknown error")
+    .replace(/postgres(ql)?:\/\/[^\s]+/gi, "[connection string]")
+    .slice(0, 200);
+}
+
+async function main() {
   let args;
   try {
     args = parseArgs(process.argv.slice(2));
@@ -221,8 +278,22 @@ function main() {
     console.log(JSON.stringify(result, null, 2));
     process.exit(result.ok ? 0 : 1);
   }
-  const port = args.port || 8080;
-  const env = buildLocalEnv(process.env, { port: port, db: args.db });
+  let env;
+  try {
+    env = buildLocalEnv(process.env, { port: args.port, db: args.db });
+  } catch (err) {
+    console.error("[irx] local: " + String((err && err.message) || err));
+    process.exit(1);
+  }
+  if (args.db) {
+    try {
+      await verifyDatabase(args.db);
+    } catch (err) {
+      console.error("[irx] local: the PostgreSQL database could not be reached: " + safeError(err));
+      console.error("[irx] local: create the database and check the --db string; nothing was started and no memory fallback was used");
+      process.exit(1);
+    }
+  }
   Object.keys(process.env).forEach(function (key) {
     if (!Object.prototype.hasOwnProperty.call(env, key)) delete process.env[key];
   });
@@ -243,6 +314,12 @@ function main() {
   require(path.join(__dirname, "..", "server", "index.js"));
 }
 
-module.exports = { buildLocalEnv: buildLocalEnv, selfCheck: selfCheck, parseArgs: parseArgs };
+module.exports = { buildLocalEnv: buildLocalEnv, selfCheck: selfCheck, parseArgs: parseArgs,
+  dbIdentity: dbIdentity };
 
-if (require.main === module) main();
+if (require.main === module) {
+  main().catch(function (err) {
+    console.error("[irx] local: " + safeError(err));
+    process.exit(1);
+  });
+}

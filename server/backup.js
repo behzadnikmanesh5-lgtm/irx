@@ -13,6 +13,7 @@ const { Pool } = require("pg");
 const db = require("./db.js");
 const store = require("./store.js");
 const vault = require("./mfaVault.js");
+const localdemo = require("./localdemo.js");
 
 const SCHEMA_VERSION = 1;
 const TABLES = ["units", "buyers", "suppliers", "messages", "rfqs", "deals", "tasks",
@@ -107,12 +108,16 @@ function signKey() {
 }
 
 function signing() {
-  return signKey().length >= MIN_KEY;
+  const key = signKey();
+  if (key.length < MIN_KEY) return false;
+  if (process.env.IRX_ENV === "production" && localdemo.isDemoSecret(key)) return false;
+  return true;
 }
 
 function signatureOf(text) {
   const key = signKey();
   if (!key) return "";
+  if (process.env.IRX_ENV === "production" && localdemo.isDemoSecret(key)) return "";
   return crypto.createHmac("sha256", key).update(String(text)).digest("hex");
 }
 
