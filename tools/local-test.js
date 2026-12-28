@@ -571,7 +571,7 @@ async function backupRestoreCheck(sourceUrl, maintenance, restoreDb) {
        transaction_timeout). The SQL is filtered to the server's own statements
        and executed through the same driver the app uses; the data check below
        still proves the backup restored. */
-    const restoredScript = await runCommand("pg_restore", ["--no-owner", file]);
+    const restoredScript = await runCommand("pg_restore", ["--no-owner", "--inserts", file]);
     const sql = String(restoredScript.out || "").split("\n").filter(function (line) {
       return !/^SET transaction_timeout\b/.test(line) &&
         !/^\\restrict\b/.test(line) && !/^\\unrestrict\b/.test(line);
