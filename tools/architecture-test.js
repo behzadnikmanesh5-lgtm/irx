@@ -413,14 +413,14 @@ async function moduleSuite() {
   const duplicateBeforeClose = await outreach.prepare({
     partyId: "SUP-A", purpose: "sales outreach", template: "initial", channel: "email"
   }, owner, prepContext);
-  const closed = await outreach.close({ id: salesOutreach.outreach.id,
+  const outreachClosed = await outreach.close({ id: salesOutreach.outreach.id,
     reason: "the thread was answered" }, owner);
   const openedAfterClose = await outreach.prepare({
     partyId: "SUP-A", purpose: "sales outreach", template: "initial", channel: "email"
   }, owner, prepContext);
   ok("an open thread blocks a duplicate across channels, and a closed one allows a new coordinated contact",
-    duplicateBeforeClose.status === 409 && closed.ok === true &&
-    closed.outreach.state === "closed" && openedAfterClose.ok === true);
+    duplicateBeforeClose.status === 409 && outreachClosed.ok === true &&
+    outreachClosed.outreach.state === "closed" && openedAfterClose.ok === true);
 
   /* ---- 4. Logistics referrals and commission receipts ---- */
   referrals.forget();
