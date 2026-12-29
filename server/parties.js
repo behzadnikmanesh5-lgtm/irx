@@ -154,6 +154,23 @@ function deniedOwn(why) {
   return { ok: false, status: 403, permission: "records:own", error: why };
 }
 
+function redactedCheck() {
+  return { ok: true, storage: mode(), detailed: false, redacted: true,
+    note: "the duplicate check details are available to roles that may read the whole registry" };
+}
+
+function redactedReview(record) {
+  if (!record) return null;
+  return { id: text(record.id, 80), kind: text(record.kind, 20),
+    status: text(record.status, 20), at: Number(record.at) || 0,
+    decidedAt: Number(record.decidedAt) || 0 };
+}
+
+function redactedDuplicate() {
+  return { ok: false, duplicate: true, status: 409, redacted: true,
+    error: "this company was not registered as new; an authorized role can review the registry match" };
+}
+
 /* The case or deal ids of the rows this account owns, from the document rows
    the store hands in: a request or a deal is the account's own by `ownerId`,
    the one rule server/scope.js reads for those two lists. */
@@ -300,6 +317,7 @@ async function create(input, who) {
   await load(true);
   const body = input && typeof input === "object" ? input : {};
   const actor = who || {};
+  const detailed = everything(actor);
   const kind = text(body.kind, 20);
   if (KINDS.indexOf(kind) === -1) {
     return { ok: false, error: "a party is a buyer, a supplier, a provider or a forwarder" };
@@ -352,10 +370,15 @@ async function create(input, who) {
     lead = await acquisition.load(fromLead);
     if (!lead) return { ok: false, status: 404, error: "unknown lead: " + fromLead };
     if (registry.normalName(lead.company) !== registry.normalName(company)) {
+      if (!detailed) return { ok: false, status: 404, error: "unknown lead" };
       return { ok: false, error: "the lead " + fromLead + " names another company (" +
         lead.company + ")" };
     }
     if (lead.status === "promoted") {
+      if (!detailed) {
+        return { ok: false, duplicate: true, status: 409, redacted: true,
+          error: "this lead was already promoted" };
+      }
       return { ok: false, duplicate: true,
         error: "this lead was already promoted (" + lead.partyId + ")" };
     }
@@ -377,6 +400,7 @@ async function create(input, who) {
     const found = registry.classify(candidate, { parties: Array.from(parties.values()),
       leads: leads });
     if (found.state === "definite") {
+      if (!detailed) return redactedDuplicate();
       const first = found.matched[0] || {};
       return { ok: false, duplicate: true, state: "definite", reasons: found.reasons,
         matched: found.matched,
@@ -390,10 +414,20 @@ async function create(input, who) {
           return { ok: false, storage: true, status: 500,
             error: opened.error || "the probable review could not be read" };
         }
+        if (!detailed) {
+          return { ok: false, probable: true, inFlight: true, status: 202, redacted: true,
+            review: null,
+            error: "this company is waiting for the registry review; an authorized role can review the match" };
+        }
         return { ok: false, probable: true, inFlight: true, state: "probable", status: 202,
           reasons: found.reasons, matched: found.matched, review: null,
           audit: opened.audit || [], error: opened.error ||
             "another probable review of this company is being opened: no second review is made" };
+      }
+      if (!detailed) {
+        return { ok: false, probable: true, state: "review", status: 202, redacted: true,
+          review: redactedReview(opened.review),
+          error: "this company is waiting for the registry review; no attribution or commission is made until then" };
       }
       return { ok: false, probable: true, state: "probable", status: 202,
         reasons: found.reasons, matched: found.matched, review: opened.review,
@@ -446,14 +480,19 @@ async function create(input, who) {
       const again = registry.classify(candidate, { parties: Array.from(parties.values()),
         leads: await acquisition.every(true) });
       if (again.state === "definite") {
-        const first = again.matched[0] || {};
         await releaseHolds();
+        if (!detailed) return redactedDuplicate();
+        const first = again.matched[0] || {};
         return { ok: false, duplicate: true, state: "definite", reasons: again.reasons,
           matched: again.matched,
           error: "this " + kind + " company is already in the central registry (" +
             (first.id || "a record") + "): " + (again.reasons[0] || "") };
       }
       await releaseHolds();
+      if (!detailed) {
+        return { ok: false, duplicate: true, inFlight: true, status: 409, redacted: true,
+          error: "this company could not be registered now; an authorized role can review it" };
+      }
       return { ok: false, duplicate: true, inFlight: true, state: "probable",
         error: "another registration of this company is in progress: no second record is made" };
     }
@@ -642,13 +681,15 @@ async function link(input, who) {
 async function check(input, who) {
   await load(true);
   const body = input && typeof input === "object" ? input : {};
+  const actor = who || body.who || {};
+  if (!everything(actor)) return redactedCheck();
   const found = registry.classify({ company: body.company || body.officialName,
     officialName: body.officialName, aliases: body.aliases, country: body.country,
     city: body.city, website: body.website || body.domain, registryIds: body.registryIds,
     sector: body.sector || body.area, category: body.category, products: body.products,
     services: body.services, contact: body.contact, relatedTo: body.relatedTo },
   { parties: Array.from(parties.values()), leads: await acquisition.every(true) });
-  return Object.assign({ ok: true, storage: mode() }, found);
+  return Object.assign({ ok: true, storage: mode(), detailed: true }, found);
 }
 
 function forget() {

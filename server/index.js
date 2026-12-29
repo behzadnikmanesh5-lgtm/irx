@@ -3618,7 +3618,12 @@ async function handler(req, res) {
       }
       return;
     }
-    if (refuses(req, res, "records:write")) return;
+    if (!rbac.allows(roleOf(req), "records:write") &&
+        !rbac.allows(roleOf(req), "records:own")) {
+      sendJSON(res, 403, { ok: false, permission: "records:own",
+        error: "this role may not register a product offering" });
+      return;
+    }
     if (!authorized(req)) {
       sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
       return;

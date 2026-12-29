@@ -157,9 +157,27 @@ function candidateSupply(record, context) {
     if (right.score !== left.score) return right.score - left.score;
     return String(left.company).localeCompare(String(right.company));
   });
+  const matchedIds = productRows.map(function (one) { return one.productId; });
+  const productNameById = {};
+  productsIn.forEach(function (one) {
+    if (one && one.id) productNameById[one.id] = one.name || "";
+  });
+  const offeringRows = (Array.isArray(context && context.offerings) ? context.offerings : [])
+    .filter(function (one) {
+      return one && matchedIds.indexOf(one.productId) !== -1;
+    }).slice(0, 25).map(function (one) {
+      return { offeringId: one.id, productId: one.productId,
+        productName: text(productNameById[one.productId] || "", 160),
+        partyId: one.partyId || "", supplierName: one.supplierName || "",
+        state: one.state || "registered", confirmed: one.confirmed === true,
+        confirmedAt: Number(one.confirmedAt) || 0, moq: one.moq || "",
+        unit: one.unit || "", levels: (one.levels || []).slice(),
+        certificates: (one.certificates || []).slice() };
+    });
   return {
     products: productRows.slice(0, 10),
     suppliers: supplierRows.slice(0, 25),
+    offerings: offeringRows,
     note: "internal candidates only: no contact is included and nothing is introduced by this reading"
   };
 }

@@ -106,6 +106,13 @@ async function moduleSuite() {
     }).length === 1,
     JSON.stringify(offerB.product && offerB.product.offerings).slice(0, 240));
 
+  const offeringIndex = products.offeringIndex();
+  ok("the internal supply index exposes offerings for demand matching without private contact",
+    offeringIndex.filter(function (one) { return one.productId === productId; }).length === 2 &&
+    JSON.stringify(offeringIndex).indexOf("alpha@example.com") === -1 &&
+    JSON.stringify(offeringIndex).indexOf("beta@example.com") === -1,
+    JSON.stringify(offeringIndex).slice(0, 200));
+
   const scopedView = await products.list(supplierA, {});
   ok("a scoped supplier reads only its own offering under the shared product, not the competitor's identity",
     scopedView.ok === true && scopedView.products.length === 1 &&
@@ -676,6 +683,127 @@ async function httpSuite() {
       ownerList.text.indexOf("Outsider Own Lead Co") >= 0 &&
       ownerList.text.indexOf("lead.contact@example.com") >= 0);
 
+    /* ---- the duplicate check is not a registry probe for a scoped account ---- */
+    const ownerCheckExisting = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "check", company: "Secret Supplier Co",
+        country: "IR" }) });
+    const ownerCheckNew = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "check", company: "No Such Registry Co",
+        country: "ZZ" }) });
+    ok("an authorized role receives the full duplicate check with the matched record",
+      ownerCheckExisting.status === 200 &&
+      ownerCheckExisting.body.detailed === true &&
+      ownerCheckExisting.body.state === "definite" &&
+      ownerCheckExisting.body.matched.some(function (one) {
+        return one.id === supplierId && one.company === "Secret Supplier Co";
+      }) &&
+      ownerCheckNew.status === 200 && ownerCheckNew.body.detailed === true &&
+      ownerCheckNew.body.state === "new" && ownerCheckNew.body.matched.length === 0,
+      JSON.stringify([ownerCheckExisting.body, ownerCheckNew.body]).slice(0, 240));
+    const outsiderCheckExisting = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "check", company: "Secret Supplier Co",
+        country: "IR" }) });
+    const outsiderCheckNew = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "check", company: "No Such Registry Co",
+        country: "ZZ" }) });
+    ok("a scoped account gets the same redacted check answer whether the company exists or not",
+      outsiderCheckExisting.status === 200 && outsiderCheckNew.status === 200 &&
+      outsiderCheckExisting.body.detailed === false &&
+      outsiderCheckExisting.body.redacted === true &&
+      JSON.stringify(outsiderCheckExisting.body) === JSON.stringify(outsiderCheckNew.body) &&
+      outsiderCheckExisting.body.state === undefined &&
+      outsiderCheckExisting.body.matched === undefined &&
+      outsiderCheckExisting.body.reasons === undefined &&
+      outsiderCheckExisting.text.indexOf("Secret Supplier Co") === -1 &&
+      outsiderCheckExisting.text.indexOf(supplierId) === -1 &&
+      outsiderCheckExisting.text.indexOf("supplier.secret@example.com") === -1,
+      JSON.stringify([outsiderCheckExisting.body, outsiderCheckNew.body]).slice(0, 240));
+    const outsiderPartyCheck = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "check", company: "Secret Supplier Co",
+        country: "IR" }) });
+    const ownerPartyCheck = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "check", company: "Secret Supplier Co",
+        country: "IR" }) });
+    ok("the party check follows the same rule: full details for owner, redacted for sales",
+      outsiderPartyCheck.status === 200 &&
+      outsiderPartyCheck.body.detailed === false &&
+      outsiderPartyCheck.body.redacted === true &&
+      outsiderPartyCheck.body.state === undefined &&
+      outsiderPartyCheck.body.matched === undefined &&
+      outsiderPartyCheck.text.indexOf("Secret Supplier Co") === -1 &&
+      outsiderPartyCheck.text.indexOf(supplierId) === -1 &&
+      ownerPartyCheck.status === 200 && ownerPartyCheck.body.detailed === true &&
+      ownerPartyCheck.body.state === "definite" &&
+      ownerPartyCheck.body.matched.some(function (one) { return one.id === supplierId; }),
+      JSON.stringify([outsiderPartyCheck.body, ownerPartyCheck.body]).slice(0, 260));
+    const outsiderDupDiscover = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Secret Supplier Co", country: "IR", source: "public directory",
+        evidence: "the public directory entry" }) });
+    ok("a scoped duplicate discovery refusal keeps no matched id, company, reason or state",
+      outsiderDupDiscover.status === 409 &&
+      outsiderDupDiscover.body.duplicate === true &&
+      outsiderDupDiscover.body.redacted === true &&
+      outsiderDupDiscover.body.state === undefined &&
+      outsiderDupDiscover.body.matched === undefined &&
+      outsiderDupDiscover.body.reasons === undefined &&
+      outsiderDupDiscover.text.indexOf("Secret Supplier Co") === -1 &&
+      outsiderDupDiscover.text.indexOf(supplierId) === -1 &&
+      outsiderDupDiscover.text.indexOf("supplier.secret@example.com") === -1,
+      outsiderDupDiscover.text.slice(0, 240));
+    const outsiderProbableDiscover = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Secret Supplier Co", country: "TR", source: "public directory",
+        evidence: "the public directory entry" }) });
+    ok("a scoped probable discovery returns a review reference and no match details",
+      outsiderProbableDiscover.status === 202 &&
+      outsiderProbableDiscover.body.probable === true &&
+      outsiderProbableDiscover.body.redacted === true &&
+      outsiderProbableDiscover.body.review &&
+      String(outsiderProbableDiscover.body.review.id || "").indexOf("REVIEW-") === 0 &&
+      outsiderProbableDiscover.body.review.status === "pending" &&
+      outsiderProbableDiscover.body.review.company === undefined &&
+      outsiderProbableDiscover.body.review.matched === undefined &&
+      outsiderProbableDiscover.body.review.reasons === undefined &&
+      outsiderProbableDiscover.text.indexOf("Secret Supplier Co") === -1 &&
+      outsiderProbableDiscover.text.indexOf(supplierId) === -1,
+      outsiderProbableDiscover.text.slice(0, 260));
+    const outsiderDupParty = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Secret Supplier Co", country: "IR" }) });
+    ok("a scoped duplicate company refusal keeps no matched id, company, reason or state",
+      outsiderDupParty.status === 409 && outsiderDupParty.body.duplicate === true &&
+      outsiderDupParty.body.redacted === true &&
+      outsiderDupParty.body.state === undefined &&
+      outsiderDupParty.body.matched === undefined &&
+      outsiderDupParty.body.reasons === undefined &&
+      outsiderDupParty.text.indexOf(supplierId) === -1 &&
+      outsiderDupParty.text.indexOf("supplier.secret@example.com") === -1,
+      outsiderDupParty.text.slice(0, 240));
+    const outsiderProbableParty = await ask(port, "/api/parties", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "create", kind: "supplier",
+        company: "Secret Supplier Co", country: "TR" }) });
+    ok("a scoped probable company registration returns no match details",
+      outsiderProbableParty.status === 202 && outsiderProbableParty.body.probable === true &&
+      outsiderProbableParty.body.redacted === true &&
+      outsiderProbableParty.body.review &&
+      outsiderProbableParty.body.review.status === "pending" &&
+      outsiderProbableParty.body.review.matched === undefined &&
+      outsiderProbableParty.body.review.reasons === undefined &&
+      outsiderProbableParty.text.indexOf("Secret Supplier Co") === -1 &&
+      outsiderProbableParty.text.indexOf(supplierId) === -1,
+      outsiderProbableParty.text.slice(0, 240));
+
     /* ---- no automatic contact release on an invitation or communication ---- */
     const outreachBefore = await ask(port, "/api/outreach", { method: "POST",
       headers: headers(owner),
@@ -825,6 +953,260 @@ async function httpSuite() {
       opportunityByOwner.text.indexOf("supplier.secret@example.com") === -1,
       JSON.stringify([referralsBySales.status, opportunityBySales.status,
         opportunityByOwner.status]).slice(0, 220));
+    /* ---- the approved nine-step product → demand → supplier → opportunity flow ---- */
+    const flowProductName = "Flow Step Saffron 9";
+    const flowDay = "2026-12-28";
+    const flowDiscover = await ask(port, "/api/products", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "discover", product: flowProductName, category: "food",
+        unit: "kg", source: "public trade directory",
+        sourceUrl: "https://directory.example/flow-step-saffron",
+        evidence: "the public directory lists the flow product" }) });
+    const flowProductId = String(flowDiscover.body && flowDiscover.body.product &&
+      flowDiscover.body.product.id || "");
+    ok("flow 1/9: a product discovery creates the initial canonical product record",
+      flowDiscover.status === 200 && flowProductId.indexOf("PRD-") === 0 &&
+      flowDiscover.body.product.origin.kind === "ai_discovered",
+      flowDiscover.text.slice(0, 200));
+
+    const flowDemand = await ask(port, "/api/demand-intel", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "add", title: "Flow public demand",
+        product: flowProductName, category: "food", country: "DE", qty: "25", unit: "kg",
+        path: "import", source: "public procurement portal",
+        sourceUrl: "https://tender.example/flow-step", evidence: "published demand notice",
+        sourceQuality: 5, publishedAt: flowDay }) });
+    const flowLead = await ask(port, "/api/acquisition", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "discover", kind: "supplier",
+        company: "Flow Supplier Co", country: "IR", product: flowProductName,
+        source: "public trade directory", evidence: "the supplier directory entry",
+        contactPublic: { email: "flow.supplier@example.com", name: "Flow Supplier Person" } }) });
+    const flowLeadId = String(flowLead.body && flowLead.body.lead && flowLead.body.lead.id || "");
+    ok("flow 2/9: the related public demand and supplier lead are recorded",
+      flowDemand.status === 200 && flowLead.status === 200 &&
+      flowLeadId.indexOf("LEAD-") === 0 &&
+      flowLead.body.productRegistry && flowLead.body.productRegistry[0] &&
+      flowLead.body.productRegistry[0].matched === true &&
+      flowLead.body.productRegistry[0].productId === flowProductId,
+      JSON.stringify([flowDemand.status, flowLead.status, flowLead.body &&
+        flowLead.body.productRegistry]).slice(0, 240));
+
+    const flowRankBefore = await ask(port, "/api/demand-intel?product=" +
+      encodeURIComponent(flowProductName) + "&country=DE&path=import",
+      { headers: { cookie: owner } });
+    const flowRowBefore = ((flowRankBefore.body && flowRankBefore.body.rows) || [])[0] || {};
+    ok("flow 3/9: the demand desk matches the demand to the canonical product and keeps the offering list ready",
+      flowRankBefore.status === 200 && flowRowBefore.id &&
+      (flowRowBefore.supply.products || []).some(function (one) {
+        return one.productId === flowProductId;
+      }) && Array.isArray(flowRowBefore.supply.offerings),
+      JSON.stringify(flowRowBefore.supply || {}).slice(0, 240));
+
+    const flowInvite = await ask(port, "/api/outreach", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "prepare", leadId: flowLeadId, purpose: "supplier cooperation",
+        template: "supplier_invitation", channel: "email", product: flowProductName,
+        registrationLink: "/irx-portal.html?invite=flow9" }) });
+    const flowInviteId = String(flowInvite.body && flowInvite.body.outreach &&
+      flowInvite.body.outreach.id || "");
+    ok("flow 4/9: a dedicated bilingual invitation with a registration link is prepared for the supplier",
+      flowInvite.status === 200 && flowInviteId.indexOf("OUTR-") === 0 &&
+      flowInvite.body.outreach.messages[0].en.indexOf("/irx-portal.html?invite=flow9") >= 0 &&
+      flowInvite.body.outreach.messages[0].fa.indexOf("/irx-portal.html?invite=flow9") >= 0 &&
+      flowInvite.body.outreach.messages[0].en.indexOf(flowProductName) >= 0 &&
+      flowInvite.body.outreach.partner.email === "flow.supplier@example.com",
+      JSON.stringify(flowInvite.body).slice(0, 260));
+
+    const flowPromote = await ask(port, "/api/acquisition", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "promote", id: flowLeadId }) });
+    const flowSupplierId = String(flowPromote.body && flowPromote.body.party &&
+      flowPromote.body.party.id || "");
+    const flowSupplierAccount = await invite(port, owner, "Flow Supplier Account",
+      "flow.supplier.account@example.com", "supplier", { partyId: flowSupplierId },
+      "198.51.100.41");
+    const flowSupplierRegister = await ask(port, "/api/products", { method: "POST",
+      headers: headers(flowSupplierAccount.cookie),
+      body: JSON.stringify({ action: "register", product: flowProductName,
+        moq: "2 t", unit: "kg", specs: [["grade", "A"]],
+        source: "supplier account registration" }) });
+    const flowOffering = flowSupplierRegister.body && flowSupplierRegister.body.offering;
+    ok("flow 5/6/9: the supplier registers through its linked account, claims the existing product and gets its own offering without a duplicate",
+      flowPromote.status === 200 && flowSupplierId.indexOf("SUP-") === 0 &&
+      Boolean(flowSupplierAccount.cookie) &&
+      flowSupplierRegister.status === 200 &&
+      flowSupplierRegister.body.product.id === flowProductId &&
+      flowOffering.partyId === flowSupplierId &&
+      flowOffering.confirmed === false && flowOffering.state === "registered" &&
+      flowSupplierRegister.body.product.history.every(function (one) {
+        return !one || one.action !== "product.offering";
+      }),
+      JSON.stringify([flowPromote.status, flowSupplierRegister.status, flowOffering]).slice(0, 260));
+    const flowProductsWhileRegistered = await ask(port, "/api/products?q=" +
+      encodeURIComponent(flowProductName), { headers: { cookie: owner } });
+    ok("flow 6/9: one canonical product remains while the supplier offering is separate",
+      flowProductsWhileRegistered.status === 200 &&
+      flowProductsWhileRegistered.body.total === 1 &&
+      flowProductsWhileRegistered.body.products[0].id === flowProductId &&
+      flowProductsWhileRegistered.body.products[0].offerings.some(function (one) {
+        return one.partyId === flowSupplierId && one.confirmed === false;
+      }),
+      JSON.stringify(flowProductsWhileRegistered.body).slice(0, 240));
+
+    const flowVerify = await ask(port, "/api/parties", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "product", id: flowSupplierId,
+        product: flowProductName, status: "verified" }) });
+    const flowProductsVerified = await ask(port, "/api/products?q=" +
+      encodeURIComponent(flowProductName), { headers: { cookie: owner } });
+    const flowProductVerified = ((flowProductsVerified.body && flowProductsVerified.body.products) || [])[0] || {};
+    const flowOfferingVerified = (flowProductVerified.offerings || []).filter(function (one) {
+      return one.partyId === flowSupplierId;
+    })[0] || {};
+    ok("flow 7/9: the owner verifies the product and confirms the supplier offering with its own date",
+      flowVerify.status === 200 && flowProductsVerified.status === 200 &&
+      flowProductVerified.id === flowProductId && flowProductVerified.status === "confirmed" &&
+      flowProductVerified.confirmedSuppliers === 1 &&
+      flowOfferingVerified.confirmed === true &&
+      flowOfferingVerified.state === "supplier_confirmed" &&
+      Number(flowOfferingVerified.confirmedAt) > 0,
+      JSON.stringify(flowProductVerified).slice(0, 260));
+    const flowRankAfter = await ask(port, "/api/demand-intel?product=" +
+      encodeURIComponent(flowProductName) + "&country=DE&path=import",
+      { headers: { cookie: owner } });
+    const flowRowAfter = ((flowRankAfter.body && flowRankAfter.body.rows) || [])[0] || {};
+    ok("flow 3b: after registration and confirmation the demand desk matches the confirmed offering and supplier",
+      flowRankAfter.status === 200 &&
+      (flowRowAfter.supply.offerings || []).some(function (one) {
+        return one.productId === flowProductId && one.partyId === flowSupplierId &&
+          one.confirmed === true && one.state === "supplier_confirmed";
+      }) &&
+      (flowRowAfter.supply.suppliers || []).some(function (one) {
+        return one.partyId === flowSupplierId;
+      }),
+      JSON.stringify(flowRowAfter.supply || {}).slice(0, 260));
+
+    const flowOutreachReg = await ask(port, "/api/outreach", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "registration", id: flowInviteId,
+        link: "/irx-portal.html?invite=flow9", registeredAt: flowDay,
+        status: "registered" }) });
+    const flowOutreachConfirmed = await ask(port, "/api/outreach", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "confirm", id: flowInviteId, confirmedAt: flowDay,
+        productOrService: flowProductName, offeringId: flowOfferingVerified.id }) });
+    ok("flow 7b: the invitation tracks the supplier registration and product confirmation",
+      flowOutreachReg.status === 200 && flowOutreachConfirmed.status === 200 &&
+      flowOutreachConfirmed.body.outreach.state === "confirmed" &&
+      flowOutreachConfirmed.body.registration.status === "confirmed" &&
+      flowOutreachConfirmed.body.registration.offeringId === flowOfferingVerified.id,
+      JSON.stringify(flowOutreachConfirmed.body).slice(0, 220));
+
+    const flowBuyer = await ask(port, "/api/parties", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "create", kind: "buyer", company: "Flow Buyer Co",
+        country: "DE", contact: { name: "Flow Buyer Person", email: "flow.buyer@example.com",
+          phone: "+49 30 555 9009" } }) });
+    const flowBuyerId = String(flowBuyer.body && flowBuyer.body.party &&
+      flowBuyer.body.party.id || "");
+    const flowCase = await ask(port, "/api/requests", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ product: flowProductName, qty: 20, unit: "kg",
+        path: "import", destCountry: "DE", partyId: flowBuyerId }) });
+    const flowCaseId = String(flowCase.body && flowCase.body.id || "");
+    const flowAddSupplier = await ask(port, "/api/requests", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "supplier-add", id: flowCaseId,
+        supplierId: flowSupplierId }) });
+    const flowAddOffer = await ask(port, "/api/requests", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "offer-add", id: flowCaseId,
+        supplierId: flowSupplierId, price: 4200, currency: "USD" }) });
+    const flowOpp = await ask(port, "/api/opportunity?caseId=" + encodeURIComponent(flowCaseId),
+      { headers: { cookie: owner } });
+    const flowSupplierRow = ((flowOpp.body && flowOpp.body.opportunity &&
+      flowOpp.body.opportunity.suppliers) || []).filter(function (one) {
+      return one.supplierId === flowSupplierId;
+    })[0] || {};
+    ok("flow 8/9: the case forms a central opportunity with the canonical product, supplier offer and no completed-transaction claim",
+      flowBuyer.status === 200 && flowCase.status === 200 && flowAddSupplier.status === 200 &&
+      flowAddOffer.status === 200 && flowOpp.status === 200 &&
+      flowOpp.body.opportunity.product.canonicalId === flowProductId &&
+      flowSupplierRow.offers.length === 1 &&
+      flowSupplierRow.offers[0].price === 4200 &&
+      flowOpp.body.opportunity.outcome === "negotiated" &&
+      flowOpp.body.opportunity.completedTransaction === false &&
+      flowOpp.text.indexOf("flow.buyer@example.com") === -1,
+      JSON.stringify([flowCase.status, flowAddSupplier.status, flowAddOffer.status,
+        flowOpp.body && flowOpp.body.opportunity]).slice(0, 280));
+
+    const flowBuyerAccount = await invite(port, owner, "Flow Buyer Account",
+      "flow.buyer.account@example.com", "sales", { partyId: flowBuyerId },
+      "198.51.100.42");
+    const flowSupplierReleasesBefore = await ask(port, "/api/disclosure?contact=1",
+      { headers: { cookie: flowSupplierAccount.cookie } });
+    const flowBuyerReleasesBefore = await ask(port, "/api/disclosure?contact=1",
+      { headers: { cookie: flowBuyerAccount.cookie } });
+    const flowReleasesOwnerBefore = await ask(port, "/api/disclosure?contact=1",
+      { headers: { cookie: owner } });
+    const flowDisclosuresBefore = await ask(port, "/api/disclosure?subjectKind=request&subjectId=" +
+      encodeURIComponent(flowCaseId), { headers: { cookie: owner } });
+    const flowSupplierCompanyBefore = await ask(port, "/api/company?id=" +
+      encodeURIComponent(flowBuyerId), { headers: { cookie: flowSupplierAccount.cookie } });
+    ok("flow 9 setup: match, registration, verification and invitation created no contact or disclosure by themselves",
+      flowBuyerAccount.signed && flowSupplierReleasesBefore.status === 200 &&
+      flowSupplierReleasesBefore.body.contactReleases.length === 0 &&
+      flowBuyerReleasesBefore.status === 200 &&
+      flowBuyerReleasesBefore.body.contactReleases.length === 0 &&
+      flowReleasesOwnerBefore.status === 200 &&
+      flowReleasesOwnerBefore.body.contactReleases.filter(function (one) {
+        return one.subjectId === flowBuyerId;
+      }).length === 0 &&
+      flowDisclosuresBefore.status === 200 &&
+      flowDisclosuresBefore.body.disclosures.length === 0 &&
+      flowSupplierCompanyBefore.status === 403 &&
+      flowSupplierCompanyBefore.text.indexOf("Flow Buyer Co") === -1 &&
+      flowSupplierCompanyBefore.text.indexOf("flow.buyer@example.com") === -1,
+      JSON.stringify([flowSupplierReleasesBefore.body, flowBuyerReleasesBefore.body,
+        flowDisclosuresBefore.body, flowSupplierCompanyBefore.status]).slice(0, 260));
+    const flowRelease = await ask(port, "/api/disclosure", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "contact-release", subjectId: flowBuyerId,
+        recipientId: flowSupplierId, fields: ["email"],
+        purpose: "owner authorization to introduce the buyer for the flow opportunity" }) });
+    const flowReleaseId = String(flowRelease.body && flowRelease.body.contactRelease &&
+      flowRelease.body.contactRelease.id || "");
+    const flowSupplierRead = await ask(port, "/api/disclosure?contactId=" +
+      encodeURIComponent(flowReleaseId), { headers: { cookie: flowSupplierAccount.cookie } });
+    const flowBuyerRead = await ask(port, "/api/disclosure?contactId=" +
+      encodeURIComponent(flowReleaseId), { headers: { cookie: flowBuyerAccount.cookie } });
+    const flowSupplierListAfter = await ask(port, "/api/disclosure?contact=1",
+      { headers: { cookie: flowSupplierAccount.cookie } });
+    ok("flow 9/9: only explicit owner authorization releases the named field to the named recipient",
+      flowRelease.status === 200 && flowReleaseId.indexOf("CNR-") === 0 &&
+      flowRelease.body.released.email === "flow.buyer@example.com" &&
+      flowRelease.body.released.phone === undefined &&
+      flowSupplierRead.status === 200 &&
+      flowSupplierRead.body.released.email === "flow.buyer@example.com" &&
+      flowSupplierRead.body.released.phone === undefined &&
+      flowBuyerRead.status === 403 &&
+      flowBuyerRead.text.indexOf("flow.buyer@example.com") === -1 &&
+      flowSupplierListAfter.body.contactReleases.length === 1 &&
+      flowSupplierListAfter.body.contactReleases[0].id === flowReleaseId,
+      JSON.stringify([flowRelease.status, flowRelease.body, flowSupplierRead.status,
+        flowBuyerRead.status]).slice(0, 280));
+    const flowDisclosureMark = await ask(port, "/api/disclosure", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "mark", subjectKind: "request", subjectId: flowCaseId,
+        fields: ["product", "qty"], recipient: "Flow Supplier",
+        purpose: "introduce the opportunity after the owner's authorization" }) });
+    const flowDisclosureId = String(flowDisclosureMark.body && flowDisclosureMark.body.disclosure &&
+      flowDisclosureMark.body.disclosure.id || "");
+    const flowDisclosureRead = await ask(port, "/api/disclosure?id=" +
+      encodeURIComponent(flowDisclosureId), { headers: { cookie: owner } });
+    const flowAudit = await ask(port, "/api/audit?limit=200", { headers: { cookie: owner } });
+    ok("flow 9 audit: the owner's request disclosure is allow-listed, recorded and on the audit trail with the contact release",
+      flowDisclosureMark.status === 200 && flowDisclosureId.indexOf("DSC-") === 0 &&
+      flowDisclosureRead.status === 200 &&
+      flowDisclosureRead.body.released.product === flowProductName &&
+      Number(flowDisclosureRead.body.released.qty) === 20 &&
+      flowDisclosureRead.body.released.buyerMessage === undefined &&
+      flowDisclosureRead.text.indexOf("flow.buyer@example.com") === -1 &&
+      flowAudit.status === 200 &&
+      (flowAudit.body.trail || []).some(function (one) { return one.action === "contact.release"; }) &&
+      (flowAudit.body.trail || []).some(function (one) { return one.action === "disclosure.mark"; }),
+      JSON.stringify([flowDisclosureMark.body, flowDisclosureRead.body,
+        (flowAudit.body.trail || []).slice(0, 3)]).slice(0, 280));
   } finally {
     await stopServer(server);
   }

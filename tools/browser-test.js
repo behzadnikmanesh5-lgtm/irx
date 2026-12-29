@@ -6839,6 +6839,125 @@ async function degradedTruthScenario(page, viewport, faultFile) {
   }
 }
 
+async function architectureScenario(buyerPage, ownerPage, viewport, data) {
+  const label = "architecture/" + viewport.name;
+  const browserFetch = function (page, path, method, body) {
+    const opts = JSON.stringify({ method: method || "GET", hasBody: body !== undefined });
+    return page.ev("(async function(){var o=" + opts + ";" +
+      "var f={method:o.method,headers:{'content-type':'application/json','x-irx-csrf':'1'}};" +
+      "if(o.hasBody)f.body=" + JSON.stringify(JSON.stringify(body || {})) + ";" +
+      "var r=await fetch(" + JSON.stringify(path) + ",f);var t=await r.text();var b=null;" +
+      "try{b=JSON.parse(t);}catch(e){}return {status:r.status,text:t,body:b};})()");
+  };
+  try {
+    buyerPage.errors.length = 0;
+    const opened = await buyerPage.goto("/irx-portal.html");
+    ok(label + ": the portal opens for the scoped access-control check",
+      opened && await buyerPage.waitFor("document.getElementById('in') !== null", 8000));
+    await signIn(buyerPage, data.buyerEmail, PASS);
+    const signedIn = await buyerPage.waitFor("document.querySelector('#pathPick') !== null", 10000);
+    ok(label + ": the scoped sales account signs in for the route checks", signedIn);
+    if (!signedIn) return;
+    const buyerCheckExisting = await browserFetch(buyerPage, "/api/acquisition", "POST",
+      { action: "check", company: data.companyName, country: "DE" });
+    const buyerCheckNew = await browserFetch(buyerPage, "/api/acquisition", "POST",
+      { action: "check", company: "No Such Browser Registry Co", country: "ZZ" });
+    ok(label + ": the scoped browser account receives the same redacted duplicate answer for existing and new names",
+      buyerCheckExisting.status === 200 && buyerCheckNew.status === 200 &&
+      buyerCheckExisting.body && buyerCheckNew.body &&
+      buyerCheckExisting.body.detailed === false && buyerCheckExisting.body.redacted === true &&
+      JSON.stringify(buyerCheckExisting.body) === JSON.stringify(buyerCheckNew.body) &&
+      buyerCheckExisting.body.state === undefined &&
+      buyerCheckExisting.body.matched === undefined &&
+      buyerCheckExisting.text.indexOf(data.companyName) === -1 &&
+      buyerCheckExisting.text.indexOf(data.companyId) === -1 &&
+      buyerCheckExisting.text.indexOf(data.contactEmail) === -1,
+      JSON.stringify([buyerCheckExisting, buyerCheckNew]).slice(0, 240));
+    const buyerCompany = await browserFetch(buyerPage, "/api/company?id=" +
+      encodeURIComponent(data.companyId));
+    ok(label + ": the scoped browser account cannot open the unrelated company 360 view",
+      buyerCompany.status === 403 &&
+      buyerCompany.text.indexOf(data.companyName) === -1 &&
+      buyerCompany.text.indexOf(data.contactEmail) === -1,
+      buyerCompany.text.slice(0, 180));
+    const buyerDemand = await browserFetch(buyerPage, "/api/demand-intel");
+    const buyerOpportunity = await browserFetch(buyerPage, "/api/opportunity?caseId=" +
+      encodeURIComponent(data.caseId));
+    const buyerReferrals = await browserFetch(buyerPage, "/api/referrals");
+    ok(label + ": the scoped browser account is refused the internal demand, opportunity and referral routes",
+      buyerDemand.status === 403 && buyerOpportunity.status === 403 &&
+      buyerReferrals.status === 403,
+      JSON.stringify([buyerDemand.status, buyerOpportunity.status, buyerReferrals.status]));
+    const buyerProducts = await browserFetch(buyerPage, "/api/products?q=" +
+      encodeURIComponent(data.productName));
+    ok(label + ": the scoped browser account's product list carries no other supplier's identity or contact",
+      buyerProducts.status === 200 &&
+      buyerProducts.text.indexOf(data.productSupplier) === -1 &&
+      buyerProducts.text.indexOf(data.productEmail) === -1,
+      buyerProducts.text.slice(0, 180));
+    const buyerPublic = await browserFetch(buyerPage, "/api/public/products?q=" +
+      encodeURIComponent(data.productName));
+    ok(label + ": the public product route answers in the browser without the supplier identity or contact",
+      buyerPublic.status === 200 && buyerPublic.text.indexOf(data.productName) >= 0 &&
+      buyerPublic.text.indexOf(data.productSupplier) === -1 &&
+      buyerPublic.text.indexOf(data.productEmail) === -1,
+      buyerPublic.text.slice(0, 180));
+    const buyerErrors = buyerPage.errors.filter(function (one) {
+      return !/status of 403/i.test(String(one || ""));
+    });
+    ok(label + ": the scoped browser checks have no unexpected console error",
+      buyerErrors.length === 0, buyerErrors.join(" | "));
+
+    ownerPage.errors.length = 0;
+    const ownerOpen = await ownerPage.goto("/irx-company.html?id=" +
+      encodeURIComponent(data.companyId));
+    ok(label + ": the company page opens for the owner route checks",
+      ownerOpen && await ownerPage.waitFor("document.getElementById('in') !== null", 8000));
+    await signIn(ownerPage, "owner@example.com", OWNER_PASS);
+    const ownerReady = await ownerPage.waitFor("document.getElementById('look') !== null", 10000);
+    ok(label + ": the owner signs in for the architecture routes", ownerReady);
+    if (!ownerReady) return;
+    const ownerCheck = await browserFetch(ownerPage, "/api/acquisition", "POST",
+      { action: "check", company: data.companyName, country: "DE" });
+    ok(label + ": the authorized owner browser check names the matched record",
+      ownerCheck.status === 200 && ownerCheck.body && ownerCheck.body.detailed === true &&
+      ownerCheck.body.state === "definite" &&
+      (ownerCheck.body.matched || []).some(function (one) {
+        return one.id === data.companyId && one.company === data.companyName;
+      }),
+      JSON.stringify(ownerCheck.body).slice(0, 240));
+    const ownerProducts = await browserFetch(ownerPage, "/api/products?q=" +
+      encodeURIComponent(data.productName));
+    const ownerDemand = await browserFetch(ownerPage, "/api/demand-intel?product=" +
+      encodeURIComponent(data.productName));
+    const ownerOutreach = await browserFetch(ownerPage, "/api/outreach?id=" +
+      encodeURIComponent(data.outreachId));
+    const ownerReferrals = await browserFetch(ownerPage, "/api/referrals?id=" +
+      encodeURIComponent(data.referralId));
+    const ownerOpportunity = await browserFetch(ownerPage, "/api/opportunity?caseId=" +
+      encodeURIComponent(data.caseId));
+    ok(label + ": the owner browser routes for products, demand, outreach, referrals and opportunity all answer",
+      ownerProducts.status === 200 &&
+      ownerProducts.body && ownerProducts.body.products.some(function (one) {
+        return one.name === data.productName;
+      }) &&
+      ownerDemand.status === 200 && ownerOutreach.status === 200 &&
+      ownerOutreach.body && ownerOutreach.body.outreach &&
+      ownerOutreach.body.outreach.id === data.outreachId &&
+      ownerReferrals.status === 200 && ownerReferrals.body && ownerReferrals.body.referral &&
+      ownerReferrals.body.referral.id === data.referralId &&
+      ownerOpportunity.status === 200 && ownerOpportunity.body &&
+      ownerOpportunity.body.opportunity &&
+      ownerOpportunity.body.opportunity.id === data.caseId,
+      JSON.stringify([ownerProducts.status, ownerDemand.status, ownerOutreach.status,
+        ownerReferrals.status, ownerOpportunity.status]).slice(0, 200));
+    await cleanErrors(ownerPage, label + " owner");
+  } catch (err) {
+    ok(label + ": the architecture browser scenario completes", false,
+      (err && err.message) || String(err));
+  }
+}
+
 async function main() {
   if (fs.existsSync(SHOTS)) fs.rmSync(SHOTS, { recursive: true, force: true });
   const bin = chromePath();
@@ -7016,6 +7135,66 @@ async function main() {
       contactRowNow.accounts[1].channel === "whatsapp",
       JSON.stringify(contactRowNow.accounts || []).slice(0, 160));
 
+    /* ---- the architecture routes the real browser checks: one product, one
+       public demand record, one provider referral and one prepared invitation ---- */
+    const archProductName = "Browser Architecture Saffron";
+    const archProductSupplier = "Browser Architecture Supplier";
+    const archProductEmail = "browser.arch.supplier@example.com";
+    const archProductDiscover = await ask("/api/products", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "discover", product: archProductName, category: "food",
+        unit: "kg", source: "public trade directory",
+        sourceUrl: "https://directory.example/browser-architecture",
+        evidence: "the directory lists the browser architecture product" }) });
+    const archProductRegister = await ask("/api/products", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "register", product: archProductName,
+        supplierName: archProductSupplier, email: archProductEmail, confirmed: true,
+        moq: "5 kg", unit: "kg" }) });
+    const archDemand = await ask("/api/demand-intel", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "add", title: "Browser architecture demand",
+        product: archProductName, category: "food", country: "DE", qty: "15",
+        unit: "kg", path: "import", source: "public procurement portal",
+        sourceUrl: "https://tender.example/browser-architecture",
+        evidence: "published demand notice", sourceQuality: 5,
+        publishedAt: "2026-12-28" }) });
+    const archProvider = await ask("/api/providers", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ name: "Browser Architecture Logistics", country: "IR",
+        kinds: ["forwarder"], licence: { number: "B-ARCH-1", validUntil: "2028-01-01" },
+        contact: { email: "browser.arch.provider@example.com" } }) });
+    const archProviderId = String(archProvider.body && archProvider.body.provider &&
+      archProvider.body.provider.id || "");
+    const archReferral = await ask("/api/referrals", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", providerId: archProviderId,
+        customerPartyId: companyId, basis: "fixed_fee", fixedMinor: 5000,
+        currency: "USD" }) });
+    const archReferralId = String(archReferral.body && archReferral.body.referral &&
+      archReferral.body.referral.id || "");
+    const archOutreach = await ask("/api/outreach", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "prepare", partyId: companyId,
+        purpose: "cooperation", template: "initial", channel: "email",
+        product: archProductName,
+        registrationLink: "/irx-portal.html?invite=browser-architecture" }) });
+    const archOutreachId = String(archOutreach.body && archOutreach.body.outreach &&
+      archOutreach.body.outreach.id || "");
+    const archData = { companyId: companyId, companyName: "Browser 360 Co",
+      contactEmail: "browser.360@example.com", caseId: companyData.caseId,
+      productName: archProductName, productSupplier: archProductSupplier,
+      productEmail: archProductEmail, buyerEmail: "browser.buyer@example.com",
+      outreachId: archOutreachId, referralId: archReferralId };
+    ok("the browser architecture fixture records are ready",
+      archProductDiscover.status === 200 && archProductRegister.status === 200 &&
+      archDemand.status === 200 && archProvider.status === 200 &&
+      archReferral.status === 200 && archOutreach.status === 200 &&
+      Boolean(archProviderId) && Boolean(archReferralId) && Boolean(archOutreachId),
+      JSON.stringify([archProductDiscover.status, archProductRegister.status,
+        archDemand.status, archProvider.status, archReferral.status,
+        archOutreach.status]).slice(0, 200));
+
     chrome = await launchChrome(bin);
     const ws = await openSocket(chrome.socket);
     cdp = new CDP(ws);
@@ -7077,6 +7256,14 @@ async function main() {
       try {
         await degradedTruthScenario(pageThirteen, viewport, COST_FAULT_FILE);
       } finally { await pageThirteen.dispose(); }
+      const pageFourteen = await openPage(cdp, viewport);
+      const pageFifteen = await openPage(cdp, viewport);
+      try {
+        await architectureScenario(pageFourteen, pageFifteen, viewport, archData);
+      } finally {
+        await pageFourteen.dispose();
+        await pageFifteen.dispose();
+      }
     }
     await cdp.send("Browser.close", {});
     cdp.close();

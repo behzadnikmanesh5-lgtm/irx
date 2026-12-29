@@ -401,6 +401,39 @@ function denied(permission) {
     error: "this role may not " + permission };
 }
 
+/* The duplicate check names records of the whole central registry. Only a role
+   that reads every row receives those details; any other signed-in account gets
+   the same redacted answer whether a record exists or not, so the check cannot
+   be used to probe the registry. */
+function canSeeRegistryDetail(actor) {
+  return Boolean(actor && (actor.role === "system" ||
+    rbac.allows(actor.role, "records:all")));
+}
+
+function redactedCheck() {
+  return { ok: true, storage: mode(), detailed: false, redacted: true,
+    note: "the duplicate check details are available to roles that may read the whole registry" };
+}
+
+function redactedReview(record) {
+  if (!record) return null;
+  return { id: text(record.id, 80), kind: text(record.kind, 20),
+    status: text(record.status, 20), at: Number(record.at) || 0,
+    decidedAt: Number(record.decidedAt) || 0 };
+}
+
+function redactedDuplicate() {
+  return { ok: false, duplicate: true, status: 409, redacted: true,
+    error: "this record was not registered as new; an authorized role can review the registry match" };
+}
+
+function leadVisible(record, actor) {
+  if (canSeeRegistryDetail(actor)) return true;
+  if (!record || !actor || !actor.id) return false;
+  return String(record.registrant || "") === String(actor.id) ||
+    String(record.by || "") === String(actor.id);
+}
+
 function decider(actor) {
   return Boolean(actor && DECIDERS.indexOf(text(actor.role, 20)) !== -1);
 }
@@ -572,8 +605,9 @@ async function check(input, who, known) {
   if (!rbac.allows(actor.role, "records:write") && !rbac.allows(actor.role, "party:read")) {
     return denied("records:write");
   }
+  if (!canSeeRegistryDetail(actor)) return redactedCheck();
   const found = await findDuplicate(body, known);
-  return Object.assign({ ok: true, storage: mode() }, found);
+  return Object.assign({ ok: true, storage: mode(), detailed: true }, found);
 }
 
 /* Submit a probable duplicate to the manager: the candidate waits here, not in
@@ -751,6 +785,7 @@ async function discover(input, who, known) {
   const body = input && typeof input === "object" ? input : {};
   const actor = who || {};
   if (!rbac.allows(actor.role, "records:write")) return denied("records:write");
+  const detailed = canSeeRegistryDetail(actor);
   const valid = categoriesMerged();
   const check0 = candidateOf(body, valid);
   if (KINDS.indexOf(check0.kind) === -1) return { ok: false, error: "a lead is a buyer or a supplier" };
@@ -857,6 +892,7 @@ async function discover(input, who, known) {
       products: strings(body.products || body.product, 120, 40),
       services: strings(body.services, 120, 40), relatedTo: strings(body.relatedTo, 120, 20) }, known);
     if (found.state === "definite") {
+      if (!detailed) return redactedDuplicate();
       const first = found.matched[0] || {};
       return { ok: false, duplicate: true, state: "definite", reasons: found.reasons,
         matched: found.matched,
@@ -864,7 +900,7 @@ async function discover(input, who, known) {
           (first.id || "a record") + "): " + (found.reasons[0] || "") };
     }
     if (found.state === "probable") {
-      const byName = text(body.by, 80) || text(actor.id, 80) || "owner";
+      const byName = text(actor.id, 80) || text(body.by, 80) || "owner";
       const opened = await submitReview("lead", {
         kind: check0.kind, company: check0.company,
         officialName: text(body.officialName || check0.company, 160),
@@ -884,10 +920,20 @@ async function discover(input, who, known) {
           return { ok: false, status: 500, storage: true,
             error: opened.error || "the probable review could not be read" };
         }
+        if (!detailed) {
+          return { ok: false, probable: true, inFlight: true, status: 202, redacted: true,
+            review: null,
+            error: "this record is waiting for the registry review; an authorized role can review the match" };
+        }
         return { ok: false, probable: true, inFlight: true, status: 202, state: "probable",
           reasons: found.reasons, matched: found.matched, review: null,
           audit: opened.audit || [], error: opened.error ||
             "another probable review of this company is being opened: no second review is made" };
+      }
+      if (!detailed) {
+        return { ok: false, probable: true, status: 202, redacted: true,
+          review: redactedReview(opened.review),
+          error: "this record is waiting for the registry review; no attribution is made until the manager decides" };
       }
       return { ok: false, probable: true, status: 202, state: "probable",
         reasons: found.reasons, matched: found.matched,
@@ -935,14 +981,19 @@ async function discover(input, who, known) {
       const again = await findDuplicate({ kind: check0.kind, company: check0.company,
         country: check0.country }, known);
       if (again.state === "definite") {
-        const first = again.matched[0] || {};
         await releaseHolds();
+        if (!detailed) return redactedDuplicate();
+        const first = again.matched[0] || {};
         return { ok: false, duplicate: true, state: "definite", reasons: again.reasons,
           matched: again.matched,
           error: "this " + check0.kind + " is already in the central registry (" +
             (first.id || "a record") + "): " + (again.reasons[0] || "") };
       }
       await releaseHolds();
+      if (!detailed) {
+        return { ok: false, duplicate: true, inFlight: true, status: 409, redacted: true,
+          error: "this record could not be registered now; an authorized role can review it" };
+      }
       return { ok: false, duplicate: true, inFlight: true, state: "probable",
         error: "another registration of this company is in progress: no second record is made" };
     }
@@ -1011,7 +1062,9 @@ async function move(input, who) {
     return denied("records:write");
   }
   const record = await load(body.id);
-  if (!record) return { ok: false, status: 404, error: "unknown lead" };
+  if (!record || !leadVisible(record, actor)) {
+    return { ok: false, status: 404, error: "unknown lead" };
+  }
   const status = text(body.status, 20);
   if (["reviewed", "rejected"].indexOf(status) === -1) {
     return { ok: false, error: "a lead is marked reviewed or rejected" };
@@ -2131,7 +2184,9 @@ async function list(input) {
   const mergedSources = sourcesMerged();
   return { ok: true, storage: mode(), leads: rows.slice(0, 300).map(function (one) {
     return view(one, who);
-  }), reviews: reviewRows.slice(0, 100).map(viewReview),
+  }), reviews: reviewRows.slice(0, 100).map(function (one) {
+    return full ? viewReview(one) : redactedReview(one);
+  }),
     categories: categoriesMerged(),
     scopes: scopeRows.length ? scopeRows.map(function (one) { return Object.assign({}, one); })
       : [OPEN_SCOPE],

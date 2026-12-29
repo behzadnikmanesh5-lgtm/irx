@@ -891,9 +891,7 @@ async function registerSupplier(payload) {
     return { ok: true, code: record.code, product: record.product, country: record.country,
       status: record.status,
       productRegistry: registry ? { ok: registry.ok === true,
-        matched: Boolean(registry.matched), probable: Boolean(registry.probable),
-        productId: registry.product ? registry.product.id : "",
-        reviewId: registry.review ? registry.review.id : "" } : null };
+        matched: Boolean(registry.matched), probable: Boolean(registry.probable) } : null };
   });
 }
 
@@ -2690,6 +2688,17 @@ function noteModuleAudit(result) {
   return result;
 }
 
+function redactedProductRegistry(entries, who) {
+  if (!Array.isArray(entries)) return entries || null;
+  const full = rbac.allows(who && who.role, "records:all");
+  return entries.map(function (one) {
+    if (!one || typeof one !== "object") return one;
+    if (full) return one;
+    return { product: one.product, ok: one.ok === true,
+      matched: Boolean(one.matched), probable: Boolean(one.probable) };
+  });
+}
+
 function intakeSupplierKey(record) {
   const raw = (record && record.private && (record.private.email || record.private.company)) ||
     (record && record.id) || "";
@@ -2799,7 +2808,13 @@ async function productAct(input) {
   const who = body.who || {};
   const action = String(body.action || body.act || "list").trim().toLowerCase();
   if (!action || action === "list") return products.list(who, body);
-  if (action === "discover") return noteModuleAudit(await products.discover(body, who));
+  if (action === "discover") {
+    if (!rbac.allows(who.role, "records:write")) {
+      return { ok: false, status: 403, permission: "records:write",
+        error: "this role may not add a product discovery" };
+    }
+    return noteModuleAudit(await products.discover(body, who));
+  }
   if (action === "review" || action === "decide") {
     return noteModuleAudit(await products.reviewDecide(body, who));
   }
@@ -2811,6 +2826,12 @@ async function productAct(input) {
           error: "a scoped account registers an offering for the company linked to it" };
       }
       shared.partyId = who.partyId;
+      /* A supplier account claims its own offering as registered; the owner or
+         the manager confirms it later through the product verification. */
+      if (!rbac.allows(who.role, "records:write")) {
+        shared.confirmed = false;
+        shared.state = "registered";
+      }
     }
     return noteModuleAudit(await products.register(shared, who, {
       parties: await parties.every()
@@ -2837,6 +2858,7 @@ async function demandIntelRead(input) {
   }
   const context = {
     products: await products.every(),
+    offerings: products.offeringIndex(),
     parties: await parties.every(),
     markets: await markets.every()
   };
@@ -2863,9 +2885,23 @@ async function outreachList(input) {
 async function outreachPrepare(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
+  const full = rbac.allows(who.role, "records:all");
+  let partyRows = await parties.every();
+  let leadRows = await acquisition.every(true);
+  if (!full) {
+    const source = doc || {};
+    partyRows = partyRows.filter(function (one) {
+      return parties.sees(one, who, source);
+    });
+    leadRows = leadRows.filter(function (one) {
+      if (!one || !who.id) return false;
+      return String(one.by || "") === String(who.id) ||
+        String(one.registrant || "") === String(who.id);
+    });
+  }
   const prepared = await outreach.prepare(body, who, {
-    parties: await parties.every(),
-    leads: await acquisition.every(true),
+    parties: partyRows,
+    leads: leadRows,
     availability: outreach.availability()
   });
   return noteModuleAudit(prepared);
@@ -3024,7 +3060,7 @@ async function acqDiscover(input) {
   const found = await acquisition.discover(body, who, await parties.every());
   if (!found || !found.ok || !found.lead) return found;
   const productRegistry = await syncLeadProducts(found.lead, who);
-  return Object.assign({}, found, { productRegistry: productRegistry });
+  return Object.assign({}, found, { productRegistry: redactedProductRegistry(productRegistry, who) });
 }
 
 async function acqMove(input) {
@@ -3113,11 +3149,15 @@ async function acqStale(input) {
    (server/parties.js) and an unknown id makes no activity. */
 async function acqActivity(input) {
   const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
   const party = await parties.find(body.partyId);
   if (!party) {
     return { ok: false, status: 404, error: "unknown company: " + String(body.partyId || "") };
   }
-  return acquisition.activity(body, body.who || {}, party);
+  if (!rbac.allows(who.role, "records:all") && !parties.sees(party, who, doc || {})) {
+    return { ok: false, status: 404, error: "unknown company: " + String(body.partyId || "") };
+  }
+  return acquisition.activity(body, who, party);
 }
 
 async function acqActivityReview(input) {
@@ -3142,6 +3182,11 @@ async function acqPromote(input) {
   }
   const lead = await acquisition.load(body.id);
   if (!lead) return { ok: false, status: 404, error: "unknown lead" };
+  if (!rbac.allows(who.role, "records:all")) {
+    const own = Boolean(who.id) && (String(lead.registrant || "") === String(who.id) ||
+      String(lead.by || "") === String(who.id));
+    if (!own) return { ok: false, status: 404, error: "unknown lead" };
+  }
   if (lead.status === "promoted") {
     return { ok: false, duplicate: true,
       error: "this lead was already promoted (" + lead.partyId + ")" };
@@ -3214,7 +3259,7 @@ async function acqPromote(input) {
     }
   }
   return { ok: true, lead: marked.lead, party: party, requestId: requestId,
-    productRegistry: productRegistry, storage: mode };
+    productRegistry: redactedProductRegistry(productRegistry, who), storage: mode };
 }
 
 /* ---- the logistics register and cargo beacon: one shipment of one deal, its
@@ -3788,12 +3833,12 @@ async function negotiationReview(input) {
    someone round IRX. Every rule is server/disclosure.js. ---- */
 async function disclosureMark(input) {
   const body = input && typeof input === "object" ? input : {};
-  return disclosure.mark(body, body.who || {});
+  return noteModuleAudit(await disclosure.mark(body, body.who || {}));
 }
 
 async function disclosureRelease(input) {
   const body = input && typeof input === "object" ? input : {};
-  return disclosure.release(body, body.who || {});
+  return noteModuleAudit(await disclosure.release(body, body.who || {}));
 }
 
 async function disclosureRead(input) {
@@ -4090,12 +4135,12 @@ async function partyProduct(input) {
   if (!made || !made.ok) return made;
   const registry = await syncPartyProduct(String(body.id || ""), String(body.product || ""),
     String(body.status || "pending"), body, who);
-  return Object.assign({}, made, { productRegistry: registry ? {
+  return Object.assign({}, made, { productRegistry: registry ? redactedProductRegistry([{
     ok: registry.ok === true, matched: Boolean(registry.matched),
     probable: Boolean(registry.probable),
     productId: registry.product ? registry.product.id : "",
     reviewId: registry.review ? registry.review.id : ""
-  } : null });
+  }], who)[0] : null });
 }
 
 async function partyLink(input) {

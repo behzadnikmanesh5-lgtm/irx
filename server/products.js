@@ -975,6 +975,21 @@ async function every(strict) {
   return Array.from(products.values());
 }
 
+/* A read-only index of supplier offerings for the internal demand desk and the
+   opportunity view. No private contact is in it. The caller loads the registry
+   first (every()); this function never writes and never calls a network. */
+function offeringIndex() {
+  return Array.from(offerings.values()).map(function (one) {
+    return { id: one.id, productId: one.productId, partyId: one.partyId || "",
+      supplierKey: one.supplierKey || "", supplierName: one.supplierName || "",
+      state: one.state || "registered", confirmed: one.confirmed === true,
+      confirmedAt: Number(one.confirmedAt) || 0, moq: one.moq || "", unit: one.unit || "",
+      levels: (one.levels || []).slice(), certificates: (one.certificates || []).slice(),
+      source: one.source || "", intakeId: one.intakeId || "",
+      created: Number(one.created) || 0, updated: Number(one.updated) || 0 };
+  });
+}
+
 function forget() {
   products.clear();
   offerings.clear();
@@ -990,5 +1005,6 @@ module.exports = {
   view: viewProduct, viewOffering: viewOffering, viewReview: viewReview,
   publicView: publicView, compare: compare, classifyMatch: classifyMatch,
   discover: discover, register: register, reviewDecide: reviewDecide,
-  list: list, publicRead: publicRead, supplyFor: supplyFor, forget: forget
+  list: list, publicRead: publicRead, supplyFor: supplyFor,
+  offeringIndex: offeringIndex, forget: forget
 };

@@ -230,16 +230,18 @@ function compose(body, partner) {
   const company = text(partner.company, 160) || "Partner";
   const purpose = text(b.purpose, 160) || "cooperation";
   const product = text(b.product, 140);
+  const link = text(b.registrationLink || b.link, 300);
+  const linkLine = link ? "\n\n" + link : "";
   const en = text(b.en || b.messageEn || b.message, 4000) ||
     ("Dear " + company + ",\n\nIRX is an independent trade facilitation house working from Iran. " +
       "We are reaching you about " + purpose + (product ? " for " + product : "") + ".\n" +
-      "If this is relevant, please reply here or register with IRX so we can prepare the details.\n\n" +
-      "Best regards,\nIRX — International Trade");
+      "If this is relevant, please reply here or register with IRX so we can prepare the details." +
+      linkLine + "\n\nBest regards,\nIRX — International Trade");
   const fa = text(b.fa || b.messageFa, 4000) ||
     ("با سلام،\n\n" + company + " گرامی، IRX یک مجموعهٔ مستقل تسهیل تجارت از ایران است. " +
       "دربارهٔ " + purpose + (product ? " برای " + product : "") + " با شما تماس می‌گیریم.\n" +
-      "در صورت تمایل، پاسخ دهید یا در IRX ثبت‌نام کنید تا جزئیات را آماده کنیم.\n\n" +
-      "با احترام،\nIRX — تجارت بین‌الملل");
+      "در صورت تمایل، پاسخ دهید یا در IRX ثبت‌نام کنید تا جزئیات را آماده کنیم." +
+      linkLine + "\n\nبا احترام،\nIRX — تجارت بین‌الملل");
   return { en: en, fa: fa, subject: text(b.subject, 180) || ("IRX — " + purpose) };
 }
 

@@ -201,7 +201,8 @@ async function main() {
         evidence: "the public directory lists PG Persistent Pistachio" }) });
     const pRegister = await ask(port, "/api/products", { method: "POST", headers: headers(owner),
       body: JSON.stringify({ action: "register", product: "PG Persistent Pistachio",
-        supplierName: "PG Arch Supplier Co", email: "pg.arch.supplier@example.com",
+        partyId: supplierId, supplierName: "PG Arch Supplier Co",
+        supplierKey: supplierId, email: "pg.arch.supplier@example.com",
         confirmed: true, moq: "3 t", unit: "t", specs: [["grade", "A"]] }) });
     const productId = String(pRegister.body && pRegister.body.product &&
       pRegister.body.product.id || "");
@@ -261,6 +262,22 @@ async function main() {
       receipt.body.referral.status === "received" &&
       receipt.body.referral.receivedMinor === 20000);
 
+    const pgCase = await ask(port, "/api/requests", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ product: "PG Persistent Pistachio", qty: 30, unit: "t",
+        path: "import", destCountry: "DE", partyId: buyerId }) });
+    const pgCaseId = String(pgCase.body && pgCase.body.id || "");
+    const pgCaseSupplier = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "supplier-add", id: pgCaseId,
+        supplierId: supplierId }) });
+    const pgCaseOffer = await ask(port, "/api/requests", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "offer-add", id: pgCaseId,
+        supplierId: supplierId, price: 5000, currency: "USD" }) });
+    ok("architecture-pg: the opportunity case, its supplier and offer are written",
+      pgCase.status === 200 && pgCaseId.indexOf("REQ-") === 0 &&
+      pgCaseSupplier.status === 200 && pgCaseOffer.status === 200);
+
     await stopServer(server);
     server = null;
     await wait(700);
@@ -285,6 +302,7 @@ async function main() {
       productRow.status === "confirmed" &&
       productRow.origin && productRow.origin.kind === "ai_discovered" &&
       productRow.offerings.length === 1 && productRow.offerings[0].confirmed === true &&
+      productRow.offerings[0].partyId === supplierId &&
       productRow.offerings[0].moq === "3 t" &&
       publicAfter.status === 200 && publicAfter.body.products.length === 1 &&
       publicAfter.body.products[0].suppliers === 1,
@@ -297,6 +315,33 @@ async function main() {
         return one.id === demandId && one.sourceQuality === 5 &&
           one.publishedAt === "2026-12-27";
       }));
+    const demandRanked = await ask(port, "/api/demand-intel?product=" +
+      encodeURIComponent("PG Persistent Pistachio") + "&country=DE&path=import",
+      { headers: { cookie: cookie } });
+    const demandSupply = ((demandRanked.body && demandRanked.body.rows) || [])[0] || {};
+    ok("architecture-pg: the demand desk reads the persisted supplier offering after restart",
+      demandRanked.status === 200 &&
+      (demandSupply.supply && demandSupply.supply.offerings || []).some(function (one) {
+        return one.productId === productId && one.partyId === supplierId &&
+          one.confirmed === true;
+      }),
+      JSON.stringify(demandSupply.supply || {}).slice(0, 240));
+    const opportunityAfter = await ask(port, "/api/opportunity?caseId=" +
+      encodeURIComponent(pgCaseId), { headers: { cookie: cookie } });
+    const opportunitySupplier = ((opportunityAfter.body && opportunityAfter.body.opportunity &&
+      opportunityAfter.body.opportunity.suppliers) || []).filter(function (one) {
+      return one.supplierId === supplierId;
+    })[0] || {};
+    ok("architecture-pg: the central opportunity reads back after restart with its supplier and offer and no transaction claim",
+      opportunityAfter.status === 200 &&
+      opportunityAfter.body.opportunity.product.canonicalId === productId &&
+      opportunitySupplier.offers.length === 1 &&
+      opportunitySupplier.offers[0].price === 5000 &&
+      opportunityAfter.body.opportunity.outcome === "negotiated" &&
+      opportunityAfter.body.opportunity.completedTransaction === false &&
+      opportunityAfter.text.indexOf("pg.arch.buyer@example.com") === -1 &&
+      opportunityAfter.text.indexOf("pg.arch.supplier@example.com") === -1,
+      JSON.stringify(opportunityAfter.body && opportunityAfter.body.opportunity).slice(0, 240));
     const outreachAfter = await ask(port, "/api/outreach?id=" + encodeURIComponent(outreachId),
       { headers: { cookie: cookie } });
     ok("architecture-pg: the outreach thread reads back after restart",
