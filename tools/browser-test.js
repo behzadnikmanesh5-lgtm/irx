@@ -6881,13 +6881,19 @@ async function architectureScenario(buyerPage, ownerPage, viewport, data) {
       buyerCompany.text.indexOf(data.contactEmail) === -1,
       buyerCompany.text.slice(0, 180));
     const buyerDemand = await browserFetch(buyerPage, "/api/demand-intel");
+    const buyerDemandList = await browserFetch(buyerPage, "/api/demand-intel", "POST",
+      { action: "list" });
+    const buyerStale = await browserFetch(buyerPage, "/api/acquisition", "POST",
+      { action: "stale", days: 1 });
     const buyerOpportunity = await browserFetch(buyerPage, "/api/opportunity?caseId=" +
       encodeURIComponent(data.caseId));
     const buyerReferrals = await browserFetch(buyerPage, "/api/referrals");
     ok(label + ": the scoped browser account is refused the internal demand, opportunity and referral routes",
-      buyerDemand.status === 403 && buyerOpportunity.status === 403 &&
+      buyerDemand.status === 403 && buyerDemandList.status === 403 &&
+      buyerStale.status === 403 && buyerOpportunity.status === 403 &&
       buyerReferrals.status === 403,
-      JSON.stringify([buyerDemand.status, buyerOpportunity.status, buyerReferrals.status]));
+      JSON.stringify([buyerDemand.status, buyerDemandList.status, buyerStale.status,
+        buyerOpportunity.status, buyerReferrals.status]));
     const buyerProducts = await browserFetch(buyerPage, "/api/products?q=" +
       encodeURIComponent(data.productName));
     ok(label + ": the scoped browser account's product list carries no other supplier's identity or contact",

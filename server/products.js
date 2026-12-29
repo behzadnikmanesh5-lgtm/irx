@@ -51,6 +51,7 @@ const PROBABLE_MATCH = 0.45;
 const STATES = ["ai_discovered", "registered", "supplier_confirmed"];
 const OFFERING_STATES = ["invited", "registered", "supplier_confirmed"];
 const DECIDERS = ["owner", "manager"];
+const CONTACT_ROLES = ["owner", "manager", "compliance"];
 
 let pool = null;
 const products = new Map();
@@ -78,6 +79,11 @@ function words(value) {
 
 function normal(value) {
   return words(value).join(" ");
+}
+
+function canSeeContact(who) {
+  return CONTACT_ROLES.indexOf(text(who && who.role, 20)) !== -1 ||
+    text(who && who.role, 20) === "system";
 }
 
 function idOf(prefix) {
@@ -186,19 +192,26 @@ async function saveReview(record, audit) {
 async function takeHold(key) {
   if (!key) return { ok: false, error: "the claim has no key" };
   if (!pool) {
-    if (holds.has(key)) return { ok: false, duplicate: true };
+    if (holds.has(key)) return { ok: false, duplicate: true, key: key };
     holds.add(key);
-    return { ok: true, store: null };
+    return { ok: true, key: key, store: null };
   }
   const taken = await db.claimMeta(pool, HOLD_PREFIX + key, mode());
-  if (!taken) return { ok: false, duplicate: true };
-  return { ok: true, store: pool };
+  if (!taken) return { ok: false, duplicate: true, key: key };
+  return { ok: true, key: key, store: pool };
 }
 
 async function dropHold(hold) {
   if (!hold || !hold.ok) return;
   if (!hold.store) { holds.delete(hold.key); return; }
   try { await db.deleteMeta(hold.store, hold.key); } catch (err) {}
+}
+
+async function releaseProductClaim(key) {
+  holds.delete("product:" + key);
+  if (pool) {
+    try { await db.deleteMeta(pool, CLAIM_PREFIX + key); } catch (err) {}
+  }
 }
 
 async function claimProduct(key) {
@@ -282,7 +295,12 @@ function classifyMatch(proposed, all) {
 
 function viewOffering(record, who) {
   if (!record) return null;
-  const full = rbac.allows(who && who.role, "records:all");
+  const contact = canSeeContact(who);
+  const history = (record.history || []).slice(0, 30).map(function (one) {
+    const copy = Object.assign({}, one);
+    if (!contact) delete copy.by;
+    return copy;
+  });
   return {
     id: record.id, productId: record.productId, supplierKey: record.supplierKey,
     partyId: record.partyId || "", supplierName: record.supplierName || "",
@@ -293,28 +311,41 @@ function viewOffering(record, who) {
     levels: (record.levels || []).slice(), certificates: (record.certificates || []).slice(),
     intakeId: record.intakeId || "",
     source: record.source || "",
-    privateContact: full && record.privateContact ? Object.assign({}, record.privateContact) : null,
+    privateContact: contact && record.privateContact ? Object.assign({}, record.privateContact) : null,
     created: Number(record.created) || 0, updated: Number(record.updated) || 0,
-    history: (record.history || []).slice(0, 30)
+    history: history
   };
 }
 
 function viewProduct(record, who) {
   if (!record) return null;
   const full = rbac.allows(who && who.role, "records:all");
+  const contact = canSeeContact(who);
   const myParty = text(who && who.partyId, 80);
   const list = offeredBy(record.id).filter(function (one) {
     return full || (myParty && String(one.partyId || "") === myParty);
   }).map(function (one) { return viewOffering(one, who); });
+  const origin = record.origin ? Object.assign({}, record.origin) : { kind: "supplier_confirmed" };
+  if (!contact) delete origin.by;
+  const sources = (record.sources || []).slice(0, 30).map(function (one) {
+    const copy = Object.assign({}, one);
+    if (!contact) delete copy.by;
+    return copy;
+  });
+  const history = (record.history || []).filter(function (one) {
+    return full || !one || one.action !== "product.offering";
+  }).slice(0, 30).map(function (one) {
+    const copy = Object.assign({}, one);
+    if (!contact) delete copy.by;
+    return copy;
+  });
   return {
     id: record.id, name: record.name,
     aliases: (record.aliases || []).slice(),
     category: record.category || "", unit: record.unit || "",
-    origin: record.origin ? Object.assign({}, record.origin) : { kind: "supplier_confirmed" },
-    sources: (record.sources || []).slice(0, 30),
-    history: (record.history || []).filter(function (one) {
-      return full || !one || one.action !== "product.offering";
-    }).slice(0, 30),
+    origin: origin,
+    sources: sources,
+    history: history,
     status: record.status || "discovered",
     offerings: list,
     confirmedSuppliers: list.filter(function (one) {
@@ -324,12 +355,14 @@ function viewProduct(record, who) {
   };
 }
 
-function viewReview(record) {
+function viewReview(record, who) {
   if (!record) return null;
+  const offering = record.offering ? Object.assign({}, record.offering) : null;
+  if (offering && !canSeeContact(who)) delete offering.privateContact;
   return {
     id: record.id, kind: record.kind || "product",
     proposed: record.proposed ? Object.assign({}, record.proposed) : null,
-    offering: record.offering ? Object.assign({}, record.offering) : null,
+    offering: offering,
     candidates: (record.candidates || []).map(function (one) {
       return { productId: one.productId, name: one.name, score: one.score, basis: one.basis,
         conflict: Boolean(one.conflict) };
@@ -339,7 +372,11 @@ function viewReview(record) {
     decidedAt: Number(record.decidedAt) || 0, reason: record.reason || "",
     productId: record.productId || "",
     by: record.by || "", at: Number(record.at) || 0,
-    history: (record.history || []).slice(0, 20)
+    history: (record.history || []).slice(0, 20).map(function (one) {
+      const copy = Object.assign({}, one);
+      if (!canSeeContact(who)) delete copy.by;
+      return copy;
+    })
   };
 }
 
@@ -350,9 +387,11 @@ function publicView(record) {
   }).length;
   const invited = list.filter(function (one) { return one.state === "invited"; }).length;
   const registered = list.filter(function (one) { return one.state === "registered"; }).length;
-  const origin = record.origin && record.origin.kind ? record.origin.kind : "supplier_confirmed";
+  const rawOrigin = record.origin && record.origin.kind ? record.origin.kind : "supplier_confirmed";
+  const origin = rawOrigin === "ai_discovered" ? "ai_discovered"
+    : (rawOrigin === "manual" ? "manual" : "registered");
   const status = confirmed ? "supplier_confirmed"
-    : (origin === "ai_discovered" ? "ai_discovered" : "registered");
+    : (rawOrigin === "ai_discovered" ? "ai_discovered" : "registered");
   return {
     id: record.id, name: record.name,
     aliases: (record.aliases || []).slice(),
@@ -370,14 +409,14 @@ function publicView(record) {
 function offeringState(input, confirmed) {
   const state = text(input && (input.state || input.offeringState), 30).toLowerCase();
   if (confirmed) return "supplier_confirmed";
-  if (OFFERING_STATES.indexOf(state) !== -1) return state;
+  if (state === "invited" || state === "registered") return state;
   return "registered";
 }
 
 function offeringFields(body, party, context) {
   const b = body && typeof body === "object" ? body : {};
   const partyRecord = party && typeof party === "object" ? party : null;
-  const name = text(b.supplierName || (partyRecord && partyRecord.company) ||
+  const name = text((partyRecord && partyRecord.company) || b.supplierName ||
     (b.private && b.private.company) || b.company, 160);
   const partyId = text(b.partyId || (partyRecord && partyRecord.id), 80);
   const email = text((b.contact && b.contact.email) || b.email ||
@@ -399,13 +438,6 @@ async function linkOffering(product, body, actor, context, auditOut) {
     return { ok: false, status: 400,
       error: "a supplier offering names its supplier: partyId, supplierName or supplierKey" };
   }
-  const confirmed = b.confirmed === true || b.confirmed === "true" ||
-    (b.confirmed === undefined && b.state !== "invited" && b.state !== "registered");
-  const state = offeringState(b, confirmed);
-  const key = product.id + "|" + fields.supplierKey;
-  const existing = Array.from(offerings.values()).filter(function (one) {
-    return one && one.productId === product.id && one.supplierKey === fields.supplierKey;
-  })[0] || null;
   const at = nowMs();
   const by = text(actor && actor.id, 80) || "owner";
   const specs = specsOf(b.specs);
@@ -413,6 +445,27 @@ async function linkOffering(product, body, actor, context, auditOut) {
   const certificates = strings(b.certificates, 80, 20);
   const moq = text(b.moq, 80);
   const unit = text(b.unit, 30);
+  const requestedConfirm = b.confirmed === true || b.confirmed === "true";
+  const existing = Array.from(offerings.values()).filter(function (one) {
+    return one && one.productId === product.id && one.supplierKey === fields.supplierKey;
+  })[0] || null;
+  let confirmed = requestedConfirm;
+  let downgraded = false;
+  if (existing && existing.confirmed === true && existing.state === "supplier_confirmed" &&
+      !requestedConfirm && b.preserveConfirmation === true) {
+    const changed = (specs.length && JSON.stringify(specs) !== JSON.stringify(existing.specs || [])) ||
+      Boolean(moq && moq !== (existing.moq || "")) ||
+      Boolean(unit && unit !== (existing.unit || "")) ||
+      (levels.length && JSON.stringify(levels) !== JSON.stringify(existing.levels || [])) ||
+      (certificates.length &&
+        JSON.stringify(certificates) !== JSON.stringify(existing.certificates || []));
+    if (changed) {
+      downgraded = true;
+    } else {
+      confirmed = true;
+    }
+  }
+  const state = offeringState(b, confirmed);
   let record = existing;
   if (record) {
     record.state = state;
@@ -429,8 +482,11 @@ async function linkOffering(product, body, actor, context, auditOut) {
     if (certificates.length) record.certificates = certificates;
     record.updated = at;
     record.history = Array.isArray(record.history) ? record.history : [];
-    record.history.unshift({ at: at, by: by, action: confirmed ? "supplier.confirmed" : "offering.updated",
-      state: state, note: b.note ? text(b.note, 200) : "offering saved" });
+    record.history.unshift({ at: at, by: by,
+      action: downgraded ? "offering.changed" : (confirmed ? "supplier.confirmed" : "offering.updated"),
+      state: state,
+      note: downgraded ? "changed after confirmation: the owner confirms it again"
+        : (b.note ? text(b.note, 200) : "offering saved") });
     record.history = record.history.slice(0, 50);
   } else {
     record = {
@@ -566,7 +622,7 @@ async function discover(input, who, context) {
       source: "product", after: { product: name, candidates: review.candidates },
       note: "probable product match" }]);
     return { ok: false, probable: true, status: 202, state: "probable",
-      proposed: proposed, candidates: review.candidates, review: viewReview(review),
+      proposed: proposed, candidates: review.candidates, review: viewReview(review, actor),
       storage: mode(),
       error: "this product may already be in the registry: the owner or the manager reviews it" };
   }
@@ -591,7 +647,7 @@ async function discover(input, who, context) {
     return { ok: true, product: viewProduct(record, actor), matched: false,
       review: null, storage: mode() };
   } catch (err) {
-    if (pool) { try { await db.deleteMeta(pool, CLAIM_PREFIX + canonical); } catch (e) {} }
+    await releaseProductClaim(canonical);
     throw err;
   }
 }
@@ -601,7 +657,7 @@ async function register(input, who, context) {
   const actor = who || {};
   const body = input && typeof input === "object" ? input : {};
   const ctx = context && typeof context === "object" ? context : {};
-  const name = text(body.product || body.name, 140);
+  let name = text(body.product || body.name, 140);
   const productIdGiven = text(body.productId, 80);
   let party = null;
   const partyId = text(body.partyId, 80);
@@ -621,8 +677,7 @@ async function register(input, who, context) {
     return { ok: false, status: 400,
       error: "a supplier offering names its supplier: partyId or supplierName" };
   }
-  const confirmed = body.confirmed === true || body.confirmed === "true" ||
-    (body.confirmed === undefined && body.state !== "invited" && body.state !== "registered");
+  const confirmed = body.confirmed === true || body.confirmed === "true";
   const proposed = { name: name, aliases: strings(body.aliases, 120, 20),
     category: text(body.category, 80), unit: text(body.unit, 30) };
   let product = null;
@@ -631,6 +686,17 @@ async function register(input, who, context) {
   if (productIdGiven) {
     product = products.get(productIdGiven) || null;
     if (!product) return { ok: false, status: 404, error: "unknown product: " + productIdGiven };
+    if (name) {
+      const claimed = compare({ name: name, aliases: proposed.aliases,
+        category: proposed.category }, product);
+      if (claimed.conflict || claimed.score < PROBABLE_MATCH) {
+        return { ok: false, status: 400,
+          error: "the named product does not match that product id: use matching or a review" };
+      }
+      confidence = claimed.score;
+    } else {
+      name = product.name;
+    }
   } else {
     const found = classifyMatch(proposed, await readAll(PREFIX, products));
     if (found.state === "definite") {
@@ -691,9 +757,11 @@ async function register(input, who, context) {
           role: text(actor.role, 40) || "owner", source: "product",
           after: { product: name, supplierName: supplierName,
             candidates: record.candidates }, note: "probable product match" }]);
+        const offered = Object.assign({}, record.offering);
+        if (!canSeeContact(actor)) delete offered.privateContact;
         return { ok: false, probable: true, status: 202, state: "probable",
-          proposed: proposed, offering: record.offering, candidates: record.candidates,
-          review: viewReview(record), storage: mode(),
+          proposed: proposed, offering: offered, candidates: record.candidates,
+          review: viewReview(record, actor), storage: mode(),
           error: "this product may already be in the registry: the owner or the manager reviews it" };
       }
     } else {
@@ -715,7 +783,7 @@ async function register(input, who, context) {
             evidence: text(body.evidence || "supplier registration", 400)
           }, "supplier_registered");
         } catch (err) {
-          if (pool) { try { await db.deleteMeta(pool, CLAIM_PREFIX + canonical); } catch (e) {} }
+          await releaseProductClaim(canonical);
           throw err;
         }
       }
@@ -747,7 +815,7 @@ async function register(input, who, context) {
   return { ok: true, product: viewProduct(product, actor),
     offering: viewOffering(linked.offering, actor), repeated: linked.repeated,
     confidence: confidence,
-    review: review ? viewReview(review) : null, storage: mode(), audit: audit };
+    review: review ? viewReview(review, actor) : null, storage: mode(), audit: audit };
 }
 
 async function reviewDecide(input, who) {
@@ -787,7 +855,6 @@ async function reviewDecide(input, who) {
     const canonical = normal(proposed.name || "");
     const claimed = await claimProduct(canonical);
     if (!claimed) {
-      if (pool) { try { await db.deleteMeta(pool, CLAIM_PREFIX + canonical); } catch (e) {} }
       await load();
       const again = classifyMatch(proposed, await readAll(PREFIX, products));
       if (again.state === "definite") product = again.product;
@@ -800,7 +867,7 @@ async function reviewDecide(input, who) {
           evidence: reason || "the manager separated this product"
         }, record.offering ? "supplier_registered" : "manual");
       } catch (err) {
-        if (pool) { try { await db.deleteMeta(pool, CLAIM_PREFIX + canonical); } catch (e) {} }
+        await releaseProductClaim(canonical);
         throw err;
       }
     }
@@ -842,8 +909,73 @@ async function reviewDecide(input, who) {
     role: text(actor.role, 40) || "owner", source: "product",
     after: { status: record.status, productId: product.id }, note: reason || decision
   }]);
-  return { ok: true, review: viewReview(record), product: viewProduct(product, actor),
+  return { ok: true, review: viewReview(record, actor), product: viewProduct(product, actor),
     storage: mode(), audit: audit, note: "the review was decided and the supplier was linked to one product" };
+}
+
+/* A product of a company that was rejected loses its supplier confirmation: the
+   offering stays on the supplier's file as registered, and the public count of
+   confirmed suppliers does not keep it. Nothing is deleted. */
+async function releaseOffering(input, who) {
+  await load();
+  const actor = who || {};
+  const body = input && typeof input === "object" ? input : {};
+  const partyId = text(body.partyId, 80);
+  const productName = text(body.product || body.name, 140);
+  if (!partyId || productName.length < 2) {
+    return { ok: false, status: 400, error: "a rejected product names its company and product" };
+  }
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  const note = text(body.note, 200) || "the product of the company was rejected";
+  const touched = new Map();
+  const matched = [];
+  for (const product of Array.from(products.values())) {
+    const got = compare({ name: productName }, product);
+    if (got.score < PROBABLE_MATCH) continue;
+    for (const offering of offeredBy(product.id)) {
+      if (String(offering.partyId || "") !== partyId) continue;
+      if (offering.confirmed !== true && offering.state !== "supplier_confirmed") continue;
+      offering.confirmed = false;
+      offering.state = "registered";
+      offering.confirmedAt = 0;
+      offering.updated = at;
+      offering.history = Array.isArray(offering.history) ? offering.history : [];
+      offering.history.unshift({ at: at, by: by, action: "offering.rejected",
+        state: "registered", note: note });
+      offering.history = offering.history.slice(0, 50);
+      await saveOffering(offering, [{
+        action: "product.offeringRejected", recordTable: "products", recordId: product.id,
+        requestId: "", actor: by, role: text(actor.role, 40) || "owner", source: "product",
+        after: { productId: product.id, offeringId: offering.id, partyId: partyId,
+          state: "registered", confirmed: false }, note: note
+      }]);
+      touched.set(product.id, product);
+      matched.push({ product: product, offering: offering });
+    }
+  }
+  for (const product of Array.from(touched.values())) {
+    const confirmedCount = offeredBy(product.id).filter(function (one) {
+      return one && one.confirmed === true && one.state === "supplier_confirmed";
+    }).length;
+    product.status = confirmedCount > 0 ? "confirmed"
+      : (product.origin && product.origin.kind === "ai_discovered" ? "discovered" : "registered");
+    product.history = Array.isArray(product.history) ? product.history : [];
+    product.history.unshift({ at: at, by: by, action: "product.review",
+      note: "a supplier offering was rejected: " + note });
+    product.history = product.history.slice(0, 50);
+    product.updated = at;
+    await saveProduct(product, [entry("product.review", product, {
+      actor: by, role: text(actor.role, 40) || "owner",
+      after: { rejected: true, confirmedSuppliers: confirmedCount }, note: note
+    })]);
+  }
+  if (!matched.length) {
+    return { ok: true, released: false, product: null, offering: null, storage: mode() };
+  }
+  const last = matched[matched.length - 1];
+  return { ok: true, released: true, product: viewProduct(last.product, actor),
+    offering: viewOffering(last.offering, actor), storage: mode() };
 }
 
 async function list(who, input) {
@@ -884,7 +1016,7 @@ async function list(who, input) {
   });
   const reviewRows = full ? Array.from(reviews.values()).sort(function (left, right) {
     return Number(right.at || 0) - Number(left.at || 0);
-  }).slice(0, REVIEWS_KEEP).map(viewReview) : [];
+  }).slice(0, REVIEWS_KEEP).map(function (one) { return viewReview(one, actor); }) : [];
   return { ok: true, storage: mode(), total: all.length,
     filters: { q: text(body.q || body.product, 120), category: category, state: state },
     products: all.slice(0, KEEP).map(function (one) { return viewProduct(one, actor); }),
@@ -1005,6 +1137,7 @@ module.exports = {
   view: viewProduct, viewOffering: viewOffering, viewReview: viewReview,
   publicView: publicView, compare: compare, classifyMatch: classifyMatch,
   discover: discover, register: register, reviewDecide: reviewDecide,
+  releaseOffering: releaseOffering,
   list: list, publicRead: publicRead, supplyFor: supplyFor,
   offeringIndex: offeringIndex, forget: forget
 };

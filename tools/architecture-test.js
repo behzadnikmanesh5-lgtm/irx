@@ -50,6 +50,7 @@ async function moduleSuite() {
   const outreach = require("../server/outreach.js");
   const referrals = require("../server/referrals.js");
   const opportunity = require("../server/opportunity.js");
+  const showcase = require("../server/showcase.js");
 
   const owner = { id: "USR-OWNER", role: "owner" };
   const manager = { id: "USR-MANAGER", role: "manager" };
@@ -172,6 +173,38 @@ async function moduleSuite() {
   }, supplierA);
   ok("only the owner or manager decides a product review", reviewBySupplier.status === 403);
 
+  const unconfirmed = await products.register({
+    product: "Unconfirmed Saffron", partyId: "SUP-A", supplierName: "Alpha Nuts Co",
+    moq: "1 kg", unit: "kg"
+  }, owner, { parties: [{ id: "SUP-A", company: "Alpha Nuts Co", kind: "supplier" }] });
+  ok("a supplier offering is registered unconfirmed unless confirmation is explicit",
+    unconfirmed.ok === true && unconfirmed.offering.confirmed === false &&
+    unconfirmed.offering.state === "registered" && unconfirmed.product.status === "registered");
+  const mismatch = await products.register({
+    product: "Saffron threads", productId: productId, partyId: "SUP-A",
+    supplierName: "Alpha Nuts Co"
+  }, owner, { parties: [{ id: "SUP-A", company: "Alpha Nuts Co", kind: "supplier" }] });
+  ok("an offering naming a product id with another product is refused instead of bypassing matching",
+    mismatch.ok === false && mismatch.status === 400);
+  const resubmitted = await products.register({
+    product: "Pistachio kernels", partyId: "SUP-A", supplierName: "Alpha Nuts Co",
+    confirmed: false, preserveConfirmation: true
+  }, supplierA, { parties: [{ id: "SUP-A", company: "Alpha Nuts Co", kind: "supplier" }] });
+  ok("a supplier resubmitting an unchanged confirmed offering does not lose its confirmation",
+    resubmitted.ok === true && resubmitted.offering.confirmed === true &&
+    resubmitted.offering.state === "supplier_confirmed");
+  const changedOffering = await products.register({
+    product: "Pistachio kernels", partyId: "SUP-A", supplierName: "Alpha Nuts Co",
+    confirmed: false, preserveConfirmation: true, specs: [["moisture", "4%"]]
+  }, supplierA, { parties: [{ id: "SUP-A", company: "Alpha Nuts Co", kind: "supplier" }] });
+  ok("a changed offering after confirmation goes back to registered for the owner to confirm again",
+    changedOffering.ok === true && changedOffering.offering.confirmed === false &&
+    changedOffering.offering.state === "registered");
+  const tradeView = await products.list({ id: "USR-TRADE", role: "trade" }, {});
+  ok("offering contact details stay with the owner, manager and compliance, not every whole-registry role",
+    tradeView.ok === true && JSON.stringify(tradeView).indexOf("alpha@example.com") === -1 &&
+    JSON.stringify(tradeView).indexOf("beta@example.com") === -1);
+
   /* ---- 2. Global demand intelligence ---- */
   demandintel.forget();
   const now = Date.UTC(2026, 11, 28);
@@ -207,6 +240,21 @@ async function moduleSuite() {
     country: "DE", source: "public", evidence: "notice", sourceQuality: 4,
     publishedAt: "2026-12-01" }, "sales");
   ok("only owner, manager or trade operations records public demand", salesDemand.status === 403);
+  const duplicateDemand = await addDemand({
+    title: "Kernels tender Germany", product: "Pistachio kernels", category: "food",
+    country: "DE", qty: "50", unit: "t", path: "import",
+    source: "public procurement portal", sourceUrl: "https://tender.example/de-1",
+    evidence: "published notice 2026-12-27", sourceQuality: 5, publishedAt: "2026-12-27",
+    buyerLabel: "Public buyer A"
+  });
+  ok("the same public demand from the same source is recorded once",
+    duplicateDemand.ok === false && duplicateDemand.status === 409 &&
+    duplicateDemand.duplicate === true && duplicateDemand.existingId === d1.demand.id);
+  const rawDemand = await demandintel.list();
+  ok("the demand list carries the trade path it was recorded for",
+    rawDemand.ok === true && (rawDemand.records || []).some(function (one) {
+      return one.id === d1.demand.id && one.path === "import";
+    }));
 
   const rankContext = {
     markets: [
@@ -215,7 +263,9 @@ async function moduleSuite() {
     ],
     products: await products.every(),
     parties: [{ id: "SUP-A", company: "Alpha Nuts Co", kind: "supplier", country: "IR",
-      status: "verified", products: [{ name: "Pistachio kernels", status: "verified" }] }]
+      status: "verified", products: [{ name: "Pistachio kernels", status: "verified" }] },
+    { id: "SUP-SUSP", company: "Suspended Nuts Co", kind: "supplier", country: "IR",
+      status: "suspended", products: [{ name: "Pistachio kernels", status: "verified" }] }]
   };
   const ranked = await demandintel.readAll({ product: "Pistachio kernels", country: "DE",
     path: "import", now: now }, rankContext);
@@ -226,7 +276,8 @@ async function moduleSuite() {
     ranked.rows[0].components.productRelevance === 30 &&
     ranked.rows[0].components.marketSuitability === 30 &&
     ranked.rows[0].reasons.length >= 3 &&
-    ranked.rows[0].supply.suppliers.some(function (one) { return one.partyId === "SUP-A"; }),
+    ranked.rows[0].supply.suppliers.some(function (one) { return one.partyId === "SUP-A"; }) &&
+    ranked.rows[0].supply.suppliers.every(function (one) { return one.partyId !== "SUP-SUSP"; }),
     JSON.stringify(ranked.rows && ranked.rows.map(function (one) {
       return [one.id, one.score, one.components];
     })).slice(0, 240));
@@ -347,12 +398,29 @@ async function moduleSuite() {
   ok("a sales account preparing an introduction does not see the partner's private contact",
     salesOutreach.ok === true && salesOutreach.outreach.partner.email === undefined &&
     salesOutreach.outreach.partner.phone === undefined &&
-    salesOutreach.outreach.partner.company === "Alpha Nuts Co");
+    salesOutreach.outreach.messages[0].to === undefined &&
+    salesOutreach.outreach.partner.company === "Alpha Nuts Co" &&
+    JSON.stringify(salesOutreach).indexOf("alpha.contact@example.com") === -1);
   const otherSales = await outreach.respond({
     id: salesOutreach.outreach.id, text: "yes, interested"
   }, { id: "USR-SALES-B", role: "sales" });
   ok("another sales account cannot read or change an outreach it does not own",
     otherSales.status === 403 && otherSales.permission === "records:own");
+  const supplierReadsOutreach = await outreach.list({ id: "USR-SUP", role: "supplier",
+    partyId: "SUP-A" }, {});
+  ok("the partner company account does not read the internal outreach register",
+    supplierReadsOutreach.status === 403 && supplierReadsOutreach.permission === "message:read");
+  const duplicateBeforeClose = await outreach.prepare({
+    partyId: "SUP-A", purpose: "sales outreach", template: "initial", channel: "email"
+  }, owner, prepContext);
+  const closed = await outreach.close({ id: salesOutreach.outreach.id,
+    reason: "the thread was answered" }, owner);
+  const openedAfterClose = await outreach.prepare({
+    partyId: "SUP-A", purpose: "sales outreach", template: "initial", channel: "email"
+  }, owner, prepContext);
+  ok("an open thread blocks a duplicate across channels, and a closed one allows a new coordinated contact",
+    duplicateBeforeClose.status === 409 && closed.ok === true &&
+    closed.outreach.state === "closed" && openedAfterClose.ok === true);
 
   /* ---- 4. Logistics referrals and commission receipts ---- */
   referrals.forget();
@@ -371,7 +439,22 @@ async function moduleSuite() {
     percent.ok === true && percent.referral.expectedMinor === 15000 &&
     percent.referral.status === "introduced" &&
     percent.referral.outstandingMinor === 15000 &&
+    percent.referral.customerName === "Buyer One" &&
     percent.referral.note === undefined);
+  const duplicatePercent = await referrals.create({
+    providerId: "PRV-LOG-1", customerPartyId: "BUY-1", opportunityId: "REQ-OPP-1",
+    basis: "percent_of_service_fee", baseMinor: 100000, rateBp: 1500,
+    currency: "USD", disclosureId: "DSC-1", disclosureRequired: true
+  }, owner, referralContext);
+  ok("the same provider, customer and opportunity is introduced once",
+    duplicatePercent.ok === false && duplicatePercent.status === 409 &&
+    duplicatePercent.duplicate === true && duplicatePercent.existingId === percent.referral.id);
+  const zeroCommission = await referrals.create({
+    providerId: "PRV-LOG-1", customerPartyId: "BUY-1", basis: "percent_of_service_fee",
+    baseMinor: 1, rateBp: 1, currency: "USD"
+  }, owner, referralContext);
+  ok("a referral whose percentage rounds to zero minor units is refused",
+    zeroCommission.ok === false && zeroCommission.status === 400);
   const notDisclosed = await referrals.create({
     providerId: "PRV-LOG-1", customerPartyId: "BUY-1", basis: "fixed_fee",
     fixedMinor: 25000, currency: "EUR", disclosureRequired: true
@@ -394,6 +477,18 @@ async function moduleSuite() {
   ok("a fixed referral fee is kept as its own integer amount",
     fixed.ok === true && fixed.referral.expectedMinor === 25000 &&
     fixed.referral.basis === "fixed_fee");
+  const releasedReferral = await referrals.create({
+    providerId: "PRV-LOG-1", customerPartyId: "BUY-1", opportunityId: "REQ-1",
+    serviceId: "SVC-RELEASE", basis: "fixed_fee", fixedMinor: 12000, currency: "USD",
+    disclosureId: "CNR-1", disclosureRequired: true
+  }, owner, Object.assign({}, referralContext, {
+    disclosures: referralContext.disclosures.concat([{
+      id: "CNR-1", subjectId: "BUY-1", recipientId: "PRV-LOG-1", fields: ["email"],
+      purpose: "explicit contact introduction", status: "released", at: 1
+    }])
+  }));
+  ok("a logistics introduction accepts an explicit owner contact-release record as its disclosure",
+    releasedReferral.ok === true && releasedReferral.referral.disclosureId === "CNR-1");
   const tooEarly = await referrals.receive({
     id: percent.referral.id, amountMinor: 5000, ref: "BANK-1", receiptId: "RCP-1"
   }, owner);
@@ -525,6 +620,60 @@ async function moduleSuite() {
     closed.ok === true && closed.opportunity.outcome === "transaction" &&
     closed.opportunity.completedTransaction === true &&
     opp.opportunity.completedTransaction === false);
+  const lostContext = Object.assign({}, opportunityContext, {
+    requests: [Object.assign({}, request, { status: "closed",
+      result: { outcome: "lost", note: "the buyer cancelled" } })],
+    deals: [], collections: [], services: [], referrals: [], disclosures: []
+  });
+  const lost = opportunity.view({ caseId: "REQ-OPP-1" }, lostContext);
+  ok("a case closed as lost or cancelled is not counted as a completed transaction",
+    lost.ok === true && lost.opportunity.outcome === "lost" &&
+    lost.opportunity.completedTransaction === false);
+  const completedContext = Object.assign({}, lostContext, {
+    requests: [Object.assign({}, request, { status: "closed",
+      result: { outcome: "completed", note: "delivered" } })]
+  });
+  const completed = opportunity.view({ caseId: "REQ-OPP-1" }, completedContext);
+  ok("a case closed with the completed result is a transaction without a closed deal",
+    completed.ok === true && completed.opportunity.outcome === "transaction" &&
+    completed.opportunity.completedTransaction === true);
+  const bareRequest = Object.assign({}, request, { suppliers: [], offers: [] });
+  const bareContext = Object.assign({}, opportunityContext, {
+    requests: [bareRequest], deals: [], collections: [], services: [], referrals: []
+  });
+  const heldIntro = opportunity.view({ caseId: "REQ-OPP-1" }, Object.assign({}, bareContext, {
+    disclosures: [{ id: "DSC-HELD", subjectKind: "request", subjectId: "REQ-OPP-1",
+      fields: ["product"], recipient: "SUP-A", purpose: "introduction", held: true, at: 1 }]
+  }));
+  ok("a held disclosure is not counted as an introduction",
+    heldIntro.ok === true && heldIntro.opportunity.outcome !== "introduced" &&
+    heldIntro.opportunity.completedTransaction === false);
+  const authorizedContext = Object.assign({}, bareContext, {
+    disclosures: [],
+    releases: [{ id: "CNR-OPP", subjectId: "SUP-A", subjectCompany: "Alpha Nuts Co",
+      recipientId: "BUY-OPP", recipientCompany: "Buyer One", fields: ["email"],
+      purpose: "explicit introduction", status: "released", at: 1 }]
+  });
+  const authorizedOpp = opportunity.view({ caseId: "REQ-OPP-1" }, authorizedContext);
+  ok("the central opportunity shows the owner's explicit authorization and counts it as the introduction without values",
+    authorizedOpp.ok === true &&
+    authorizedOpp.opportunity.ownerAuthorizations.length === 1 &&
+    authorizedOpp.opportunity.ownerAuthorizations[0].fields.join(",") === "email" &&
+    authorizedOpp.opportunity.outcome === "introduced" &&
+    JSON.stringify(authorizedOpp).indexOf("@example.com") === -1);
+
+  const showcaseCards = showcase.project([{
+    code: "IRX-SUP-ARCH", product: "Saffron sales@example.com", country: "IR",
+    category: "Spices", moq: "1 kg", publicAlias: "Alias +98 912 000 0000",
+    description: "Round 99 Brand Co saffron. Write to sales@brand.example.com.",
+    private: { company: "Round 99 Brand Co" }, status: "approved"
+  }]);
+  const showcaseText = JSON.stringify(showcaseCards);
+  ok("every public showcase word is redacted of email, phone, link and supplier brand",
+    showcaseCards.length === 1 && showcaseText.indexOf("@example.com") === -1 &&
+    showcaseText.indexOf("+98 912 000 0000") === -1 &&
+    showcaseText.indexOf("Round 99 Brand Co") === -1 &&
+    showcaseCards[0].product.indexOf("Saffron") === 0);
 }
 
 async function startServer(port) {
@@ -585,7 +734,8 @@ async function invite(port, ownerCookie, name, email, role, extra, address) {
     headers: { "content-type": "application/json", "x-forwarded-for": address || "198.51.100.10" },
     body: JSON.stringify({ token: token, password: "arch-user-pass-9" }) });
   const signed = await login(port, email, "arch-user-pass-9");
-  return { invited: invited, signed: signed, cookie: signed.cookie };
+  return { invited: invited, signed: signed, cookie: signed.cookie,
+    accountId: String((invited.body && invited.body.account && invited.body.account.id) || "") };
 }
 
 async function httpSuite() {
@@ -655,6 +805,14 @@ async function httpSuite() {
       recipientOwnCompany.status === 200 && recipientOwnCompany.body &&
       recipientOwnCompany.body.company && recipientOwnCompany.body.company.contact === null &&
       recipientOwnCompany.text.indexOf("buyer.recipient@example.com") === -1);
+    const outsiderUnknownCompany = await ask(port, "/api/company?id=" + encodeURIComponent("SUP-NOT-THERE"),
+      { headers: { cookie: outsider.cookie } });
+    ok("a scoped account receives the same refusal for an unknown and an unrelated company id",
+      outsiderUnknownCompany.status === outsiderCompany.status &&
+      outsiderUnknownCompany.status === 403 &&
+      outsiderUnknownCompany.body.permission === outsiderCompany.body.permission &&
+      outsiderUnknownCompany.body.error === outsiderCompany.body.error &&
+      outsiderUnknownCompany.text.indexOf("SUP-NOT-THERE") === -1);
 
     /* ---- acquisition register: scoped accounts see only their own leads ---- */
     const ownerLead = await ask(port, "/api/acquisition", { method: "POST", headers: headers(owner),
@@ -682,6 +840,13 @@ async function httpSuite() {
       ownerList.text.indexOf("Owner Hidden Lead Co") >= 0 &&
       ownerList.text.indexOf("Outsider Own Lead Co") >= 0 &&
       ownerList.text.indexOf("lead.contact@example.com") >= 0);
+    const outsiderStale = await ask(port, "/api/acquisition", { method: "POST",
+      headers: headers(outsider.cookie),
+      body: JSON.stringify({ action: "stale", days: 1 }) });
+    ok("the stale registry reading is not a scoped account's way to list other leads",
+      outsiderStale.status === 403 &&
+      outsiderStale.text.indexOf("Owner Hidden Lead Co") === -1 &&
+      outsiderStale.text.indexOf("Outsider Own Lead Co") === -1);
 
     /* ---- the duplicate check is not a registry probe for a scoped account ---- */
     const ownerCheckExisting = await ask(port, "/api/acquisition", { method: "POST",
@@ -822,6 +987,38 @@ async function httpSuite() {
       (recipientReleasesBefore.body.contactReleases || []).length === 0,
       JSON.stringify([outreachBefore.status, duplicateOutreach.status,
         recipientReleasesBefore.body]).slice(0, 240));
+    const buyerOutreach = await ask(port, "/api/outreach", { method: "POST",
+      headers: headers(recipient.cookie),
+      body: JSON.stringify({ action: "prepare", partyId: buyerId,
+        purpose: "buyer cooperation check", template: "initial", channel: "email" }) });
+    ok("a scoped sales account preparing outreach sees the partner name but not its contact address",
+      buyerOutreach.status === 200 &&
+      buyerOutreach.body.outreach.partner.email === undefined &&
+      buyerOutreach.body.outreach.messages[0].to === undefined &&
+      buyerOutreach.text.indexOf("buyer.recipient@example.com") === -1,
+      buyerOutreach.text.slice(0, 240));
+    const supplierOutreachList = await ask(port, "/api/outreach",
+      { headers: { cookie: supplierAccount.cookie } });
+    ok("the partner company account is refused the internal outreach register",
+      supplierOutreachList.status === 403 &&
+      supplierOutreachList.text.indexOf("buyer.recipient@example.com") === -1);
+    const concurrentOutreach = await Promise.all([
+      ask(port, "/api/outreach", { method: "POST", headers: headers(owner),
+        body: JSON.stringify({ action: "prepare", partyId: supplierId,
+          purpose: "concurrent cooperation", template: "initial", channel: "email" }) }),
+      ask(port, "/api/outreach", { method: "POST", headers: headers(owner),
+        body: JSON.stringify({ action: "prepare", partyId: supplierId,
+          purpose: "concurrent cooperation", template: "initial", channel: "telegram" }) })
+    ]);
+    const concurrentStatuses = concurrentOutreach.map(function (one) { return one.status; }).sort();
+    ok("two simultaneous preparations across channels make one outreach thread",
+      concurrentStatuses[0] === 200 && concurrentStatuses[1] === 409 &&
+      concurrentOutreach.some(function (one) {
+        return one.body && one.body.duplicate === true;
+      }),
+      JSON.stringify(concurrentOutreach.map(function (one) {
+        return [one.status, one.body && one.body.duplicate];
+      })));
 
     /* ---- explicit scoped contact release ---- */
     const notOwnerRelease = await ask(port, "/api/disclosure", { method: "POST",
@@ -866,6 +1063,33 @@ async function httpSuite() {
       recipientList.body.contactReleases[0].id === releaseId &&
       outsiderListReleases.status === 200 &&
       outsiderListReleases.body.contactReleases.length === 0);
+    const recipientSecond = await invite(port, owner, "Recipient Second",
+      "recipient.second@example.com", "sales", { partyId: buyerId }, "198.51.100.24");
+    const explicitRelease = await ask(port, "/api/disclosure", { method: "POST",
+      headers: headers(owner),
+      body: JSON.stringify({ action: "contact-release", subjectId: supplierId,
+        recipientId: buyerId, recipientAccountId: recipient.accountId,
+        fields: ["email"], purpose: "release to one named account only" }) });
+    const explicitReleaseId = String(explicitRelease.body && explicitRelease.body.contactRelease &&
+      explicitRelease.body.contactRelease.id || "");
+    const namedRead = await ask(port, "/api/disclosure?contactId=" +
+      encodeURIComponent(explicitReleaseId), { headers: { cookie: recipient.cookie } });
+    const otherRead = await ask(port, "/api/disclosure?contactId=" +
+      encodeURIComponent(explicitReleaseId), { headers: { cookie: recipientSecond.cookie } });
+    const otherList = await ask(port, "/api/disclosure?contact=1",
+      { headers: { cookie: recipientSecond.cookie } });
+    ok("a contact release naming one account is read by that account only, not every account of the company",
+      Boolean(recipientSecond.cookie) && explicitRelease.status === 200 &&
+      explicitReleaseId.indexOf("CNR-") === 0 && namedRead.status === 200 &&
+      namedRead.body.released.email === "supplier.secret@example.com" &&
+      otherRead.status === 403 &&
+      otherRead.text.indexOf("supplier.secret@example.com") === -1 &&
+      otherList.status === 200 &&
+      otherList.body.contactReleases.every(function (one) {
+        return one.id !== explicitReleaseId;
+      }),
+      JSON.stringify([explicitRelease.status, namedRead.status, otherRead.status,
+        otherList.body && otherList.body.contactReleases.length]).slice(0, 240));
 
     /* ---- canonical product registry and its public projection over HTTP ---- */
     const pDiscover = await ask(port, "/api/products", { method: "POST", headers: headers(owner),
@@ -890,6 +1114,18 @@ async function httpSuite() {
       publicProducts.text.indexOf("private.supplier@example.com") === -1,
       JSON.stringify([pDiscover.status, pRegister.status, publicProducts.status,
         publicProducts.text.slice(0, 200)]).slice(0, 280));
+    const supplierSelfConfirm = await ask(port, "/api/products", { method: "POST",
+      headers: headers(supplierAccount.cookie),
+      body: JSON.stringify({ action: "register", product: "Architecture Saffron",
+        confirmed: true, partyId: buyerId, supplierName: "Forged Supplier Name",
+        moq: "1 kg", unit: "kg" }) });
+    ok("a supplier account registers only for its linked company and cannot confirm its own offering",
+      supplierSelfConfirm.status === 200 &&
+      supplierSelfConfirm.body.offering.partyId === supplierId &&
+      supplierSelfConfirm.body.offering.supplierName === "Secret Supplier Co" &&
+      supplierSelfConfirm.body.offering.confirmed === false &&
+      supplierSelfConfirm.body.offering.state === "registered",
+      JSON.stringify(supplierSelfConfirm.body).slice(0, 240));
 
     /* ---- public supplier file approval updates the product registry and labels the public count ---- */
     const pubFile = await ask(port, "/api/public/supplier", { method: "POST",
@@ -931,12 +1167,14 @@ async function httpSuite() {
     const demandRead = await ask(port, "/api/demand-intel?product=" +
       encodeURIComponent("Hidden Private RFQ Item"), { headers: { cookie: owner } });
     const demandBySales = await ask(port, "/api/demand-intel", { headers: { cookie: outsider.cookie } });
+    const demandListBySales = await ask(port, "/api/demand-intel", { method: "POST",
+      headers: headers(outsider.cookie), body: JSON.stringify({ action: "list" }) });
     ok("the internal demand desk reads ranked public demand and no private RFQ is counted there",
       privateCase.status === 200 && demandRead.status === 200 &&
       demandRead.body.count === 0 &&
-      demandBySales.status === 403,
+      demandBySales.status === 403 && demandListBySales.status === 403,
       JSON.stringify([privateCase.status, privateCaseId, demandRead.status,
-        demandRead.body]).slice(0, 240));
+        demandRead.body, demandListBySales.status]).slice(0, 240));
 
     /* ---- routes keep their role boundaries for referrals and opportunity ---- */
     const referralsBySales = await ask(port, "/api/referrals", { headers: { cookie: outsider.cookie } });
@@ -974,6 +1212,12 @@ async function httpSuite() {
         path: "import", source: "public procurement portal",
         sourceUrl: "https://tender.example/flow-step", evidence: "published demand notice",
         sourceQuality: 5, publishedAt: flowDay }) });
+    const flowDemandTwin = await ask(port, "/api/demand-intel", { method: "POST", headers: headers(owner),
+      body: JSON.stringify({ action: "add", title: "Flow public demand",
+        product: flowProductName, category: "food", country: "DE", qty: "25", unit: "kg",
+        path: "import", source: "public procurement portal",
+        sourceUrl: "https://tender.example/flow-step", evidence: "published demand notice",
+        sourceQuality: 5, publishedAt: flowDay }) });
     const flowLead = await ask(port, "/api/acquisition", { method: "POST", headers: headers(owner),
       body: JSON.stringify({ action: "discover", kind: "supplier",
         company: "Flow Supplier Co", country: "IR", product: flowProductName,
@@ -981,13 +1225,15 @@ async function httpSuite() {
         contactPublic: { email: "flow.supplier@example.com", name: "Flow Supplier Person" } }) });
     const flowLeadId = String(flowLead.body && flowLead.body.lead && flowLead.body.lead.id || "");
     ok("flow 2/9: the related public demand and supplier lead are recorded",
-      flowDemand.status === 200 && flowLead.status === 200 &&
+      flowDemand.status === 200 && flowDemandTwin.status === 409 &&
+      flowDemandTwin.body && flowDemandTwin.body.duplicate === true &&
+      flowLead.status === 200 &&
       flowLeadId.indexOf("LEAD-") === 0 &&
       flowLead.body.productRegistry && flowLead.body.productRegistry[0] &&
       flowLead.body.productRegistry[0].matched === true &&
       flowLead.body.productRegistry[0].productId === flowProductId,
-      JSON.stringify([flowDemand.status, flowLead.status, flowLead.body &&
-        flowLead.body.productRegistry]).slice(0, 240));
+      JSON.stringify([flowDemand.status, flowDemandTwin.status, flowLead.status,
+        flowLead.body && flowLead.body.productRegistry]).slice(0, 240));
 
     const flowRankBefore = await ask(port, "/api/demand-intel?product=" +
       encodeURIComponent(flowProductName) + "&country=DE&path=import",

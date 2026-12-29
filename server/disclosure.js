@@ -390,22 +390,28 @@ function contactIdOf() {
     crypto.randomBytes(2).toString("hex").toUpperCase();
 }
 
-function contactView(record) {
+function contactView(record, who) {
   if (!record) return null;
+  const actor = who || {};
+  const privileged = !who || ["owner", "manager", "compliance"].indexOf(text(actor.role, 20)) !== -1;
+  const accounts = privileged ? (record.recipientAccounts || []).slice()
+    : ((record.recipientAccountId && String(record.recipientAccountId) === String(actor.id || ""))
+      ? [record.recipientAccountId] : []);
   return {
     id: record.id,
     subjectId: record.subjectId,
     subjectCompany: record.subjectCompany || "",
     recipientId: record.recipientId,
     recipientCompany: record.recipientCompany || "",
-    recipientAccounts: (record.recipientAccounts || []).slice(),
+    recipientAccountId: record.recipientAccountId || "",
+    recipientAccounts: accounts,
     fields: (record.fields || []).slice(),
     purpose: record.purpose || "",
     status: record.status || "released",
-    by: record.by || "",
+    by: privileged ? (record.by || "") : "",
     at: Number(record.at) || 0,
     updated: Number(record.updated) || 0,
-    history: (record.history || []).slice(0, 20)
+    history: privileged ? (record.history || []).slice(0, 20) : []
   };
 }
 
@@ -463,7 +469,10 @@ function contactSees(record, who) {
   const role = text(actor.role, 20);
   if (["owner", "manager", "compliance"].indexOf(role) !== -1) return true;
   if (!record) return false;
-  if (actor.id && String(actor.id) === String(record.recipientAccountId || "")) return true;
+  if (record.recipientAccountId) {
+    return Boolean(actor.id) &&
+      String(actor.id) === String(record.recipientAccountId || "");
+  }
   if (actor.id && (record.recipientAccounts || []).indexOf(String(actor.id)) !== -1) return true;
   if (actor.partyId && String(actor.partyId) === String(record.recipientId || "")) return true;
   return false;
@@ -522,12 +531,25 @@ async function contactMark(input, who) {
   const purpose = text(body.purpose || body.why, 200);
   if (!purpose) return { ok: false, status: 400, error: "a contact release names its purpose" };
   const recipientAccountId = text(body.recipientAccountId || body.toAccountId, 80);
-  const recipientAccounts = (Array.isArray(recipient.accounts) ? recipient.accounts : []).slice(0, 50);
-  if (recipientAccountId && recipientAccounts.indexOf(recipientAccountId) === -1 &&
+  const linkedAccounts = (Array.isArray(recipient.accounts) ? recipient.accounts : []).slice(0, 50);
+  if (recipientAccountId && linkedAccounts.indexOf(recipientAccountId) === -1 &&
       recipient.id !== recipientAccountId) {
-    return { ok: false, status: 400,
-      error: "the recipient account is not linked to the recipient company" };
+    let accountLinked = false;
+    try {
+      const accounts = require("./accounts.js");
+      const found = await accounts.find(recipientAccountId);
+      if (found && (String(found.partyId || "") === String(recipient.id) ||
+          String(found.supplierId || "") === String(recipient.id))) {
+        accountLinked = true;
+        linkedAccounts.push(recipientAccountId);
+      }
+    } catch (err) { /* no account store: the company's own list is the scope */ }
+    if (!accountLinked) {
+      return { ok: false, status: 400,
+        error: "the recipient account is not linked to the recipient company" };
+    }
   }
+  const recipientAccounts = recipientAccountId ? [recipientAccountId] : linkedAccounts;
   const at = nowMs();
   const by = text(actor.id, 80) || "owner";
   const record = {
@@ -545,7 +567,7 @@ async function contactMark(input, who) {
     note: purpose
   })];
   await saveContact(record, audit);
-  return { ok: true, contactRelease: contactView(record), released: Object.assign({}, values),
+  return { ok: true, contactRelease: contactView(record, actor), released: Object.assign({}, values),
     storage: mode(), audit: audit };
 }
 
@@ -562,7 +584,7 @@ async function contactRead(input, who) {
     if (!contactSees(record, actor)) {
       return denied("this contact release belongs to another recipient");
     }
-    return { ok: true, contactRelease: contactView(record),
+    return { ok: true, contactRelease: contactView(record, actor),
       released: valuesOfContact(record), storage: mode(),
       note: "only the fields this release named are given, and only to its recipient" };
   }
@@ -577,7 +599,7 @@ async function contactRead(input, who) {
     return Number(right.at || 0) - Number(left.at || 0);
   });
   return { ok: true, storage: mode(),
-    contactReleases: rows.slice(0, KEEP).map(contactView) };
+    contactReleases: rows.slice(0, KEEP).map(function (one) { return contactView(one, actor); }) };
 }
 
 function forget() {
@@ -591,6 +613,7 @@ module.exports = {
   CONTACT_APPROVERS: CONTACT_APPROVERS,
   mode: mode, attach: attach, load: load, every: every, view: view, sees: sees,
   owns: owns, scanOf: scanOf, fieldsOf: fieldsOf, project: project,
+  everyContact: everyContact,
   contactView: contactView, contactSees: contactSees, contactMark: contactMark,
   contactRead: contactRead,
   mark: mark, release: release, read: read, forget: forget

@@ -268,17 +268,23 @@ async function main() {
     const metaKey = "irx:neg:round43-demo";
     const metaValue = JSON.stringify({ id: "NEG-ROUND43", requestId: "REQ-ROUND43",
       supplierId: "SUP-1", status: "open", events: [] });
+    const archKey = "irx:product:PRD-ROUND43";
+    const archValue = JSON.stringify({ id: "PRD-ROUND43", name: "Round 43 product",
+      status: "confirmed", sources: [], history: [] });
     await dev.query(
       "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
       [keepId, "Kept row (not real)", "round 43", "test", Date.now()]);
     await dev.query("insert into meta (key, value) values ($1,$2) " +
       "on conflict (key) do update set value = excluded.value", [metaKey, metaValue]);
+    await dev.query("insert into meta (key, value) values ($1,$2) " +
+      "on conflict (key) do update set value = excluded.value", [archKey, archValue]);
     const before = await backup.dump(dev);
 
     await dev.query(
       "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
       ["EXTRA-1", "Extra row (not real)", "round 43", "test", Date.now()]);
     await dev.query("update meta set value = $2 where key = $1", [metaKey, "{\"changed\":true}"]);
+    await dev.query("update meta set value = $2 where key = $1", [archKey, "{\"changed\":true}"]);
     await dev.query("delete from contacts where id = $1", [keepId]);
 
     const put = await backup.restore(dev, before, "round43");
@@ -299,12 +305,14 @@ async function main() {
         [keepId]);
       const extraRows = await reader.query("select id from contacts where id = $1", ["EXTRA-1"]);
       const metaRows = await reader.query("select value from meta where key = $1", [metaKey]);
+      const archRows = await reader.query("select value from meta where key = $1", [archKey]);
       ok("a new connection reads the restored row and the meta JSON, and no extra row",
         keptRows.rows.length === 1 && keptRows.rows[0].name === "Kept row (not real)" &&
         extraRows.rows.length === 0 &&
-        metaRows.rows.length === 1 && String(metaRows.rows[0].value) === metaValue,
+        metaRows.rows.length === 1 && String(metaRows.rows[0].value) === metaValue &&
+        archRows.rows.length === 1 && String(archRows.rows[0].value) === archValue,
         JSON.stringify([keptRows.rows.length, extraRows.rows.length, metaRows.rows.length,
-          metaRows.rows[0] && metaRows.rows[0].value]).slice(0, 220));
+          archRows.rows.length, metaRows.rows[0] && metaRows.rows[0].value]).slice(0, 220));
     } finally {
       await reader.end();
     }

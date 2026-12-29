@@ -896,70 +896,72 @@ async function registerSupplier(payload) {
 }
 
 
-async function send(payload) {
+async function sendNow(payload) {
   const body = payload || {};
   if (environment().blocked) {
     return { ok: false, storage: true, error: "IRX_ENV is not production or preview: nothing is saved" };
   }
-  return serializeWrite(async function () {
-    /* A message is a row of the outbox and of the audit trail — both are tables
-       the migration makes: a database that has not had it keeps neither, and a
-       message written without them would be kept here while the page was told it
-       was saved. The send is refused before it is staged. */
-    if (pool && !db.tradeReady()) {
-      return { ok: false, storage: true, why: "a missing table",
-        error: "the trade tables are not in this database yet (the migration has " +
-          "not run): the message, its outbox row and its audit line are not saved" };
+  /* A message is a row of the outbox and of the audit trail — both are tables
+     the migration makes: a database that has not had it keeps neither, and a
+     message written without them would be kept here while the page was told it
+     was saved. The send is refused before it is staged. */
+  if (pool && !db.tradeReady()) {
+    return { ok: false, storage: true, why: "a missing table",
+      error: "the trade tables are not in this database yet (the migration has " +
+        "not run): the message, its outbox row and its audit line are not saved" };
+  }
+  /* The same send twice - a double tap on a slow link - is one message. */
+  const requestId = String(body.requestId || "");
+  const first = earlier(requestId);
+  if (first) return Object.assign({}, first, { repeated: true });
+
+  /* The memory of repeats is gone after a restart, but the outbox rows are read
+     back from the database: a request that already has its row is found there, so
+     a retried send after a restart is still one message and one row. */
+  const requestKey = requestId ? ("REQ:" + requestId).slice(0, 64) : "";
+  if (requestKey) {
+    const twin = (Array.isArray(doc.outbox) ? doc.outbox : []).filter(function (row) {
+      return row.idempotencyKey === requestKey && row.status !== "failed" && row.status !== "dead";
+    })[0];
+    if (twin) {
+      return { ok: true, repeated: true, id: twin.messageId, sent: twin.status === "sent",
+        at: twin.at, outbox: twin.id, queued: false };
     }
-    /* The same send twice - a double tap on a slow link - is one message. */
-    const requestId = String(body.requestId || "");
-    const first = earlier(requestId);
-    if (first) return Object.assign({}, first, { repeated: true });
+  }
 
-    /* The memory of repeats is gone after a restart, but the outbox rows are read
-       back from the database: a request that already has its row is found there, so
-       a retried send after a restart is still one message and one row. */
-    const requestKey = requestId ? ("REQ:" + requestId).slice(0, 64) : "";
-    if (requestKey) {
-      const twin = (Array.isArray(doc.outbox) ? doc.outbox : []).filter(function (row) {
-        return row.idempotencyKey === requestKey && row.status !== "failed" && row.status !== "dead";
-      })[0];
-      if (twin) {
-        return { ok: true, repeated: true, id: twin.messageId, sent: twin.status === "sent",
-          at: twin.at, outbox: twin.id, queued: false };
-      }
-    }
-
-    /* The message, its outbox row (when a recipient is given) and the audit line
-       are one change, made by the same rule as the command center's message: the
-       draft is kept only when the one commit writes all of them. The route's own
-       channel is the one the message is queued for; a command that names no
-       channel keeps its row for the internal one. */
-    const change = await changeWith(function (next) {
-      return applyAction(next, Object.assign({}, body, {
-        type: "message-create",
-        channel: body.channel || "telegram"
-      }));
-    });
-    if (!change.saved) return change.result;
-
-    /* Delivery is the outbox's, never this function's: a message handed to the
-       channel here while its row stayed `queued` would be handed over a second time
-       by the relay. The route asks the relay to try this one row at once, so the
-       row says what became of it. */
-    const sent = false;
-    const made = change.result;
-    const answer = { ok: true, id: made.id, sent: sent, at: made.at,
-      /* A message with a way to reach someone round IRX is held for the owner:
-         it is not queued and its flags say what was found in it. */
-      held: Boolean(made.held), flags: made.flags || null,
-      /* The delivery's own row, so the page can say whether the message is waiting
-         for a channel or was handed over in this request. */
-      outbox: made.outbox || "",
-      queued: Boolean(made.queued) };
-    remember(requestId, answer);
-    return answer;
+  /* The message, its outbox row (when a recipient is given) and the audit line
+     are one change, made by the same rule as the command center's message: the
+     draft is kept only when the one commit writes all of them. The route's own
+     channel is the one the message is queued for; a command that names no
+     channel keeps its row for the internal one. */
+  const change = await changeWith(function (next) {
+    return applyAction(next, Object.assign({}, body, {
+      type: "message-create",
+      channel: body.channel || "telegram"
+    }));
   });
+  if (!change.saved) return change.result;
+
+  /* Delivery is the outbox's, never this function's: a message handed to the
+     channel here while its row stayed `queued` would be handed over a second time
+     by the relay. The route asks the relay to try this one row at once, so the
+     row says what became of it. */
+  const sent = false;
+  const made = change.result;
+  const answer = { ok: true, id: made.id, sent: sent, at: made.at,
+    /* A message with a way to reach someone round IRX is held for the owner:
+       it is not queued and its flags say what was found in it. */
+    held: Boolean(made.held), flags: made.flags || null,
+    /* The delivery's own row, so the page can say whether the message is waiting
+       for a channel or was handed over in this request. */
+    outbox: made.outbox || "",
+    queued: Boolean(made.queued) };
+  remember(requestId, answer);
+  return answer;
+}
+
+function send(payload) {
+  return serializeWrite(function () { return sendNow(payload); });
 }
 
 async function incoming(payload) {
@@ -2742,8 +2744,15 @@ async function syncPartyProduct(partyId, productName, status, body, who) {
   if (!party || ["supplier", "provider", "forwarder"].indexOf(String(party.kind || "")) === -1) {
     return null;
   }
-  if (!productName || status === "rejected") return null;
+  if (!productName) return null;
   try {
+    if (status === "rejected") {
+      const released = await products.releaseOffering({
+        partyId: party.id, product: productName, note: "party product rejected"
+      }, who || { id: "owner", role: "owner" });
+      noteModuleAudit(released);
+      return released;
+    }
     const made = await products.register({
       product: productName,
       category: party.category || "",
@@ -2813,10 +2822,14 @@ async function productAct(input) {
       return { ok: false, status: 403, permission: "records:write",
         error: "this role may not add a product discovery" };
     }
-    return noteModuleAudit(await products.discover(body, who));
+    return serializeWrite(async function () {
+      return noteModuleAudit(await products.discover(body, who));
+    });
   }
   if (action === "review" || action === "decide") {
-    return noteModuleAudit(await products.reviewDecide(body, who));
+    return serializeWrite(async function () {
+      return noteModuleAudit(await products.reviewDecide(body, who));
+    });
   }
   if (action === "register" || action === "offering") {
     const shared = Object.assign({}, body);
@@ -2826,16 +2839,20 @@ async function productAct(input) {
           error: "a scoped account registers an offering for the company linked to it" };
       }
       shared.partyId = who.partyId;
-      /* A supplier account claims its own offering as registered; the owner or
-         the manager confirms it later through the product verification. */
-      if (!rbac.allows(who.role, "records:write")) {
-        shared.confirmed = false;
-        shared.state = "registered";
-      }
     }
-    return noteModuleAudit(await products.register(shared, who, {
-      parties: await parties.every()
-    }));
+    /* Only the owner or the manager confirms an offering. Any other role
+       registers it as pending review; the owner confirms through the product
+       verification of the company or the review decision. */
+    if (products.DECIDERS.indexOf(String(who.role || "")) === -1) {
+      shared.confirmed = false;
+      shared.state = "registered";
+      shared.preserveConfirmation = true;
+    }
+    return serializeWrite(async function () {
+      return noteModuleAudit(await products.register(shared, who, {
+        parties: await parties.every()
+      }));
+    });
   }
   return { ok: false, status: 400,
     error: "action must be list, discover, register or review" };
@@ -2869,11 +2886,23 @@ async function demandIntelAct(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
   const action = String(body.action || "list").trim().toLowerCase();
-  if (action === "list") return Object.assign({ storage: mode }, await demandintel.list());
-  if (action === "add" || action === "record") {
-    return noteModuleAudit(await demandintel.add(body, who));
+  if (action === "list") {
+    if (!rbac.allows(who.role, "records:all")) {
+      return { ok: false, status: 403, permission: "records:all",
+        error: "the internal demand list is read by roles that see every row" };
+    }
+    return Object.assign({ storage: mode }, await demandintel.list());
   }
-  if (action === "close") return noteModuleAudit(await demandintel.close(body, who));
+  if (action === "add" || action === "record") {
+    return serializeWrite(async function () {
+      return noteModuleAudit(await demandintel.add(body, who));
+    });
+  }
+  if (action === "close") {
+    return serializeWrite(async function () {
+      return noteModuleAudit(await demandintel.close(body, who));
+    });
+  }
   return { ok: false, status: 400, error: "action must be add, close or list" };
 }
 
@@ -2885,97 +2914,122 @@ async function outreachList(input) {
 async function outreachPrepare(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
-  const full = rbac.allows(who.role, "records:all");
-  let partyRows = await parties.every();
-  let leadRows = await acquisition.every(true);
-  if (!full) {
-    const source = doc || {};
-    partyRows = partyRows.filter(function (one) {
-      return parties.sees(one, who, source);
+  return serializeWrite(async function () {
+    const full = rbac.allows(who.role, "records:all");
+    let partyRows = await parties.every();
+    let leadRows = await acquisition.every(true);
+    if (!full) {
+      const source = doc || {};
+      partyRows = partyRows.filter(function (one) {
+        return parties.sees(one, who, source);
+      });
+      leadRows = leadRows.filter(function (one) {
+        if (!one || !who.id) return false;
+        return String(one.by || "") === String(who.id) ||
+          String(one.registrant || "") === String(who.id);
+      });
+    }
+    const prepared = await outreach.prepare(body, who, {
+      parties: partyRows,
+      leads: leadRows,
+      availability: outreach.availability()
     });
-    leadRows = leadRows.filter(function (one) {
-      if (!one || !who.id) return false;
-      return String(one.by || "") === String(who.id) ||
-        String(one.registrant || "") === String(who.id);
-    });
-  }
-  const prepared = await outreach.prepare(body, who, {
-    parties: partyRows,
-    leads: leadRows,
-    availability: outreach.availability()
+    return noteModuleAudit(prepared);
   });
-  return noteModuleAudit(prepared);
 }
 
 async function outreachSend(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
-  const plan = await outreach.sendPlan(body, who, {
-    availability: outreach.availability()
-  });
-  if (!plan.ok) return plan;
-  const picked = plan.plan;
-  const queueable = ["email", "telegram", "whatsapp", "instagram"].indexOf(picked.channel) !== -1;
-  let sent = null;
-  if (queueable) {
-    sent = await send({
-      fa: picked.fa,
-      en: picked.en,
-      buyer: picked.record.partner && picked.record.partner.company || "",
-      to: picked.to,
-      channel: picked.channel,
-      requestId: picked.requestId,
-      person: who
+  return serializeWrite(async function () {
+    const plan = await outreach.sendPlan(body, who, {
+      availability: outreach.availability()
     });
-    if (!sent.ok) return sent;
-  }
-  const marked = await outreach.markQueued({
-    id: picked.record.id,
-    messageId: picked.message.id,
-    channel: picked.channel,
-    to: picked.to
-  }, who, sent
-    ? { outbox: sent.outbox, messageId: sent.id, held: Boolean(sent.held) }
-    : { manual: true });
-  if (!marked.ok) return marked;
-  return Object.assign({}, marked, {
-    plan: { channel: picked.channel, to: picked.to,
-      outbox: sent && sent.outbox || "", messageId: sent && sent.id || "",
-      queued: Boolean(sent && sent.queued), held: Boolean(sent && sent.held),
-      manual: !queueable },
-    outbox: sent || null,
-    held: Boolean(sent && sent.held)
+    if (!plan.ok) return plan;
+    const picked = plan.plan;
+    const queueable = ["email", "telegram", "whatsapp", "instagram"].indexOf(picked.channel) !== -1;
+    let sent = null;
+    if (queueable) {
+      sent = await sendNow({
+        fa: picked.fa,
+        en: picked.en,
+        buyer: picked.record.partner && picked.record.partner.company || "",
+        to: picked.to,
+        channel: picked.channel,
+        requestId: picked.requestId,
+        person: who
+      });
+      if (!sent.ok) return sent;
+    }
+    const marked = await outreach.markQueued({
+      id: picked.record.id,
+      messageId: picked.message.id,
+      channel: picked.channel,
+      to: picked.to
+    }, who, sent
+      ? { outbox: sent.outbox, messageId: sent.id, held: Boolean(sent.held) }
+      : { manual: true });
+    if (!marked.ok) return marked;
+    const recipientShown = outreach.contactVisible(who, picked.record) ? picked.to : "";
+    return Object.assign({}, marked, {
+      plan: { channel: picked.channel, to: recipientShown,
+        recipientWithheld: !recipientShown,
+        outbox: sent && sent.outbox || "", messageId: sent && sent.id || "",
+        queued: Boolean(sent && sent.queued), held: Boolean(sent && sent.held),
+        manual: !queueable },
+      outbox: sent || null,
+      held: Boolean(sent && sent.held)
+    });
   });
 }
 
 async function outreachRespond(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await outreach.respond(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.respond(body, body.who || {}));
+  });
 }
 
 async function outreachFollowUp(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await outreach.followUp(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.followUp(body, body.who || {}));
+  });
 }
 
 async function outreachEscalate(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await outreach.escalate(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.escalate(body, body.who || {}));
+  });
 }
 
 async function outreachRegistration(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await outreach.registration(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.registration(body, body.who || {}));
+  });
 }
 
 async function outreachConfirm(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await outreach.confirm(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.confirm(body, body.who || {}));
+  });
+}
+
+async function outreachClose(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.close(body, body.who || {}));
+  });
 }
 
 async function outreachFaqAdd(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await outreach.faqAdd(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await outreach.faqAdd(body, body.who || {}));
+  });
 }
 
 async function outreachFaqList(input) {
@@ -2991,27 +3045,35 @@ async function referralList(input) {
 async function referralCreate(input) {
   const body = input && typeof input === "object" ? input : {};
   const source = doc || {};
-  return noteModuleAudit(await referrals.create(body, body.who || {}, {
-    provider: await providers.find(body.providerId),
-    parties: await parties.every(),
-    requests: source.requests || [],
-    disclosures: await disclosure.every()
-  }));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await referrals.create(body, body.who || {}, {
+      provider: await providers.find(body.providerId),
+      parties: await parties.every(),
+      requests: source.requests || [],
+      disclosures: (await disclosure.every()).concat(await disclosure.everyContact())
+    }));
+  });
 }
 
 async function referralEligible(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await referrals.eligible(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await referrals.eligible(body, body.who || {}));
+  });
 }
 
 async function referralReceive(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await referrals.receive(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await referrals.receive(body, body.who || {}));
+  });
 }
 
 async function referralCancel(input) {
   const body = input && typeof input === "object" ? input : {};
-  return noteModuleAudit(await referrals.cancel(body, body.who || {}));
+  return serializeWrite(async function () {
+    return noteModuleAudit(await referrals.cancel(body, body.who || {}));
+  });
 }
 
 async function opportunityRead(input) {
@@ -3040,7 +3102,8 @@ async function opportunityRead(input) {
     shipments: shipmentRows && shipmentRows.ok ? shipmentRows.shipments : [],
     providers: provide && provide.ok ? provide.providers : [],
     referrals: referralRows && referralRows.ok ? referralRows.referrals : [],
-    disclosures: await disclosure.every()
+    disclosures: await disclosure.every(),
+    releases: await disclosure.everyContact()
   };
   const out = opportunity.view(body, context);
   return Object.assign({ storage: mode }, out);
@@ -4245,7 +4308,14 @@ async function companyView(input) {
   const id = String(body.id || "").trim();
   if (!id) return { ok: false, status: 400, error: "name the company: ?id=…" };
   const party = await parties.find(id);
-  if (!party) return { ok: false, status: 404, error: "unknown company: " + id };
+  const fullView = scope.everything(who);
+  if (!party) {
+    if (!fullView) {
+      return { ok: false, status: 403, permission: "records:own",
+        error: "this company belongs to another account" };
+    }
+    return { ok: false, status: 404, error: "unknown company: " + id };
+  }
   const registry = require("./registry.js");
   const companyKey = registry.normalName(party.company);
   const source = doc || {};
@@ -4596,6 +4666,7 @@ module.exports = {
   outreachEscalate: guarded(outreachEscalate),
   outreachRegistration: guarded(outreachRegistration),
   outreachConfirm: guarded(outreachConfirm),
+  outreachClose: guarded(outreachClose),
   outreachFaqAdd: guarded(outreachFaqAdd),
   outreachFaqList: outreachFaqList,
   referralList: referralList,

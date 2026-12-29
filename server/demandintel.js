@@ -107,6 +107,7 @@ function view(record) {
     country: record.country,
     qty: record.qty || "",
     unit: record.unit || "",
+    path: record.path || "",
     deadline: record.deadline || "",
     requirements: record.requirements || "",
     buyerLabel: record.buyerLabel || "",
@@ -123,6 +124,17 @@ function view(record) {
     updated: Number(record.updated) || 0,
     history: (record.history || []).slice(0, 30)
   };
+}
+
+function sourceKeyOf(record) {
+  return crypto.createHash("sha256").update([
+    String(record.source || "").trim().toLowerCase(),
+    String(record.sourceUrl || "").trim().toLowerCase(),
+    String(record.title || "").trim().toLowerCase(),
+    String(record.product || "").trim().toLowerCase(),
+    String(record.country || "").toUpperCase(),
+    String(record.publishedAt || "")
+  ].join("|")).digest("hex").slice(0, 24);
 }
 
 function candidateSupply(record, context) {
@@ -142,6 +154,7 @@ function candidateSupply(record, context) {
   const supplierRows = [];
   partiesIn.forEach(function (party) {
     if (!party || !["supplier", "forwarder", "provider"].includes(String(party.kind || ""))) return;
+    if (["rejected", "suspended"].indexOf(String(party.status || "")) !== -1) return;
     const list = Array.isArray(party.products) ? party.products : [];
     let best = 0;
     list.forEach(function (one) {
@@ -318,6 +331,15 @@ async function add(input, who) {
       error: "the trade path is one of: domestic, export, import, service" };
   }
   await load(true);
+  const key = sourceKeyOf({ source: source, sourceUrl: sourceUrl, title: title,
+    product: product, country: country, publishedAt: publishedAt });
+  const twin = Array.from(records.values()).filter(function (one) {
+    return one && one.sourceKey === key;
+  })[0] || null;
+  if (twin) {
+    return { ok: false, duplicate: true, status: 409, existingId: twin.id,
+      error: "this public demand is already recorded (" + twin.id + ")" };
+  }
   const at = nowMs();
   const by = text(actor.id, 80) || "owner";
   const record = {
@@ -328,7 +350,7 @@ async function add(input, who) {
     requirements: text(body.requirements, 1200),
     buyerLabel: text(body.buyerLabel || body.buyer, 140),
     source: source, sourceUrl: sourceUrl, sourceQuality: quality,
-    evidence: evidence, publishedAt: publishedAt,
+    evidence: evidence, publishedAt: publishedAt, sourceKey: key,
     discoveredAt: at, status: "open", closedReason: "",
     by: by, created: at, updated: at,
     history: [{ at: at, by: by, action: "demand.add", note: title }]

@@ -225,8 +225,9 @@ function project(records) {
       /* The public words carry no brand and no way to reach the supplier: the
          company name and the e-mail/phone/link are taken out of the text. */
       const brand = brandOf(item);
-      const value = field === "description"
-        ? redact(stripBrand(item[field], brand)) : clean(item[field], 200);
+      let value = field === "description" || field === "publicAlias"
+        ? stripBrand(item[field], brand) : clean(item[field], 200);
+      value = redact(value);
       if (value) card[field] = value;
     });
     card.suppliers = 1;

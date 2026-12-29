@@ -339,6 +339,10 @@ async function main() {
       opportunitySupplier.offers[0].price === 5000 &&
       opportunityAfter.body.opportunity.outcome === "negotiated" &&
       opportunityAfter.body.opportunity.completedTransaction === false &&
+      opportunityAfter.body.opportunity.ownerAuthorizations.some(function (one) {
+        return one.id === releaseId && one.fields.indexOf("email") !== -1 &&
+          one.fields.indexOf("phone") !== -1;
+      }) &&
       opportunityAfter.text.indexOf("pg.arch.buyer@example.com") === -1 &&
       opportunityAfter.text.indexOf("pg.arch.supplier@example.com") === -1,
       JSON.stringify(opportunityAfter.body && opportunityAfter.body.opportunity).slice(0, 240));

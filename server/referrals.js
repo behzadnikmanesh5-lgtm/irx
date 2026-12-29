@@ -29,6 +29,7 @@ const STATUSES = ["introduced", "eligible", "received", "cancelled"];
 const CREATE_ROLES = ["owner", "manager"];
 const MONEY_ROLES = ["owner", "manager", "finance"];
 const KEEP = 300;
+const RECEIPTS_KEEP = 500;
 
 let pool = null;
 const records = new Map();
@@ -146,7 +147,7 @@ function view(record) {
     status: record.status || "introduced",
     receivedMinor: received,
     outstandingMinor: Math.max(expected - received, 0),
-    receipts: (record.receipts || []).slice(0, 100).map(function (one) { return Object.assign({}, one); }),
+    receipts: (record.receipts || []).slice(0, RECEIPTS_KEEP).map(function (one) { return Object.assign({}, one); }),
     eligibility: record.eligibility ? Object.assign({}, record.eligibility) : null,
     reason: record.reason || "",
     by: record.by || "", created: Number(record.created) || 0,
@@ -174,14 +175,23 @@ async function create(input, who, context) {
   const basis = text(body.basis, 40).toLowerCase() || "percent_of_service_fee";
   const computed = commissionFor(basis, body.baseMinor, body.rateBp, body.fixedMinor);
   if (!computed.ok) return { ok: false, status: 400, error: computed.why };
+  if (!(computed.expectedMinor > 0)) {
+    return { ok: false, status: 400,
+      error: "the agreed referral amount is above zero in the minor unit" };
+  }
   const currency = text(body.currency, 3).toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) return { ok: false, status: 400, error: "the currency is three letters" };
   const customerPartyId = text(body.customerPartyId || body.partyId, 80);
+  let customerName = text(body.customerName, 160);
   if (customerPartyId) {
     if (Array.isArray(ctx.parties)) {
-      if (!ctx.parties.some(function (one) { return one && one.id === customerPartyId; })) {
+      const found = ctx.parties.filter(function (one) {
+        return one && one.id === customerPartyId;
+      })[0] || null;
+      if (!found) {
         return { ok: false, status: 404, error: "unknown customer company: " + customerPartyId };
       }
+      customerName = text(found.company || found.name, 160) || customerName;
     }
   }
   const opportunityId = text(body.opportunityId || body.caseId, 80);
@@ -209,21 +219,35 @@ async function create(input, who, context) {
       return one && one.id === disclosureId;
     })[0] || null;
     if (!release) return { ok: false, status: 404, error: "unknown disclosure: " + disclosureId };
-    if (release.held || (release.review && release.review.decision === "reject")) {
+    if (release.held || (release.review && release.review.decision === "reject") ||
+        release.status === "cancelled" || release.status === "rejected") {
       return { ok: false, status: 409,
         error: "the disclosure is held or rejected, so no introduction is made under it" };
     }
   }
   await load(true);
+  const serviceId = text(body.serviceId, 80);
+  const twin = Array.from(records.values()).filter(function (one) {
+    return one && one.status !== "cancelled" &&
+      String(one.providerId || "") === providerId &&
+      String(one.customerPartyId || "") === customerPartyId &&
+      String(one.opportunityId || "") === opportunityId &&
+      String(one.serviceId || "") === serviceId;
+  })[0] || null;
+  if (twin) {
+    return { ok: false, duplicate: true, status: 409, existingId: twin.id,
+      error: "this provider is already introduced for that customer and opportunity (" +
+        twin.id + ")" };
+  }
   const at = nowMs();
   const by = text(actor.id, 80) || "owner";
   const record = {
     id: idOf("REF"), providerId: providerId, providerName: text(provider.name, 160),
     providerKinds: (provider.kinds || []).slice(),
     customerPartyId: customerPartyId,
-    customerName: text(body.customerName, 160),
+    customerName: customerName,
     opportunityId: opportunityId,
-    serviceId: text(body.serviceId, 80),
+    serviceId: serviceId,
     disclosureId: disclosureId,
     basis: basis, baseMinor: computed.baseMinor, rateBp: computed.rateBp,
     fixedMinor: basis === "fixed_fee" ? computed.expectedMinor : 0,
@@ -302,6 +326,10 @@ async function receive(input, who) {
     return { ok: false, status: 409, duplicate: true,
       error: "this referral receipt is already recorded (" + receiptId + ")" };
   }
+  if ((record.receipts || []).length >= RECEIPTS_KEEP) {
+    return { ok: false, status: 409,
+      error: "this referral already keeps the maximum number of receipts" };
+  }
   const received = receivedOf(record);
   if (received + amountMinor > Number(record.expectedMinor || 0)) {
     return { ok: false, status: 400,
@@ -315,7 +343,7 @@ async function receive(input, who) {
     note: text(body.note, 200), by: by, recordedAt: at };
   record.receipts = Array.isArray(record.receipts) ? record.receipts : [];
   record.receipts.unshift(row);
-  record.receipts = record.receipts.slice(0, 100);
+  record.receipts = record.receipts.slice(0, RECEIPTS_KEEP);
   record.status = received + amountMinor >= Number(record.expectedMinor || 0)
     ? "received" : "eligible";
   record.updated = at;

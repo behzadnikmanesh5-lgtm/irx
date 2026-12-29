@@ -272,17 +272,40 @@ function view(input, context) {
       review: one.review ? { decision: one.review.decision, at: one.review.at,
         by: one.review.by } : null, at: Number(one.at) || 0 };
   });
+  const partyIds = {};
+  if (request.partyId) partyIds[request.partyId] = true;
+  supplierRows.forEach(function (one) { if (one && one.id) partyIds[one.id] = true; });
+  const ownerAuthorizations = (Array.isArray(ctx.releases) ? ctx.releases : [])
+    .filter(function (one) {
+      return one && (partyIds[one.subjectId] || partyIds[one.recipientId]);
+    }).map(function (one) {
+      return { id: one.id, subjectId: one.subjectId || "", subjectCompany: one.subjectCompany || "",
+        recipientId: one.recipientId || "", recipientCompany: one.recipientCompany || "",
+        fields: (one.fields || []).slice(), purpose: one.purpose || "",
+        status: one.status || "released", at: Number(one.at) || 0 };
+    });
+  const validIntroductions = introductions.filter(function (one) {
+    return !one.held && !(one.review && one.review.decision === "reject");
+  });
+  const activeReferrals = logisticsReferrals.filter(function (one) {
+    return one.status !== "cancelled";
+  });
   const closedDeal = suppliers.some(function (one) {
     return one.deals.some(function (deal) { return deal.closed; });
   });
-  const hasIntroduction = introductions.length > 0 || logisticsReferrals.length > 0;
+  const hasIntroduction = validIntroductions.length > 0 ||
+    ownerAuthorizations.length > 0 || activeReferrals.length > 0;
   const hasNegotiation = suppliers.some(function (one) {
-    return one.offers.length > 0 || one.negotiation.length > 0 || one.deals.length > 0 ||
-      one.status === "invited" || one.status === "accepted";
+    return one.offers.length > 0 || one.negotiation.length > 0 || one.deals.length > 0;
   });
-  const outcome = request.status === "closed" || closedDeal ? "transaction" :
-    (hasNegotiation ? "negotiated" : (hasIntroduction || suppliers.length ? "introduced" :
-      (productMatch ? "matched" : "open")));
+  const caseOutcome = request.result && request.result.outcome
+    ? String(request.result.outcome) : "";
+  const lostCase = request.status === "lost" || request.status === "cancelled" ||
+    (request.status === "closed" && caseOutcome !== "completed");
+  const outcome = (closedDeal || (request.status === "closed" && caseOutcome === "completed"))
+    ? "transaction" : (lostCase ? "lost" :
+      (hasNegotiation ? "negotiated" : (hasIntroduction ? "introduced" :
+        (productMatch || suppliers.length ? "matched" : "open"))));
   const anyReceipt = suppliers.some(function (one) {
     return one.deals.some(function (deal) {
       return deal.ledger && Number(deal.ledger.collected) > 0;
@@ -311,6 +334,7 @@ function view(input, context) {
         referrals: logisticsReferrals
       },
       introductions: introductions,
+      ownerAuthorizations: ownerAuthorizations,
       unassignedDeals: unassignedDeals.map(function (one) {
         return { id: one.id, stage: one.stage || "", note: "a deal not linked to a named supplier" };
       }),
@@ -325,7 +349,8 @@ function view(input, context) {
         logisticsServices: logisticsServices.length,
         shipments: logisticsShipments.length,
         referrals: logisticsReferrals.length,
-        introductions: introductions.length
+        introductions: introductions.length,
+        ownerAuthorizations: ownerAuthorizations.length
       }
     },
     outcomes: OUTCOMES.slice(),

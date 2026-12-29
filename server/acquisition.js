@@ -1266,13 +1266,16 @@ async function sourcesList(input) {
   if (!rbac.allows(actor.role, "party:read")) return denied("party:read");
   await loadEvery(SOURCE_PREFIX, sources, true);
   const rows = sourcesMerged();
+  const visibleLeads = canSeeRegistryDetail(actor)
+    ? await every()
+    : (await every()).filter(function (one) { return leadVisible(one, actor); });
   const count = function (status) {
     return rows.filter(function (one) { return (one.status || "proposed") === status; }).length;
   };
   return { ok: true, storage: mode(), groups: registry.GROUPS,
     access: registry.ACCESS, statuses: registry.SOURCE_STATUSES,
     sources: rows.map(viewSource),
-    stats: statsOf(await every(), rows),
+    stats: statsOf(visibleLeads, rows),
     summary: { total: rows.length, approved: count("approved"),
       proposed: count("proposed"), rejected: count("rejected"),
       paused: count("paused"),
@@ -2050,6 +2053,10 @@ async function stale(input, who) {
   const body = input && typeof input === "object" ? input : {};
   const actor = body.who || {};
   if (!rbac.allows(actor.role, "party:read")) return denied("party:read");
+  if (!canSeeRegistryDetail(actor)) {
+    return { ok: false, status: 403, permission: "records:all",
+      error: "the stale registry reading is for roles that may read the whole registry" };
+  }
   const days = body.days === undefined || body.days === null || body.days === ""
     ? 180 : Math.round(Number(body.days));
   if (!isFinite(days) || days < 1) {

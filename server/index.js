@@ -3788,11 +3788,12 @@ async function handler(req, res) {
       else if (outAction === "escalate") made = await store.outreachEscalate(outShared);
       else if (outAction === "registration") made = await store.outreachRegistration(outShared);
       else if (outAction === "confirm") made = await store.outreachConfirm(outShared);
+      else if (outAction === "close") made = await store.outreachClose(outShared);
       else if (outAction === "faq" || outAction === "faq-add") made = await store.outreachFaqAdd(outShared);
       else if (outAction === "faq-list") made = await store.outreachFaqList(outShared);
       else {
         sendJSON(res, 400, { ok: false, error: "action must be prepare, send, respond, " +
-          "follow-up, escalate, registration, confirm, faq, faq-add or faq-list" });
+          "follow-up, escalate, registration, confirm, close, faq, faq-add or faq-list" });
         return;
       }
       const status = made.ok ? 200 : (made.duplicate || made.code === "channel_unavailable" ? 409

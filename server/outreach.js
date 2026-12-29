@@ -31,6 +31,8 @@ const STATES = ["prepared", "contacted", "replied", "registered", "confirmed",
   "escalated", "closed"];
 const CLASSES = ["positive", "question", "objection", "unsubscribe", "other"];
 const WRITERS = ["owner", "manager", "trade", "sales"];
+const READERS = ["owner", "manager", "trade", "sales", "compliance", "auditor"];
+const CONTACT_ROLES = ["owner", "manager", "compliance"];
 const KEEP = 300;
 const KEEP_MESSAGES = 80;
 
@@ -115,36 +117,37 @@ function entry(action, record, extra) {
 
 function contactVisible(who, record) {
   if (!who || !who.role) return true;
-  if (rbac.allows(who.role, "records:all")) return true;
-  if (["owner", "manager", "compliance"].indexOf(text(who.role, 20)) !== -1) return true;
-  return Boolean(who.partyId && record && record.partner &&
-    String(record.partner.id || "") === String(who.partyId));
+  const role = text(who.role, 20);
+  return CONTACT_ROLES.indexOf(role) !== -1 || role === "system";
 }
 
 function canTouch(record, who) {
   const actor = who || {};
   if (rbac.allows(actor.role, "records:all")) return true;
-  if (actor.id && String(record.by || "") === String(actor.id)) return true;
-  return Boolean(actor.partyId && record.partner &&
-    String(record.partner.id || "") === String(actor.partyId));
+  return Boolean(actor.id && String(record.by || "") === String(actor.id));
 }
 
 function view(record, who) {
   if (!record) return null;
+  const showContact = contactVisible(who, record);
   const partner = Object.assign({}, record.partner || {});
-  if (!contactVisible(who, record)) {
+  if (!showContact) {
     delete partner.email;
     delete partner.phone;
     delete partner.website;
     delete partner.domain;
   }
+  const registration = record.registration ? Object.assign({}, record.registration) : null;
+  if (registration && !showContact) delete registration.token;
   return {
     id: record.id, partner: partner,
     purpose: record.purpose || "", template: record.template || "",
     language: record.language || "bilingual",
     channel: record.channel || "", state: record.state || "prepared",
     messages: (record.messages || []).slice(0, KEEP_MESSAGES).map(function (one) {
-      return Object.assign({}, one);
+      const copy = Object.assign({}, one);
+      if (!showContact) delete copy.to;
+      return copy;
     }),
     responses: (record.responses || []).slice(0, 50).map(function (one) {
       return Object.assign({}, one);
@@ -152,7 +155,7 @@ function view(record, who) {
     followUps: (record.followUps || []).slice(0, 50).map(function (one) {
       return Object.assign({}, one);
     }),
-    registration: record.registration ? Object.assign({}, record.registration) : null,
+    registration: registration,
     escalation: record.escalation ? Object.assign({}, record.escalation) : null,
     history: (record.history || []).slice(0, 50),
     by: record.by || "", created: Number(record.created) || 0,
@@ -360,6 +363,7 @@ async function sendPlan(input, who, context) {
   const to = text(body.to, 160) || message.to || "";
   if (!to) return { ok: false, status: 400, error: "the partner has no address for this channel" };
   return { ok: true, plan: { record: record, message: message, channel: channel, to: to,
+    contactReleased: contactVisible(actor, record),
     en: message.en, fa: message.fa, subject: message.subject,
     requestId: "outreach-" + record.id + "-" + message.id } };
 }
@@ -621,6 +625,38 @@ async function confirm(input, who) {
     storage: mode(), audit: audit };
 }
 
+async function close(input, who) {
+  const actor = who || {};
+  const body = input && typeof input === "object" ? input : {};
+  if (WRITERS.indexOf(text(actor.role, 20)) === -1) {
+    return { ok: false, status: 403, permission: "records:write",
+      error: "this role may not close partner communication" };
+  }
+  await load(true);
+  const record = records.get(text(body.id, 80)) || null;
+  if (!record) return { ok: false, status: 404, error: "unknown outreach record" };
+  if (!canTouch(record, actor)) {
+    return { ok: false, status: 403, permission: "records:own",
+      error: "this outreach belongs to another account" };
+  }
+  if (record.state === "closed") {
+    return { ok: false, status: 409, duplicate: true, error: "this outreach is already closed" };
+  }
+  const reason = text(body.reason, 300);
+  if (reason.length < 2) return { ok: false, status: 400, error: "closing an outreach needs its reason" };
+  const at = nowMs();
+  const by = text(actor.id, 80) || "owner";
+  record.state = "closed";
+  record.closedReason = reason;
+  record.updated = at;
+  record.history.unshift({ at: at, by: by, action: "outreach.close", note: reason });
+  const audit = [entry("outreach.close", record, {
+    actor: by, role: text(actor.role, 40) || "owner",
+    after: { state: "closed", reason: reason }, note: reason })];
+  await save(record, audit);
+  return { ok: true, outreach: view(record, actor), storage: mode(), audit: audit };
+}
+
 async function faqAdd(input, who) {
   const actor = who || {};
   const body = input && typeof input === "object" ? input : {};
@@ -663,9 +699,14 @@ async function faqList() {
 async function list(who, input) {
   await load();
   const actor = who || {};
+  const role = text(actor.role, 20);
   if (!rbac.allows(actor.role, "message:read") && !rbac.allows(actor.role, "party:read")) {
     return { ok: false, status: 403, permission: "party:read",
       error: "this role may not read partner communication" };
+  }
+  if (READERS.indexOf(role) === -1) {
+    return { ok: false, status: 403, permission: "message:read",
+      error: "this role may not read the internal partner communication register" };
   }
   const body = input && typeof input === "object" ? input : {};
   const id = text(body.id, 80);
@@ -677,8 +718,7 @@ async function list(who, input) {
   if (id) {
     const one = records.get(id) || null;
     if (!one) return { ok: false, status: 404, error: "unknown outreach record: " + id };
-    if (!full && String(one.by || "") !== String(actor.id || "") &&
-        !(actor.partyId && String((one.partner && one.partner.id) || "") === String(actor.partyId))) {
+    if (!full && String(one.by || "") !== String(actor.id || "")) {
       return { ok: false, status: 403, permission: "records:own",
         error: "this outreach belongs to another account" };
     }
@@ -687,8 +727,7 @@ async function list(who, input) {
   const rows = Array.from(records.values()).filter(function (one) {
     if (state && one.state !== state) return false;
     if (full) return true;
-    return String(one.by || "") === String(actor.id || "") ||
-      (actor.partyId && String((one.partner && one.partner.id) || "") === String(actor.partyId));
+    return String(one.by || "") === String(actor.id || "");
   }).sort(function (left, right) {
     return Number(right.updated || 0) - Number(left.updated || 0);
   });
@@ -705,10 +744,11 @@ function forget() {
 
 module.exports = {
   PREFIX: PREFIX, CHANNELS: CHANNELS, STATES: STATES, CLASSES: CLASSES,
-  WRITERS: WRITERS, mode: mode, attach: attach, load: load, view: view,
+  WRITERS: WRITERS, READERS: READERS, mode: mode, attach: attach, load: load, view: view,
+  contactVisible: contactVisible,
   availability: availability, classify: classify, faqFor: faqFor,
   prepare: prepare, sendPlan: sendPlan, markQueued: markQueued,
   respond: respond, followUp: followUp, escalate: escalate,
-  registration: registration, confirm: confirm,
+  registration: registration, confirm: confirm, close: close,
   faqAdd: faqAdd, faqList: faqList, list: list, forget: forget
 };
