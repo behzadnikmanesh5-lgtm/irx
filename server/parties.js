@@ -35,6 +35,7 @@ const acquisition = require("./acquisition.js");
 const costing = require("./costing.js");
 const requestRules = require("./request.js");
 const taxonomy = require("./taxonomy.js");
+const members = require("./members.js");
 
 const PREFIX = "irx:party:";
 /* The claim of one promoted lead: a lead is turned into one party record, also
@@ -273,7 +274,35 @@ function view(record, who, doc) {
       }).slice(0, 20) };
   if (priv) out.contact = Object.assign({}, record.contact);
   else out.contact = null;
+  const rawProfile = record.profile && typeof record.profile === "object" ? record.profile : {
+    tradingName: "", registrationCountry: record.country || "",
+    registrationNumber: "",
+    address: "", city: record.city || "", region: "", postalCode: "",
+    website: record.website || "",
+    representativeName: (record.contact && record.contact.name) || "",
+    representativePosition: "",
+    businessEmail: (record.contact && record.contact.email) || "",
+    businessPhone: (record.contact && record.contact.phone) || "",
+    businessActivities: record.activity ? [record.activity] : [],
+    productsServices: (record.products || []).map(function (one) { return one.name; }),
+    preferredLanguage: ""
+  };
+  if (priv) out.profile = Object.assign({}, rawProfile);
+  else out.profile = {
+    tradingName: rawProfile.tradingName || "",
+    registrationCountry: rawProfile.registrationCountry || record.country || "",
+    businessActivities: (rawProfile.businessActivities || []).slice(),
+    productsServices: (rawProfile.productsServices || []).slice(),
+    preferredLanguage: rawProfile.preferredLanguage || ""
+  };
+  out.language = rawProfile.preferredLanguage || "";
   return out;
+}
+
+/* The member's own company profile: the same record, read whole for the account
+   that acts for it; never another company's contact. */
+function selfView(record) {
+  return view(record, { id: "", role: "owner" }, null);
 }
 
 /* The companies this person may read: every one for a role that reads every
@@ -322,13 +351,16 @@ async function create(input, who) {
   if (KINDS.indexOf(kind) === -1) {
     return { ok: false, error: "a party is a buyer, a supplier, a provider or a forwarder" };
   }
-  const company = text(body.company, 160);
+  const company = text(body.company || body.officialName || body.legalName, 160);
   if (company.length < 2) return { ok: false, error: "the company name is required" };
   /* The name the public sees instead of the company's own name: an alias the
      company chose; empty until it writes one, and never a second company name
      in the duplicate check. */
   const publicAlias = text(body.publicAlias, 80);
-  const country = text(body.country, 2).toUpperCase();
+  const nestedProfile = body.profile && typeof body.profile === "object" ? body.profile : {};
+  const rawCountry = text(body.country, 2) || text(body.registrationCountry, 2) ||
+    text(nestedProfile.registrationCountry, 2) || text(nestedProfile.country, 2);
+  const country = rawCountry.toUpperCase();
   if (!/^[A-Z]{2}$/.test(country)) return { ok: false, error: "a country is two letters: IR, AE, TR…" };
   /* A trade path, when the company states one, is one of the four of
      server/request.js; a delivery level is one of the Incoterms list of
@@ -350,13 +382,30 @@ async function create(input, who) {
   if (registry.REGISTERED_BY.indexOf(registeredBy) === -1) registeredBy = "unknown";
 
   const candidate = { kind: kind, company: company, officialName: text(body.officialName, 160),
-    aliases: strings(body.aliases, 120, 20), country: country, city: text(body.city, 80),
-    website: text(body.website || body.domain, 300),
+    aliases: strings(body.aliases, 120, 20), country: country,
+    city: text(body.city, 80) || text(nestedProfile.city, 80),
+    website: text(body.website || body.domain, 300) || text(nestedProfile.website, 300),
     registryIds: strings(body.registryIds, 80, 20),
     contact: body.contact && typeof body.contact === "object" ? body.contact : {},
     sector: text(body.sector, 80) || text(body.area, 80) || text(body.activity, 80),
     category: text(body.category, 60), products: strings(body.products, 120, 40),
     services: strings(body.services, 120, 40), relatedTo: strings(body.relatedTo, 120, 20) };
+  const cleanedProfile = members.cleanCompanyProfile(body, {}, {
+    country: country, city: candidate.city, website: candidate.website, contact: candidate.contact });
+  if (!cleanedProfile.ok) return { ok: false, status: 400, error: cleanedProfile.error };
+  const profile = cleanedProfile.profile;
+  if (profile.registrationNumber && candidate.registryIds.indexOf(profile.registrationNumber) === -1) {
+    candidate.registryIds.push(profile.registrationNumber);
+  }
+  candidate.contact = {
+    name: text((body.contact && body.contact.name) || profile.representativeName, 120),
+    email: text((body.contact && body.contact.email) || profile.businessEmail, 160).toLowerCase(),
+    phone: text((body.contact && body.contact.phone) || profile.businessPhone, 40)
+  };
+  if (profile.productsServices.length) {
+    candidate.products = candidate.products.concat(profile.productsServices)
+      .filter(function (one, at, all) { return all.indexOf(one) === at; }).slice(0, 40);
+  }
 
   const fromLead = text(body.fromLead || body.leadId, 80);
   const reviewId = text(body.reviewId, 80);
@@ -506,12 +555,15 @@ async function create(input, who) {
     registeredBy: registeredBy, relatedTo: candidate.relatedTo,
     group: text(body.group, 20).toLowerCase(), category: candidate.category,
     subcategory: text(body.subcategory, 80), country: country,
-    city: text(body.city, 80), sector: candidate.sector,
+    city: candidate.city, sector: candidate.sector,
     activity: text(body.activity, 80) || candidate.sector, status: "registered",
     path: path, levels: delivery.levels, certificates: certificates,
-    contact: { name: text(body.contact && body.contact.name, 120),
-      email: text(body.contact && body.contact.email, 160).toLowerCase(),
-      phone: text(body.contact && body.contact.phone, 40) },
+    contact: {
+      name: text((body.contact && body.contact.name) || profile.representativeName, 120),
+      email: text((body.contact && body.contact.email) || profile.businessEmail, 160).toLowerCase(),
+      phone: text((body.contact && body.contact.phone) || profile.businessPhone, 40)
+    },
+    profile: profile,
     products: [], accounts: (everything(actor) || !text(actor.id, 80)
       ? [] : [text(actor.id, 80)]),
     requests: [], deals: [], created: at, updated: at,
@@ -692,12 +744,55 @@ async function check(input, who) {
   return Object.assign({ ok: true, storage: mode(), detailed: true }, found);
 }
 
+/* A member completes or updates the profile of the company it acts for, or the
+   owner/manager updates a company profile. Status, verification and product
+   verification are not changed here; the company's legal identity stays with
+   the registry and duplicate rules. */
+async function updateProfile(input, who) {
+  await load();
+  const body = input && typeof input === "object" ? input : {};
+  const record = parties.get(text(body.id, 80)) || null;
+  if (!record) return { ok: false, status: 404, error: "unknown party" };
+  if (!sees(record, who, body)) return deniedOwn("this party belongs to another account");
+  const fallback = {
+    country: record.country || "", city: record.city || "",
+    website: record.website || "", contact: record.contact || {}
+  };
+  const cleaned = members.cleanCompanyProfile(body, record.profile || fallback, fallback);
+  if (!cleaned.ok) return { ok: false, status: 400, error: cleaned.error };
+  const at = nowMs();
+  record.profile = cleaned.profile;
+  if (cleaned.profile.registrationNumber) {
+    record.registryIds = Array.isArray(record.registryIds) ? record.registryIds : [];
+    if (record.registryIds.indexOf(cleaned.profile.registrationNumber) === -1) {
+      record.registryIds.push(cleaned.profile.registrationNumber);
+    }
+  }
+  if (cleaned.profile.website) record.website = cleaned.profile.website;
+  if (cleaned.profile.city) record.city = cleaned.profile.city;
+  record.contact = record.contact && typeof record.contact === "object" ? record.contact : {};
+  if (cleaned.profile.businessEmail) record.contact.email = cleaned.profile.businessEmail;
+  if (cleaned.profile.businessPhone) record.contact.phone = cleaned.profile.businessPhone;
+  if (cleaned.profile.representativeName) record.contact.name = cleaned.profile.representativeName;
+  record.updated = at;
+  record.history = Array.isArray(record.history) ? record.history : [];
+  record.history.unshift({ at: at, by: text(who && who.id, 80) || "member",
+    to: record.status, note: "company profile updated" });
+  const audit = [entry("party.profile", record, { after: {
+    country: cleaned.profile.registrationCountry || record.country || "",
+    language: cleaned.profile.preferredLanguage || "" }, note: "profile updated" })];
+  await save(record, audit);
+  return { ok: true, party: view(record, who, body), storage: mode(), audit: audit };
+}
+
 function forget() {
   parties.clear();
   claims.clear();
 }
 
 module.exports = { PREFIX: PREFIX, KINDS: KINDS, STATUSES: STATUSES, PRIVATE_ROLES: PRIVATE_ROLES,
-  mode: mode, attach: attach, load: load, every: every, view: view, sees: sees, list: list,
+  mode: mode, attach: attach, load: load, every: every, view: view, selfView: selfView,
+  sees: sees, list: list,
   create: create, move: move, product: product, link: link, find: find, check: check,
+  updateProfile: updateProfile,
   forget: forget };

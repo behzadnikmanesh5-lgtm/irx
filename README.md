@@ -312,7 +312,11 @@ no production database, secret or migration is created by this repository.
    transaction, records `applied`/`held`/`failed` in `meta`, skips already
    applied files and resumes at the first failed file. `004` and `005` are
    applied only when `IRX_MIGRATE_COLUMNS=1` is set. Startup never runs
-   migrations.
+   migrations. International member profiles are stored on the existing account
+   and party records; conversation records and communication templates live in
+   the existing `meta` table (`irx:conversation:`, `irx:commtemplate:`), so no
+   additional table migration is required and every signed backup/restore includes
+   them with the other `meta` records.
 4. **Verify:** restart/redeploy the Render service once, then confirm
    `/api/health` shows `storage: "postgres"`, `env: "production"`, `trade: true`,
    `road: true`, `cost: true`, `owner: true`, `ownerIndexes.present: 5`, and
@@ -417,6 +421,8 @@ Tap **Run**. The server builds from the `Dockerfile` and serves:
 | `/irx-trade.html` | The trade core: the case, its offers, the reverse auction and the audit trail (owner's session) |
 | `/irx-accounts.html` | Accounts: who may sign in, their role, their second factor and their sessions (owner's session) |
 | `/irx-cost.html` | The central calculator: a deal's cost lines, its verified and estimated totals, the commission, a scenario and the final offer (owner's session; margin only for a role that may see it) |
+| `/irx-members.html` | Members and communications: international member/company directory, unified conversation inbox with internal notes and follow-ups, templates, channel status (owner's session) |
+| `/irx-profile.html` | A signed-in member's own individual and linked company profile (private data only through `/api/profile`) |
 | `/irx-invite.html?token=…` | The invited person's page: choose a password, prove an authenticator, activate the account (open: the token is the proof) |
 | `/api/health` | Liveness and storage mode |
 | `/api/state` | The whole IRX document |

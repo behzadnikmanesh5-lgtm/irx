@@ -657,7 +657,7 @@ async function memoryModeTest() {
       "status " + noSession.status);
     const pages = ["/irx.html", "/irx-board.html", "/irx-command.html",
       "/irx-trade.html", "/irx-db.html", "/irx-accounts.html", "/irx-cost.html",
-      "/irx-reps.html"];
+      "/irx-reps.html", "/irx-members.html"];
     for (const page of pages) {
       const res = await ask(server.base, page, { headers: { cookie: cookie } });
       ok("owner page " + page + " opens with the session", pageHasHtml(res),

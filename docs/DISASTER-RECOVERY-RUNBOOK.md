@@ -24,7 +24,7 @@
 ### الف) پشتیبان امضاشدهٔ برنامه (`GET /api/backup`)
 
 - فقط با نشست حساب اصلی `USR-OWNER` (نقش owner) و ورود تازهٔ رمز + کد ۶ رقمی در سرآیندهای `x-irx-reauth-password` و `x-irx-reauth-code` ممکن است؛ بدون `BACKUP_SIGNING_KEY` پاسخی ساخته نمی‌شود (۴۰۹).
-- فایل JSON شامل همهٔ جدول‌های پایه و جدول‌های اختیاری موجود (از جمله `meta` و `audit_event`) است؛ `meta` همهٔ رکوردهای ماژول‌های جدید (`irx:product:*`، `irx:offering:*`، `irx:productreview:*`، `irx:demandintel:*`، `irx:outreach:*`، `irx:referral:*`، `irx:contactrelease:*` و ...) را در خود دارد.
+- فایل JSON شامل همهٔ جدول‌های پایه و جدول‌های اختیاری موجود (از جمله `meta` و `audit_event`) است؛ `meta` همهٔ رکوردهای ماژول‌های جدید (`irx:product:*`، `irx:offering:*`، `irx:productreview:*`، `irx:demandintel:*`، `irx:outreach:*`، `irx:referral:*`، `irx:contactrelease:*`، `irx:conversation:*`، `irx:commtemplate:*` و ...) را در خود دارد. نمایه‌های فردی روی رکورد حساب (`irx:account:*`) و نمایه‌های شرکتی روی رکورد طرف (`irx:party:*`) در همان `meta` ذخیره می‌شوند؛ Migration جدول تازه‌ای برای آن‌ها لازم نیست.
 - فایل با HMAC-SHA256 روی checksum امضا می‌شود؛ کلید در فایل نیست. checksum و امضا پیش از هر بازیابی بررسی می‌شوند و فایل دست‌خورده، فایل با امضای کهنه یا کلید دیگر رد می‌شود.
 - خروجی را روی حافظهٔ مستقل و امن نگه دارید؛ فایل پشتیبان ممکن است دادهٔ شخصی/تماس داشته باشد و باید رمزگذاری و کنترل دسترسی شود.
 

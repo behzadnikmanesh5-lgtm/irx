@@ -53,7 +53,7 @@ const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile"
    served by the server and not only by the page's own script: hiding a link is
    not access control. The sign-in page below stays open, or nobody could sign in. */
 const OWNER_PAGES = ["/irx.html", "/irx-board.html", "/irx-command.html", "/irx-trade.html", "/irx-db.html",
-  "/irx-accounts.html", "/irx-cost.html", "/irx-reps.html"];
+  "/irx-accounts.html", "/irx-cost.html", "/irx-reps.html", "/irx-members.html"];
 
 /* A policy written for what these pages really use: their own files, their own
    inline scripts and styles, their own images. Nothing is loaded from another
@@ -2549,6 +2549,85 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- international member profiles and the management directory. The
+     directory reads the existing accounts and company registry through their
+     own views; private contact details stay withheld from roles that may not
+     see them. A member reads and completes only their own profile. ---- */
+  if (pathname === "/api/members") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "party:read")) return;
+    try {
+      const listed = await store.memberDirectory({
+        who: personOf(req),
+        filters: {
+          q: String(url.searchParams.get("q") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          city: String(url.searchParams.get("city") || "").trim(),
+          role: String(url.searchParams.get("role") || "").trim(),
+          language: String(url.searchParams.get("language") || "").trim(),
+          status: String(url.searchParams.get("status") || "").trim(),
+          kind: String(url.searchParams.get("kind") || "").trim()
+        }
+      });
+      sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+    } catch (err) {
+      console.error("[irx] the member directory could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the member directory could not be read" });
+    }
+    return;
+  }
+
+  if (pathname === "/api/profile") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "state:read")) return;
+    const profileWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const own = await store.memberProfileRead({ who: profileWho });
+        sendJSON(res, own.ok ? 200 : (own.status || 401), own);
+      } catch (err) {
+        console.error("[irx] the member profile could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the member profile could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the member first" });
+      return;
+    }
+    let profileBody = null;
+    try {
+      const rawProfileBody = await readBody(req);
+      profileBody = rawProfileBody ? JSON.parse(rawProfileBody) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const updated = await store.memberProfileUpdate(Object.assign({}, profileBody || {},
+        { who: profileWho }));
+      sendJSON(res, updated.ok ? 200 : (updated.status || 400), updated);
+    } catch (err) {
+      console.error("[irx] the member profile could not be updated:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the member profile could not be updated" });
+    }
+    return;
+  }
+
   /* ---- the buyers and the suppliers: one company each. The private contact
      details reach only the owner, the manager and compliance; every other role is
      told they are withheld, and any account without records:all reads only the
@@ -2624,12 +2703,13 @@ async function handler(req, res) {
     try {
       let made = null;
       if (action === "create") made = await store.partyCreate(shared);
+      else if (action === "profile") made = await store.partyProfile(shared);
       else if (action === "status") made = await store.partyMove(shared);
       else if (action === "product") made = await store.partyProduct(shared);
       else if (action === "link") made = await store.partyLink(shared);
       else if (action === "check") made = await store.partyCheck(shared);
       else {
-        sendJSON(res, 400, { ok: false, error: "action must be create, status, product, link or check" });
+        sendJSON(res, 400, { ok: false, error: "action must be create, profile, status, product, link or check" });
         return;
       }
       sendJSON(res, made.ok ? 200 : (made.duplicate ? 409 : (made.status || 400)), made);
@@ -5086,11 +5166,14 @@ async function handler(req, res) {
   }
 
   /* ---- the one inbox: the account's tickets, messages and negotiation threads
-     in one list, filtered by channel and status. Each family is read with its
-     own rule and its own Scope in server/store.js; a channel or a status
-     outside the allowed lists is refused with 400. ---- */
+     plus the management conversation records, filtered by channel, status,
+     member, company, assignee, follow-up and search words. Each family is read
+     with its own rule and its own Scope in server/store.js; a channel or a
+     status outside the allowed lists is refused with 400. POST records one
+     conversation action (create, update, message, note, translate, followup,
+     assign or link); no external channel is called. ---- */
   if (pathname === "/api/inbox") {
-    if (req.method !== "GET") {
+    if (req.method !== "GET" && req.method !== "POST") {
       sendJSON(res, 405, { ok: false, error: "method not allowed" });
       return;
     }
@@ -5098,15 +5181,101 @@ async function handler(req, res) {
       sendJSON(res, 401, { ok: false, error: "sign in first" });
       return;
     }
+    if (req.method === "POST") {
+      if (!authorized(req)) {
+        sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+        return;
+      }
+      if (refuses(req, res, "message:write")) return;
+      let convBody = null;
+      try {
+        const rawConv = await readBody(req, 500000);
+        convBody = rawConv ? JSON.parse(rawConv) : null;
+      } catch (err) {
+        sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+        return;
+      }
+      try {
+        const convWho = personOf(req);
+        const action = String((convBody && convBody.action) || "update").toLowerCase();
+        const made = action === "create"
+          ? await store.conversationCreate(Object.assign({}, convBody || {},
+            { who: Object.assign({}, convWho, { name: (auth.session(req) || {}).user || "" }) }))
+          : await store.conversationAction(Object.assign({}, convBody || {},
+            { who: Object.assign({}, convWho, { name: (auth.session(req) || {}).user || "" }) }));
+        sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+      } catch (err) {
+        console.error("[irx] the conversation could not be changed:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the conversation could not be changed" });
+      }
+      return;
+    }
     if (refuses(req, res, "message:read")) return;
     try {
       const listed = await store.inboxRead({ who: personOf(req),
         channel: String(url.searchParams.get("channel") || "").trim(),
-        status: String(url.searchParams.get("status") || "").trim() });
+        status: String(url.searchParams.get("status") || "").trim(),
+        q: String(url.searchParams.get("q") || "").trim(),
+        memberId: String(url.searchParams.get("memberId") || "").trim(),
+        partyId: String(url.searchParams.get("partyId") || "").trim(),
+        assignee: String(url.searchParams.get("assignee") || "").trim(),
+        followUp: String(url.searchParams.get("followUp") || "").trim() });
       sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
     } catch (err) {
       console.error("[irx] the inbox could not be read:", err.message);
       sendJSON(res, 500, { ok: false, error: "the inbox could not be read" });
+    }
+    return;
+  }
+
+  /* ---- reusable multilingual message templates: the seven prepared kinds and
+     any custom template, with controlled placeholders. Editing stores the
+     template in the existing meta store; rendering is local and no translation
+     provider is called. ---- */
+  if (pathname === "/api/templates") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (req.method === "GET") {
+      if (refuses(req, res, "message:read")) return;
+      try {
+        sendJSON(res, 200, await store.templateList());
+      } catch (err) {
+        console.error("[irx] the templates could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the templates could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    if (refuses(req, res, "message:write")) return;
+    let tplBody = null;
+    try {
+      const rawTpl = await readBody(req);
+      tplBody = rawTpl ? JSON.parse(rawTpl) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      if (String((tplBody && tplBody.action) || "") === "render") {
+        const rendered = store.templateRender(tplBody || {});
+        sendJSON(res, rendered.ok ? 200 : (rendered.status || 400), rendered);
+        return;
+      }
+      const saved = await store.templateSave(Object.assign({}, tplBody || {}, {
+        who: Object.assign({}, personOf(req), { name: (auth.session(req) || {}).user || "" }) }));
+      sendJSON(res, saved.ok ? 200 : (saved.status || 400), saved);
+    } catch (err) {
+      console.error("[irx] the template could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the template could not be changed" });
     }
     return;
   }

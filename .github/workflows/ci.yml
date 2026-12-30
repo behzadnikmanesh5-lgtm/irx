@@ -73,6 +73,12 @@ jobs:
             if [ "$code" -ne 0 ]; then status=1; fi
           done
           exit $status
+      # Targeted checks for international member profiles and the unified
+      # communication centre. Synthetic in-memory records only: no database, no
+      # network, no external channel and no message.
+      - name: Member profiles and communication centre suite (memory, no network)
+        if: ${{ !cancelled() }}
+        run: node tools/membercenter-test.js
       # The release-candidate architecture and Zero-Exposure suite: product
       # identity and match review, demand intelligence, partner outreach,
       # logistics referrals, the opportunity view, explicit contact release and

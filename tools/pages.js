@@ -748,7 +748,7 @@ function robots() {
     /* The buyer/supplier portal, the meeting room and the supplier page are
        behind a sign-in: none of them belongs in a search index. */
     "Disallow: /irx-portal.html\nDisallow: /irx-meetings.html\n" +
-    "Disallow: /irx-supplier.html\n" +
+    "Disallow: /irx-supplier.html\nDisallow: /irx-members.html\nDisallow: /irx-profile.html\n" +
     "Disallow: /Dockerfile\nDisallow: /package.json\n\n" +
     "Sitemap: " + BASE + "/sitemap.xml\n";
 }

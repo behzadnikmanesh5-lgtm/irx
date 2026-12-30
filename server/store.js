@@ -28,6 +28,8 @@ const acquisition = require("./acquisition.js");
 const logistics = require("./logistics.js");
 const tickets = require("./tickets.js");
 const inbox = require("./inbox.js");
+const members = require("./members.js");
+const commcenter = require("./commcenter.js");
 const invoices = require("./invoices.js");
 const policy = require("./policy.js");
 const payments = require("./payments.js");
@@ -270,6 +272,7 @@ async function init() {
       await acquisition.attach(pool);
       await logistics.attach(pool);
       await tickets.attach(pool);
+      await commcenter.attach(pool);
       await invoices.attach(pool);
       await payments.attach(pool);
       await meetings.attach(pool);
@@ -368,6 +371,7 @@ async function init() {
   if (!pool) await acquisition.attach(null);
   if (!pool) await logistics.attach(null);
   if (!pool) await tickets.attach(null);
+  if (!pool) await commcenter.attach(null);
   if (!pool) await invoices.attach(null);
   if (!pool) await payments.attach(null);
   if (!pool) await meetings.attach(null);
@@ -1338,7 +1342,16 @@ async function accountInvite(input) {
     const found = rows.some(function (one) { return one && one.id === wanted; });
     if (!found) return { ok: false, status: 404, error: "unknown supplier file: " + wanted };
   }
+  const partyWanted = String(body.partyId || "").trim();
+  if (partyWanted) {
+    const party = await parties.find(partyWanted);
+    if (!party) return { ok: false, status: 404, error: "unknown company: " + partyWanted };
+  }
   const made = await accounts.create(input, "owner");
+  if (made.ok && partyWanted && made.account && made.account.id) {
+    await parties.link({ id: partyWanted, account: made.account.id,
+      who: { id: "USR-OWNER", role: "owner" } });
+  }
   return Object.assign({}, made, { storage: mode }, made.audit
     ? { audit: await auditLines(made.audit, "account") } : {});
 }
@@ -1405,6 +1418,130 @@ async function accountMfaConfirm(input) {
   const made = await accounts.confirmEnrol(body.id, body.secret, body.code);
   return Object.assign({}, made, { storage: mode }, made.audit
     ? { audit: await auditLines(made.audit, "account") } : {});
+}
+
+/* ---- international member profiles, member directory and the communication
+   centre. Profiles stay on the existing account and party records; conversation
+   records and templates live in the existing meta store. Every change keeps its
+   audit line, and no call is made to an external channel. ---- */
+
+async function accountProfileUpdate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  return accounts.updateProfile(who.id, body, { id: who.id, role: who.role });
+}
+
+async function partyProfile(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return parties.updateProfile(body, body.who || {});
+}
+
+async function memberDirectory(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const allAccounts = await accounts.list();
+  const full = rbac.allows(who && who.role, "records:all");
+  const accountRows = full ? allAccounts : allAccounts.filter(function (one) {
+    return one && one.id === who.id;
+  });
+  const partyRead = await parties.list(who, doc || {}, {});
+  if (!partyRead.ok) return partyRead;
+  const conversations = await commcenter.listConversations({ who: who });
+  return members.directory({ who: who, accounts: accountRows,
+    companies: partyRead.parties || [],
+    conversations: conversations.conversations || [],
+    filters: body.filters || body, storage: mode });
+}
+
+async function memberProfileRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!who.id) return { ok: false, status: 401, error: "sign in as a member first" };
+  const raw = await accounts.find(who.id);
+  if (!raw) return { ok: false, status: 401, error: "sign in as a member first" };
+  let company = null;
+  const partyId = String(raw.partyId || who.partyId || "");
+  if (partyId) {
+    const record = await parties.find(partyId);
+    if (record) company = parties.selfView(record);
+  }
+  return { ok: true, storage: mode, account: accounts.view(raw), company: company,
+    languages: members.LANGUAGES.slice(), languageNames: members.LANGUAGE_NAMES,
+    translation: commcenter.translationInfo() };
+}
+
+async function memberProfileUpdate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!who.id) return { ok: false, status: 401, error: "sign in as a member first" };
+  const raw = await accounts.find(who.id);
+  if (!raw) return { ok: false, status: 401, error: "sign in as a member first" };
+  const made = await accounts.updateProfile(who.id, body, { id: who.id, role: who.role });
+  if (!made.ok) return made;
+  if (made.audit) await auditLines(made.audit, "account");
+  let company = null;
+  const partyId = String(raw.partyId || who.partyId || "");
+  if (partyId && body.company && typeof body.company === "object") {
+    const updated = await parties.updateProfile(Object.assign({ id: partyId }, body.company),
+      Object.assign({}, who, { partyId: partyId }));
+    if (!updated.ok) {
+      return Object.assign({}, updated, { account: made.account });
+    }
+    company = updated.party;
+    if (updated.audit && !pool) remember_audit(updated.audit);
+  } else if (partyId) {
+    const record = await parties.find(partyId);
+    if (record) company = parties.selfView(record);
+  }
+  return { ok: true, storage: mode, account: made.account, company: company,
+    languages: members.LANGUAGES.slice(), translation: commcenter.translationInfo() };
+}
+
+async function conversationContext() {
+  const source = doc || {};
+  return { accounts: await accounts.list(), parties: await parties.every(),
+    requests: Array.isArray(source.requests) ? source.requests : [],
+    deals: Array.isArray(source.deals) ? source.deals : [] };
+}
+
+async function conversationList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const filters = body.filters && typeof body.filters === "object" ? body.filters : body;
+  const listed = await commcenter.listConversations({ who: body.who || {}, filters: filters });
+  return Object.assign({}, listed, { channelStatus: commcenter.channelStatus(),
+    translation: commcenter.translationInfo() });
+}
+
+async function conversationCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const context = await conversationContext();
+  const made = await commcenter.createConversation(body, body.who || {}, context);
+  if (!pool && made.audit && Array.isArray(made.audit)) remember_audit(made.audit);
+  return made;
+}
+
+async function conversationAction(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const context = await conversationContext();
+  const made = await commcenter.conversationAction(body, body.who || {}, context);
+  if (!pool && made.audit && Array.isArray(made.audit)) remember_audit(made.audit);
+  return made;
+}
+
+async function templateList() {
+  return commcenter.listTemplates();
+}
+
+async function templateSave(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await commcenter.saveTemplate(body, body.who || {});
+  if (!pool && made.audit && Array.isArray(made.audit)) remember_audit(made.audit);
+  return made;
+}
+
+function templateRender(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return commcenter.renderTemplate(body);
 }
 
 /* The audit line of an account change goes into the same trail as a change to a
@@ -3638,14 +3775,28 @@ async function inboxRead(input) {
   }
   const threads = await negotiations.read({ who: who });
   if (!threads.ok) return threads;
-  return inbox.read({
+  const conversations = await commcenter.listConversations({
+    who: who,
+    filters: { q: body.q, memberId: body.memberId, partyId: body.partyId,
+      assignee: body.assignee, followUp: body.followUp,
+      channel: body.channel, status: body.status }
+  });
+  if (!conversations.ok) return conversations;
+  const joined = inbox.read({
     tickets: listed.tickets || [],
     messages: messages.rows || [],
     negotiations: threads.negotiations || [],
+    conversations: conversations.conversations || [],
     outbox: Array.isArray(snap.outbox) ? snap.outbox : [],
     channel: body.channel,
     status: body.status,
     storage: mode
+  });
+  return Object.assign({}, joined, {
+    conversations: conversations.conversations || [],
+    conversationStatuses: inbox.CONVERSATION_STATUSES.slice(),
+    channelStatus: commcenter.channelStatus(),
+    translation: commcenter.translationInfo()
   });
 }
 
@@ -4780,6 +4931,18 @@ module.exports = {
   accountPassword: guarded(accountPassword),
   accountMfaStart: guarded(accountMfaStart),
   accountMfaConfirm: guarded(accountMfaConfirm),
+  accountProfileUpdate: guarded(accountProfileUpdate),
+  memberDirectory: memberDirectory,
+  memberProfileRead: memberProfileRead,
+  memberProfileUpdate: guarded(memberProfileUpdate),
+  partyProfile: guarded(partyProfile),
+  conversationList: conversationList,
+  conversationCreate: guarded(conversationCreate),
+  conversationAction: guarded(conversationAction),
+  templateList: templateList,
+  templateSave: guarded(templateSave),
+  templateRender: templateRender,
+  channelStatus: function () { return commcenter.channelStatus(); },
   sessionList: sessionList,
   sessionLive: sessionLive,
   costRead: costRead,
