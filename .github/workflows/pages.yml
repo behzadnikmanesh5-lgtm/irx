@@ -4,9 +4,8 @@ name: Pages
 # "Deploy from a branch" serves main directly, where the deploy step has
 # nothing to do and does not fail the run.
 
+# Manual deployment only: a push to main does not publish the site.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
