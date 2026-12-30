@@ -5943,7 +5943,7 @@ async function layoutScenario(page, viewport) {
     "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
   ok(label + ": the management tools hub lists every section and the owner's desks with no overflow",
     hubEn && hubShape && hubShape.panels >= 15 && hubShape.links >= 60 &&
-    hubShape.desks === 5 && hubShape.width <= hubShape.inner + 1 &&
+    hubShape.desks === 6 && hubShape.width <= hubShape.inner + 1 &&
     hubShape.bodyW <= hubShape.inner + 1, JSON.stringify(hubShape));
   /* The English sweep: every command view opens with its label and fits. */
   await sweepCommandViews(page, label, "in English");
@@ -6015,7 +6015,7 @@ async function layoutScenario(page, viewport) {
     "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth,inner:window.innerWidth};})()");
   ok(label + ": the management tools hub is in Persian and lists every section with no overflow",
     hubFa && hubFaShape && hubFaShape.panels >= 15 && hubFaShape.links >= 60 &&
-    hubFaShape.desks === 5 && hubFaShape.width <= hubFaShape.inner + 1 &&
+    hubFaShape.desks === 6 && hubFaShape.width <= hubFaShape.inner + 1 &&
     hubFaShape.bodyW <= hubFaShape.inner + 1, JSON.stringify(hubFaShape));
   await sweepCommandViews(page, label, "in Persian");
   /* Decision 01 in Persian: the same two fields carry Persian labels, the page

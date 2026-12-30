@@ -25,10 +25,10 @@ function has(value, key) {
 }
 
 function cleanCountry(value) {
-  const code = text(value, 2).toUpperCase();
-  if (!code) return { ok: true, value: "" };
-  if (!/^[A-Z]{2}$/.test(code)) return { ok: false, error: "a country is a two-letter code (IR, DE, CN…)" };
-  return { ok: true, value: code };
+  const raw = text(value, 10).toUpperCase();
+  if (!raw) return { ok: true, value: "" };
+  if (!/^[A-Z]{2}$/.test(raw)) return { ok: false, error: "a country is a two-letter code (IR, DE, CN…)" };
+  return { ok: true, value: raw };
 }
 
 function cleanLanguage(value) {
