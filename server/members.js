@@ -87,7 +87,7 @@ function cleanIndividualProfile(input, base) {
   const out = Object.assign({}, old);
   const keys = ["fullName", "country", "city", "address", "postalCode", "phone",
     "language", "businessActivity", "businessRole"];
-  const caps = { fullName: 80, country: 2, city: 80, address: 200, postalCode: 20,
+  const caps = { fullName: 80, country: 10, city: 80, address: 200, postalCode: 20,
     phone: 40, language: 20, businessActivity: 160, businessRole: 120 };
   for (const key of keys) {
     const value = pick(src, body, key, caps[key]);
@@ -147,8 +147,8 @@ function cleanCompanyProfile(input, base, fallback) {
   if (pick(src, body, "productsOrServices", 120) !== undefined) {
     out.productsServices = list(src.productsOrServices !== undefined ? src.productsOrServices : body.productsOrServices, 120, 40);
   }
-  if (pick(src, body, "country", 2) !== undefined || pick(src, body, "registrationCountry", 2) !== undefined) {
-    const reg = cleanCountry(pick(src, body, "registrationCountry", 2) || pick(src, body, "country", 2));
+  if (pick(src, body, "country", 10) !== undefined || pick(src, body, "registrationCountry", 10) !== undefined) {
+    const reg = cleanCountry(pick(src, body, "registrationCountry", 10) || pick(src, body, "country", 10));
     if (!reg.ok) return reg;
     out.registrationCountry = reg.value || out.registrationCountry || "";
   }
