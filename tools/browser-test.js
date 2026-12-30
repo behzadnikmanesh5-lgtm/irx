@@ -6685,6 +6685,270 @@ async function bannersScenario(page, viewport) {
     stray.length === 0, stray.join(" | ").slice(0, 320));
 }
 
+/* ---- international member profiles and the unified communication centre:
+   owner management in irx-members.html and the member's own irx-profile.html,
+   phone and desktop. Fixtures are synthetic and made through the real routes;
+   no external channel is called and no message leaves the test server. ---- */
+async function membersScenario(page, viewport, cdp, ownerCookie) {
+  const label = "members/" + viewport.name;
+  const suffix = viewport.name;
+  const companyName = "Browser Member Co " + suffix;
+  const tradingName = companyName + " Trading";
+  const memberName = "Browser Member " + suffix;
+  const memberEmail = "browser.member." + suffix + "@example.com";
+  const subject = "Browser member inquiry " + suffix;
+  const originalText = "پیام اصلی آزمایشی " + suffix;
+  const translationText = "Browser translation " + suffix;
+  const noteText = "Browser private internal note " + suffix;
+  const forwardIp = viewport.name === "phone" ? "203.0.113.111" : "203.0.113.112";
+  const browserFetch = function (target, path, method, body) {
+    const opts = JSON.stringify({ method: method || "GET", hasBody: body !== undefined });
+    return target.ev("(async function(){var o=" + opts + ";" +
+      "var f={method:o.method,headers:{'content-type':'application/json','x-irx-csrf':'1'}};" +
+      "if(o.hasBody)f.body=" + JSON.stringify(JSON.stringify(body || {})) + ";" +
+      "var r=await fetch(" + JSON.stringify(path) + ",f);var t=await r.text();var b=null;" +
+      "try{b=JSON.parse(t);}catch(e){}return {status:r.status,text:t,body:b};})()");
+  };
+  let memberPage = null;
+  try {
+    const partyCreated = await ask("/api/parties", { method: "POST",
+      headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "create", kind: "buyer", company: companyName,
+        country: "DE", city: "Berlin",
+        profile: { tradingName: tradingName, registrationCountry: "DE",
+          registrationNumber: "HRB " + (suffix === "phone" ? "901" : "902"),
+          address: "Teststrasse 1", city: "Berlin", representativeName: memberName,
+          representativePosition: "Director", businessEmail: memberEmail,
+          businessPhone: "+49 30 5550100", preferredLanguage: "fa",
+          businessActivities: ["wholesale"], productsServices: ["pistachios"] } }) });
+    const partyId = String((partyCreated.body && partyCreated.body.party &&
+      partyCreated.body.party.id) || "");
+    ok(label + ": an international company is registered for the browser member scenario",
+      partyCreated.status === 200 && partyId.indexOf("BUY-") === 0,
+      partyCreated.text.slice(0, 180));
+    if (!partyId) return;
+    const invited = await ask("/api/accounts", { method: "POST", headers: headers(ownerCookie),
+      body: JSON.stringify({ action: "invite", name: memberName, email: memberEmail,
+        role: "sales", partyId: partyId,
+        profile: { country: "DE", city: "Berlin", address: "Teststrasse 1",
+          postalCode: "10115", phone: "+49 30 5550100", language: "fa",
+          businessActivity: "wholesale", businessRole: "director" } }) });
+    const token = String((invited.body && invited.body.token) || "");
+    const accountId = String((invited.body && invited.body.account &&
+      invited.body.account.id) || "");
+    const accepted = await ask("/api/accounts/accept", { method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": forwardIp },
+      body: JSON.stringify({ token: token, password: PASS }) });
+    ok(label + ": the invited member account is created with its international profile and company",
+      invited.status === 200 && Boolean(token) && accountId.indexOf("USR-") === 0 &&
+      accepted.status === 200, invited.text.slice(0, 180));
+
+    page.errors.length = 0;
+    const opened = await page.goto("/irx-command.html");
+    ok(label + ": the command page opens so the owner can sign in for the members page",
+      opened && await page.waitFor("document.getElementById('p') !== null", 8000));
+    await wait(150);
+    page.errors.length = 0;
+    await page.setValue("#p", OWNER_PASS);
+    await page.submit("#f");
+    const signed = await page.waitFor("document.getElementById('view') !== null && " +
+      "document.querySelectorAll('#view .kpis .kpi').length >= 5", 10000);
+    ok(label + ": the owner signs in before the member directory checks", signed);
+    if (!signed) return;
+    page.errors.length = 0;
+    const went = await page.goto("/irx-members.html");
+    const ready = await page.waitFor("document.getElementById('dirMsg') !== null && " +
+      "String(document.getElementById('dirMsg').textContent || '').indexOf('Members:') >= 0", 12000);
+    ok(label + ": the member management page opens and reads the directory",
+      went && ready);
+    if (!ready) return;
+    await page.setValue("#dirQ", companyName);
+    await page.setValue("#dirCountry", "DE");
+    await page.setValue("#dirLang", "fa");
+    await page.click("#dirLoad");
+    const found = await page.waitFor("(function(){var m=document.getElementById('dirMembers');" +
+      "var c=document.getElementById('dirCompanies');var mt=String(m?m.textContent:'');" +
+      "var ct=String(c?c.textContent:'');return mt.indexOf(" + JSON.stringify(memberName) + ")>=0 && " +
+      "mt.indexOf(" + JSON.stringify(memberEmail) + ")>=0 && ct.indexOf(" +
+      JSON.stringify(companyName) + ")>=0;})()", 10000);
+    ok(label + ": the management directory filters by country and language and shows the member and company",
+      found);
+    const openedCompany = await page.ev("(function(){var rows=document.querySelectorAll('#dirCompanies tr');" +
+      "for(var i=0;i<rows.length;i++){if(String(rows[i].textContent||'').indexOf(" +
+      JSON.stringify(companyName) + ")>=0){var b=rows[i].querySelector('button[data-company]');" +
+      "if(b){b.click();return true;}}}return false;})()");
+    const detailShown = await page.waitFor("(function(){var d=document.getElementById('profileDetail');" +
+      "var t=String(d?d.textContent:'');return t.indexOf(" + JSON.stringify(companyName) + ")>=0 && " +
+      "t.indexOf(" + JSON.stringify(memberEmail) + ")>=0 && t.indexOf('HRB')>=0;})()", 8000);
+    ok(label + ": opening the company shows its private business profile to management",
+      openedCompany && detailShown);
+
+    await page.click("[data-tab='inbox']");
+    const inboxShown = await page.waitFor("document.getElementById('inItems') !== null && " +
+      "document.getElementById('newSubject') !== null && document.getElementById('inLoad') !== null", 8000);
+    ok(label + ": the unified inbox tab opens with the conversation form", inboxShown);
+    if (!inboxShown) return;
+    await page.setValue("#newSubject", subject);
+    await page.setValue("#newMember", accountId);
+    await page.setValue("#newParty", partyId);
+    await page.setValue("#newChannel", "internal");
+    await page.setValue("#newDue", "2026-12-31");
+    await page.setValue("#newFollowNote", "pilot follow-up " + suffix);
+    await page.click("#newCreate");
+    const created = await page.waitFor("(function(){var d=document.getElementById('convDetail');" +
+      "return Boolean(d)&&String(d.textContent||'').indexOf(" + JSON.stringify(subject) + ")>=0 && " +
+      "document.getElementById('mText')!==null;})()", 10000);
+    ok(label + ": management creates a conversation for the member and company in the inbox",
+      created);
+    if (!created) return;
+    await page.setValue("#mDir", "out");
+    await page.setValue("#mLang", "fa");
+    await page.setValue("#mText", originalText);
+    await page.setValue("#mTrLang", "en");
+    await page.setValue("#mTrText", translationText);
+    await page.click("#mSend");
+    const sent = await page.waitFor("(function(){var d=document.getElementById('convDetail');" +
+      "var t=String(d?d.textContent:'');return t.indexOf(" + JSON.stringify(originalText) + ")>=0 && " +
+      "t.indexOf(" + JSON.stringify(translationText) + ")>=0;})()", 10000);
+    ok(label + ": the multilingual message keeps its original and the optional translation in the page",
+      sent);
+    await page.setValue("#nText", noteText);
+    await page.click("#nAdd");
+    const noted = await page.waitFor("(function(){var d=document.getElementById('convDetail');" +
+      "return Boolean(d)&&String(d.textContent||'').indexOf(" + JSON.stringify(noteText) + ")>=0 && " +
+      "document.querySelector('#convDetail .msg.internal')!==null;})()", 10000);
+    ok(label + ": the internal management note is shown apart from member-visible messages",
+      noted);
+
+    const ownerInbox = await ask("/api/inbox?memberId=" + encodeURIComponent(accountId),
+      { headers: { cookie: ownerCookie } });
+    const ownerConv = ((ownerInbox.body && ownerInbox.body.conversations) || []).filter(function (one) {
+      return one && one.subject === subject;
+    })[0] || {};
+    ok(label + ": management reads the conversation with its note, message and follow-up over HTTP",
+      ownerInbox.status === 200 && ownerConv.id && ownerConv.memberId === accountId &&
+      ownerConv.partyId === partyId &&
+      JSON.stringify(ownerConv.notes || []).indexOf(noteText) >= 0 &&
+      JSON.stringify(ownerConv.messages || []).indexOf(originalText) >= 0 &&
+      JSON.stringify(ownerConv.messages || []).indexOf(translationText) >= 0 &&
+      ownerConv.followUp && ownerConv.followUp.due === "2026-12-31",
+      JSON.stringify(ownerConv).slice(0, 220));
+
+    memberPage = await openPage(cdp, viewport);
+    memberPage.errors.length = 0;
+    const portalOpened = await memberPage.goto("/irx-portal.html");
+    ok(label + ": the portal opens for the member's own profile checks",
+      portalOpened && await memberPage.waitFor("document.getElementById('in') !== null", 8000));
+    await signIn(memberPage, memberEmail, PASS);
+    const memberSigned = await memberPage.waitFor("document.querySelector('#pathPick') !== null", 10000);
+    ok(label + ": the invited member signs in for the profile checks", memberSigned);
+    if (!memberSigned) return;
+    memberPage.errors.length = 0;
+    const profileOpened = await memberPage.goto("/irx-profile.html");
+    const profileReady = await memberPage.waitFor("(function(){var n=document.getElementById('name');" +
+      "var c=document.getElementById('cTrading');var p=document.getElementById('companyPanel');" +
+      "return Boolean(n&&c&&p)&&p.style.display!=='none'&&n.value===" + JSON.stringify(memberName) +
+      "&&c.value===" + JSON.stringify(tradingName) + ";})()", 10000);
+    ok(label + ": the member profile page shows the individual and linked company details",
+      profileOpened && profileReady);
+    if (!profileReady) return;
+
+    await memberPage.setValue("#country", "DEU");
+    await memberPage.click("#save");
+    const badCountry = await memberPage.waitFor("String(document.getElementById('msg').textContent||'')" +
+      ".indexOf('two-letter')>=0", 5000);
+    await memberPage.setValue("#country", "FR");
+    await memberPage.setValue("#phone", "abc");
+    await memberPage.click("#save");
+    const badPhone = await memberPage.waitFor("String(document.getElementById('msg').textContent||'')" +
+      ".indexOf('phone number may contain')>=0", 5000);
+    ok(label + ": the profile page refuses a country that is not two letters and a phone with letters",
+      badCountry && badPhone);
+    const expectedErrors = memberPage.errors.filter(function (one) {
+      return !/status of 400|400 \(Bad Request\)/.test(String(one || ""));
+    });
+    ok(label + ": the refused profile attempts raise no unexpected console error",
+      expectedErrors.length === 0, expectedErrors.join(" | ").slice(0, 240));
+    memberPage.errors.length = 0;
+    await memberPage.setValue("#city", "Lyon");
+    await memberPage.setValue("#address", "Rue de la Test 1");
+    await memberPage.setValue("#postalCode", "69001");
+    await memberPage.setValue("#phone", "+33 4 55 00 11 22");
+    await memberPage.setValue("#language", "ar");
+    await memberPage.setValue("#cTrading", tradingName + " Lyon");
+    await memberPage.setValue("#cCity", "Lyon");
+    await memberPage.setValue("#cCountry", "FR");
+    await memberPage.click("#save");
+    const saved = await memberPage.waitFor("(function(){var m=document.getElementById('msg');" +
+      "var c=document.getElementById('country');var l=document.getElementById('language');" +
+      "var t=document.getElementById('cTrading');var city=document.getElementById('city');" +
+      "return Boolean(m&&c&&l&&t&&city)&&String(m.textContent||'')==='Profile saved.'&&" +
+      "c.value==='FR'&&l.value==='ar'&&city.value==='Lyon'&&t.value===" +
+      JSON.stringify(tradingName + " Lyon") + ";})()", 10000);
+    ok(label + ": the member updates the international profile and company from the profile page",
+      saved);
+    const profileApi = await browserFetch(memberPage, "/api/profile");
+    ok(label + ": the updated profile is read back from the server for the member",
+      profileApi.status === 200 && profileApi.body && profileApi.body.ok === true &&
+      profileApi.body.account && profileApi.body.account.profile &&
+      profileApi.body.account.profile.country === "FR" &&
+      profileApi.body.account.profile.city === "Lyon" &&
+      profileApi.body.account.profile.language === "ar" &&
+      profileApi.body.account.profile.phone === "+33 4 55 00 11 22" &&
+      profileApi.body.company && profileApi.body.company.profile &&
+      profileApi.body.company.profile.tradingName === tradingName + " Lyon",
+      profileApi.text.slice(0, 240));
+
+    const memberDirectory = await browserFetch(memberPage, "/api/members?country=FR&language=ar");
+    const ownRow = ((memberDirectory.body && memberDirectory.body.members) || []).filter(function (one) {
+      return one && one.id === accountId;
+    })[0] || {};
+    ok(label + ": a non-management member gets the directory with private contact details withheld",
+      memberDirectory.status === 200 && memberDirectory.body && memberDirectory.body.ok === true &&
+      ownRow.contactWithheld === true && ownRow.email === undefined &&
+      memberDirectory.text.indexOf(memberEmail) === -1,
+      memberDirectory.text.slice(0, 220));
+    const memberInbox = await browserFetch(memberPage, "/api/inbox");
+    const memberConv = ((memberInbox.body && memberInbox.body.conversations) || []).filter(function (one) {
+      return one && one.subject === subject;
+    })[0] || {};
+    ok(label + ": the member sees the member-visible conversation and translation, never the internal note",
+      memberInbox.status === 200 && memberConv.id === ownerConv.id &&
+      JSON.stringify(memberConv.messages || []).indexOf(originalText) >= 0 &&
+      JSON.stringify(memberConv.messages || []).indexOf(translationText) >= 0 &&
+      memberConv.notes === undefined && memberConv.history === undefined &&
+      memberInbox.text.indexOf(noteText) === -1,
+      memberInbox.text.slice(0, 220));
+    const anonymousMembers = await ask("/api/members");
+    const anonymousInbox = await ask("/api/inbox");
+    const anonymousProfile = await ask("/api/profile");
+    ok(label + ": member, inbox and profile routes stay closed without a session",
+      anonymousMembers.status === 401 && anonymousInbox.status === 401 &&
+      anonymousProfile.status === 401);
+    const shape = await memberPage.ev("(function(){return {inner:window.innerWidth," +
+      "width:document.documentElement.scrollWidth,bodyW:document.body.scrollWidth," +
+      "title:document.title};})()");
+    ok(label + ": the profile page fits the screen with no horizontal overflow",
+      shape && shape.inner > 0 && shape.width <= shape.inner + 1 &&
+      shape.bodyW <= shape.inner + 1 && Boolean(shape.title), JSON.stringify(shape));
+    const memberErrors = memberPage.errors.filter(function (one) {
+      return !/status of 400|400 \(Bad Request\)/.test(String(one || ""));
+    });
+    ok(label + ": the member profile and conversation checks have no unexpected console error",
+      memberErrors.length === 0, memberErrors.join(" | ").slice(0, 280));
+    const ownerErrors = page.errors.filter(function (one) {
+      return one.indexOf("migration-status") === -1;
+    });
+    ok(label + ": the member management page has no unexpected console error",
+      ownerErrors.length === 0, ownerErrors.join(" | ").slice(0, 280));
+  } catch (err) {
+    ok(label + ": the member profile and communication browser scenario completes", false,
+      (err && err.message) || String(err));
+  } finally {
+    try { if (memberPage) await memberPage.dispose(); } catch (err) { /* gone */ }
+  }
+}
+
 /* The commission truth of a deal when the cost file cannot be read (degraded):
    the server names the failure (degraded, costReadError, confidence uncertain), the
    finance panel shows a warning, and the invoice form says the figure is the deal
@@ -7270,6 +7534,10 @@ async function main() {
         await pageFourteen.dispose();
         await pageFifteen.dispose();
       }
+      const pageSixteen = await openPage(cdp, viewport);
+      try {
+        await membersScenario(pageSixteen, viewport, cdp, ownerCookie);
+      } finally { await pageSixteen.dispose(); }
     }
     await cdp.send("Browser.close", {});
     cdp.close();
