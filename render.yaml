@@ -19,7 +19,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    branch: stage-b/verify
+    branch: main
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeployTrigger: off

@@ -242,11 +242,12 @@ no production database, secret or migration is created by this repository.
    them.
 3. **Create the Render web service** at https://dashboard.render.com →
    **New → Blueprint** → connect
-   `behzadnikmanesh5-lgtm/irx` and choose this branch (`stage-b/verify`) while
-   `main` has not been merged. Render reads `render.yaml` and prompts for the
-   `sync: false` variables: enter `DATABASE_URL` (the Neon direct string),
-   `OWNER_PASSWORD` (or `OWNER_PASSWORD_HASH`), `OWNER_MFA_SECRET`,
-   `OWNER_EMAIL`, `SESSION_SECRET`, `IRX_MFA_KEY` and `BACKUP_SIGNING_KEY`.
+   `behzadnikmanesh5-lgtm/irx` and choose `main` (the Blueprint tracks `main`;
+   `autoDeployTrigger` is off, so deploy is always a manual action). Render reads
+   `render.yaml` and prompts for the `sync: false` variables: enter
+   `DATABASE_URL` (the Neon direct string), `OWNER_PASSWORD` (or
+   `OWNER_PASSWORD_HASH`), `OWNER_MFA_SECRET`, `OWNER_EMAIL`, `SESSION_SECRET`,
+   `IRX_MFA_KEY` and `BACKUP_SIGNING_KEY`.
    Do not enter any paid-service key (AI, Telegram, WhatsApp, payments); they
    are off by default. Deploy. The first start creates the base tables and the
    `USR-OWNER` account; `/api/health` answers 200 with `storage: "postgres"`
@@ -291,6 +292,94 @@ no production database, secret or migration is created by this repository.
    privacy notice, commission/settlement policy, sanctions/KYC stance,
    liability text, response promise). Do not start real data collection until
    you approve them; this repository does not make those decisions.
+
+**Production migration, rollback and recovery (owner-approved; not run by this repository):**
+
+1. **Preflight and target fingerprint:** after the first start has created the
+   base schema, sign in as the primary owner and read the target fingerprint
+   from `/api/migration-status`, or compute it with
+   `node -e "console.log(require('./tools/migrate.js').fingerprint('postgresql://…'))"`.
+   Compare it with `IRX_DEV_DB_FINGERPRINT` and confirm the target is the
+   intended Neon production database. In production `DATABASE_URL_DEV` must be
+   empty; `IRX_ENV=preview` uses `DATABASE_URL_DEV` instead.
+2. **Pre-migration backup:** take a signed backup from the owner session (with
+   fresh MFA) via `/api/backup`, or `pg_dump --format=custom`, keep it on
+   independent secure storage, and verify its checksum/read-back before writing
+   any schema change.
+3. **Run migrations 001–005 in order:** with owner approval run
+   `IRX_ENV=production IRX_MIGRATE=1 IRX_MIGRATE_COLUMNS=1 DATABASE_URL="<Neon direct string>" BACKUP_SIGNING_KEY="<32+ character key>" IRX_DEV_DB_FINGERPRINT="<approved fingerprint>" node tools/migrate.js`.
+   `tools/migrate.js` holds an advisory lock, runs each file in its own
+   transaction, records `applied`/`held`/`failed` in `meta`, skips already
+   applied files and resumes at the first failed file. `004` and `005` are
+   applied only when `IRX_MIGRATE_COLUMNS=1` is set. Startup never runs
+   migrations.
+4. **Verify:** restart/redeploy the Render service once, then confirm
+   `/api/health` shows `storage: "postgres"`, `env: "production"`, `trade: true`,
+   `road: true`, `cost: true`, `owner: true`, `ownerIndexes.present: 5`, and
+   `outbox.durable: true`; confirm `/api/migration-status` and required checks
+   in `/api/pilot-readiness`; confirm `/api/data-status` shows no sample rows.
+5. **Rollback/recovery:** every migration statement is additive (`if not
+   exists`); the safe rollback is to stop writes and restore the verified
+   pre-migration backup into a separate dev database first, check counts,
+   `meta` and `audit_event`, then restore production under owner approval.
+   Code rollback leaves new tables/columns inert. Do not drop columns/tables or
+   run destructive SQL unless separately approved; `tools/migrate.js` is
+   idempotent and can be re-run after fixing a failed step.
+
+**Backup and restore verification (separate development database):**
+
+- Backup: `/api/backup` requires a live primary-owner `USR-OWNER` session,
+  fresh password + MFA (`x-irx-reauth-password`, `x-irx-reauth-code`) and
+  `BACKUP_SIGNING_KEY`; the JSON file is HMAC-SHA256 signed over its checksum.
+  Keep it offline and access-controlled; it may contain personal contact data.
+- Restore test: create a separate Neon branch/database (never the live
+  database), connect a separate preview/dev service with `DATABASE_URL_DEV`
+  and `IRX_ENV=preview`, or use `pg_restore` into a separately named database.
+  `/api/restore` refuses when live and dev resolve to the same database. Verify
+  row counts, `meta` records (including product/offering records),
+  `audit_event` retention, `/api/health` and `/api/migration-status`, then
+  record RTO/RPO and the backup file hash.
+- Neon Free has no scheduled backups (one manual snapshot and six-hour instant
+  restore); schedule manual signed/pg_dump backups independently and keep an
+  off-provider copy. Disposable CI restore evidence is not production restore
+  evidence until one real drill is recorded.
+
+**Controlled pilot execution sequence (existing modules only):**
+
+1. **Real data discovery:** approve only permitted free/open sources
+   (initially GLEIF and Wikidata; the 31-source registry remains subject to
+   owner approval, with keys/permission/paid sources inactive), run bounded
+   discovery with provenance/evidence, and send ambiguous or unverified leads
+   to manager review. Do not present discovered legal entities as verified
+   buyers, suppliers or active offers.
+2. **Buyer requests:** receive real inquiries through the public RFQ form or
+   owner intake; verify the created buyer, RFQ, case, task, alert and audit
+   line in the owner Command Center, and keep public responses limited to the
+   reference/case identifier.
+3. **Supplier matching:** match canonical products, supplier offerings and
+   demand records through the existing matching/demand modules; keep
+   company/product/offering identities separate, allow multiple suppliers per
+   product, and route probable duplicates or ambiguous matches to manager
+   review without releasing contact details.
+4. **Invitation and response:** prepare outreach through the existing register,
+   record invitations and responses, track follow-up/FAQ/escalation and opt-out,
+   and approve supplier product files in the intake queue. Do not activate a
+   real channel or send external messages without separate owner approval.
+5. **Owner-approved introductions:** release only explicitly scoped fields to
+   the named recipient through `/api/disclosure` with a recorded owner
+   authorization, recipient and field limits, and audit trail, respecting
+   `NO OWNER APPROVAL = NO DISCLOSURE = NO DIRECT CONTACT`. A match,
+   registration or invitation never releases contact by itself.
+6. **Logistics matching:** use the existing service-provider and service
+   request flow (provider categories, request/approval, comparison, award);
+   IRX remains intermediary/facilitator, providers contract and perform, and
+   logistics costs are tracked through the existing cost records.
+7. **Deal tracking and commission attribution:** track the case through offers,
+   auction/negotiation, deal road, costs, invoices, contracts, shipments and
+   audit; an introduction or match is not a completed transaction. Record
+   commission only under the approved policy and only after the basis for
+   collection is evidenced; representatives' attribution, receipts and payout
+   state remain traceable.
 
 **Known zero-cost limitations (honest):**
 
@@ -605,8 +694,9 @@ sitemap, `robots.txt`, the photos and the 3D library are all published, and no
 document is.
 
 1. `https://github.com/behzadnikmanesh5-lgtm/irx/settings/pages`.
-2. **Build and deployment → Source: GitHub Actions**, then push to `main` (or run
-   the workflow by hand).
+2. **Build and deployment → Source: GitHub Actions**. The workflow is manual
+   only (`workflow_dispatch`): a push to `main` does not publish. Run the
+   workflow by hand when publication is approved.
 3. `https://behzadnikmanesh5-lgtm.github.io/irx/`, dashboard
    `.../irx-command.html`.
 

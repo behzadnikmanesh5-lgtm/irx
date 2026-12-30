@@ -13,7 +13,7 @@
 
 ## ۲. پیش‌نیازهای بازیابی
 
-1. دسترسی به مخزن `behzadnikmanesh5-lgtm/irx` و کامیت تأییدشدهٔ شاخهٔ `stage-b/verify` (یا پس از merge، `main`).
+1. دسترسی به مخزن `behzadnikmanesh5-lgtm/irx` و کامیت تأییدشدهٔ `main` (پس از merge).
 2. Node 22 و `npm ci` (فایل `package-lock.json` موجود است؛ فقط وابستگی `pg` نسخهٔ `8.11.3`).
 3. PostgreSQL مقصد یا پایگاه دادهٔ مجزای توسعه برای آزمون بازیابی.
 4. کلیدها از `docs/ENV-INVENTORY.md`؛ هیچ مقدار کلیدی در فایل یا گزارش نوشته نمی‌شود: `DATABASE_URL`، `DATABASE_URL_DEV` (برای بازیابی امن)، `OWNER_PASSWORD` یا `OWNER_PASSWORD_HASH`، `OWNER_MFA_SECRET`، `SESSION_SECRET` (حداقل ۳۲ نویسه)، `IRX_MFA_KEY` و `BACKUP_SIGNING_KEY` (حداقل ۳۲ نویسه).
