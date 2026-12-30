@@ -561,6 +561,209 @@ function snapshot() {
       outbox.stats((doc && doc.outbox) || [])) };
 }
 
+/* Aggregate read-only status of the data bank for the owner: counts, sample vs
+   unflagged, coverage and last update, never a company name, contact or message
+   body. Demo seed rows carry sample:true; an unflagged row in production is a
+   real registry record, while in a preview/test memory instance unflagged rows
+   may be test-created. */
+function dataStampOf(row) {
+  const stamp = Number(row && (row.updated || row.updatedAt || row.at || row.created ||
+    row.createdAt));
+  return Number.isFinite(stamp) && stamp > 0 ? stamp : 0;
+}
+
+function dataCounts(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const sample = list.filter(function (one) { return one && one.sample === true; }).length;
+  let latest = 0;
+  list.forEach(function (one) {
+    const stamp = dataStampOf(one);
+    if (stamp > latest) latest = stamp;
+  });
+  return { total: list.length, sample: sample, real: list.length - sample,
+    lastUpdated: latest ? new Date(latest).toISOString() : null };
+}
+
+function addCount(box, key) {
+  const name = String(key || "").trim();
+  if (!name) return;
+  box[name] = (box[name] || 0) + 1;
+}
+
+async function dataBankStatus(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  if (!rbac.allows(who.role, "report:read")) {
+    return { ok: false, status: 403, permission: "report:read",
+      error: "this role may not read the data-bank status" };
+  }
+  const source = doc || {};
+  const lists = {};
+  let documentLatest = 0;
+  Object.keys(source).forEach(function (key) {
+    if (!Array.isArray(source[key])) return;
+    const box = dataCounts(source[key]);
+    lists[key] = box;
+    const stamp = box.lastUpdated ? Date.parse(box.lastUpdated) : 0;
+    if (stamp > documentLatest) documentLatest = stamp;
+  });
+  const partyRows = await parties.every();
+  const partyKinds = {};
+  const partyStatuses = {};
+  const partyCountries = {};
+  const partyCategories = {};
+  let partyLatest = 0;
+  let partySample = 0;
+  partyRows.forEach(function (one) {
+    if (!one) return;
+    if (one.sample === true) partySample += 1;
+    addCount(partyKinds, one.kind || "company");
+    addCount(partyStatuses, one.status || "unknown");
+    addCount(partyCountries, one.country);
+    addCount(partyCategories, one.category || one.sector);
+    const stamp = dataStampOf(one);
+    if (stamp > partyLatest) partyLatest = stamp;
+  });
+  const leadRows = await acquisition.every(true);
+  const leadStatuses = {};
+  const leadSources = {};
+  const leadCountries = {};
+  const leadCategories = {};
+  let leadLatest = 0;
+  let leadSample = 0;
+  leadRows.forEach(function (one) {
+    if (!one) return;
+    if (one.sample === true) leadSample += 1;
+    addCount(leadStatuses, one.status || "unknown");
+    addCount(leadSources, one.source || "unknown");
+    addCount(leadCountries, one.country);
+    addCount(leadCategories, one.category);
+    const stamp = dataStampOf(one);
+    if (stamp > leadLatest) leadLatest = stamp;
+  });
+  const sourceRows = acquisition.sourcesMerged();
+  const sourceStatuses = {};
+  const sourceAccess = {};
+  sourceRows.forEach(function (one) {
+    addCount(sourceStatuses, one.status || "proposed");
+    addCount(sourceAccess, one.access || "unknown");
+  });
+  const productRows = await products.every();
+  const offeringRows = products.offeringIndex();
+  const productCategories = {};
+  let productLatest = 0;
+  let productSample = 0;
+  productRows.forEach(function (one) {
+    if (!one) return;
+    if (one.sample === true) productSample += 1;
+    addCount(productCategories, one.category);
+    const stamp = dataStampOf(one);
+    if (stamp > productLatest) productLatest = stamp;
+  });
+  let offeringLatest = 0;
+  let offeringSample = 0;
+  let confirmedOfferings = 0;
+  offeringRows.forEach(function (one) {
+    if (!one) return;
+    if (one.sample === true) offeringSample += 1;
+    if (one.confirmed === true && one.state === "supplier_confirmed") confirmedOfferings += 1;
+    const stamp = dataStampOf(one);
+    if (stamp > offeringLatest) offeringLatest = stamp;
+  });
+  const demand = await demandintel.list();
+  const demandRows = demand.records || [];
+  const demandStatuses = {};
+  const demandCountries = {};
+  const demandCategories = {};
+  const demandSources = {};
+  let demandLatest = 0;
+  let demandSample = 0;
+  demandRows.forEach(function (one) {
+    if (!one) return;
+    if (one.sample === true) demandSample += 1;
+    addCount(demandStatuses, one.status || "open");
+    addCount(demandCountries, one.country);
+    addCount(demandCategories, one.category);
+    addCount(demandSources, one.source);
+    const stamp = Number(one.updated || one.discoveredAt || one.created) || 0;
+    if (stamp > demandLatest) demandLatest = stamp;
+  });
+  const outreachResult = await outreach.list({ id: "USR-STATUS", role: "owner" }, {});
+  const outreachRows = outreachResult.outreach || [];
+  const outreachStates = {};
+  let outreachLatest = 0;
+  outreachRows.forEach(function (one) {
+    addCount(outreachStates, one.state || "prepared");
+    const stamp = dataStampOf(one);
+    if (stamp > outreachLatest) outreachLatest = stamp;
+  });
+  const referralResult = await referrals.list({ id: "USR-STATUS", role: "owner" }, {});
+  const referralRows = referralResult.referrals || [];
+  const referralStatuses = {};
+  let referralLatest = 0;
+  referralRows.forEach(function (one) {
+    addCount(referralStatuses, one.status || "introduced");
+    const stamp = dataStampOf(one);
+    if (stamp > referralLatest) referralLatest = stamp;
+  });
+  const providerResult = await providers.list({ role: "owner" }, {}, services.KINDS);
+  const providerRows = providerResult.providers || [];
+  const providerKinds = {};
+  const providerCountries = {};
+  let providerLatest = 0;
+  providerRows.forEach(function (one) {
+    (one.kinds || []).forEach(function (kind) { addCount(providerKinds, kind); });
+    addCount(providerCountries, one.country);
+    const stamp = dataStampOf(one);
+    if (stamp > providerLatest) providerLatest = stamp;
+  });
+  const releaseRows = await disclosure.everyContact();
+  const marketRows = await markets.every();
+  const releaseLatest = releaseRows.reduce(function (max, one) {
+    return Math.max(max, Number(one && one.at) || 0);
+  }, 0);
+  return {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    storage: mode,
+    environment: String(process.env.IRX_ENV || "preview").toLowerCase(),
+    scopeNote: "aggregate counts only; sample rows are demo data (sample:true), not market data; in preview/test memory instances unflagged rows may be test-created",
+    documentLists: lists,
+    parties: { total: partyRows.length, sample: partySample,
+      real: partyRows.length - partySample, kinds: partyKinds, statuses: partyStatuses,
+      countries: partyCountries, categories: partyCategories,
+      lastUpdated: partyLatest ? new Date(partyLatest).toISOString() : null },
+    acquisition: { leads: leadRows.length, sample: leadSample,
+      real: leadRows.length - leadSample, statuses: leadStatuses, sources: leadSources,
+      countries: leadCountries, categories: leadCategories,
+      lastUpdated: leadLatest ? new Date(leadLatest).toISOString() : null,
+      sourceRegistry: { total: sourceRows.length, byStatus: sourceStatuses,
+        byAccess: sourceAccess } },
+    products: { total: productRows.length, sample: productSample,
+      real: productRows.length - productSample, categories: productCategories,
+      lastUpdated: productLatest ? new Date(productLatest).toISOString() : null,
+      offerings: { total: offeringRows.length, confirmed: confirmedOfferings,
+        sample: offeringSample,
+        lastUpdated: offeringLatest ? new Date(offeringLatest).toISOString() : null } },
+    demand: { total: demandRows.length, sample: demandSample,
+      real: demandRows.length - demandSample, statuses: demandStatuses,
+      countries: demandCountries, categories: demandCategories, sources: demandSources,
+      lastUpdated: demandLatest ? new Date(demandLatest).toISOString() : null },
+    outreach: { total: outreachResult.total || outreachRows.length, states: outreachStates,
+      lastUpdated: outreachLatest ? new Date(outreachLatest).toISOString() : null },
+    referrals: { total: referralResult.total || referralRows.length,
+      statuses: referralStatuses,
+      lastUpdated: referralLatest ? new Date(referralLatest).toISOString() : null },
+    logistics: { providers: providerResult.count || providerRows.length, kinds: providerKinds,
+      countries: providerCountries,
+      lastUpdated: providerLatest ? new Date(providerLatest).toISOString() : null },
+    disclosure: { contactReleases: releaseRows.length,
+      lastUpdated: releaseLatest ? new Date(releaseLatest).toISOString() : null },
+    markets: { total: marketRows.length },
+    lastUpdated: documentLatest ? new Date(documentLatest).toISOString() : null
+  };
+}
+
 /* A request that arrives twice - a double tap, a retried fetch on a slow link -
    must not write twice. The same `requestId` within ten minutes returns the
    answer of the first and writes nothing. It lives in the process, so it is a
@@ -4559,6 +4762,7 @@ module.exports = {
   incoming: guarded(incoming),
   reset: reset,
   snapshot: snapshot,
+  dataStatus: dataBankStatus,
   auditTrail: auditTrail,
   recordEvent: recordEvent,
   outboxState: outboxState,

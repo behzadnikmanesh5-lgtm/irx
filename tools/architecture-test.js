@@ -1191,6 +1191,22 @@ async function httpSuite() {
       opportunityByOwner.text.indexOf("supplier.secret@example.com") === -1,
       JSON.stringify([referralsBySales.status, opportunityBySales.status,
         opportunityByOwner.status]).slice(0, 220));
+    const dataStatusOwner = await ask(port, "/api/data-status",
+      { headers: { cookie: owner } });
+    const dataStatusSupplier = await ask(port, "/api/data-status",
+      { headers: { cookie: supplierAccount.cookie } });
+    ok("the data-bank status reports sample and registry counts with no contact or name",
+      dataStatusOwner.status === 200 && dataStatusOwner.body.ok === true &&
+      dataStatusOwner.body.documentLists && dataStatusOwner.body.documentLists.buyers &&
+      dataStatusOwner.body.documentLists.buyers.sample === 9 &&
+      dataStatusOwner.body.parties.total >= 2 &&
+      dataStatusOwner.body.acquisition.sourceRegistry.total >= 4 &&
+      dataStatusOwner.body.products.total >= 1 &&
+      dataStatusOwner.text.indexOf("supplier.secret@example.com") === -1 &&
+      dataStatusOwner.text.indexOf("Secret Supplier Co") === -1 &&
+      dataStatusSupplier.status === 403,
+      JSON.stringify([dataStatusOwner.status, dataStatusOwner.body.parties,
+        dataStatusSupplier.status]).slice(0, 240));
     /* ---- the approved nine-step product → demand → supplier → opportunity flow ---- */
     const flowProductName = "Flow Step Saffron 9";
     const flowDay = "2026-12-28";

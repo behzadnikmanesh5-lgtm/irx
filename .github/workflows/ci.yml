@@ -80,6 +80,13 @@ jobs:
       - name: Release-candidate architecture and Zero-Exposure suite
         if: ${{ !cancelled() }}
         run: node tools/architecture-test.js
+      # One limited, read-only public-source probe: GLEIF legal entities and
+      # Wikidata entity search through the same controlled fetch and extractor
+      # the acquisition desk uses. No registry write, message, channel, key or
+      # paid service; it proves public reachability and parsing only.
+      - name: Limited public-source probe (read-only, no message, no cost)
+        if: ${{ !cancelled() }}
+        run: node tools/public-source-probe.js
       # The async gate of the self-test: tools/selftest.js used to print its summary
       # before its async checks settled. This runs the same file with one async check
       # forced to fail and requires a non-zero exit code and the failure named. The

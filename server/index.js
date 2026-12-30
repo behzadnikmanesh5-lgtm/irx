@@ -871,6 +871,28 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the data-bank status: aggregate counts, sample vs unflagged, coverage
+     and last update. No name, contact, message body or secret is in it. ---- */
+  if (pathname === "/api/data-status") {
+    if (req.method !== "GET") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    if (refuses(req, res, "report:read")) return;
+    try {
+      const status = await store.dataStatus({ who: personOf(req) });
+      sendJSON(res, status.ok ? 200 : (status.status || 403), status);
+    } catch (err) {
+      console.error("[irx] the data-bank status could not be read:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the data-bank status could not be read" });
+    }
+    return;
+  }
+
   /* ---- the owner's sign-in: the password is checked here, the cookie is
      signed, and every attempt is written down. ---- */
   if (pathname === "/api/auth/me") {
