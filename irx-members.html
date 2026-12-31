@@ -349,12 +349,14 @@
     }
   }
 
-  function profileRows(obj) {
+  function profileRows(obj, prefix) {
     if (!obj || typeof obj !== "object") return "";
     return Object.keys(obj).map(function (key) {
       var value = obj[key];
+      var label = prefix ? prefix + "." + key : key;
+      if (value && typeof value === "object" && !Array.isArray(value)) return profileRows(value, label);
       if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) return "";
-      return "<tr><th>" + esc(key) + "</th><td>" + esc(Array.isArray(value) ? value.join(", ") : value) + "</td></tr>";
+      return "<tr><th>" + esc(label) + "</th><td>" + esc(Array.isArray(value) ? value.join(", ") : value) + "</td></tr>";
     }).join("");
   }
   function openMember(at) {
