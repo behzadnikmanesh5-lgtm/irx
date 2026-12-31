@@ -32,6 +32,7 @@ const members = require("./members.js");
 const commcenter = require("./commcenter.js");
 const invoices = require("./invoices.js");
 const policy = require("./policy.js");
+const odr = require("./odr.js");
 const payments = require("./payments.js");
 const meetings = require("./meetings.js");
 const negotiations = require("./negotiations.js");
@@ -287,6 +288,7 @@ async function init() {
       await referrals.attach(pool);
       await listings.attach(pool);
       await policy.attach(pool);
+      await odr.attach(pool);
       /* The company's own operating costs and the profit statement over them. */
       await expenses.attach(pool);
       /* The owner's market registry and the settings of each market. */
@@ -386,6 +388,7 @@ async function init() {
   if (!pool) await referrals.attach(null);
   if (!pool) await listings.attach(null);
   if (!pool) await policy.attach(null);
+  if (!pool) await odr.attach(null);
   if (!pool) await expenses.attach(null);
   if (!pool) await markets.attach(null);
   if (!pool) await restrictions.attach(null);
@@ -3883,6 +3886,40 @@ async function aiPolicyRead(input) {
   return policy.read(body.who || {});
 }
 
+/* ---- the Owner Decision Register: the current owner-approved policies, their
+   version history and account grants. Only the owner changes it; a grant is
+   account-specific and topic-limited. A read is written in the audit trail so
+   access to the register is visible, and the module never returns confidential
+   management or personal data. ---- */
+async function odrRead(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const listed = await odr.read(body, who);
+  if (listed && listed.ok) {
+    try {
+      await recordEvent({ action: "odr.read", recordTable: "odr",
+        recordId: String(body.topic || "all").slice(0, 80), source: "odr",
+        actor: String(who.id || who.role || "anonymous").slice(0, 80),
+        role: String(who.role || "none").slice(0, 40), result: "ok",
+        note: listed.full ? "full register" : "granted topics: " + listed.access.topics.join(",") });
+    } catch (err) { /* the trail never blocks a permitted read */ }
+  }
+  return listed;
+}
+
+async function odrAct(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const who = body.who || {};
+  const action = String(body.action || "set").toLowerCase();
+  let made;
+  if (action === "set" || action === "change") made = await odr.set(body, who);
+  else if (action === "grant") made = await odr.grant(body, who);
+  else if (action === "revoke") made = await odr.revoke(body, who);
+  else return { ok: false, status: 400, error: "action must be set, grant or revoke" };
+  if (!pool && made && made.ok && Array.isArray(made.audit)) remember_audit(made.audit);
+  return made;
+}
+
 async function aiPolicySet(input) {
   const body = input && typeof input === "object" ? input : {};
   return policy.set(body, body.who || {});
@@ -3989,7 +4026,8 @@ async function collectionReward(input) {
     }
   }
   const out = rewards.reward({ income: income.income, attributions: list,
-    serviceRateBp: body.serviceRateBp, ownerApproved: body.ownerApproved === true,
+    serviceRateBp: body.serviceRateBp, agreedMinor: body.agreedMinor,
+    agreedBp: body.agreedBp, ownerApproved: body.ownerApproved === true,
     seen: Array.isArray(body.seen) ? body.seen : [] });
   return Object.assign({ dealId: dealId, income: income.income.id }, out);
 }
@@ -5134,6 +5172,8 @@ module.exports = {
   aiPolicyRead: aiPolicyRead,
   aiPolicySet: guarded(aiPolicySet),
   aiPolicyCheck: aiPolicyCheck,
+  odrRead: odrRead,
+  odrAct: guarded(odrAct),
   logisticList: logisticList,
   logisticCreate: guarded(logisticCreate),
   logisticEvent: guarded(stageGate("shipment", "event", logisticEvent)),

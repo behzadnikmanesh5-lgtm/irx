@@ -79,6 +79,12 @@ jobs:
       - name: Member profiles and communication centre suite (memory, no network)
         if: ${{ !cancelled() }}
         run: node tools/membercenter-test.js
+      # Owner Decision Register: owner-only changes with preserved previous
+      # wording and change history, account/topic grants, refusal of ungranted
+      # access and audit lines. Memory only, no database, network or secret.
+      - name: Owner Decision Register suite (memory, no network)
+        if: ${{ !cancelled() }}
+        run: node tools/odr-test.js
       # The release-candidate architecture and Zero-Exposure suite: product
       # identity and match review, demand intelligence, partner outreach,
       # logistics referrals, the opportunity view, explicit contact release and

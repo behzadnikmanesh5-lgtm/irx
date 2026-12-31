@@ -199,8 +199,11 @@ async function main() {
   const badCountry = members.cleanIndividualProfile({ country: "DEU" }, {});
   ok("an individual country must be two letters", badCountry.ok === false &&
     /two-letter/.test(String(badCountry.error)));
-  const badLang = members.cleanIndividualProfile({ language: "de" }, {});
-  ok("a preferred language outside the supported list is refused", badLang.ok === false);
+  const badLang = members.cleanIndividualProfile({ language: "not a tag" }, {});
+  ok("an invalid preferred language tag is refused", badLang.ok === false);
+  const openLang = members.cleanIndividualProfile({ language: "pt-BR" }, {});
+  ok("a language outside the initial presets is accepted (no fixed whitelist)",
+    openLang.ok === true && openLang.profile.language === "pt-br");
   const partyMade = await parties.create({ kind: "buyer", company: "Nordhandel GmbH",
     officialName: "Nordhandel GmbH", country: "DE", city: "Hamburg",
     contact: { name: "Anna Weber", email: "anna@example.com", phone: "+49 40 123456" },

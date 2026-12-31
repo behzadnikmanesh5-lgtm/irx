@@ -11,7 +11,7 @@ deleted. Every session appends here in the same turn an owner message is receive
 | ID | Date | Decision (faithful) | State | Touches |
 |---|---|---|---|---|
 | OD-01 | 2026-12-15 | IRX is an introduction/brokerage platform, not a seller or goods owner; Iran is one market; four trade paths (domestic, export, import, global service); stepwise controlled disclosure, no default direct contact; independent representatives only (no teams/multi-level); free base registration, paid subscriptions off until approved; AI/internal logic restricted to owner roles; user dashboards show only their own records; owner Command Center is the central control; global, simple, fast, bilingual fa/en, mobile-first. | Active | §1 framework (all H rows) |
-| OD-02 | 2026-12-15 | Reward policy: buyer 15 %, supplier 15 % of net IRX commission actually collected; combined cap 25 % (one or two representatives); service 10–15 % of divisible net service income; 180-day attribution from IRX approval; payable only after collection and owner approval; no automatic split; no retroactive rate change; estimated ≠ confirmed ≠ payable; no party-to-representative payments. | Active | H-R01…H-R10 |
+| OD-02 | 2026-12-15 | Reward policy: buyer 15 %, supplier 15 % of net IRX commission actually collected; combined cap 25 % (one or two representatives); service 10–15 % of divisible net service income; 180-day attribution from IRX approval; payable only after collection and owner approval; no automatic split; no retroactive rate change; estimated ≠ confirmed ≠ payable; no party-to-representative payments. | Superseded in rate/cap by OD-29-03 (2026-12-31); payment principles preserved; historical wording kept | H-R01…H-R10 |
 | OD-03 | 2026-12-15 | Zero-cost policy: no paid service, API, model, infrastructure, subscription or credit; free alternatives or connectable architecture for paid dependencies; the current budget is zero. | Active | H-D18 |
 | OD-04 | 2026-12-15 | No commit, push, merge, deploy, real migration/DDL, database change, secret change, reset/restore, real payment or real message without the owner's explicit permission. | Active | OA-1…OA-14 gates |
 | OD-05 | 2026-12-15 | The 98-line historical requirements document is the current historical reference; nothing in it is deleted or merged without reason; new recoverable items are appended. | Active | `IRX-COMPLETE-HISTORICAL-OWNER-REQUIREMENTS.md` |
@@ -24,7 +24,7 @@ deleted. Every session appends here in the same turn an owner message is receive
 | OD-12 | 2026-12-15 | Chat-history access re-check concluded: no tool reaches the native chat; three routes recorded (owner export, running ledger OD-07, scratchpad handovers). | Superseded in process by OD-11 (kept for history) | historical §12 |
 | OD-13 | 2026-12-16 | P1 second-account check: the owner allowed the agent to sign in with the independent test account (`p1.test@irx.trade`, `USR-MXPBEGMT-38F2`, role `sales`) in the chat's browser; the owner's cookie for the preview is replaced by it (the owner's session records in the server stay open) and the owner signs in again themselves afterwards. The owner's password is never asked for. | Active | P1, ACC-05, D2-18 |
 | OD-14 | 2026-12-16 | Final, simple commission payment policy for representatives (takes priority over any earlier design): (1) a representative's share is paid only after the deal is fully settled with IRX and the money is collected; (2) the share is computed by IRX's approved percentages and rules; (3) IRX pays through an exchange, a remittance, a bank account or another permitted method; (4) after the real deposit, the owner or an authorised finance role records the paid amount, currency, date, method and transaction reference; (5) the image of the real receipt is uploaded to that representative's account; (6) the representative sees amount, state, date and receipt in its own account; (7) the four states are `waiting_settlement`, `eligible`, `awaiting_deposit`, `paid`; (8) no "paid" and no final accounting entry before the real deposit; (9) every receipt is linked to the representative, the deal and the payment, and cannot be changed, deleted or recorded twice; (10) each representative's money and receipt are visible only to itself and the authorised company roles. Forbidden: a complex invoicing system for representatives, extra workflows, automatic payment, showing confidential company money, any hypothetical payment. Extra development stops; P2 continues inside its real scope. | Active | P2, PAY-01 |
-| OD-15 | 2026-12-16 | Service reward policy amended: the 10–15 % is shown only as a **suggested** rate for a service reward; the final amount and terms of each collaboration are negotiable with the owner, and the agreed amount is recorded after the negotiation and the owner's approval. No automatic calculation, no complex formula, no new finance engine and no extra workflow. Once agreed and approved, the real payment follows the general representative payment policy (OD-14): after the real collection of the company's income and the recorded real deposit with its receipt. | Active | P2, RWD-01, OD-14 |
+| OD-15 | 2026-12-16 | Service reward policy amended: the 10–15 % is shown only as a **suggested** rate for a service reward; the final amount and terms of each collaboration are negotiable with the owner, and the agreed amount is recorded after the negotiation and the owner's approval. No automatic calculation, no complex formula, no new finance engine and no extra workflow. Once agreed and approved, the real payment follows the general representative payment policy (OD-14): after the real collection of the company's income and the recorded real deposit with its receipt. | Superseded in rate framework by OD-29-03 (2026-12-31); negotiation and collection principles preserved; historical wording kept | P2, RWD-01, OD-14 |
 | | OD-16 | 2026-12-16 | Owner's supplemental directive on **AI Discovery**: the global identification of buyers, producers, suppliers and every transport service (air, sea, rail, logistics and specialised trade services) is recorded in the master plan and the Handover with its real state; no AI capability is ever called complete without implementation and a real test; the zero-cost policy stays (a paid data source, API or model needs the owner's approval, OA-14). Real state: **not started** — no discovery, no data source and no AI call exists; nothing here is claimed. | Active | R-13, R-23, AI-02, AI-03 |
 | | OD-17 | 2026-12-16 | Policy against duplicate registration and against a representative's introduction commission for records previously registered by AI or by the manager: one company or lead is registered once (a repeat is refused as a duplicate), and an attribution recorded by `ai` or `manager` earns no representative commission; enforced in the API and kept in the database records (`meta`), decisively in the server's rules. The same policy applies to the two-account tests of the newer modules; the round-23 record stays history, not new evidence. | Active | R-24, RWD-01, R-01, BUY-01, ACQ-01 |
 | | OD-18 | 2026-12-16 | **Supplement to the intelligent global discovery engine and central trade database** (owner's directive): IRX is a central intelligent engine that systematically identifies international and domestic trade actors in every country, gathers their public and citable information and registers it in one central database. Scope: all trade actors (wholesale buyers, importers, distributors; manufacturers, factories, industries; suppliers, exporters; wholesalers, trading companies, merchants; raw-material suppliers), all transport and logistics (road, sea, rail, air; shipping lines, airlines; freight and cargo; forwarders, carriers, operators; container, bulk, reefer, special cargo; multimodal and transit; warehousing and distribution; ports, terminals, logistics centres; loading, unloading and handling) and specialised trade services (customs brokers; inspection and QC; labs and certification; cargo and trade insurance; export packaging; trade documents; legal and contract; financial and trade payment; trade finance and credit; regulatory, standards and international trade advisors; other supply-chain and transaction services). The list is open: new valid categories are added without a redesign. Each record keeps its official name and aliases, country/city/area, category, products/services/specialities, routes, capacities, website and public channels, exact source and page, discovery date, last check, validation and confidence, change history and manager review; unverified information is never shown as certain, and old, conflicting or doubtful information is flagged. One central registry (no parallel capability, duplicate form or separate database); initial record and source history traceable; renaming, language or contact change keeps its history. Duplicate check before any registration by a representative, in the API and the database: definite → re-registration and attribution refused; probable → manager review, no attribution or commission until decided; new and unverified → registration and attribution review after it; a small change of name, translated name, another country or another contact channel does not bypass it; two simultaneous registrations make one record. The reward policy stands: a representative earns no introduction commission for a company AI or the manager registered; valid supplementary information about an existing company is recorded as a new activity, never an attribution; the representative remains an introducer, not an executor, and any operational service is separately defined for the owner. Manager panel: new records, source and evidence, confirm or reject duplicates and suspicious items, flag incomplete or old information, discovery and attribution records, audit of AI and representatives, categories and search scopes; final approval of sensitive items, disputed attributions and business decisions stays with the manager. Security: public permitted sources only, no private or confidential data, public contact not exposed without permission, Zero-Exposure, role-based least access, no real message or external contact without the owner, all acts audited. Integrates with AI Acquisition, the central registry, products and services, markets, company profiles, representatives, attribution and rewards, matching, logistics, dashboard and audit; zero-cost, no paid API or service without the owner's approval. Real state: engine rules, API, database records, manager panel and tests are built (the table below); the real collection from public sources is **not** run (no data source, no network fetch, zero-cost policy, owner's approval needed). | Active | R-25../R-28, R-23, OD-16, OD-17 |
@@ -99,3 +99,92 @@ chosen by the engineer, and no code was changed to pre-empt an owner choice.
 | ODR-17 | No controlled commercial pilot has been authorized: no real invitations/messages, no real payments, no production data. Technical and operational preparation is complete on branches. | Approve the controlled pilot scope, participants, channels, legal/commission confirmations and start date? | (a) Authorize a small bounded pilot after ODR-13/14/15 and legal confirmations; (b) continue preparation only. | (a) after the above prerequisites, start with a small owner-approved participant set in one trade path. | Pilot activates real business interactions; without approval only test/synthetic activity is allowed. | Entire commercial pilot. | No — pilot approval not yet granted. |
 
 **Already-decided items not to re-ask:** brand/positioning and business model (`OD-01`), four trade paths and Iran as one market (`OD-01`), Zero-Exposure and scoped disclosure (`OD-01`/`OD-24`/`OD-25`/`OD-28`), free base registration and paid subscriptions off (`OD-01`/`OD-03`), representative independence/no sub-representatives (`OD-01`), buyer/supplier rewards and 25% combined cap (`OD-02`), service reward framework (`OD-14`/`OD-15`), zero-cost policy (`OD-03`), no unauthorised commit/push/merge/deploy/migration/message/payment (`OD-04`), evidence-level rules (`OD-09`/`OD-10`), duplicate-registration/no-AI-commission policy (`OD-17`), and the approved Render/Neon zero-budget direction (`OD-22`/`OD-23`/`OD-28`). The 25%/30% conflict, however, remains genuinely open (`ODR-02`).
+
+
+
+## OD-29 — MASTER OWNER POLICY RECONCILIATION & IMPLEMENTATION DIRECTIVE (2026-12-31, Active)
+
+Faithful record of the Owner's directive of 2026-12-31. It preserves every earlier
+decision and marks conflict where it replaces a rate rule:
+
+- **Identity and global architecture (OD-29-01):** public brand **IRX**; public
+  positioning **IRX — GLOBAL B2B TRADE NETWORK**; international B2B trade
+  facilitation and management network, not seller, inventory owner or unrestricted
+  marketplace. All countries/regions are supported architecturally; actual activity
+  follows laws, sanctions and jurisdiction. One neutral international visual
+  identity; no country-specific themes; IRX stays IRX in every language.
+- **Languages (OD-29-02):** each user selects and retains an interface language;
+  interface language and correspondence language are independent. All world
+  languages are supported architecturally without a fixed whitelist; English is the
+  initial base; activation/quality are phased. Owner-facing reports and incoming
+  owner communications are understandable in Persian.
+- **Commission By Agreement (OD-29-03):** commission and representative reward
+  terms are **By Agreement**. No fixed percentage or combined cap is current
+  policy and none is displayed as current. Terms for each collaboration are
+  privately agreed and approved by the Owner before work begins; payment depends on
+  the agreed obligations and IRX receiving the corresponding commission. Historical
+  agreements/payments stay; the fixed 15/25 and 10-15 parts of OD-02/OD-15 are
+  superseded.
+- **Barter board (OD-29-04):** only a lightweight request/discovery board for
+  goods/services, country, quantity and conditions; review confidential information
+  before publication; allow interest; IRX manages review, introduction and
+  negotiation. No settlement, valuation, multilateral offset or execution engine.
+- **Owner MFA (OD-29-05):** Owner MFA is currently rejected and is not reopened as
+  a launch blocker. Strong passwords, login protection, least privilege, RBAC,
+  confidential data protection, audit and separate development restore verification
+  remain required.
+- **Sanctions (OD-29-06):** approved simple low-cost screening: screen relevant
+  names/countries, flag potential matches for human review, do not reject
+  automatically on name similarity alone, and do not claim legal compliance or
+  complete coverage without evidence/approval.
+- **ODR governance (OD-29-07):** the Owner Decision Register is the single
+  authoritative record of current Owner-approved policies. Preserve history and mark
+  superseded decisions; record id, wording, status, evidence, date, previous
+  version, change history, who changed what/when and under which Owner
+  authorization. Only the Owner and explicitly authorised people read the full
+  register; programmers read only granted policy portions; access and changes are
+  auditable; confidential management, financial or personal information is not
+  exposed unnecessarily.
+- **Communication and AI assistance (OD-29-08):** original and translation are
+  separate; never overwrite the original; mark uncertain translations. Architecture
+  covers text, audio transcription, OCR, UI/product translation and feasible meeting
+  translation; no paid AI, translation, SMTP, Telegram, WhatsApp, Instagram or other
+  external service is activated without explicit Owner approval. Owner-facing
+  alerts/reports/summaries are Persian-first and can be produced in other languages.
+  AI advises; it does not approve contracts, disclose confidential identities,
+  commit IRX financially or send binding external communications.
+- **Trade and trust boundaries (OD-29-09):** IRX is introducer/facilitator, not
+  seller or guarantor; no public numeric prices (Price on Request); company
+  membership is not verification; company verification is not product verification;
+  AI discovery is never verification; one traceable commercial case with RBAC,
+  separate sources/dates/confidence, independent logistics/service providers and
+  owner-approved confidentiality/consent/commission rules.
+
+## ODR reconciliation after OD-29 (2026-12-31)
+
+The runtime register is `server/odr.js` at `GET/POST /api/odr`: the full register is
+returned to the owner; another signed-in account sees only active policy text of
+the topics explicitly granted to its account; decision changes and grants are
+owner-only and preserve the previous wording/version; reads and changes are written
+in the existing audit trail. `docs/IRX-OWNER-DECISIONS.md` remains the historical
+ledger.
+
+| ODR item | Status after OD-29 | Reason |
+|---|---|---|
+| ODR-01 (Owner MFA) | **Closed — rejected by the Owner** (OD-29-05); no longer a blocker | Owner MFA not activated; other sensitive roles keep their implemented second factor. |
+| ODR-02 (25% vs 30%) | **Closed/superseded** by OD-29-03 | Current policy is By Agreement; no fixed rate/cap; the 25/30 conflict is historical. |
+| ODR-03 (buyer/supplier reward policy) | **Superseded** by OD-29-03 | Per-case terms are agreed and approved; payment-after-collection rules remain. |
+| ODR-04 (service reward framework) | **Superseded in rate framework** by OD-29-03 | 10–15% is no longer current; per-case agreed terms and OD-14 payment rules remain. |
+| ODR-05 (barter) | Resolved: lightweight board only, no settlement engine | Approved in OD-29-04; board implementation remains separate work. |
+| ODR-06 (legal texts) | Still owner/legal | Not changed by OD-29. |
+| ODR-07 (Zero-Exposure) | **Closed — confirmed unchanged** | OD-24/25 and OD-29 preserve it. |
+| ODR-08 (sanctions source) | Scope clarified by OD-29-06 | Manual/simple screening approved for now; official-source/legal sign-off remains an owner decision for scale. |
+| ODR-09 (translation provider/meeting privacy) | Provider activation still owner | Architecture and manual translation exist; no paid provider active. |
+| ODR-10 (country visual identity) | Resolved by OD-29-01 | One neutral international identity; no country-specific themes. |
+| ODR-11 (discovery source activation) | Still owner | GLEIF/Wikidata production activation not granted. |
+| ODR-12 (public registration) | Still owner | Invitation-only remains current. |
+| ODR-13 (external channel) | Still owner | Internal only; no external message sent. |
+| ODR-14 (production infrastructure/migrations) | Still owner | No Render/Neon resource or production migration executed. |
+| ODR-15 (backup/restore drill) | Still owner | Production signed backup/restore drill not executed. |
+| ODR-16 (public Pages publication) | Still owner | Manual `workflow_dispatch`; nothing published. |
+| ODR-17 (controlled commercial pilot) | Still owner | No real pilot/invitation/payment authorized beyond technical preparation. |

@@ -5083,6 +5083,56 @@ async function handler(req, res) {
     return;
   }
 
+  /* ---- the Owner Decision Register: the current approved policies with their
+     version history and account grants. The owner reads the full register and
+     is the only role that changes a decision or a grant; another account reads
+     only the active policy portions of the topics the owner granted it. Every
+     access and change is written in the audit trail. No external service is
+     called and no decision is made here. ---- */
+  if (pathname === "/api/odr") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in first" });
+      return;
+    }
+    const odrWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.odrRead({ who: odrWho,
+          topic: String(url.searchParams.get("topic") || "").trim(),
+          grants: url.searchParams.get("grants") === "1" });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the Owner Decision Register could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the Owner Decision Register could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) {
+      sendJSON(res, 401, { ok: false, error: "sign in as the owner first" });
+      return;
+    }
+    let odrBody = null;
+    try {
+      const rawOdr = await readBody(req);
+      odrBody = rawOdr ? JSON.parse(rawOdr) : null;
+    } catch (err) {
+      sendJSON(res, 400, { ok: false, error: "invalid JSON body" });
+      return;
+    }
+    try {
+      const made = await store.odrAct(Object.assign({}, odrBody || {}, { who: odrWho }));
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the Owner Decision Register could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the Owner Decision Register could not be changed" });
+    }
+    return;
+  }
+
   /* ---- the AI usage ledger: what the model calls of the day cost and what is
      left of the owner's ceiling. Nothing here calls a model. ---- */
   if (pathname === "/api/ai-usage") {

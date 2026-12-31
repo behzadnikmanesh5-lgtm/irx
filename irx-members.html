@@ -58,6 +58,10 @@
 <script src="/irx-error.js"></script>
 </head>
 <body>
+<datalist id="irxLanguages">
+  <option value="en"></option><option value="fa"></option><option value="ar"></option>
+  <option value="zh"></option><option value="ru"></option>
+</datalist>
 <header>
   <b>IRX</b>
   <span class="mut" id="who">Members &amp; Communications</span>
@@ -82,7 +86,7 @@
         <div class="field"><label>Country</label><input id="dirCountry" maxlength="2" placeholder="DE" /></div>
         <div class="field"><label>City</label><input id="dirCity" /></div>
         <div class="field"><label>Role / kind</label><input id="dirRole" placeholder="owner, sales, supplier…" /></div>
-        <div class="field"><label>Language</label><select id="dirLang"><option value="">Any</option><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+        <div class="field"><label>Language</label><input id="dirLang" list="irxLanguages" placeholder="Any (en, fa, pt-BR…)" /></div>
         <div class="field"><label>Registration status</label><select id="dirStatus"><option value="">Any</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option><option value="registered">Registered company</option><option value="verified">Verified company</option></select></div>
         <div class="field"><label>Company kind</label><select id="dirKind"><option value="">Any</option><option>buyer</option><option>supplier</option><option>provider</option><option>forwarder</option></select></div>
       </div>
@@ -131,7 +135,7 @@
         <div class="field"><label>Country</label><input id="newMemCountry" maxlength="2" /></div>
         <div class="field"><label>City</label><input id="newMemCity" /></div>
         <div class="field"><label>International phone</label><input id="newMemPhone" /></div>
-        <div class="field"><label>Preferred language</label><select id="newMemLang"><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+        <div class="field"><label>Preferred language</label><input id="newMemLang" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
         <div class="field"><label>Business activity</label><input id="newMemActivity" /></div>
         <div class="field"><label>Business role</label><input id="newMemRoleBusiness" /></div>
       </div>
@@ -191,7 +195,7 @@
         <div class="field"><label>Template</label><select id="tplPick"></select></div>
         <div class="field"><label>Name</label><input id="tplName" /></div>
         <div class="field"><label>Category</label><input id="tplCategory" /></div>
-        <div class="field"><label>Language to edit</label><select id="tplLang"><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+        <div class="field"><label>Language to edit</label><input id="tplLang" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
       </div>
       <div class="field"><label>Subject</label><input id="tplSubject" /></div>
       <div class="field"><label>Body</label><textarea id="tplBody" rows="5"></textarea></div>
@@ -219,7 +223,7 @@
         <div class="field"><label>Address</label><input id="pAddress" /></div>
         <div class="field"><label>Postal code</label><input id="pPostal" /></div>
         <div class="field"><label>International phone</label><input id="pPhone" /></div>
-        <div class="field"><label>Preferred language</label><select id="pLang"><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+        <div class="field"><label>Preferred language</label><input id="pLang" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
         <div class="field"><label>Business activity</label><input id="pActivity" /></div>
         <div class="field"><label>Role in business</label><input id="pRole" /></div>
       </div>
@@ -237,7 +241,7 @@
         <div class="field"><label>Representative position</label><input id="cRepPosition" /></div>
         <div class="field"><label>Business email</label><input id="cEmail" /></div>
         <div class="field"><label>Business phone</label><input id="cPhone" /></div>
-        <div class="field"><label>Preferred language</label><select id="cLang"><option value="">—</option><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+        <div class="field"><label>Preferred language</label><input id="cLang" list="irxLanguages" placeholder="en, fa, pt-BR…" /></div>
       </div>
       <div class="grid">
         <div class="field"><label>Business activities (one per line or comma separated)</label><textarea id="cActivities"></textarea></div>
@@ -515,12 +519,12 @@
       "<h2 style='margin-top:12px'>Messages visible to member</h2>" + msgs +
       "<div class='grid4'>" +
       "<div class='field'><label>Direction</label><select id='mDir'><option value='out'>out</option><option value='in'>in</option></select></div>" +
-      "<div class='field'><label>Language</label><select id='mLang'>" + ["en", "fa", "ar", "zh", "ru"].map(function (l) { return "<option>" + l + "</option>"; }).join("") + "</select></div>" +
+      "<div class='field'><label>Language</label><input id='mLang' list='irxLanguages' value='en' placeholder='en, fa, pt-BR…' /></div>" +
       "<div class='field'><label>Template (optional)</label><select id='mTemplate'><option value=''>—</option>" + S.templates.map(function (t) { return "<option value='" + esc(t.id) + "'>" + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
       "<div class='field'><label>Use template preview</label><button class='btn mini' id='mUseTemplate' type='button'>Fill subject/body from template</button></div>" +
       "</div>" +
       "<div class='field'><label>Message text (original)</label><textarea id='mText'></textarea></div>" +
-      "<div class='field'><label>Optional translation target language</label><select id='mTrLang'><option value=''>—</option><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>" +
+      "<div class='field'><label>Optional translation target language</label><input id='mTrLang' list='irxLanguages' placeholder='fr, pt-BR…' /></div>" +
       "<div class='field'><label>Optional translation text (manual; no provider called)</label><textarea id='mTrText'></textarea></div>" +
       "<div class='chips'><button class='btn gold' id='mSend' type='button'>Record message</button></div>" +
       "<h2 style='margin-top:12px'>Internal management notes (not shown to member)</h2>" + notes +

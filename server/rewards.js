@@ -2,45 +2,47 @@
    else: no database, no clock (the time is passed in), no network, so every
    number can be computed again and checked.
 
-   The owner's policy, unchanged, and the only rates in this file:
-   - a buyer introduced by a representative: 15% of the IRX commission actually
-     collected, net of what is not IRX's income;
-   - a supplier introduced by a representative: 15% of the same net commission;
-   - one representative who introduced both sides: the two together at most 25% —
-     the same cap applies whether one representative introduced both or two
-     introduced one side each, so the cap is on the total and not on a share;
-   - a service provider introduced by a representative: 10 to 15% of the divisible
-     net service income, at the rate IRX recorded for that provider;
+   The Owner's current policy (OD-29-03, 2026-12-31): commission and reward terms
+   are By Agreement. There is no fixed buyer, supplier or service rate and no
+   combined percentage cap in force. For every collaboration the financial terms
+   are privately agreed and approved by the Owner before work begins; the
+   agreed amount or basis-point rate is supplied with the attribution and is
+   preserved on the approval record. Historical approvals keep the numbers they
+   recorded; the old 15/25 and 10-15 policies are superseded, not erased.
+
+   The rules that still apply to every agreement:
    - a reward is payable only after the qualifying income is collected and the
-     owner has approved it. Estimated, confirmed and payable are three states and
-     never one;
+     owner has approved it. Estimated, confirmed and payable are three states;
    - attribution is protected for 180 days from the date IRX approved the
-     introduction. Income collected after it earns no reward, and nothing is
-     erased by it: the company, the product, the deal and its history stay;
-   - the basis is never the whole invoice of a service and never the value of a
-     deal: it is the net income IRX keeps;
-   - no representative is paid by a buyer, a supplier or a service provider: this
-     file computes what IRX pays, and there is no other path;
-   - a record registered by AI or by the manager earns no representative
+     introduction; income collected after it earns no reward, and nothing is
+     erased by it;
+   - the basis is never the whole invoice of a service or the value of a deal:
+     it is the net income IRX keeps, and the agreed rewards together cannot
+     exceed that net;
+   - no representative is paid by a buyer, a supplier or a service provider;
+   - a record registered by AI, the manager or by hand earns no representative
      commission, and one introduction is registered once and never twice.
 
-   Integer arithmetic in the currency's minor unit, as in server/costing.js: a
-   percentage is basis points (1500 = 15%), every division rounds down, and the
-   remainder of a capped total is given out one minor unit at a time so the shares
-   add up to the whole exactly. */
+   Integer arithmetic in the currency's minor unit, as in server/costing.js:
+   a percentage is basis points (1500 = 15%), every division rounds down. */
 
 /* The ten thousand that a basis point is: 1500 of these is 15%. */
 const WHOLE = 10000;
 const DAY = 24 * 60 * 60 * 1000;
 
 const POLICY = {
+  mode: "by_agreement",
+  protectionDays: 180
+};
+/* Kept as a named historical reference only: never used to price a new
+   collaboration. */
+const HISTORICAL_POLICY = Object.freeze({
   buyerBp: 1500,
   supplierBp: 1500,
   combinedBp: 2500,
   serviceMinBp: 1000,
-  serviceMaxBp: 1500,
-  protectionDays: 180
-};
+  serviceMaxBp: 1500
+});
 
 const STATES = ["estimated", "confirmed", "payable"];
 
@@ -219,51 +221,59 @@ function reward(input) {
       if (side !== "buyer" && side !== "supplier") {
         return { ok: false, why: "a commission reward is a buyer or a supplier introduction" };
       }
-      rewards.push({ repId: repId, side: side, bp: POLICY[side + "Bp"],
-        partyId: partyId });
-    } else {
-      if (side !== "service") {
-        return { ok: false, why: "a service reward is a service-provider introduction" };
-      }
-      /* The 10 to 15 % are shown as a suggested rate and nothing more: the final
-         amount and terms of each collaboration are agreed with the owner, and the
-         agreed amount is recorded after the negotiation and the owner's approval.
-         No share is computed here from a rate, and no second formula is made. */
-      const suggestedBp = whole(body.serviceRateBp);
-      if (suggestedBp !== null &&
-          (suggestedBp < POLICY.serviceMinBp || suggestedBp > POLICY.serviceMaxBp)) {
-        return { ok: false, why: "the suggested service rate is 10 to 15% of the divisible net income" };
-      }
-      if (base.minor === 0) return { ok: false, why: "there is no net income to divide" };
-      const agreed = whole(row.agreedMinor !== undefined ? row.agreedMinor : body.agreedMinor);
-      if (agreed === null || agreed <= 0) {
-        return { ok: false, negotiable: true,
-          why: "the amount of a service reward is agreed with the owner and recorded " +
-            "after the negotiation" };
-      }
-      rewards.push({ repId: repId, side: side, bp: suggestedBp || 0, agreed: agreed,
-        partyId: partyId });
+    } else if (side !== "service") {
+      return { ok: false, why: "a service reward is a service-provider introduction" };
     }
+    /* By Agreement (OD-29-03): the terms of this collaboration come from the
+       Owner-approved agreement, not from a fixed table. The agreement names an
+       amount (agreedMinor) or a basis-point rate (agreedBp); neither is
+       invented here. */
+    const hasMinor = row.agreedMinor !== undefined && row.agreedMinor !== null &&
+      row.agreedMinor !== "" || body.agreedMinor !== undefined && body.agreedMinor !== null &&
+      body.agreedMinor !== "";
+    const hasBp = row.agreedBp !== undefined && row.agreedBp !== null &&
+      row.agreedBp !== "" || body.agreedBp !== undefined && body.agreedBp !== null &&
+      body.agreedBp !== "";
+    const minorInput = row.agreedMinor !== undefined && row.agreedMinor !== null &&
+      row.agreedMinor !== "" ? row.agreedMinor : body.agreedMinor;
+    const bpInput = row.agreedBp !== undefined && row.agreedBp !== null &&
+      row.agreedBp !== "" ? row.agreedBp : body.agreedBp;
+    if (!hasMinor && !hasBp) {
+      return { ok: false, negotiable: true,
+        why: "commission and reward terms are By Agreement: the Owner-approved " +
+          "amount or basis-point rate for this collaboration is required" };
+    }
+    let agreedMinor = null;
+    let agreedBp = null;
+    if (hasMinor) {
+      agreedMinor = whole(minorInput);
+      if (agreedMinor === null) {
+        return { ok: false, why: "the agreed amount is an integer of 0 or more in the currency's minor unit" };
+      }
+    }
+    if (hasBp) {
+      agreedBp = whole(bpInput);
+      if (agreedBp === null || agreedBp > WHOLE) {
+        return { ok: false, why: "the agreed rate is basis points from 0 to 10000" };
+      }
+    }
+    if (agreedMinor !== null && agreedBp !== null) {
+      return { ok: false, why: "the agreement names either an amount or a rate, not both" };
+    }
+    rewards.push({ repId: repId, side: side, partyId: partyId,
+      agreed: true, agreedMinor: agreedMinor, agreedBp: agreedBp,
+      bp: agreedBp === null ? 0 : agreedBp });
   }
 
-  const wanted = rewards.reduce(function (sum, one) { return sum + one.bp; }, 0);
-  let capped = false;
-  if (kind === "commission" && wanted > POLICY.combinedBp) {
-    /* The cap is on the total: 25% of the net income, divided between the
-       rewards in the proportion of their own rates. */
-    capped = true;
-    const ceiling = share(base.minor, POLICY.combinedBp);
-    const values = split(ceiling, rewards.map(function (one) { return one.bp; }));
-    rewards.forEach(function (one, index) {
-      one.minor = values[index];
-      one.capped = true;
-    });
-  } else {
-    rewards.forEach(function (one) {
-      one.minor = one.agreed !== undefined ? one.agreed : share(base.minor, one.bp);
-    });
-  }
+  rewards.forEach(function (one) {
+    one.minor = one.agreedMinor !== null ? one.agreedMinor
+      : share(base.minor, one.agreedBp);
+  });
   const total = rewards.reduce(function (sum, one) { return sum + one.minor; }, 0);
+  if (total > base.minor) {
+    return { ok: false,
+      why: "the agreed rewards together are more than the net collected income" };
+  }
 
   /* The three states: an estimate until the money is collected, a confirmed
      reward until the owner approves it, and a payable one only when both. */
@@ -275,22 +285,18 @@ function reward(input) {
     ok: true,
     id: id,
     kind: kind,
+    policy: "by_agreement",
     state: state,
     payable: state === "payable",
     currency: base.currency,
     net: base.minor,
-    capped: capped,
-    capBp: POLICY.combinedBp,
-    /* A service collaboration's 10 to 15 % is a suggested rate only; the final
-       amount and terms are agreed with the owner for each collaboration. */
-    suggested: kind === "service"
-      ? { minBp: POLICY.serviceMinBp, maxBp: POLICY.serviceMaxBp,
-        note: "a suggested rate; the final amount is agreed with the owner" }
-      : null,
+    capped: false,
+    capBp: null,
+    suggested: null,
     rewards: rewards.map(function (one) {
       return { repId: one.repId, side: one.side, bp: one.bp, minor: one.minor,
-        capped: Boolean(one.capped), agreed: one.agreed !== undefined,
-        partyId: one.partyId || "" };
+        capped: false, agreed: true, agreedMinor: one.agreedMinor,
+        agreedBp: one.agreedBp, partyId: one.partyId || "" };
     }),
     total: total,
     protectionDays: POLICY.protectionDays
@@ -299,6 +305,7 @@ function reward(input) {
 
 module.exports = {
   POLICY: POLICY,
+  HISTORICAL_POLICY: HISTORICAL_POLICY,
   STATES: STATES,
   net: net,
   attributable: attributable,

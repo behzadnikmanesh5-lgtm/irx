@@ -13,6 +13,10 @@ const rbac = require("./rbac.js");
 
 const LANGUAGES = ["fa", "en", "ar", "zh", "ru"];
 const LANGUAGE_NAMES = { fa: "Persian", en: "English", ar: "Arabic", zh: "Chinese", ru: "Russian" };
+/* The five names above are the initial common presets, not a whitelist: an
+   interface or correspondence language is any BCP 47-like tag (en, fa, pt-BR,
+   zh-Hant, az-Latn) and activation is managed in phases. */
+const LANGUAGE_TAG = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i;
 const PRIVATE_ROLES = ["owner", "manager", "compliance"];
 const PLACEHOLDER_FIELDS = ["name", "company", "product", "reference", "case", "date", "sender", "language"];
 
@@ -34,8 +38,8 @@ function cleanCountry(value) {
 function cleanLanguage(value) {
   const code = text(value, 20).toLowerCase();
   if (!code) return { ok: true, value: "" };
-  if (LANGUAGES.indexOf(code) === -1) {
-    return { ok: false, error: "language must be one of: " + LANGUAGES.join(", ") };
+  if (!LANGUAGE_TAG.test(code)) {
+    return { ok: false, error: "language must be a language tag such as en, fa or pt-BR" };
   }
   return { ok: true, value: code };
 }
@@ -336,7 +340,8 @@ function directory(input) {
 }
 
 module.exports = {
-  LANGUAGES: LANGUAGES, LANGUAGE_NAMES: LANGUAGE_NAMES, PRIVATE_ROLES: PRIVATE_ROLES,
+  LANGUAGES: LANGUAGES, LANGUAGE_NAMES: LANGUAGE_NAMES, LANGUAGE_TAG: LANGUAGE_TAG,
+  PRIVATE_ROLES: PRIVATE_ROLES,
   PLACEHOLDER_FIELDS: PLACEHOLDER_FIELDS,
   cleanIndividualProfile: cleanIndividualProfile,
   cleanCompanyProfile: cleanCompanyProfile,

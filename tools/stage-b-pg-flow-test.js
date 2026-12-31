@@ -1299,7 +1299,7 @@ async function main() {
       ledgerCollect.body.ledger.events[0].at) || Date.now());
     const pgR79Approve = await ask(port1, "/api/collections", { method: "POST",
       headers: ownHead,
-      body: JSON.stringify({ action: "reward-approve", dealId: dealId, eventId: "PG-C1",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: dealId, eventId: "PG-C1",
         attributions: [{ repId: pgR79RepId, side: "buyer", approvedAt: pgR79CollAt,
           evidenced: true, registeredBy: "discovery" }],
         note: "pg flow introduction" }) });
@@ -2752,13 +2752,13 @@ async function main() {
       body: JSON.stringify({ action: "collect", dealId: "DEAL-PG-R80-1", id: "PG80-1",
         amount: 2000, ref: "R-PG80-1" }) });
     const pgR80Attribution = { repId: pgR80RepId, side: "buyer",
-      approvedAt: Date.now() - 9000, evidenced: true };
+      approvedAt: Date.now() - 9000, evidenced: true, agreedBp: 1500 };
     const pgR80Race = await Promise.all([
       ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-1",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-PG-R80-1",
           eventId: "PG80-1", attributions: [pgR80Attribution] }) }),
       ask(port2, "/api/collections", { method: "POST", headers: headers(owner2.cookie),
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-1",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-PG-R80-1",
           eventId: "PG80-1", attributions: [pgR80Attribution] }) })]);
     const pgR80RaceStatus = pgR80Race.map(function (one) { return one.status; }).sort();
     const pgR80Approvals = await pool.query(
@@ -2775,7 +2775,7 @@ async function main() {
         amount: 400, ref: "R-PG80-2" }) });
     const pgR80Twin = await ask(port2, "/api/collections", { method: "POST",
       headers: headers(owner2.cookie),
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-1",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-PG-R80-1",
         eventId: "PG80-2", attributions: [pgR80Attribution] }) });
     ok("pg-flow: the same introduction on the same deal and side twice is a duplicate (409)",
       pgR80Twin.status === 409 && pgR80Twin.body.duplicate === true &&
@@ -2797,12 +2797,12 @@ async function main() {
     }
     const pgR80Owned = await ask(port2, "/api/collections", { method: "POST",
       headers: headers(owner2.cookie),
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-2",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-PG-R80-2",
         eventId: "PG80-3", attributions: [{ repId: pgR80RepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: pgR80PartyId }] }) });
     const pgR80Stolen = await ask(port2, "/api/collections", { method: "POST",
       headers: headers(owner2.cookie),
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-PG-R80-3",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-PG-R80-3",
         eventId: "PG80-4", attributions: [{ repId: pgR79RepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: pgR80PartyId }] }) });
     const pgR80Conflict = await pool.query(

@@ -38,6 +38,10 @@
 <script src="/irx-error.js"></script>
 </head>
 <body>
+<datalist id="irxLanguages">
+  <option value="en"></option><option value="fa"></option><option value="ar"></option>
+  <option value="zh"></option><option value="ru"></option>
+</datalist>
 <header>
   <b>IRX</b><span class="mut" id="who">My Profile</span><span class="sp"></span>
   <a class="btn" href="/irx-portal.html">Portal</a>
@@ -56,7 +60,7 @@
       <div class="field"><label>Address</label><input id="address" /></div>
       <div class="field"><label>Postal code</label><input id="postalCode" /></div>
       <div class="field"><label>International phone</label><input id="phone" placeholder="+49 …" /></div>
-      <div class="field"><label>Preferred language</label><select id="language"><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+      <div class="field"><label>Preferred language</label><input id="language" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
       <div class="field"><label>Business activity</label><input id="businessActivity" /></div>
       <div class="field"><label>Role in business</label><input id="businessRole" /></div>
     </div>
@@ -77,7 +81,7 @@
       <div class="field"><label>Representative position</label><input id="cRepPosition" /></div>
       <div class="field"><label>Business email</label><input id="cEmail" /></div>
       <div class="field"><label>Business phone</label><input id="cPhone" /></div>
-      <div class="field"><label>Preferred language</label><select id="cLang"><option value="">—</option><option>en</option><option>fa</option><option>ar</option><option>zh</option><option>ru</option></select></div>
+      <div class="field"><label>Preferred language</label><input id="cLang" list="irxLanguages" placeholder="en, fa, pt-BR…" /></div>
     </div>
     <div class="grid">
       <div class="field"><label>Business activities</label><textarea id="cActivities"></textarea></div>

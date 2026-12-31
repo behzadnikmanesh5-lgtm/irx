@@ -11,7 +11,7 @@
 
 const SITE = {
   brand: "IRX",
-  tagline: "Your Trade Partner in Iran",
+  tagline: "Connecting Businesses. Facilitating Global Trade.",
 
   /* No prices are shown on the site: every product is quoted on request.
      Keep your own numbers here if you want them near the product; nothing of

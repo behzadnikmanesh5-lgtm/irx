@@ -21,6 +21,9 @@ const PREFIX = "irx:conversation:";
 const TEMPLATE_PREFIX = "irx:commtemplate:";
 const CHANNELS = outbox.CHANNELS.slice();
 const CONVERSATION_STATUSES = ["open", "pending", "replied", "closed"];
+/* The initial common presets; any valid language tag is accepted by
+   knownLanguage(), so correspondence and templates are not limited to this
+   list. English is the initial base language. */
 const LANGUAGE_SET = members.LANGUAGES.slice();
 const KEEP_MESSAGES = 200;
 const KEEP_NOTES = 200;
@@ -89,8 +92,8 @@ function knownChannel(value) {
   return CHANNELS.indexOf(key) === -1 ? "" : key;
 }
 function knownLanguage(value) {
-  const key = text(value, 20).toLowerCase();
-  return LANGUAGE_SET.indexOf(key) === -1 ? "" : key;
+  const checked = members.cleanLanguage(value);
+  return checked.ok ? checked.value : "";
 }
 
 async function attach(connection) {
@@ -194,7 +197,7 @@ function cleanTranslations(value) {
   const keys = Object.keys(value);
   for (const key of keys) {
     const lang = knownLanguage(key);
-    if (!lang) return { ok: false, error: "translation language must be one of: " + LANGUAGE_SET.join(", ") };
+    if (!lang) return { ok: false, error: "translation language must be a valid language tag such as en, fa or pt-BR" };
     const one = value[key];
     const body = one && typeof one === "object" ? text(one.text || one.body, 8000) : text(one, 8000);
     if (!body) continue;
@@ -521,7 +524,7 @@ async function conversationAction(input, who, context) {
     if (original.length < 1) return { ok: false, status: 400, error: "a message needs its text" };
     const langInput = has(body, "lang") || has(body, "language") ? (body.lang || body.language) : "en";
     const lang = knownLanguage(langInput);
-    if (!lang) return { ok: false, status: 400, error: "the language is one of: " + LANGUAGE_SET.join(", ") };
+    if (!lang) return { ok: false, status: 400, error: "the language must be a valid language tag such as en, fa or pt-BR" };
     const direction = text(body.dir, 4).toLowerCase() === "out" ||
       (text(body.dir, 4).toLowerCase() !== "in" && actor.id && record.memberId && actor.id !== record.memberId)
       ? "out" : "in";
@@ -531,7 +534,7 @@ async function conversationAction(input, who, context) {
     if (!cleanTrans.ok) return { ok: false, status: 400, error: cleanTrans.error };
     if (body.translation && typeof body.translation === "object" && body.translation.lang && body.translation.text) {
       const tlang = knownLanguage(body.translation.lang);
-      if (!tlang) return { ok: false, status: 400, error: "the translation language is one of: " + LANGUAGE_SET.join(", ") };
+      if (!tlang) return { ok: false, status: 400, error: "the translation language must be a valid language tag such as en, fa or pt-BR" };
       cleanTrans.translations[tlang] = { text: text(body.translation.text, 8000), lang: tlang };
     }
     const translations = {};
@@ -583,7 +586,7 @@ async function conversationAction(input, who, context) {
     const message = record.messages.filter(function (one) { return one.id === messageId; })[0];
     if (!message) return { ok: false, status: 404, error: "unknown message: " + messageId };
     const target = knownLanguage(body.targetLang || body.target || body.lang);
-    if (!target) return { ok: false, status: 400, error: "the target language is one of: " + LANGUAGE_SET.join(", ") };
+    if (!target) return { ok: false, status: 400, error: "the target language must be a valid language tag such as en, fa or pt-BR" };
     const translated = text(body.text, 8000);
     if (translated.length < 1) return { ok: false, status: 400, error: "a translation needs its text" };
     message.translations = message.translations && typeof message.translations === "object" ? message.translations : {};
@@ -610,8 +613,13 @@ async function conversationAction(input, who, context) {
 
 function templateView(record) {
   const languages = {};
-  LANGUAGE_SET.forEach(function (lang) {
-    const body = record.languages && record.languages[lang] ? record.languages[lang] : {};
+  const names = LANGUAGE_SET.slice();
+  const stored = record.languages && typeof record.languages === "object" ? record.languages : {};
+  Object.keys(stored).forEach(function (lang) {
+    if (names.indexOf(lang) === -1) names.push(lang);
+  });
+  names.forEach(function (lang) {
+    const body = stored[lang] ? stored[lang] : {};
     languages[lang] = { subject: body.subject || "", body: body.body || "" };
   });
   return { id: record.id, name: record.name || record.id, category: record.category || "general",
@@ -638,6 +646,7 @@ function effectiveTemplates() {
 async function listTemplates() {
   await load();
   return { ok: true, storage: mode(), languages: LANGUAGE_SET.slice(),
+    anyValidLanguage: true,
     placeholders: members.PLACEHOLDER_FIELDS.slice(),
     templates: effectiveTemplates().map(templateView),
     translation: { automatic: false, provider: "manual" } };
@@ -676,9 +685,30 @@ async function saveTemplateAction(input, who) {
     (defaultOne && defaultOne.category) || "general";
   const source = body.languages && typeof body.languages === "object" && !Array.isArray(body.languages)
     ? body.languages : body;
+  const explicit = body.languages && typeof body.languages === "object" && !Array.isArray(body.languages)
+    ? body.languages : null;
   const base = existing ? existing.languages || {} : (defaultOne ? defaultOne.languages || {} : {});
+  const keys = LANGUAGE_SET.slice();
+  Object.keys(base).forEach(function (key) {
+    const lang = knownLanguage(key);
+    if (!lang) return;
+    if (keys.indexOf(lang) === -1) keys.push(lang);
+  });
+  if (explicit) {
+    Object.keys(explicit).forEach(function (raw) {
+      const lang = knownLanguage(raw);
+      if (!lang) return;
+      if (keys.indexOf(lang) === -1) keys.push(lang);
+    });
+    const badLang = Object.keys(explicit).filter(function (raw) { return !knownLanguage(raw); });
+    if (badLang.length) {
+      return { ok: false, status: 400,
+        error: "language must be a valid language tag such as en, fa or pt-BR (bad: " +
+          badLang.slice(0, 5).join(", ") + ")" };
+    }
+  }
   const langs = {};
-  LANGUAGE_SET.forEach(function (lang) {
+  keys.forEach(function (lang) {
     const old = base[lang] && typeof base[lang] === "object" ? base[lang] : { subject: "", body: "" };
     const incoming = source && source[lang] && typeof source[lang] === "object" ? source[lang] : null;
     const subject = incoming && has(incoming, "subject") ? text(incoming.subject, 180) : text(old.subject, 180);
@@ -695,7 +725,7 @@ async function saveTemplateAction(input, who) {
           " (unknown: " + (a.bad.concat(b.bad).join(", ")) + ")" };
     }
   }
-  const hasContent = LANGUAGE_SET.some(function (lang) {
+  const hasContent = Object.keys(langs).some(function (lang) {
     return Boolean((langs[lang].subject || "").trim() || (langs[lang].body || "").trim());
   });
   if (!hasContent) return { ok: false, status: 400, error: "a template needs content in at least one language" };
@@ -728,9 +758,13 @@ function renderTemplate(input) {
       return text(values[key], 500);
     });
   }
+  const available = LANGUAGE_SET.slice();
+  Object.keys(record.languages || {}).forEach(function (one) {
+    if (available.indexOf(one) === -1) available.push(one);
+  });
   return { ok: true, id: record.id, lang: lang,
     subject: fill(content.subject), body: fill(content.body),
-    availableLanguages: LANGUAGE_SET.slice(),
+    availableLanguages: available, anyValidLanguage: true,
     translation: { automatic: false, provider: "manual", originalPreserved: true } };
 }
 
@@ -764,11 +798,13 @@ function channelStatus() {
   return { ok: true, channels: rows,
     futureChannels: ["any channel added to server/outbox.js after owner approval"],
     translation: { automatic: false, provider: "manual", languages: LANGUAGE_SET.slice(),
+      anyValidLanguage: true,
       note: "original text is always preserved; translations are stored only when a manager supplies them" } };
 }
 
 function translationInfo() {
   return { automatic: false, provider: "manual", languages: LANGUAGE_SET.slice(),
+    anyValidLanguage: true,
     note: "provider-independent boundary; no external or paid translation service is called" };
 }
 

@@ -4188,29 +4188,53 @@ queueTest(async function () {
   const DAY = 24 * 60 * 60 * 1000;
   const income = { id: "INC-1", kind: "commission", currency: "USD", collected: 100000,
     tax: 0, refunds: 0, chargebacks: 0, passThrough: 0, actual: true, at: T0 + DAY };
-  const buyer = { repId: "REP-1", side: "buyer", approvedAt: T0, evidenced: true };
-  const supplier = { repId: "REP-2", side: "supplier", approvedAt: T0, evidenced: true };
+  const buyer = { repId: "REP-1", side: "buyer", approvedAt: T0, evidenced: true,
+    agreedBp: 1500 };
+  const supplier = { repId: "REP-2", side: "supplier", approvedAt: T0, evidenced: true,
+    agreedBp: 1500 };
 
   const one = rewards.reward({ income: income, attributions: [buyer], ownerApproved: true });
-  ok("a buyer introduction earns 15% of the net collected commission",
+  ok("an Owner-agreed buyer introduction rate is applied to the net collected commission",
     one.ok === true && one.rewards[0].minor === 15000 && one.state === "payable" &&
-    one.payable === true, one.why);
+    one.payable === true && one.policy === "by_agreement" && one.capBp === null, one.why);
   const oneSupplier = rewards.reward({ income: income, attributions: [supplier],
     ownerApproved: true });
-  ok("a supplier introduction earns 15% of the same net commission",
+  ok("an Owner-agreed supplier introduction rate is applied to the same net commission",
     oneSupplier.ok === true && oneSupplier.rewards[0].minor === 15000, oneSupplier.why);
 
   const twoSplit = rewards.reward({ income: income, attributions: [buyer, supplier],
     ownerApproved: true });
-  ok("two representatives together are capped at 25% of the net, not 30%",
-    twoSplit.ok === true && twoSplit.capped === true && twoSplit.total === 25000 &&
-    twoSplit.rewards[0].minor + twoSplit.rewards[1].minor === 25000,
+  ok("two Owner-agreed introductions are paid on their agreed terms with no fixed 25% cap",
+    twoSplit.ok === true && twoSplit.capped === false && twoSplit.total === 30000 &&
+    twoSplit.capBp === null &&
+    twoSplit.rewards[0].minor + twoSplit.rewards[1].minor === 30000,
     String(twoSplit.total));
 
   const oneRep = rewards.reward({ income: income, ownerApproved: true,
     attributions: [buyer, Object.assign({}, supplier, { repId: "REP-1" })] });
-  ok("one representative who introduced both sides is capped at 25%",
-    oneRep.ok === true && oneRep.total === 25000, String(oneRep.total));
+  ok("one representative with two agreed introductions is paid on the agreed terms, not a fixed cap",
+    oneRep.ok === true && oneRep.total === 30000 && oneRep.capped === false,
+    String(oneRep.total));
+
+  const noTerms = rewards.reward({ income: income, ownerApproved: true,
+    attributions: [{ repId: "REP-1", side: "buyer", approvedAt: T0, evidenced: true }] });
+  ok("a reward without the Owner-agreed amount or rate waits for the agreement",
+    noTerms.ok === false && noTerms.negotiable === true && noTerms.total === undefined,
+    noTerms.why);
+  const agreedAmount = rewards.reward({ income: income, ownerApproved: true,
+    attributions: [Object.assign({}, buyer, { agreedBp: undefined, agreedMinor: 12500 })] });
+  ok("an Owner-agreed fixed reward amount is preserved without a percentage calculation",
+    agreedAmount.ok === true && agreedAmount.total === 12500 &&
+    agreedAmount.rewards[0].agreedMinor === 12500, agreedAmount.why);
+  ok("an agreed rate outside 0-100% and an agreement naming both amount and rate are refused",
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [Object.assign({}, buyer, { agreedBp: 10001 })] }).ok === false &&
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [Object.assign({}, buyer, { agreedBp: 1500, agreedMinor: 100 })] }).ok === false);
+  ok("agreed rewards together cannot exceed the net collected income",
+    rewards.reward({ income: income, ownerApproved: true,
+      attributions: [Object.assign({}, buyer, { agreedBp: undefined, agreedMinor: 60000 }),
+        Object.assign({}, supplier, { agreedBp: undefined, agreedMinor: 60000 })] }).ok === false);
 
   const deducted = rewards.net({ collected: 100000, tax: 5000, refunds: 3000,
     chargebacks: 2000, passThrough: 10000 });
@@ -4245,22 +4269,19 @@ queueTest(async function () {
     collected: 20000, actual: true, at: T0 + DAY };
   const service = { repId: "REP-3", side: "service", approvedAt: T0, evidenced: true };
   const agreed = rewards.reward({ income: serviceIncome, attributions: [service],
-    serviceRateBp: 1200, agreedMinor: 2400, ownerApproved: true });
-  ok("a service reward is the agreed amount, and 10 to 15% is only the suggested rate shown",
+    agreedMinor: 2400, ownerApproved: true });
+  ok("a service reward is the Owner-agreed amount and no fixed rate is current policy",
     agreed.ok === true && agreed.total === 2400 && agreed.rewards[0].agreed === true &&
-    agreed.suggested && agreed.suggested.minBp === 1000 &&
-    agreed.suggested.maxBp === 1500, String(agreed.why));
+    agreed.suggested === null && agreed.capped === false, String(agreed.why));
   ok("a service reward with no agreed amount waits for the negotiation, no rate is computed",
     (function () {
       const none = rewards.reward({ income: serviceIncome, attributions: [service],
-        serviceRateBp: 1200, ownerApproved: true });
+        ownerApproved: true });
       return none.ok === false && none.negotiable === true && none.total === undefined;
     })());
-  ok("a suggested service rate outside 10 to 15% is refused",
+  ok("a service reward uses the Owner-agreed rate when the agreement is in basis points",
     rewards.reward({ income: serviceIncome, attributions: [service],
-      serviceRateBp: 1600 }).ok === false &&
-    rewards.reward({ income: serviceIncome, attributions: [service],
-      serviceRateBp: 900 }).ok === false);
+      agreedBp: 2000, ownerApproved: true }).total === 4000);
 
   ok("an introduction without its evidence earns no reward",
     rewards.reward({ income: income, ownerApproved: true,
@@ -4277,9 +4298,9 @@ queueTest(async function () {
 
   const odd = rewards.reward({ income: Object.assign({}, income, { collected: 100001 }),
     attributions: [buyer, supplier], ownerApproved: true });
-  ok("a capped odd total adds up to the cent",
-    odd.ok === true && odd.total === 25000 &&
-    odd.rewards[0].minor + odd.rewards[1].minor === 25000, String(odd.total));
+  ok("an odd agreed total adds up to the cent with no fixed cap",
+    odd.ok === true && odd.total === 30000 && odd.capped === false &&
+    odd.rewards[0].minor + odd.rewards[1].minor === 30000, String(odd.total));
 })();
 
 /* ---- the collection ledger: a contract is not money, and the reward follows the
@@ -4354,8 +4375,8 @@ queueTest(async function () {
     await reps.move({ role: "owner", id: made.representative.id, status: "approved" }, "owner");
     await reps.move({ role: "owner", id: made.representative.id, status: "active" }, "owner");
     const repId = made.representative.id;
-    const attribution = { repId: repId, side: "buyer", approvedAt: T0, evidenced: true };
-
+    const attribution = { repId: repId, side: "buyer", approvedAt: T0, evidenced: true,
+      agreedBp: 1500 };
     const rewarded = rewards.reward({ income: base.income, ownerApproved: true,
       attributions: [attribution] });
     ok("the reward follows the collected net: 15% of what IRX kept",
@@ -4660,7 +4681,8 @@ queueTest(async function () {
 
     where = "reward";
     const income = collections.incomeOf(await collections.load(dealId), "M-CHAIN-1");
-    const attribution = { repId: repId, side: "buyer", approvedAt: T0, evidenced: true };
+    const attribution = { repId: repId, side: "buyer", approvedAt: T0, evidenced: true,
+      agreedBp: 1500 };
     const waiting = rewards.reward({ income: income.income, ownerApproved: false,
       attributions: [attribution] });
     ok("chain 4: the reward on collected money is confirmed until the owner approves it",
@@ -4815,7 +4837,7 @@ queueTest(async function () {
       await reps.move({ role: "owner", id: rep.representative.id, status: status }, "owner");
     }
     const attribution = { repId: rep.representative.id, side: "buyer", approvedAt: T0,
-      evidenced: true };
+      evidenced: true, agreedBp: 1500 };
 
     where = "role";
     ok("a role that is not the owner approves no payable reward",
@@ -6385,7 +6407,7 @@ queueTest(async function () {
           currency: "USD", collected: 100000, actual: true, at: T0 + 86400000 },
           ownerApproved: true,
           attributions: [{ repId: "REP-1", side: "supplier", approvedAt: T0,
-            evidenced: true, registeredBy: "representative" }] });
+            evidenced: true, registeredBy: "representative", agreedBp: 1500 }] });
         return allowed.ok === true;
       })());
     ok("a manual record cannot be given a sourceId or an origin to earn one",
@@ -11160,7 +11182,8 @@ queueTest(async function () {
       await collections.event({ dealId: dealId, id: eventId, amount: amount, ref: "R-" + eventId,
         who: finance, at: T0 + 2 * DAY });
     };
-    const attribution = { repId: r2id, side: "buyer", approvedAt: T0, evidenced: true };
+    const attribution = { repId: r2id, side: "buyer", approvedAt: T0, evidenced: true,
+      agreedBp: 1500 };
     await makeIncome("DEAL-U1", "U1", 2500);
     const introOk = await collections.approveReward({ dealId: "DEAL-U1", eventId: "U1",
       attributions: [attribution], who: owner });
@@ -11183,7 +11206,8 @@ queueTest(async function () {
       introOtherDeal.ok === true && introOtherDeal.approval.dealId === "DEAL-U2");
     await makeIncome("DEAL-U3", "U4", 2000);
     const introOtherRep = await collections.approveReward({ dealId: "DEAL-U3", eventId: "U4",
-      attributions: [{ repId: r3id, side: "buyer", approvedAt: T0, evidenced: true }],
+      attributions: [{ repId: r3id, side: "buyer", approvedAt: T0, evidenced: true,
+        agreedBp: 1500 }],
       who: owner });
     ok("another representative's buyer introduction on another deal is its own",
       introOtherRep.ok === true);
@@ -11194,13 +11218,13 @@ queueTest(async function () {
     await makeIncome("DEAL-U4", "U5", 1500);
     const ownedIntro = await collections.approveReward({ dealId: "DEAL-U4", eventId: "U5",
       attributions: [{ repId: r2id, side: "supplier", approvedAt: T0, evidenced: true,
-        partyId: companyId }], who: owner });
+        agreedBp: 1500, partyId: companyId }], who: owner });
     ok("a company on one side is introduced by one representative",
       ownedIntro.ok === true && ownedIntro.approval.attributions[0].partyId === companyId);
     await makeIncome("DEAL-U5", "U6", 1500);
     const stolenIntro = await collections.approveReward({ dealId: "DEAL-U5", eventId: "U6",
       attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true,
-        partyId: companyId }], who: owner });
+        agreedBp: 1500, partyId: companyId }], who: owner });
     ok("another representative claiming the same company on the same side is an ownership conflict (409)",
       stolenIntro.ok === false && stolenIntro.duplicate === true &&
       stolenIntro.ownership === true && stolenIntro.status === 409 &&
@@ -11208,7 +11232,7 @@ queueTest(async function () {
     await makeIncome("DEAL-U6", "U7", 1500);
     const sameIntroAgain = await collections.approveReward({ dealId: "DEAL-U6", eventId: "U7",
       attributions: [{ repId: r2id, side: "supplier", approvedAt: T0, evidenced: true,
-        partyId: companyId }], who: owner });
+        agreedBp: 1500, partyId: companyId }], who: owner });
     ok("the same representative claiming the same company again is a duplicate (409)",
       sameIntroAgain.ok === false && sameIntroAgain.duplicate === true &&
       sameIntroAgain.status === 409 && String(sameIntroAgain.error).indexOf("already introduced") >= 0,
@@ -11218,10 +11242,12 @@ queueTest(async function () {
     await makeIncome("DEAL-U7", "U8", 3000);
     const pair = await Promise.all([
       collections.approveReward({ dealId: "DEAL-U7", eventId: "U8",
-        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true }],
+        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true,
+          agreedBp: 1500 }],
         who: owner }),
       collections.approveReward({ dealId: "DEAL-U7", eventId: "U8",
-        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true }],
+        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true,
+          agreedBp: 1500 }],
         who: owner })]);
     const won = pair.filter(function (one) { return one.ok === true; });
     const lost = pair.filter(function (one) { return one.ok !== true; });
@@ -11233,7 +11259,8 @@ queueTest(async function () {
     ok("after the pair one approval is kept, and the claims are released",
       (await collections.approvalsOf("DEAL-U7")).length === 1 &&
       (await collections.approveReward({ dealId: "DEAL-U7", eventId: "U8",
-        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true }],
+        attributions: [{ repId: r3id, side: "supplier", approvedAt: T0, evidenced: true,
+          agreedBp: 1500 }],
         who: owner })).duplicate === true);
 
     where = "routes";

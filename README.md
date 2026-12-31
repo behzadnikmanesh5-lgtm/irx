@@ -316,7 +316,10 @@ no production database, secret or migration is created by this repository.
    and party records; conversation records and communication templates live in
    the existing `meta` table (`irx:conversation:`, `irx:commtemplate:`), so no
    additional table migration is required and every signed backup/restore includes
-   them with the other `meta` records.
+   them with the other `meta` records. The Owner Decision Register is the same:
+   current decisions and account grants live under `irx:odr:` and `irx:odrgrant:`,
+   version history is kept in each decision record, and the owner-only `/api/odr`
+   route (with read/change audit lines) is included in the same backup.
 4. **Verify:** restart/redeploy the Render service once, then confirm
    `/api/health` shows `storage: "postgres"`, `env: "production"`, `trade: true`,
    `road: true`, `cost: true`, `owner: true`, `ownerIndexes.present: 5`, and
