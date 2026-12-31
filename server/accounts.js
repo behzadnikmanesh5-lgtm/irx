@@ -579,8 +579,8 @@ async function seedOwner() {
   const envSecret = envMfaSecret();
   if (!envSecret && ownerMfaRequired()) {
     return { ok: false, created: false, code: "owner_mfa_required",
-      error: "OWNER_MFA_SECRET is required to create the owner account" +
-        " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1; production may not)" };
+      error: "OWNER_MFA_SECRET is required to create the owner account unless " +
+        "OWNER_ALLOW_NO_MFA=1 is explicitly set (owner MFA is optional under OD-29-05)" };
   }
   if (envSecret && !validMfaSecret(envSecret)) {
     return { ok: false, created: false, code: "owner_mfa_invalid",
@@ -1060,11 +1060,13 @@ function envMfaSecret() {
   return cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase();
 }
 
-/* Production must have a valid second factor; outside production the explicit
-   opt-in OWNER_ALLOW_NO_MFA=1 is the limited preview/test exception. */
+/* The Owner rejected owner MFA as current policy (OD-29-05). Production keeps
+   the second factor required by default for safety, and an explicit
+   OWNER_ALLOW_NO_MFA=1 allows the owner to create/recover without it. An
+   existing enrolled secret is still verified on sign-in. */
 function ownerMfaPolicy() {
   const production = process.env.IRX_ENV === "production";
-  const allowNoMfa = !production && process.env.OWNER_ALLOW_NO_MFA === "1";
+  const allowNoMfa = process.env.OWNER_ALLOW_NO_MFA === "1";
   return { production: production, allowNoMfa: allowNoMfa, required: !allowNoMfa };
 }
 
@@ -1099,8 +1101,8 @@ async function storedOwnerMfaProblem(record) {
   const stored = String((record && record.mfaSecret) || "");
   if (!stored) {
     return { ok: false, missing: true, code: "owner_mfa_required",
-      error: "OWNER_MFA_SECRET is required to recover the owner account in production" +
-        " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1)" };
+      error: "OWNER_MFA_SECRET is required to recover the owner account unless " +
+        "OWNER_ALLOW_NO_MFA=1 is explicitly set (owner MFA is optional under OD-29-05)" };
   }
   let plain = stored;
   if (stored.indexOf("enc:") === 0) {
@@ -1211,8 +1213,8 @@ async function recoverOwner(input) {
     } else if (mfaMode === "clear" || mfaMode === "none") {
       if (ownerMfaRequired()) {
         return { ok: false, code: "owner_mfa_required",
-          error: "OWNER_MFA_SECRET is required to create the owner account in production" +
-            " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1)" };
+          error: "OWNER_MFA_SECRET is required to create the owner account unless " +
+            "OWNER_ALLOW_NO_MFA=1 is explicitly set (owner MFA is optional under OD-29-05)" };
       }
     }
     const at = nowMs();

@@ -3173,14 +3173,24 @@ queueTest(async function () {
 
     accounts.forget();
     process.env.IRX_ENV = "production";
-    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_ALLOW_NO_MFA = "0";
     process.env.OWNER_MFA_SECRET = "";
     const productionNoMfa = await accounts.seedOwner();
     const productionNoMfaStatus = await accounts.ownerStatus();
-    ok("production Bootstrap ignores OWNER_ALLOW_NO_MFA and refuses missing MFA without creating account or marker",
+    ok("production Bootstrap without the explicit opt-out refuses missing MFA without creating account or marker",
       productionNoMfa.ok === false && productionNoMfa.code === "owner_mfa_required" &&
       accounts.ownerPresentSync() === false && productionNoMfaStatus.initialized === false,
       JSON.stringify(productionNoMfa).slice(0, 140));
+
+    accounts.forget();
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    const productionOptOut = await accounts.seedOwner();
+    ok("production Bootstrap with explicit OWNER_ALLOW_NO_MFA=1 can create the owner without MFA (OD-29-05)",
+      productionOptOut.ok === true && productionOptOut.created === true &&
+      productionOptOut.account.mfa === false,
+      JSON.stringify(productionOptOut).slice(0, 140));
+    accounts.forget();
+    process.env.OWNER_ALLOW_NO_MFA = "0";
 
     process.env.OWNER_MFA_SECRET = "NOT-BASE32-!!";
     const productionBadMfa = await accounts.seedOwner();
@@ -3231,7 +3241,7 @@ queueTest(async function () {
     await accounts.seedOwner();
     const recoveryBefore = JSON.stringify(await accounts.find("USR-OWNER"));
     process.env.IRX_ENV = "production";
-    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_ALLOW_NO_MFA = "0";
     process.env.OWNER_MFA_SECRET = "";
     const recoveryNoMfa = await accounts.recoverOwner({ confirm: true });
     ok("production Recovery refuses a missing MFA secret and leaves the owner record unchanged",
@@ -3270,14 +3280,25 @@ queueTest(async function () {
 
     accounts.forget();
     process.env.IRX_ENV = "production";
-    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_ALLOW_NO_MFA = "0";
     process.env.OWNER_MFA_SECRET = "";
     const recoveryCreateNoMfa = await accounts.recoverOwner({ confirm: true });
     const recoveryCreateStatus = await accounts.ownerStatus();
-    ok("production Recovery creating an owner refuses a missing MFA secret with no account or marker",
+    ok("production Recovery creating an owner refuses a missing MFA secret without the explicit opt-out",
       recoveryCreateNoMfa.ok === false && recoveryCreateNoMfa.code === "owner_mfa_required" &&
       accounts.ownerPresentSync() === false && recoveryCreateStatus.initialized === false,
       JSON.stringify(recoveryCreateNoMfa).slice(0, 140));
+
+    accounts.forget();
+    process.env.IRX_ENV = "production";
+    process.env.OWNER_ALLOW_NO_MFA = "1";
+    process.env.OWNER_MFA_SECRET = "";
+    process.env.IRX_MFA_KEY = vaultKey;
+    const recoveryOptOut = await accounts.recoverOwner({ confirm: true });
+    ok("production Recovery with explicit OWNER_ALLOW_NO_MFA=1 can create the owner without MFA (OD-29-05)",
+      recoveryOptOut.ok === true && recoveryOptOut.created === true &&
+      recoveryOptOut.account && recoveryOptOut.account.mfa === false,
+      JSON.stringify(recoveryOptOut).slice(0, 140));
 
     accounts.forget();
     process.env.IRX_ENV = "preview";

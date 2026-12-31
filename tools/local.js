@@ -309,7 +309,7 @@ async function main() {
   console.log("[irx] sign in as " + process.env.OWNER_EMAIL +
     " with this local-demo password: " + process.env.OWNER_PASSWORD);
   console.log("[irx] MFA is off for this local preview only (OWNER_ALLOW_NO_MFA=1); " +
-    "production still requires MFA and SESSION_SECRET");
+    "production requires SESSION_SECRET and keeps owner MFA optional by explicit OWNER_ALLOW_NO_MFA=1");
   console.log("[irx] these are synthetic local-demo credentials, not production secrets");
   require(path.join(__dirname, "..", "server", "index.js"));
 }
