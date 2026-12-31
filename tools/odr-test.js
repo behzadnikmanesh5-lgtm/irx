@@ -122,12 +122,14 @@ async function main() {
 
     const limited = await ask(port, "/api/odr", { headers: { cookie: readerCookie } });
     const limitedRows = (limited.body && limited.body.decisions) || [];
+    const limitedAgreed = limitedRows.filter(function (one) { return one.id === "OD-29-03"; })[0] || null;
     ok("the granted account reads only active policy text of its granted topic, not history or evidence",
       limited.status === 200 && limited.body && limited.body.full === false &&
-      limitedRows.length === 1 && limitedRows[0].id === "OD-29-03" &&
-      limitedRows[0].wording.indexOf("By Agreement") >= 0 &&
-      limitedRows[0].approvalEvidence === undefined &&
-      limitedRows[0].changeHistory === undefined);
+      limitedRows.length >= 1 && Boolean(limitedAgreed) &&
+      limitedRows.every(function (one) {
+        return one.topic === "commission" && one.status === "active" &&
+          one.approvalEvidence === undefined && one.changeHistory === undefined;
+      }) && limitedAgreed.wording.indexOf("By Agreement") >= 0);
     ok("the granted account cannot read a topic outside its grant",
       (await ask(port, "/api/odr?topic=identity", { headers: { cookie: readerCookie } })).status === 403);
     ok("a non-owner cannot change a decision",
