@@ -53,7 +53,7 @@ const HIDDEN = ["/server/", "/package.json", "/package-lock.json", "/Dockerfile"
    served by the server and not only by the page's own script: hiding a link is
    not access control. The sign-in page below stays open, or nobody could sign in. */
 const OWNER_PAGES = ["/irx.html", "/irx-board.html", "/irx-command.html", "/irx-trade.html", "/irx-db.html",
-  "/irx-accounts.html", "/irx-cost.html", "/irx-reps.html", "/irx-members.html"];
+  "/irx-accounts.html", "/irx-cost.html", "/irx-reps.html", "/irx-members.html", "/irx-odr.html"];
 
 /* A policy written for what these pages really use: their own files, their own
    inline scripts and styles, their own images. Nothing is loaded from another
@@ -5079,6 +5079,65 @@ async function handler(req, res) {
     } catch (err) {
       console.error("[irx] the AI policy could not be set:", err.message);
       sendJSON(res, 500, { ok: false, error: "the AI policy could not be set" });
+    }
+    return;
+  }
+
+  /* ---- the Owner understanding pass: a provider-independent, local analysis
+     of a message/proposal/contract into a Persian management summary and one
+     of three risk categories. No model, key, network or external message is
+     used; the owner remains the only decision maker. ---- */
+  if (pathname === "/api/assistant/analyze") {
+    if (req.method !== "POST") { sendJSON(res, 405, { ok: false, error: "method not allowed" }); return; }
+    if (!reads(req)) { sendJSON(res, 401, { ok: false, error: "sign in first" }); return; }
+    if (refuses(req, res, "records:all")) return;
+    let aBody = null;
+    try { const rawA = await readBody(req, 500000); aBody = rawA ? JSON.parse(rawA) : null; }
+    catch (err) { sendJSON(res, 400, { ok: false, error: "invalid JSON body" }); return; }
+    const analyzed = store.assistantAnalyze(aBody || {});
+    sendJSON(res, analyzed.ok ? 200 : (analyzed.status || 400), analyzed);
+    return;
+  }
+
+  /* ---- the lightweight Barter & Trade Exchange request board (OD-29-04):
+     signed-in discovery and expressions of interest; management review and
+     follow-up case reference. Contact/confidential fields stay private; no
+     settlement, valuation or multilateral offset is calculated here. ---- */
+  if (pathname === "/api/barter") {
+    if (req.method !== "GET" && req.method !== "POST") {
+      sendJSON(res, 405, { ok: false, error: "method not allowed" });
+      return;
+    }
+    if (!reads(req)) { sendJSON(res, 401, { ok: false, error: "sign in first" }); return; }
+    if (refuses(req, res, "state:read")) return;
+    const bWho = personOf(req);
+    if (req.method === "GET") {
+      try {
+        const listed = await store.barterList({ who: bWho,
+          q: String(url.searchParams.get("q") || "").trim(),
+          country: String(url.searchParams.get("country") || "").trim(),
+          kind: String(url.searchParams.get("kind") || "").trim(),
+          status: String(url.searchParams.get("status") || "").trim() });
+        sendJSON(res, listed.ok ? 200 : (listed.status || 400), listed);
+      } catch (err) {
+        console.error("[irx] the barter board could not be read:", err.message);
+        sendJSON(res, 500, { ok: false, error: "the barter board could not be read" });
+      }
+      return;
+    }
+    if (!authorized(req)) { sendJSON(res, 401, { ok: false, error: "sign in as a member first" }); return; }
+    let bBody = null;
+    try { const rawB = await readBody(req, 500000); bBody = rawB ? JSON.parse(rawB) : null; }
+    catch (err) { sendJSON(res, 400, { ok: false, error: "invalid JSON body" }); return; }
+    try {
+      const whoB = Object.assign({}, bWho, { name: (auth.session(req) || {}).user || "" });
+      const made = String((bBody && bBody.action) || "create").toLowerCase() === "create"
+        ? await store.barterCreate(Object.assign({}, bBody || {}, { who: whoB }))
+        : await store.barterAction(Object.assign({}, bBody || {}, { who: whoB }));
+      sendJSON(res, made.ok ? 200 : (made.status || 400), made);
+    } catch (err) {
+      console.error("[irx] the barter board could not be changed:", err.message);
+      sendJSON(res, 500, { ok: false, error: "the barter board could not be changed" });
     }
     return;
   }

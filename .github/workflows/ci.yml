@@ -85,6 +85,11 @@ jobs:
       - name: Owner Decision Register suite (memory, no network)
         if: ${{ !cancelled() }}
         run: node tools/odr-test.js
+      # Barter board (confidential fields, interest, case reference) and local
+      # owner-understanding pass. Memory only; no DB, provider or message.
+      - name: Barter board and Owner understanding suite (memory, no network)
+        if: ${{ !cancelled() }}
+        run: node tools/barter-assistant-test.js
       # The release-candidate architecture and Zero-Exposure suite: product
       # identity and match review, demand intelligence, partner outreach,
       # logistics referrals, the opportunity view, explicit contact release and

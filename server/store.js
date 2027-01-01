@@ -33,6 +33,8 @@ const commcenter = require("./commcenter.js");
 const invoices = require("./invoices.js");
 const policy = require("./policy.js");
 const odr = require("./odr.js");
+const assistant = require("./assistant.js");
+const barter = require("./barter.js");
 const payments = require("./payments.js");
 const meetings = require("./meetings.js");
 const negotiations = require("./negotiations.js");
@@ -289,6 +291,7 @@ async function init() {
       await listings.attach(pool);
       await policy.attach(pool);
       await odr.attach(pool);
+      await barter.attach(pool);
       /* The company's own operating costs and the profit statement over them. */
       await expenses.attach(pool);
       /* The owner's market registry and the settings of each market. */
@@ -389,6 +392,7 @@ async function init() {
   if (!pool) await listings.attach(null);
   if (!pool) await policy.attach(null);
   if (!pool) await odr.attach(null);
+  if (!pool) await barter.attach(null);
   if (!pool) await expenses.attach(null);
   if (!pool) await markets.attach(null);
   if (!pool) await restrictions.attach(null);
@@ -3907,6 +3911,27 @@ async function odrRead(input) {
   return listed;
 }
 
+async function barterList(input) {
+  const body = input && typeof input === "object" ? input : {};
+  return barter.list(body, body.who || {});
+}
+async function barterCreate(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await barter.create(body, body.who || {});
+  if (!pool && made.ok && Array.isArray(made.audit)) remember_audit(made.audit);
+  return made;
+}
+async function barterAction(input) {
+  const body = input && typeof input === "object" ? input : {};
+  const made = await barter.action(body, body.who || {},
+    { requests: Array.isArray((doc || {}).requests) ? doc.requests : [] });
+  if (!pool && made.ok && Array.isArray(made.audit)) remember_audit(made.audit);
+  return made;
+}
+function assistantAnalyze(input) {
+  return assistant.analyze(input);
+}
+
 async function odrAct(input) {
   const body = input && typeof input === "object" ? input : {};
   const who = body.who || {};
@@ -5174,6 +5199,10 @@ module.exports = {
   aiPolicyCheck: aiPolicyCheck,
   odrRead: odrRead,
   odrAct: guarded(odrAct),
+  barterList: barterList,
+  barterCreate: guarded(barterCreate),
+  barterAction: guarded(barterAction),
+  assistantAnalyze: assistantAnalyze,
   logisticList: logisticList,
   logisticCreate: guarded(logisticCreate),
   logisticEvent: guarded(stageGate("shipment", "event", logisticEvent)),

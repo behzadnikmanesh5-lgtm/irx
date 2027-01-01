@@ -6093,7 +6093,8 @@ async function layoutScenario(page, viewport) {
      inside the screen in both sizes, and declares its viewport and title. */
   const ownerScreens = [["/irx-trade.html", "trade core"], ["/irx-cost.html", "cost and price"],
     ["/irx-reps.html", "representatives"], ["/irx-accounts.html", "accounts"],
-    ["/irx-db.html", "database"]];
+    ["/irx-db.html", "database"], ["/irx-odr.html", "owner decision register"],
+    ["/irx-members.html", "members and communications"], ["/irx-barter.html", "barter board"]];
   for (const screen of ownerScreens) {
     const went = await page.goto(screen[0]);
     await wait(400);
@@ -6108,6 +6109,33 @@ async function layoutScenario(page, viewport) {
       pageShape.width <= pageShape.inner + 1 && pageShape.bodyW <= pageShape.inner + 1,
       JSON.stringify(pageShape).slice(0, 300));
   }
+  /* The Owner Decision Register and the barter board load their real data in
+     the owner's browser: the register shows decisions and opens one, the board
+     shows its form and records one review request without disclosing contact. */
+  const odrWent = await page.goto("/irx-odr.html");
+  await wait(600);
+  const odrShape = await page.ev("(function(){var rows=document.querySelectorAll('#rows tr[data-id]');" +
+    "if(rows.length) rows[0].click();" +
+    "return {rows:rows.length, detail:String((document.getElementById('detail')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth, inner:window.innerWidth};})()");
+  ok(label + ": the Owner Decision Register lists policies and opens one without overflow",
+    odrWent && odrShape && odrShape.rows >= 1 && odrShape.detail.indexOf("OD-") >= 0 &&
+    odrShape.width <= odrShape.inner + 1, JSON.stringify(odrShape).slice(0, 240));
+  const barterWent = await page.goto("/irx-barter.html");
+  await wait(500);
+  const barterMade = await page.ev("(function(){" +
+    "document.getElementById('cKind').value='offer';" +
+    "document.getElementById('cTitle').value='Browser Barter " + viewport.name + "';" +
+    "document.getElementById('cCountry').value='DE';" +
+    "document.getElementById('cQty').value='10';document.getElementById('cUnit').value='kg';" +
+    "document.getElementById('cDesc').value='Test exchange request';" +
+    "document.getElementById('create').click();return true;})()");
+  await wait(700);
+  const barterShape = await page.ev("(function(){return {text:String((document.getElementById('list')||{}).textContent||'')," +
+    "width:document.documentElement.scrollWidth, inner:window.innerWidth};})()");
+  ok(label + ": the barter board records a review request in the owner's browser without overflow",
+    barterWent && barterMade && barterShape && barterShape.text.indexOf("Browser Barter") >= 0 &&
+    barterShape.width <= barterShape.inner + 1, JSON.stringify(barterShape).slice(0, 240));
   /* The database page asks the server for its migration state: with no
      database the honest answer is 503, which the browser logs as a failed
      resource. Every other error on these pages is a fault. */

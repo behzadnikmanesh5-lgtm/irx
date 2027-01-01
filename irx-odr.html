@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>IRX — ثبت تصمیم‌های مالک</title>
+<style>
+  :root { --bg:#070f1e; --panel:#0e1a2c; --line:rgba(255,255,255,.1); --text:#e9eff8; --muted:#8497ae; --gold:#d8b055; --gold2:#f0cf85; --bad:#f0a0a0; }
+  * { box-sizing:border-box; } html,body { overflow-x:hidden; max-width:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); background:#08111f; }
+  header b { letter-spacing:.12em; } header .sp { flex:1; }
+  main { max-width:1150px; margin:0 auto; padding:12px; display:grid; gap:12px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:13px; padding:13px; min-width:0; }
+  h1,h2 { margin:0 0 8px; color:var(--gold2); } h1 { font-size:1.05rem; } h2 { font-size:.92rem; }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .grid3 { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  label { display:block; font-size:.7rem; color:var(--muted); margin-bottom:2px; }
+  input,select,textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:rgba(255,255,255,.05); color:var(--text); font:inherit; font-size:.8rem; }
+  textarea { min-height:72px; } .field { margin-bottom:6px; }
+  .btn { min-height:36px; padding:7px 12px; border:1px solid var(--line); border-radius:9px; background:rgba(255,255,255,.04); color:var(--text); font:inherit; font-size:.76rem; font-weight:600; cursor:pointer; }
+  .btn.gold { background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; border-color:transparent; }
+  table { width:100%; border-collapse:collapse; font-size:.76rem; } th,td { padding:7px 6px; border-bottom:1px solid var(--line); text-align:right; vertical-align:top; overflow-wrap:anywhere; }
+  th { color:var(--muted); font-size:.65rem; } .mut { color:var(--muted); font-size:.75rem; } .err { color:var(--bad); font-size:.78rem; min-height:18px; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:99px; border:1px solid var(--line); font-size:.65rem; color:var(--gold2); }
+  .tag.old { color:var(--muted); } .hidden { display:none !important; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; } .item { cursor:pointer; }
+  @media (max-width:760px) { .grid,.grid3 { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<header><b>IRX</b><span class="mut">ثبت تصمیم‌های مالک (ODR)</span><span class="sp"></span>
+  <a class="btn" href="/irx-command.html">مرکز فرمان</a></header>
+<main>
+  <div class="panel">
+    <h1>سیاست‌های تأییدشدهٔ مالک</h1>
+    <p class="mut">این ثبت، مرجع جاری سیاست‌های مالک است. تصمیم‌های پیشین و نسخه‌های قبلی حفظ می‌شوند؛ تغییر و اجازه فقط با نقش مالک انجام و در گزارش رویدادها ثبت می‌شود.</p>
+    <div class="grid3">
+      <div class="field"><label>جستجو</label><input id="q" placeholder="شناسه، متن سیاست…" /></div>
+      <div class="field"><label>موضوع</label><select id="topic"><option value="">همه</option><option>identity</option><option>commercial</option><option>commission</option><option>communication</option><option>language</option><option>privacy</option><option>security</option><option>infrastructure</option><option>legal</option><option>discovery</option><option>operations</option><option>governance</option></select></div>
+      <div class="field"><label>وضعیت</label><select id="status"><option value="">همه</option><option value="active">فعال</option><option value="superseded">جانشین‌شده</option><option value="rejected">ردشده</option><option value="owner_required">نیازمند تصمیم مالک</option><option value="withdrawn">بازپس‌گرفته</option></select></div>
+    </div>
+    <div class="chips"><button class="btn gold" id="load" type="button">بازخوانی ثبت</button></div>
+    <p class="err" id="msg"></p>
+    <div style="overflow-x:auto"><table><thead><tr><th>شناسه</th><th>موضوع</th><th>وضعیت</th><th>نسخه</th><th>متن جاری</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </div>
+  <div class="panel" id="detail"><h2>جزئیات تصمیم</h2><p class="mut">یک تصمیم را از فهرست بالا انتخاب کنید.</p></div>
+  <div class="panel">
+    <h2>ثبت / ویرایش تصمیم (فقط مالک)</h2>
+    <div class="grid3">
+      <div class="field"><label>شناسه</label><input id="fId" placeholder="OD-29-10" /></div>
+      <div class="field"><label>موضوع</label><select id="fTopic"><option>governance</option><option>identity</option><option>commercial</option><option>commission</option><option>communication</option><option>language</option><option>privacy</option><option>security</option><option>infrastructure</option><option>legal</option><option>discovery</option><option>operations</option></select></div>
+      <div class="field"><label>وضعیت</label><select id="fStatus"><option value="active">فعال</option><option value="superseded">جانشین‌شده</option><option value="rejected">ردشده</option><option value="owner_required">نیازمند تصمیم مالک</option><option value="withdrawn">بازپس‌گرفته</option></select></div>
+    </div>
+    <div class="field"><label>متن جاری سیاست</label><textarea id="fWording"></textarea></div>
+    <div class="grid3">
+      <div class="field"><label>شاهد تأیید مالک</label><input id="fEvidence" placeholder="پیام یا سند تأیید مالک" /></div>
+      <div class="field"><label>مبنای اجازهٔ این تغییر</label><input id="fAuth" placeholder="دستور/اجازهٔ مالک" /></div>
+      <div class="field"><label>یادداشت تغییر</label><input id="fNote" /></div>
+      <div class="field"><label>تاریخ (YYYY-MM-DD)</label><input id="fDate" /></div>
+      <div class="field"><label>جانشین‌شده با</label><input id="fSuperseded" placeholder="OD-29-…" /></div>
+    </div>
+    <div class="chips"><button class="btn gold" id="save" type="button">ذخیره با حفظ نسخهٔ پیشین</button></div>
+  </div>
+  <div class="panel">
+    <h2>اجازه‌های موضوعی حساب‌ها</h2>
+    <p class="mut">هر اجازه مخصوص یک حساب و موضوع‌های مشخص است و قابل لغو و حسابرسی است. کاربر غیرمالک فقط متن سیاست‌های فعال موضوع‌های مجاز را می‌بیند.</p>
+    <div style="overflow-x:auto"><table><thead><tr><th>حساب</th><th>موضوع‌ها</th><th>وضعیت</th><th>یادداشت</th><th></th></tr></thead><tbody id="grants"></tbody></table></div>
+    <div class="grid3">
+      <div class="field"><label>شناسهٔ حساب</label><input id="gAccount" placeholder="USR-…" /></div>
+      <div class="field"><label>موضوع‌ها (با کاما یا *)</label><input id="gTopics" placeholder="commission,identity" /></div>
+      <div class="field"><label>یادداشت</label><input id="gNote" /></div>
+      <div class="field"><label>مبنای اجازهٔ مالک</label><input id="gAuth" placeholder="دستور مالک" /></div>
+    </div>
+    <div class="chips"><button class="btn gold" id="grant" type="button">اعطای اجازه</button><button class="btn" id="revoke" type="button">لغو اجازهٔ حسابی که در بالا نوشته شده</button></div>
+  </div>
+  <div class="panel">
+    <h2>نیازمند تصمیم مالک</h2>
+    <div id="ownerReq" class="mut">موردی ثبت نشده است.</div>
+    <h2 style="margin-top:12px">رویدادهای ODR</h2>
+    <div class="mut" id="audit">—</div>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var S = { decisions: [], grants: [], selected: null };
+  function $(id) { return document.getElementById(id); }
+  function val(id) { var n = $(id); return n ? String(n.value || "").trim() : ""; }
+  function esc(v) { return String(v === null || v === undefined ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+  function api(path, opts) {
+    var o = Object.assign({ credentials:"same-origin", headers:{ "Accept":"application/json" } }, opts || {});
+    var headers = Object.assign({}, o.headers);
+    if (o.method && o.method !== "GET") headers["x-irx-csrf"] = "1";
+    if (o.body) headers["content-type"] = "application/json";
+    o.headers = headers;
+    return fetch(path, o).then(function (r) { return r.json().catch(function(){return {};}).then(function (b) { return { status:r.status, body:b || {} }; }); });
+  }
+  function say(t) { $("msg").textContent = t || ""; }
+  function render() {
+    var q = val("q").toLowerCase(), topic = val("topic"), status = val("status");
+    var rows = S.decisions.filter(function (d) {
+      if (topic && d.topic !== topic) return false;
+      if (status && d.status !== status) return false;
+      if (!q) return true;
+      return (d.id + " " + d.wording + " " + d.topic).toLowerCase().indexOf(q) >= 0;
+    });
+    $("rows").innerHTML = rows.length ? rows.map(function (d) {
+      return "<tr class='item' data-id='" + esc(d.id) + "'><td><b>" + esc(d.id) + "</b></td><td>" + esc(d.topic) +
+        "</td><td><span class='tag " + (d.status === "active" ? "" : "old") + "'>" + esc(d.status) + "</span></td><td>" +
+        esc(d.version) + "</td><td dir='auto'>" + esc(d.wording).slice(0, 220) + "</td></tr>";
+    }).join("") : "<tr><td colspan='5' class='mut'>موردی مطابق فیلتر نیست.</td></tr>";
+    Array.prototype.forEach.call($("rows").querySelectorAll("[data-id]"), function (tr) {
+      tr.addEventListener("click", function () { openDecision(tr.getAttribute("data-id")); });
+    });
+    var ownerReq = rows.filter(function (d) { return d.status === "owner_required"; });
+    $("ownerReq").innerHTML = ownerReq.length ? ownerReq.map(function (d) { return "<div><b>" + esc(d.id) + "</b>: <span dir='auto'>" + esc(d.wording) + "</span></div>"; }).join("") : "موردی با وضعیت «نیازمند تصمیم مالک» نیست.";
+    var grants = S.grants || [];
+    $("grants").innerHTML = grants.length ? grants.map(function (g) {
+      return "<tr><td>" + esc(g.accountId) + "</td><td>" + esc((g.topics || []).join(", ")) + "</td><td>" +
+        (g.active ? "فعال" : "لغوشده") + "</td><td>" + esc(g.note || "") + "</td><td><button class='btn' data-rev='" + esc(g.accountId) + "'>لغو</button></td></tr>";
+    }).join("") : "<tr><td colspan='5' class='mut'>اجازه‌ای ثبت نشده است.</td></tr>";
+    Array.prototype.forEach.call($("grants").querySelectorAll("[data-rev]"), function (b) {
+      b.addEventListener("click", function () { $("gAccount").value = b.getAttribute("data-rev"); revoke(); });
+    });
+  }
+  function openDecision(id) {
+    var d = S.decisions.filter(function (x) { return x.id === id; })[0];
+    if (!d) return; S.selected = d;
+    $("fId").value = d.id; $("fTopic").value = d.topic; $("fStatus").value = d.status;
+    $("fWording").value = d.wording || ""; $("fEvidence").value = d.approvalEvidence || "";
+    $("fDate").value = d.date || ""; $("fSuperseded").value = d.supersededBy || "";
+    var hist = (d.changeHistory || []).map(function (h) { return new Date(h.at || 0).toISOString().slice(0,16) + " · " + (h.by||"") + " · " + (h.action||"") + " · " + (h.authorization||"") + " · " + (h.note||""); }).join("\n") || "—";
+    var prev = d.previousVersion ? "نسخهٔ قبلی (v" + d.previousVersion.version + "):\n" + d.previousVersion.wording : "نسخهٔ قبلی ثبت نشده است.";
+    $("detail").innerHTML = "<h2>" + esc(d.id) + " — <span class='tag " + (d.status === "active" ? "" : "old") + "'>" + esc(d.status) + "</span></h2>" +
+      "<p class='mut'>موضوع: " + esc(d.topic) + " · نسخه: " + esc(d.version) + " · تاریخ: " + esc(d.date) +
+      (d.supersededBy ? " · جانشین: " + esc(d.supersededBy) : "") + "</p><p dir='auto'>" + esc(d.wording) + "</p>" +
+      "<p class='mut'>شاهد تأیید: " + esc(d.approvalEvidence || "—") + "</p><pre class='mut' dir='auto' style='white-space:pre-wrap'>" + esc(prev) + "\n\nتاریخ تغییرات:\n" + esc(hist) + "</pre>";
+  }
+  function load() {
+    say("در حال خواندن…");
+    return api("/api/odr?grants=1").then(function (out) {
+      if (!out.body.ok) { say(out.body.error || "دسترسی به ثبت تصمیم‌ها ممکن نشد"); return; }
+      S.decisions = out.body.decisions || []; S.grants = out.body.grants || [];
+      say("تصمیم‌ها: " + S.decisions.length + " · اجازه‌ها: " + S.grants.length);
+      render();
+      return api("/api/audit?limit=80").then(function (a) {
+        var tr = (a.body && a.body.trail) || [];
+        var odr = tr.filter(function (x) { return String(x.action || "").indexOf("odr.") === 0; });
+        $("audit").textContent = odr.length ? odr.slice(0, 20).map(function (x) { return (x.at ? new Date(x.at).toISOString().slice(0,16) : "") + " · " + x.action + " · " + (x.actor || "") + " · " + (x.note || ""); }).join("\n") : "رویدادی ثبت نشده است.";
+      });
+    }).catch(function () { say("سرور در دسترس نیست."); });
+  }
+  function post(body) {
+    return api("/api/odr", { method:"POST", body: JSON.stringify(body) }).then(function (out) {
+      if (!out.body.ok) { say(out.body.error || "ذخیره نشد"); return false; }
+      load(); return true;
+    });
+  }
+  $("load").addEventListener("click", load);
+  ["q","topic","status"].forEach(function (id) { $(id).addEventListener("input", render); $(id).addEventListener("change", render); });
+  $("save").addEventListener("click", function () {
+    post({ action:"set", id:val("fId"), topic:val("fTopic"), status:val("fStatus"), wording:val("fWording"),
+      approvalEvidence:val("fEvidence"), authorization:val("fAuth"), changeNote:val("fNote"),
+      date:val("fDate"), supersededBy:val("fSuperseded") });
+  });
+  $("grant").addEventListener("click", function () {
+    post({ action:"grant", accountId:val("gAccount"), topics:val("gTopics"), note:val("gNote"), authorization:val("gAuth") });
+  });
+  function revoke() {
+    if (!val("gAccount")) { say("شناسهٔ حساب را بنویسید"); return; }
+    post({ action:"revoke", accountId:val("gAccount"), authorization:val("gAuth") || "لغو از صفحهٔ ODR توسط مالک" });
+  }
+  $("revoke").addEventListener("click", revoke);
+  load();
+})();
+</script>
+</body>
+</html>
