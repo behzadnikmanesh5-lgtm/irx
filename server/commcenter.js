@@ -96,6 +96,81 @@ function knownLanguage(value) {
   return checked.ok ? checked.value : "";
 }
 
+/* Provider-independent multilingual architecture. Detection is a local script
+   heuristic (marked as a heuristic, never as an external provider result);
+   media records keep the original extraction/transcription and any translation
+   separately, with their status and confidence. No audio, OCR, vision, meeting
+   or translation service is called here. */
+const MEDIA_KINDS = ["text", "audio", "voice", "image", "document", "meeting"];
+const CONFIDENCE_LEVELS = ["high", "medium", "low", "unverified"];
+function detectLanguage(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return { lang: "", confidence: "unverified" };
+  const counts = { fa: 0, ar: 0, he: 0, ru: 0, zh: 0, ja: 0, ko: 0, el: 0, latin: 0 };
+  for (const ch of raw) {
+    const cp = ch.codePointAt(0);
+    if (cp >= 0x0600 && cp <= 0x06FF) {
+      if (/[\u067E\u0686\u0698\u06AF\u06A9\u06CC\u06F0-\u06F9]/.test(ch)) counts.fa += 1;
+      else counts.ar += 1;
+    } else if (cp >= 0x05D0 && cp <= 0x05EA) counts.he += 1;
+    else if (cp >= 0x0400 && cp <= 0x04FF) counts.ru += 1;
+    else if (cp >= 0x4E00 && cp <= 0x9FFF) counts.zh += 1;
+    else if (cp >= 0x3040 && cp <= 0x30FF) counts.ja += 1;
+    else if (cp >= 0xAC00 && cp <= 0xD7AF) counts.ko += 1;
+    else if (cp >= 0x0370 && cp <= 0x03FF) counts.el += 1;
+    else if (/[A-Za-z\u00C0-\u024F]/.test(ch)) counts.latin += 1;
+  }
+  const ranked = Object.keys(counts).filter(function (k) { return counts[k] > 0; })
+    .sort(function (a, b) { return counts[b] - counts[a]; });
+  if (!ranked.length) return { lang: "", confidence: "unverified" };
+  const top = ranked[0];
+  const total = ranked.reduce(function (s, k) { return s + counts[k]; }, 0);
+  const share = counts[top] / total;
+  const map = { fa: "fa", ar: "ar", he: "he", ru: "ru", zh: "zh", ja: "ja", ko: "ko", el: "el", latin: "en" };
+  let conf = share >= 0.8 ? (top === "ar" || top === "latin" ? "medium" : "high") : (share >= 0.55 ? "medium" : "low");
+  if (top === "ar" && counts.fa > 0) { conf = "low"; }
+  return { lang: map[top], confidence: conf };
+}
+function cleanMedia(value) {
+  const list = Array.isArray(value) ? value : (value ? [value] : []);
+  const out = [];
+  for (const one of list.slice(0, 8)) {
+    if (!one || typeof one !== "object") continue;
+    const kind = text(one.kind || one.type || "document", 20).toLowerCase();
+    if (MEDIA_KINDS.indexOf(kind) === -1) {
+      return { ok: false, error: "media kind must be one of: " + MEDIA_KINDS.join(", ") };
+    }
+    const original = text(one.originalText || one.transcript || one.ocrText || one.extractedText, 8000);
+    const sourceLangInput = one.sourceLang || one.language;
+    const detected = detectLanguage(original);
+    const sourceLang = sourceLangInput ? knownLanguage(sourceLangInput) : detected.lang;
+    if (sourceLangInput && !sourceLang) {
+      return { ok: false, error: "media source language must be a valid language tag" };
+    }
+    const trans = cleanTranslations(one.translations);
+    if (!trans.ok) return trans;
+    const translation = one.translation && typeof one.translation === "object" ? one.translation : null;
+    if (translation) {
+      const tLang = knownLanguage(translation.lang || translation.language);
+      const tText = text(translation.text, 8000);
+      if (translation.lang && !tLang) return { ok: false, error: "media translation language must be a valid language tag" };
+      if (tLang && tText) {
+        trans.translations[tLang] = { text: tText, lang: tLang,
+          confidence: CONFIDENCE_LEVELS.indexOf(translation.confidence) !== -1 ? translation.confidence : "unverified",
+          uncertain: translation.uncertain === true || translation.confidence === "low" };
+      }
+    }
+    out.push({ id: idOf("MED"), kind: kind, sourceName: text(one.sourceName || one.name || one.fileName, 160),
+      mime: text(one.mime, 100), size: Number(one.size) > 0 ? Number(one.size) : null,
+      sourceLang: sourceLang || "", languageConfidence: sourceLangInput ? "declared" : detected.confidence,
+      originalText: original, status: original ? "provided" : "pending_provider",
+      provider: "none", translations: trans.translations,
+      note: original ? "content supplied; no external provider called"
+        : "awaiting an approved transcription/OCR provider; original content not yet extracted" });
+  }
+  return { ok: true, media: out };
+}
+
 async function attach(connection) {
   pool = connection || null;
   conversations.clear();
@@ -201,7 +276,10 @@ function cleanTranslations(value) {
     const one = value[key];
     const body = one && typeof one === "object" ? text(one.text || one.body, 8000) : text(one, 8000);
     if (!body) continue;
-    out[lang] = { text: body, lang: lang };
+    const confidence = one && typeof one === "object" && CONFIDENCE_LEVELS.indexOf(one.confidence) !== -1
+      ? one.confidence : "unverified";
+    out[lang] = { text: body, lang: lang, confidence: confidence,
+      uncertain: confidence === "low" || (one && typeof one === "object" && one.uncertain === true) };
   }
   return { ok: true, translations: out };
 }
@@ -210,8 +288,10 @@ function messageView(one) {
   if (!one) return null;
   return {
     id: one.id, at: Number(one.at) || 0, dir: one.dir || "in",
-    lang: one.lang || "", text: one.text || "",
+    lang: one.lang || "", detectedLang: one.detectedLang || "",
+    langConfidence: one.langConfidence || "declared", text: one.text || "",
     translations: one.translations && typeof one.translations === "object" ? Object.assign({}, one.translations) : {},
+    media: Array.isArray(one.media) ? one.media.map(function (m) { return Object.assign({}, m); }) : [],
     channel: one.channel || "internal", by: one.by || "", byId: one.byId || "",
     visibleToMember: one.visibleToMember !== false,
     delivery: one.delivery || "recorded", status: one.status || "recorded",
@@ -521,9 +601,14 @@ async function conversationAction(input, who, context) {
 
   if (action === "message") {
     const original = text(body.text, 8000);
-    if (original.length < 1) return { ok: false, status: 400, error: "a message needs its text" };
-    const langInput = has(body, "lang") || has(body, "language") ? (body.lang || body.language) : "en";
-    const lang = knownLanguage(langInput);
+    const cleanedMedia = cleanMedia(body.media || body.attachments);
+    if (!cleanedMedia.ok) return { ok: false, status: 400, error: cleanedMedia.error };
+    if (original.length < 1 && !cleanedMedia.media.length) {
+      return { ok: false, status: 400, error: "a message needs its text or an attached media record" };
+    }
+    const declaredLang = has(body, "lang") || has(body, "language") ? (body.lang || body.language) : "";
+    const detected = detectLanguage(original);
+    const lang = declaredLang ? knownLanguage(declaredLang) : (detected.lang || "en");
     if (!lang) return { ok: false, status: 400, error: "the language must be a valid language tag such as en, fa or pt-BR" };
     const direction = text(body.dir, 4).toLowerCase() === "out" ||
       (text(body.dir, 4).toLowerCase() !== "in" && actor.id && record.memberId && actor.id !== record.memberId)
@@ -535,11 +620,16 @@ async function conversationAction(input, who, context) {
     if (body.translation && typeof body.translation === "object" && body.translation.lang && body.translation.text) {
       const tlang = knownLanguage(body.translation.lang);
       if (!tlang) return { ok: false, status: 400, error: "the translation language must be a valid language tag such as en, fa or pt-BR" };
-      cleanTrans.translations[tlang] = { text: text(body.translation.text, 8000), lang: tlang };
+      const tconf = CONFIDENCE_LEVELS.indexOf(body.translation.confidence) !== -1
+        ? body.translation.confidence : "unverified";
+      cleanTrans.translations[tlang] = { text: text(body.translation.text, 8000), lang: tlang,
+        confidence: tconf, uncertain: tconf === "low" || body.translation.uncertain === true };
     }
     const translations = {};
     Object.keys(cleanTrans.translations).forEach(function (key) {
       translations[key] = { text: cleanTrans.translations[key].text, lang: key,
+        confidence: cleanTrans.translations[key].confidence || "unverified",
+        uncertain: cleanTrans.translations[key].uncertain === true,
         by: by, byId: byId, at: at, edited: true };
     });
     const channel = knownChannel(body.channel) || record.channel || "internal";
@@ -547,8 +637,10 @@ async function conversationAction(input, who, context) {
       return { ok: false, status: 400, error: "the channel is one of: " + CHANNELS.join(", ") };
     }
     const message = {
-      id: idOf("CMG"), at: at, dir: dir, lang: lang, text: original,
-      translations: translations, channel: channel, by: by, byId: byId,
+      id: idOf("CMG"), at: at, dir: dir, lang: lang, detectedLang: detected.lang || "",
+      langConfidence: declaredLang ? "declared" : detected.confidence, text: original,
+      translations: translations, media: cleanedMedia.media,
+      channel: channel, by: by, byId: byId,
       visibleToMember: body.visibleToMember !== false,
       delivery: "recorded", status: "recorded",
       templateId: text(body.templateId, 80)
@@ -589,9 +681,11 @@ async function conversationAction(input, who, context) {
     if (!target) return { ok: false, status: 400, error: "the target language must be a valid language tag such as en, fa or pt-BR" };
     const translated = text(body.text, 8000);
     if (translated.length < 1) return { ok: false, status: 400, error: "a translation needs its text" };
+    const tconfidence = CONFIDENCE_LEVELS.indexOf(body.confidence) !== -1 ? body.confidence : "unverified";
     message.translations = message.translations && typeof message.translations === "object" ? message.translations : {};
     message.translations[target] = { text: translated, lang: target, by: by, byId: byId,
-      at: at, edited: true };
+      at: at, edited: true, confidence: tconfidence,
+      uncertain: tconfidence === "low" || body.uncertain === true };
     record.updated = at;
     record.history = Array.isArray(record.history) ? record.history : [];
     record.history.unshift({ at: at, by: by, action: "conversation.translation",

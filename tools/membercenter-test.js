@@ -300,6 +300,37 @@ async function main() {
     tr.translation.originalPreserved === true && tr.message.text === "سلام، پیشنهاد ما آماده است" &&
     tr.message.translations.zh.text === "您好，我们的报价已准备好" &&
     tr.message.translations.en.text === "Hello, our offer is ready");
+  const lowTr = await commcenter.conversationAction({ action: "translate", id: convId,
+    messageId: messageId, targetLang: "ru", text: "Тестовый перевод", confidence: "low" }, manager, context);
+  ok("a low-confidence translation is flagged uncertain while the original stays intact",
+    lowTr.ok === true && lowTr.message.translations.ru.uncertain === true &&
+    lowTr.message.translations.ru.confidence === "low" &&
+    lowTr.message.text === "سلام، پیشنهاد ما آماده است");
+  const detected = await commcenter.conversationAction({ action: "message", id: convId,
+    dir: "in", text: "سلام، این پیام آزمایشی برای تشخیص زبان است" }, manager, context);
+  ok("message language is detected locally when not declared and marked heuristic",
+    detected.ok === true && detected.message.lang === "fa" &&
+    detected.message.detectedLang === "fa" &&
+    detected.message.langConfidence === "high", JSON.stringify(detected.message || {}).slice(0, 180));
+  const mediaMsg = await commcenter.conversationAction({ action: "message", id: convId,
+    dir: "in", lang: "fa", text: "", media: [{ kind: "image", sourceName: "invoice.jpg",
+      originalText: "فاکتور ۲۵۰ دلار", translation: { lang: "en", text: "Invoice USD 250",
+        confidence: "low" } }] }, manager, context);
+  ok("provider-independent image/audio/document/meeting content keeps original and translation separate",
+    mediaMsg.ok === true && mediaMsg.message.media.length === 1 &&
+    mediaMsg.message.media[0].kind === "image" &&
+    mediaMsg.message.media[0].originalText === "فاکتور ۲۵۰ دلار" &&
+    mediaMsg.message.media[0].translations.en.text === "Invoice USD 250" &&
+    mediaMsg.message.media[0].translations.en.uncertain === true &&
+    mediaMsg.message.media[0].provider === "none" &&
+    mediaMsg.message.media[0].status === "provided");
+  const pendingMedia = await commcenter.conversationAction({ action: "message", id: convId,
+    dir: "in", lang: "en", text: "", media: [{ kind: "voice", sourceName: "voice-note.ogg" }] }, manager, context);
+  ok("an audio/voice item without supplied transcript waits for an approved provider, without calling one",
+    pendingMedia.ok === true && pendingMedia.message.media[0].kind === "voice" &&
+    pendingMedia.message.media[0].status === "pending_provider" &&
+    pendingMedia.message.media[0].originalText === "" &&
+    pendingMedia.message.media[0].provider === "none");
   const note = await commcenter.conversationAction({ action: "note", id: convId,
     note: "internal: confirm the buyer budget before release" }, manager, context);
   ok("an internal management note is stored separately from member-visible messages",

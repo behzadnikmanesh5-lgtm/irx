@@ -487,15 +487,33 @@
     var msgs = (c.messages || []).map(function (m, at) {
       var trans = m.translations && Object.keys(m.translations).length
         ? "<div class='mut'>Translations: " + Object.keys(m.translations).map(function (lang) {
-          return lang + ": " + esc(m.translations[lang].text);
+          var t = m.translations[lang];
+          return lang + ": " + esc(t.text) + (t.uncertain || t.confidence === "low"
+            ? " [uncertain translation]" : "");
         }).join(" | ") + "</div>" : "";
+      var media = (m.media || []).map(function (item) {
+        return "<div class='mut'>Media (" + esc(item.kind) + " / " + esc(item.sourceLang) +
+          ") · " + esc(item.status) + " · provider: " + esc(item.provider) +
+          (item.sourceName ? " · " + esc(item.sourceName) : "") +
+          (item.originalText ? "<div class='body' dir='auto'>" + esc(item.originalText) + "</div>" : "") +
+          (Object.keys(item.translations || {}).length ? "<div class='mut'>Media translations: " +
+            Object.keys(item.translations).map(function (l) {
+              return l + ": " + esc(item.translations[l].text) +
+                (item.translations[l].uncertain ? " [uncertain]" : "");
+            }).join(" | ") + "</div>" : "") + "</div>";
+      }).join("");
+      var langWarn = m.langConfidence === "low" ? " <span class='tag'>language uncertain</span>" : "";
       var tform = "<div class='chips' style='margin-top:5px'>" +
         "<input class='mini' id='trLang" + at + "' placeholder='ar/zh/ru/en/fa' style='display:inline-block;width:90px' />" +
         "<input id='trText" + at + "' placeholder='translation text' style='display:inline-block;width:180px' />" +
+        "<select id='trConf" + at + "' style='display:inline-block;width:120px'>" +
+        "<option value='unverified'>unverified</option><option value='high'>high</option>" +
+        "<option value='medium'>medium</option><option value='low'>low</option></select>" +
         "<button class='btn mini' type='button' data-tr='" + esc(m.id) + "' data-at='" + at + "'>Save translation</button></div>";
-      return "<div class='msg'><div class='meta'>" + esc(m.dir) + " · " + esc(m.lang) + " · " +
+      return "<div class='msg'><div class='meta'>" + esc(m.dir) + " · " + esc(m.lang) +
+        (m.detectedLang ? " (detected " + esc(m.detectedLang) + ")" : "") + langWarn + " · " +
         esc(m.by) + " · " + esc(fmtTime(m.at)) + " · " + esc(m.delivery) + "</div>" +
-        "<div class='body' dir='auto'>" + esc(m.text) + "</div>" + trans + tform + "</div>";
+        "<div class='body' dir='auto'>" + esc(m.text) + "</div>" + trans + media + tform + "</div>";
     }).join("") || "<p class='mut'>No message yet.</p>";
     var notes = (c.notes || []).map(function (n) {
       return "<div class='msg internal'><div class='meta'>internal note · " + esc(n.by) +
@@ -526,6 +544,14 @@
       "<div class='field'><label>Message text (original)</label><textarea id='mText'></textarea></div>" +
       "<div class='field'><label>Optional translation target language</label><input id='mTrLang' list='irxLanguages' placeholder='fr, pt-BR…' /></div>" +
       "<div class='field'><label>Optional translation text (manual; no provider called)</label><textarea id='mTrText'></textarea></div>" +
+      "<div class='field'><label>Translation confidence</label><select id='mTrConf'><option value='unverified'>unverified</option><option value='high'>high</option><option value='medium'>medium</option><option value='low'>low</option></select></div>" +
+      "<h2 style='margin-top:12px'>Media / document / audio / meeting content (provider-independent)</h2>" +
+      "<div class='grid4'>" +
+      "<div class='field'><label>Kind</label><select id='mMediaKind'><option value=''>—</option><option>audio</option><option>voice</option><option>image</option><option>document</option><option>meeting</option></select></div>" +
+      "<div class='field'><label>Source name</label><input id='mMediaName' /></div>" +
+      "<div class='field'><label>Source language (optional)</label><input id='mMediaLang' placeholder='en, fa, pt-BR…' /></div>" +
+      "</div>" +
+      "<div class='field'><label>Original transcript / OCR / extracted text (empty = pending provider)</label><textarea id='mMediaText'></textarea></div>" +
       "<div class='chips'><button class='btn gold' id='mSend' type='button'>Record message</button></div>" +
       "<h2 style='margin-top:12px'>Internal management notes (not shown to member)</h2>" + notes +
       "<div class='field'><label>New internal note</label><textarea id='nText'></textarea></div>" +
@@ -540,9 +566,14 @@
     });
     $("mSend").addEventListener("click", function () {
       var translations = {};
-      if (val("mTrLang") && val("mTrText")) translations[val("mTrLang")] = { text: val("mTrText") };
+      if (val("mTrLang") && val("mTrText")) translations[val("mTrLang")] = { text: val("mTrText"),
+        confidence: val("mTrConf") || "unverified" };
       var body = { action: "message", id: c.id, dir: val("mDir"), lang: val("mLang"),
         text: val("mText"), translations: translations, templateId: val("mTemplate") };
+      if (val("mMediaKind")) {
+        body.media = [{ kind: val("mMediaKind"), sourceName: val("mMediaName"),
+          sourceLang: val("mMediaLang"), originalText: val("mMediaText") }];
+      }
       api("/api/inbox", { method: "POST", body: JSON.stringify(body) }).then(handleConversationResult);
     });
     $("nAdd").addEventListener("click", function () {
@@ -556,7 +587,8 @@
         var target = val("trLang" + at);
         var text = val("trText" + at);
         api("/api/inbox", { method: "POST", body: JSON.stringify({ action: "translate", id: c.id,
-          messageId: messageId, targetLang: target, text: text }) }).then(handleConversationResult);
+          messageId: messageId, targetLang: target, text: text,
+          confidence: val("trConf" + at) || "unverified" }) }).then(handleConversationResult);
       });
     });
     $("mUseTemplate").addEventListener("click", function () {
