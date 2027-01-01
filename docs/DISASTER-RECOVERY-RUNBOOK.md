@@ -13,7 +13,7 @@
 
 ## ۲. پیش‌نیازهای بازیابی
 
-1. دسترسی به مخزن `behzadnikmanesh5-lgtm/irx` و کامیت تأییدشدهٔ شاخهٔ `stage-b/verify` (یا پس از merge، `main`).
+1. دسترسی به مخزن `behzadnikmanesh5-lgtm/irx` و کامیت تأییدشدهٔ `main` (پس از merge).
 2. Node 22 و `npm ci` (فایل `package-lock.json` موجود است؛ فقط وابستگی `pg` نسخهٔ `8.11.3`).
 3. PostgreSQL مقصد یا پایگاه دادهٔ مجزای توسعه برای آزمون بازیابی.
 4. کلیدها از `docs/ENV-INVENTORY.md`؛ هیچ مقدار کلیدی در فایل یا گزارش نوشته نمی‌شود: `DATABASE_URL`، `DATABASE_URL_DEV` (برای بازیابی امن)، `OWNER_PASSWORD` یا `OWNER_PASSWORD_HASH`، `OWNER_MFA_SECRET`، `SESSION_SECRET` (حداقل ۳۲ نویسه)، `IRX_MFA_KEY` و `BACKUP_SIGNING_KEY` (حداقل ۳۲ نویسه).
@@ -24,7 +24,7 @@
 ### الف) پشتیبان امضاشدهٔ برنامه (`GET /api/backup`)
 
 - فقط با نشست حساب اصلی `USR-OWNER` (نقش owner) و ورود تازهٔ رمز + کد ۶ رقمی در سرآیندهای `x-irx-reauth-password` و `x-irx-reauth-code` ممکن است؛ بدون `BACKUP_SIGNING_KEY` پاسخی ساخته نمی‌شود (۴۰۹).
-- فایل JSON شامل همهٔ جدول‌های پایه و جدول‌های اختیاری موجود (از جمله `meta` و `audit_event`) است؛ `meta` همهٔ رکوردهای ماژول‌های جدید (`irx:product:*`، `irx:offering:*`، `irx:productreview:*`، `irx:demandintel:*`، `irx:outreach:*`، `irx:referral:*`، `irx:contactrelease:*` و ...) را در خود دارد.
+- فایل JSON شامل همهٔ جدول‌های پایه و جدول‌های اختیاری موجود (از جمله `meta` و `audit_event`) است؛ `meta` همهٔ رکوردهای ماژول‌های جدید (`irx:product:*`، `irx:offering:*`، `irx:productreview:*`، `irx:demandintel:*`، `irx:outreach:*`، `irx:referral:*`، `irx:contactrelease:*`، `irx:conversation:*`، `irx:commtemplate:*`، `irx:odr:*`، `irx:odrgrant:*` و ...) را در خود دارد. نمایه‌های فردی روی رکورد حساب (`irx:account:*`) و نمایه‌های شرکتی روی رکورد طرف (`irx:party:*`) در همان `meta` ذخیره می‌شوند؛ Migration جدول تازه‌ای برای آن‌ها لازم نیست.
 - فایل با HMAC-SHA256 روی checksum امضا می‌شود؛ کلید در فایل نیست. checksum و امضا پیش از هر بازیابی بررسی می‌شوند و فایل دست‌خورده، فایل با امضای کهنه یا کلید دیگر رد می‌شود.
 - خروجی را روی حافظهٔ مستقل و امن نگه دارید؛ فایل پشتیبان ممکن است دادهٔ شخصی/تماس داشته باشد و باید رمزگذاری و کنترل دسترسی شود.
 

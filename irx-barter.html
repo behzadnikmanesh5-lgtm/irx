@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," /><title>IRX — تابلوی تهاتر و تجارت</title>
+<style>
+:root{--bg:#070f1e;--panel:#0e1a2c;--line:rgba(255,255,255,.1);--text:#e9eff8;--muted:#8497ae;--gold:#d8b055;--gold2:#f0cf85;--bad:#f0a0a0}
+*{box-sizing:border-box}html,body{overflow-x:hidden;max-width:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);background:#08111f}
+header b{letter-spacing:.12em}header .sp{flex:1}
+main{max-width:1050px;margin:0 auto;padding:12px;display:grid;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}
+h1,h2{margin:0 0 8px;color:var(--gold2)}h1{font-size:1.05rem}h2{font-size:.92rem}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+label{display:block;font-size:.7rem;color:var(--muted);margin-bottom:2px}
+input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.05);color:var(--text);font:inherit;font-size:.8rem}
+textarea{min-height:68px}.field{margin-bottom:6px}
+.btn{min-height:36px;padding:7px 12px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.04);color:var(--text);font:inherit;font-size:.76rem;font-weight:600;cursor:pointer}
+.btn.gold{background:linear-gradient(180deg,var(--gold2),var(--gold));color:#142038;border-color:transparent}
+.card{border:1px solid var(--line);border-radius:11px;padding:10px;margin-bottom:8px}
+.mut{color:var(--muted);font-size:.75rem}.err{color:var(--bad);font-size:.78rem;min-height:18px}
+.tag{display:inline-block;padding:1px 7px;border-radius:99px;border:1px solid var(--line);font-size:.65rem;color:var(--gold2)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.hidden{display:none!important}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header><b>IRX</b><span class="mut">تابلوی تهاتر و تجارت — Barter &amp; Trade Exchange</span><span class="sp"></span>
+ <a class="btn" href="/irx-command.html">مرکز فرمان</a><a class="btn" href="/irx-profile.html">پروفایل من</a></header>
+<main>
+ <div class="panel">
+   <h1>درخواست‌های تهاتر و تجارت</h1>
+   <p class="mut">ثبت درخواست/عرضه، کشور و بازار، مقدار و واحد، شرایط و توضیحات. اطلاعات محرمانه فقط برای مدیریت است؛ هیچ هویت یا تماسی بدون تأیید مالک افشا نمی‌شود. این تابلو موتور تسویه یا ارزش‌گذاری نیست.</p>
+   <div class="grid">
+     <div class="field"><label>جستجو</label><input id="q" /></div>
+     <div class="field"><label>نوع</label><select id="kind"><option value="">همه</option><option value="offer">عرضه</option><option value="request">درخواست</option></select></div>
+     <div class="field"><label>کشور (دو حرفی)</label><input id="country" maxlength="2" /></div>
+   </div>
+   <div class="chips"><button class="btn gold" id="load" type="button">جستجوی تابلو</button></div>
+   <p class="err" id="msg"></p>
+   <div id="list"></div>
+ </div>
+ <div class="panel">
+   <h2>ثبت درخواست / عرضه</h2>
+   <div class="grid">
+     <div class="field"><label>نوع</label><select id="cKind"><option value="offer">عرضه</option><option value="request">درخواست</option></select></div>
+     <div class="field"><label>عنوان</label><input id="cTitle" /></div>
+     <div class="field"><label>دسته‌بندی</label><input id="cCategory" /></div>
+     <div class="field"><label>کشور بازار</label><input id="cCountry" maxlength="2" placeholder="IR, DE…" /></div>
+     <div class="field"><label>بازار / مقصد</label><input id="cMarket" /></div>
+     <div class="field"><label>مقدار</label><input id="cQty" type="number" min="0" step="any" /></div>
+     <div class="field"><label>واحد</label><input id="cUnit" placeholder="kg, ton, piece…" /></div>
+     <div class="field"><label>نام نمایشی (بدون تماس)</label><input id="cName" /></div>
+   </div>
+   <div class="field"><label>شرایط و توضیحات</label><textarea id="cDesc"></textarea></div>
+   <div class="field"><label>شرایط تکمیلی</label><textarea id="cConditions"></textarea></div>
+   <div class="field"><label>یادداشت محرمانه (برای مدیریت؛ در تابلو نمایش داده نمی‌شود)</label><textarea id="cPrivate"></textarea></div>
+   <div class="chips"><button class="btn gold" id="create" type="button">ثبت برای بازبینی</button></div>
+ </div>
+</main>
+<script>
+(function(){
+"use strict";
+function $(id){return document.getElementById(id);}
+function val(id){var n=$(id);return n?String(n.value||"").trim():"";}
+function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function api(path,opts){var o=Object.assign({credentials:"same-origin",headers:{"Accept":"application/json"}},opts||{});var h=Object.assign({},o.headers);if(o.method&&o.method!=="GET")h["x-irx-csrf"]="1";if(o.body)h["content-type"]="application/json";o.headers=h;return fetch(path,o).then(function(r){return r.json().catch(function(){return {};}).then(function(b){return{status:r.status,body:b||{}};});});}
+function say(t){$("msg").textContent=t||"";}
+var state={items:[],manager:false};
+function render(){
+ var box=$("list");
+ if(!state.items.length){box.innerHTML="<p class='mut'>موردی برای نمایش نیست.</p>";return;}
+ box.innerHTML=state.items.map(function(it){
+  var actions="";
+  if(state.manager){
+   actions="<div class='chips' style='margin-top:6px'>"+
+    "<button class='btn' data-act='publish' data-id='"+esc(it.id)+"'>انتشار</button>"+
+    "<button class='btn' data-act='reject' data-id='"+esc(it.id)+"'>رد</button>"+
+    "<button class='btn' data-act='close' data-id='"+esc(it.id)+"'>بستن</button>"+
+    "<button class='btn' data-act='case' data-id='"+esc(it.id)+"'>ایجاد پروندهٔ پیگیری</button></div>";
+  } else if(it.status==="published"){
+   actions="<div class='chips' style='margin-top:6px'><button class='btn gold' data-act='interest' data-id='"+esc(it.id)+"'>اعلام علاقه‌مندی</button></div>";
+  }
+  return "<div class='card'><b dir='auto'>"+esc(it.title)+"</b> <span class='tag'>"+esc(it.kind)+"</span> <span class='tag'>"+esc(it.status)+"</span>"+
+   "<div class='mut'>"+esc(it.country)+(it.market?" / "+esc(it.market):"")+" · "+esc(it.quantity)+" "+esc(it.unit)+"</div>"+
+   "<div dir='auto'>"+esc(it.description)+"</div>"+
+   (it.conditions?"<div class='mut' dir='auto'>شرایط: "+esc(it.conditions)+"</div>":"")+
+   (it.confidentialNotes?"<div class='mut' dir='auto'>یادداشت محرمانه: "+esc(it.confidentialNotes)+"</div>":"")+
+   (it.caseRef?"<div class='mut'>پرونده: "+esc(it.caseRef)+"</div>":"")+
+   "<div class='mut'>علاقه‌مندی‌ها: "+esc(it.interestCount)+"</div>"+actions+"</div>";
+ }).join("");
+ Array.prototype.forEach.call(box.querySelectorAll("[data-act]"),function(b){
+  b.addEventListener("click",function(){
+   var id=b.getAttribute("data-id"),act=b.getAttribute("data-act");
+   if(act==="publish"||act==="reject"||act==="close"){
+    api("/api/barter",{method:"POST",body:JSON.stringify({action:act==="close"?"close":"review",id:id,status:act==="publish"?"published":act==="reject"?"rejected":undefined})}).then(after);
+   } else if(act==="case"){
+    api("/api/barter",{method:"POST",body:JSON.stringify({action:"case",id:id})}).then(after);
+   } else if(act==="interest"){
+    api("/api/barter",{method:"POST",body:JSON.stringify({action:"interest",id:id,message:"اعلام علاقه‌مندی از تابلوی تهاتر"})}).then(after);
+   }
+  });
+ });
+}
+function after(out){ if(!out.body.ok){say(out.body.error||"عملیات انجام نشد");return;} say("ثبت شد.",true); load(); }
+function load(){
+ var qs=new URLSearchParams(); if(val("q"))qs.set("q",val("q")); if(val("kind"))qs.set("kind",val("kind")); if(val("country"))qs.set("country",val("country"));
+ return api("/api/barter"+(qs.toString()?"?"+qs.toString():"")).then(function(out){
+  if(!out.body.ok){say(out.body.error||"تابلو خوانده نشد");return;}
+  state.items=out.body.items||[];state.manager=Boolean(out.body.canReview);render();
+  say("موارد: "+state.items.length,true);
+ }).catch(function(){say("سرور در دسترس نیست.");});
+}
+$("load").addEventListener("click",load);
+$("create").addEventListener("click",function(){
+ var body={action:"create",kind:val("cKind"),title:val("cTitle"),category:val("cCategory"),country:val("cCountry"),
+  market:val("cMarket"),quantity:Number(val("cQty")),unit:val("cUnit"),description:val("cDesc"),
+  conditions:val("cConditions"),confidentialNotes:val("cPrivate"),contactName:val("cName")};
+ api("/api/barter",{method:"POST",body:JSON.stringify(body)}).then(after);
+});
+api("/api/auth/me").then(function(me){
+ if(!me.body.signedIn){say("برای ثبت درخواست یا اعلام علاقه‌مندی وارد شوید.");}
+ load();
+});
+})();
+</script>
+</body>
+</html>

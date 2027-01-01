@@ -439,6 +439,7 @@ async function approveReward(input) {
   }
   const computed = rewards.reward({ income: income.income, attributions: list,
     serviceRateBp: body.serviceRateBp, agreedMinor: body.agreedMinor,
+    agreedBp: body.agreedBp,
     ownerApproved: true, seen: [], registry: registryList });
   if (!computed.ok) return { ok: false, error: computed.why || "the reward could not be computed" };
 
@@ -519,7 +520,10 @@ async function approveReward(input) {
       capped: Boolean(computed.capped),
       rewards: computed.rewards.map(function (one) {
         return { repId: one.repId, side: one.side, bp: one.bp, minor: one.minor,
-          capped: Boolean(one.capped), partyId: one.partyId || "" };
+          capped: Boolean(one.capped), agreed: Boolean(one.agreed),
+          agreedMinor: one.agreedMinor === undefined ? null : one.agreedMinor,
+          agreedBp: one.agreedBp === undefined ? null : one.agreedBp,
+          partyId: one.partyId || "" };
       }),
       attributions: list.map(function (one) {
         /* Who registered the record: kept with the approval so the refusal of a

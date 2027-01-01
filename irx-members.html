@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>IRX — Members &amp; Communications</title>
+<style>
+  :root { --bg:#070f1e; --panel:#0e1a2c; --line:rgba(255,255,255,.09); --text:#e9eff8;
+    --muted:#8497ae; --gold:#d8b055; --gold2:#f0cf85; --good:#35c98a; --bad:#f0a0a0; }
+  * { box-sizing:border-box; }
+  html, body { overflow-x:hidden; max-width:100%; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:14px; line-height:1.5; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 14px;
+    border-bottom:1px solid var(--line); background:#08111f; position:sticky; top:0; z-index:5; }
+  header b { letter-spacing:.15em; }
+  header .sp { flex:1; }
+  main { max-width:1180px; margin:0 auto; padding:12px; display:grid; gap:12px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:13px; padding:13px; min-width:0; }
+  .panel h2 { margin:0 0 8px; font-size:.95rem; color:var(--gold2); }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:38px; padding:8px 12px;
+    border:1px solid var(--line); border-radius:9px; background:rgba(255,255,255,.04); color:var(--text);
+    font:inherit; font-size:.78rem; font-weight:600; cursor:pointer; text-decoration:none; }
+  .btn.gold { background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; border-color:transparent; }
+  .btn.mini { min-height:30px; padding:5px 9px; font-size:.7rem; }
+  .btn[disabled] { opacity:.5; }
+  input, select, textarea { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:9px;
+    background:rgba(255,255,255,.05); color:var(--text); font:inherit; font-size:.82rem; }
+  textarea { min-height:78px; resize:vertical; }
+  label { display:block; font-size:.68rem; color:var(--muted); margin-bottom:2px; }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .grid4 { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+  .field { margin-bottom:6px; }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table { width:100%; border-collapse:collapse; font-size:.75rem; }
+  th { text-align:start; padding:7px 6px; color:var(--muted); font-size:.64rem; text-transform:uppercase;
+    border-bottom:1px solid var(--line); }
+  td { padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:99px; font-size:.62rem;
+    border:1px solid var(--line); color:var(--gold2); }
+  .tag.good { color:#6fe3b0; border-color:rgba(53,201,138,.35); }
+  .tag.bad { color:var(--bad); }
+  .mut { color:var(--muted); font-size:.75rem; }
+  .err { color:var(--bad); font-size:.78rem; min-height:18px; }
+  .ok { color:#6fe3b0; }
+  .msg { padding:8px; border:1px solid var(--line); border-radius:9px; margin-bottom:7px; }
+  .msg.internal { border-color:rgba(216,176,85,.45); background:rgba(216,176,85,.06); }
+  .msg .meta { font-size:.66rem; color:var(--muted); margin-bottom:3px; }
+  .msg .body { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.8rem; }
+  .split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; }
+  .hidden { display:none !important; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  @media (max-width:760px) { .grid, .grid4, .split { grid-template-columns:minmax(0,1fr); } }
+</style>
+<script src="/irx-error.js"></script>
+</head>
+<body>
+<datalist id="irxLanguages">
+  <option value="en"></option><option value="fa"></option><option value="ar"></option>
+  <option value="zh"></option><option value="ru"></option>
+</datalist>
+<header>
+  <b>IRX</b>
+  <span class="mut" id="who">Members &amp; Communications</span>
+  <span class="sp"></span>
+  <a class="btn mini" href="/irx-command.html">Command Center</a>
+  <a class="btn mini" href="/irx-profile.html">My Profile</a>
+</header>
+<main>
+  <div class="panel tabs">
+    <button class="btn gold" type="button" data-tab="directory">Directory</button>
+    <button class="btn" type="button" data-tab="inbox">Unified Inbox</button>
+    <button class="btn" type="button" data-tab="templates">Templates &amp; Channels</button>
+    <button class="btn" type="button" data-tab="profile">My Profile</button>
+  </div>
+
+  <section id="tab-directory">
+    <div class="panel">
+      <h2>Member &amp; company directory</h2>
+      <p class="mut">Search international members and companies; open a private profile and its communication history. Registration does not imply verification or endorsement.</p>
+      <div class="grid4">
+        <div class="field"><label>Search</label><input id="dirQ" placeholder="name, company, country, product" /></div>
+        <div class="field"><label>Country</label><input id="dirCountry" maxlength="2" placeholder="DE" /></div>
+        <div class="field"><label>City</label><input id="dirCity" /></div>
+        <div class="field"><label>Role / kind</label><input id="dirRole" placeholder="owner, sales, supplier…" /></div>
+        <div class="field"><label>Language</label><input id="dirLang" list="irxLanguages" placeholder="Any (en, fa, pt-BR…)" /></div>
+        <div class="field"><label>Registration status</label><select id="dirStatus"><option value="">Any</option><option value="active">Active</option><option value="pending">Pending</option><option value="suspended">Suspended</option><option value="registered">Registered company</option><option value="verified">Verified company</option></select></div>
+        <div class="field"><label>Company kind</label><select id="dirKind"><option value="">Any</option><option>buyer</option><option>supplier</option><option>provider</option><option>forwarder</option></select></div>
+      </div>
+      <div class="chips"><button class="btn gold" id="dirLoad" type="button">Search directory</button></div>
+      <p class="err" id="dirMsg"></p>
+      <div class="split">
+        <div>
+          <h2>Members</h2>
+          <div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Country / city</th><th>Language</th><th>Company</th><th>Conversations</th></tr></thead><tbody id="dirMembers"></tbody></table></div>
+        </div>
+        <div>
+          <h2>Companies</h2>
+          <div class="scroll"><table><thead><tr><th>Company</th><th>Kind</th><th>Country / city</th><th>Status</th><th>Conversations</th></tr></thead><tbody id="dirCompanies"></tbody></table></div>
+        </div>
+      </div>
+    </div>
+    <div class="panel" id="profileDetail">
+      <h2>Profile detail</h2>
+      <p class="mut">Choose a member or company above.</p>
+    </div>
+    <div class="panel">
+      <h2>Register an international company</h2>
+      <div class="grid4">
+        <div class="field"><label>Legal company name</label><input id="cNewCompany" /></div>
+        <div class="field"><label>Kind</label><select id="cNewKind"><option>buyer</option><option>supplier</option><option>provider</option><option>forwarder</option></select></div>
+        <div class="field"><label>Country of registration</label><input id="cNewCountry" maxlength="2" placeholder="DE" /></div>
+        <div class="field"><label>City</label><input id="cNewCity" /></div>
+        <div class="field"><label>Trading name</label><input id="cNewTrading" /></div>
+        <div class="field"><label>Registration number</label><input id="cNewRegNo" /></div>
+        <div class="field"><label>Business email</label><input id="cNewEmail" /></div>
+        <div class="field"><label>Business phone</label><input id="cNewPhone" /></div>
+        <div class="field"><label>Representative name</label><input id="cNewRepName" /></div>
+        <div class="field"><label>Website</label><input id="cNewWebsite" /></div>
+        <div class="field"><label>Business activities / products (optional)</label><input id="cNewActivities" /></div>
+      </div>
+      <div class="chips"><button class="btn gold" id="companyCreate" type="button">Register company</button></div>
+      <p class="err" id="companyMsg"></p>
+    </div>
+    <div class="panel">
+      <h2>Invite a member account</h2>
+      <div class="grid4">
+        <div class="field"><label>Full name</label><input id="newMemName" /></div>
+        <div class="field"><label>Email</label><input id="newMemEmail" type="email" /></div>
+        <div class="field"><label>Role</label><select id="newMemRole"><option>sales</option><option>supplier</option><option>manager</option><option>trade</option><option>compliance</option><option>finance</option><option>auditor</option></select></div>
+        <div class="field"><label>Linked company id (optional)</label><input id="newMemParty" /></div>
+        <div class="field"><label>Country</label><input id="newMemCountry" maxlength="2" /></div>
+        <div class="field"><label>City</label><input id="newMemCity" /></div>
+        <div class="field"><label>International phone</label><input id="newMemPhone" /></div>
+        <div class="field"><label>Preferred language</label><input id="newMemLang" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
+        <div class="field"><label>Business activity</label><input id="newMemActivity" /></div>
+        <div class="field"><label>Business role</label><input id="newMemRoleBusiness" /></div>
+      </div>
+      <div class="chips"><button class="btn gold" id="memberInvite" type="button">Create invitation</button></div>
+      <p class="err" id="inviteMsg"></p>
+    </div>
+  </section>
+
+  <section id="tab-inbox" class="hidden">
+    <div class="panel">
+      <h2>Unified inbox</h2>
+      <p class="mut">Tickets, legacy messages, negotiation threads and management conversations in one list. Internal notes are kept apart from messages visible to the member. No channel is called by this page.</p>
+      <div class="grid4">
+        <div class="field"><label>Search</label><input id="inQ" /></div>
+        <div class="field"><label>Channel</label><select id="inChannel"><option value="">Any</option><option>internal</option><option>email</option><option>whatsapp</option><option>telegram</option><option>instagram</option></select></div>
+        <div class="field"><label>Status</label><select id="inStatus"><option value="">Any</option><option>open</option><option>pending</option><option>replied</option><option>closed</option><option>answered</option><option>unread</option><option>read</option><option>held</option></select></div>
+        <div class="field"><label>Follow-up</label><select id="inFollow"><option value="">Any</option><option value="pending">Pending</option><option value="overdue">Overdue</option><option value="done">Done</option></select></div>
+        <div class="field"><label>Member id</label><input id="inMember" /></div>
+        <div class="field"><label>Company id</label><input id="inParty" /></div>
+        <div class="field"><label>Responsible manager</label><input id="inAssignee" /></div>
+      </div>
+      <div class="chips"><button class="btn gold" id="inLoad" type="button">Read the inbox</button></div>
+      <p class="err" id="inMsg"></p>
+      <div class="scroll"><table><thead><tr><th>Kind</th><th>Subject / title</th><th>Channel</th><th>Status</th><th>Member / company</th><th>Follow-up</th><th>Updated</th></tr></thead><tbody id="inItems"></tbody></table></div>
+    </div>
+    <div class="panel">
+      <h2>New conversation</h2>
+      <div class="grid4">
+        <div class="field"><label>Subject</label><input id="newSubject" /></div>
+        <div class="field"><label>Member id (USR-…)</label><input id="newMember" /></div>
+        <div class="field"><label>Company id (BUY-/SUP-/PRV-/FWD-)</label><input id="newParty" /></div>
+        <div class="field"><label>Channel</label><select id="newChannel"><option>internal</option><option>email</option><option>whatsapp</option><option>telegram</option><option>instagram</option></select></div>
+        <div class="field"><label>Assignee (id, name or email)</label><input id="newAssignee" /></div>
+        <div class="field"><label>Follow-up due (YYYY-MM-DD)</label><input id="newDue" /></div>
+        <div class="field"><label>Follow-up note</label><input id="newFollowNote" /></div>
+        <div class="field"><label>Case id (optional)</label><input id="newRequest" /></div>
+        <div class="field"><label>Deal id (optional)</label><input id="newDeal" /></div>
+      </div>
+      <div class="chips"><button class="btn gold" id="newCreate" type="button">Create conversation</button></div>
+    </div>
+    <div class="panel" id="convDetail">
+      <h2>Conversation</h2>
+      <p class="mut">Choose a conversation above.</p>
+    </div>
+  </section>
+
+  <section id="tab-templates" class="hidden">
+    <div class="panel">
+      <h2>Channel status</h2>
+      <p class="mut">Implemented, configured, connected, operationally verified and disabled are separate states. An unconnected channel is never shown as active.</p>
+      <div class="scroll"><table><thead><tr><th>Channel</th><th>Implemented</th><th>Configured</th><th>Connected</th><th>Operationally verified</th><th>Disabled</th><th>State / note</th></tr></thead><tbody id="channelRows"></tbody></table></div>
+      <p class="mut" id="translationInfo"></p>
+    </div>
+    <div class="panel">
+      <h2>Message templates</h2>
+      <div class="grid">
+        <div class="field"><label>Template</label><select id="tplPick"></select></div>
+        <div class="field"><label>Name</label><input id="tplName" /></div>
+        <div class="field"><label>Category</label><input id="tplCategory" /></div>
+        <div class="field"><label>Language to edit</label><input id="tplLang" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
+      </div>
+      <div class="field"><label>Subject</label><input id="tplSubject" /></div>
+      <div class="field"><label>Body</label><textarea id="tplBody" rows="5"></textarea></div>
+      <p class="mut">Allowed placeholders: {{name}}, {{company}}, {{product}}, {{reference}}, {{case}}, {{date}}, {{sender}}, {{language}}.</p>
+      <div class="chips">
+        <button class="btn" id="tplLoadLang" type="button">Load language</button>
+        <button class="btn gold" id="tplSave" type="button">Save template</button>
+        <button class="btn" id="tplRender" type="button">Render preview</button>
+      </div>
+      <p class="err" id="tplMsg"></p>
+      <pre class="mut" id="tplPreview" style="white-space:pre-wrap"></pre>
+    </div>
+  </section>
+
+  <section id="tab-profile" class="hidden">
+    <div class="panel">
+      <h2>My profile</h2>
+      <p class="mut">Complete your international individual and company profile. Private fields are returned only to your own signed-in account here and to authorized management roles.</p>
+      <p class="err" id="profMsg"></p>
+      <div class="grid">
+        <div class="field"><label>Full name</label><input id="pName" /></div>
+        <div class="field"><label>Email (account)</label><input id="pEmail" disabled /></div>
+        <div class="field"><label>Country of residence / registration</label><input id="pCountry" maxlength="2" /></div>
+        <div class="field"><label>City</label><input id="pCity" /></div>
+        <div class="field"><label>Address</label><input id="pAddress" /></div>
+        <div class="field"><label>Postal code</label><input id="pPostal" /></div>
+        <div class="field"><label>International phone</label><input id="pPhone" /></div>
+        <div class="field"><label>Preferred language</label><input id="pLang" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
+        <div class="field"><label>Business activity</label><input id="pActivity" /></div>
+        <div class="field"><label>Role in business</label><input id="pRole" /></div>
+      </div>
+      <h2 style="margin-top:12px">Linked company profile</h2>
+      <div class="grid">
+        <div class="field"><label>Trading name</label><input id="cTrading" /></div>
+        <div class="field"><label>Legal registration country</label><input id="cCountry" maxlength="2" /></div>
+        <div class="field"><label>Registration number / business identifier</label><input id="cRegNo" /></div>
+        <div class="field"><label>Headquarters address</label><input id="cAddress" /></div>
+        <div class="field"><label>City</label><input id="cCity" /></div>
+        <div class="field"><label>Region</label><input id="cRegion" /></div>
+        <div class="field"><label>Postal code</label><input id="cPostal" /></div>
+        <div class="field"><label>Website</label><input id="cWebsite" /></div>
+        <div class="field"><label>Representative name</label><input id="cRepName" /></div>
+        <div class="field"><label>Representative position</label><input id="cRepPosition" /></div>
+        <div class="field"><label>Business email</label><input id="cEmail" /></div>
+        <div class="field"><label>Business phone</label><input id="cPhone" /></div>
+        <div class="field"><label>Preferred language</label><input id="cLang" list="irxLanguages" placeholder="en, fa, pt-BR…" /></div>
+      </div>
+      <div class="grid">
+        <div class="field"><label>Business activities (one per line or comma separated)</label><textarea id="cActivities"></textarea></div>
+        <div class="field"><label>Products or services (one per line or comma separated)</label><textarea id="cProducts"></textarea></div>
+      </div>
+      <div class="chips">
+        <button class="btn gold" id="profLoad" type="button">Reload my profile</button>
+        <button class="btn gold" id="profSave" type="button">Save my profile</button>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  "use strict";
+  var S = { members: [], companies: [], conversations: [], templates: [], selectedConversation: null,
+    selectedItem: null, languages: ["fa", "en", "ar", "zh", "ru"], me: null };
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function $(id) { return document.getElementById(id); }
+  function val(id) { var n = $(id); return n ? String(n.value || "").trim() : ""; }
+  function api(path, options) {
+    var opts = Object.assign({ credentials: "same-origin", headers: { "Accept": "application/json" } }, options || {});
+    opts.headers = Object.assign({}, opts.headers);
+    if (opts.method && opts.method !== "GET") opts.headers["x-irx-csrf"] = "1";
+    if (opts.body) opts.headers["content-type"] = "application/json";
+    return fetch(path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        return { status: res.status, body: body || {} };
+      });
+    });
+  }
+  function say(id, message, good) {
+    var n = $(id);
+    if (!n) return;
+    n.textContent = message || "";
+    n.className = good ? "err ok" : "err";
+  }
+  function fmtTime(ms) {
+    var n = Number(ms) || 0;
+    return n ? new Date(n).toISOString().replace("T", " ").slice(0, 16) : "—";
+  }
+  function listText(v) {
+    return Array.isArray(v) ? v.join(", ") : String(v || "");
+  }
+  function splitList(v) {
+    return String(v || "").split(/[\n,;]+/).map(function (one) { return one.trim(); }).filter(Boolean);
+  }
+  function switchTab(name) {
+    ["directory", "inbox", "templates", "profile"].forEach(function (key) {
+      var section = $("tab-" + key);
+      if (section) section.classList.toggle("hidden", key !== name);
+    });
+    document.querySelectorAll("[data-tab]").forEach(function (btn) {
+      btn.classList.toggle("gold", btn.getAttribute("data-tab") === name);
+    });
+    if (name === "inbox") loadInbox();
+    if (name === "templates") { loadTemplates(); loadInbox(); }
+    if (name === "profile") loadProfile();
+  }
+  document.querySelectorAll("[data-tab]").forEach(function (btn) {
+    btn.addEventListener("click", function () { switchTab(btn.getAttribute("data-tab")); });
+  });
+
+  function loadMe() {
+    return api("/api/auth/me").then(function (out) {
+      S.me = out.body || {};
+      $("who").textContent = (S.me.user || "Members") + " · " + (S.me.role || "");
+    });
+  }
+
+  function conversationSummary(c) {
+    if (!c) return "";
+    if (!c.conversations) return "";
+    var k = c.conversations;
+    return "open " + k.open + " / pending follow-up " + k.pendingFollowUps + " / total " + k.total;
+  }
+
+  function renderDirectory() {
+    var mm = $("dirMembers");
+    if (!S.members.length) { mm.innerHTML = "<tr><td colspan='6' class='mut'>No member matches these filters.</td></tr>"; }
+    else {
+      mm.innerHTML = S.members.map(function (m, at) {
+        return "<tr><td><b>" + esc(m.name) + "</b><br><small class='mut'>" + esc(m.id) + "</small></td>" +
+          "<td>" + esc(m.role) + "</td><td>" + esc(m.country || "—") + " / " + esc(m.city || "—") + "</td>" +
+          "<td>" + esc(m.language || "—") + "</td><td>" + esc(m.company ? m.company.company : "—") + "</td>" +
+          "<td>" + esc(conversationSummary(m)) + "</td>" +
+          "<td><button class='btn mini' type='button' data-member='" + at + "'>Open</button></td></tr>";
+      }).join("");
+      mm.querySelectorAll("[data-member]").forEach(function (btn) {
+        btn.addEventListener("click", function () { openMember(Number(btn.getAttribute("data-member"))); });
+      });
+    }
+    var cc = $("dirCompanies");
+    if (!S.companies.length) { cc.innerHTML = "<tr><td colspan='6' class='mut'>No company matches these filters.</td></tr>"; }
+    else {
+      cc.innerHTML = S.companies.map(function (c, at) {
+        return "<tr><td><b>" + esc(c.company) + "</b><br><small class='mut'>" + esc(c.id) + "</small></td>" +
+          "<td>" + esc(c.kind) + "</td><td>" + esc(c.country || "—") + " / " + esc(c.city || "—") + "</td>" +
+          "<td><span class='tag'>" + esc(c.status) + "</span></td>" +
+          "<td>" + esc(conversationSummary(c)) + "</td>" +
+          "<td><button class='btn mini' type='button' data-company='" + at + "'>Open</button></td></tr>";
+      }).join("");
+      cc.querySelectorAll("[data-company]").forEach(function (btn) {
+        btn.addEventListener("click", function () { openCompany(Number(btn.getAttribute("data-company"))); });
+      });
+    }
+  }
+
+  function profileRows(obj, prefix) {
+    if (!obj || typeof obj !== "object") return "";
+    return Object.keys(obj).map(function (key) {
+      var value = obj[key];
+      var label = prefix ? prefix + "." + key : key;
+      if (value && typeof value === "object" && !Array.isArray(value)) return profileRows(value, label);
+      if (value === null || value === undefined || value === "" || (Array.isArray(value) && !value.length)) return "";
+      return "<tr><th>" + esc(label) + "</th><td>" + esc(Array.isArray(value) ? value.join(", ") : value) + "</td></tr>";
+    }).join("");
+  }
+  function openMember(at) {
+    var m = S.members[at];
+    if (!m) return;
+    S.selectedItem = { kind: "member", id: m.id, partyId: m.partyId || "", name: m.name };
+    $("profileDetail").innerHTML = "<h2>" + esc(m.name) + "</h2>" +
+      "<p class='mut'>" + esc(m.id) + " · " + esc(m.role) + " · " + esc(m.registrationStatus) + "</p>" +
+      "<div class='scroll'><table><tbody>" + profileRows({
+        email: m.email || "(withheld for this role)", profile: m.profile,
+        company: m.company, conversations: m.conversations
+      }) + "</tbody></table></div>" +
+      "<div class='chips' style='margin-top:8px'><button class='btn gold' id='startConversation' type='button'>New conversation for this member</button></div>";
+    $("startConversation").addEventListener("click", function () {
+      $("newMember").value = m.id;
+      $("newParty").value = m.partyId || "";
+      switchTab("inbox");
+    });
+  }
+  function openCompany(at) {
+    var c = S.companies[at];
+    if (!c) return;
+    S.selectedItem = { kind: "company", id: c.id, partyId: c.id, name: c.company };
+    $("profileDetail").innerHTML = "<h2>" + esc(c.company) + "</h2>" +
+      "<p class='mut'>" + esc(c.id) + " · " + esc(c.kind) + " · " + esc(c.status) + " · " + esc(c.country) + "</p>" +
+      "<div class='scroll'><table><tbody>" + profileRows({
+        officialName: c.officialName, profile: c.profile, contact: c.contact,
+        products: c.products, certificates: c.certificates, conversations: c.conversations
+      }) + "</tbody></table></div>" +
+      "<div class='chips' style='margin-top:8px'><button class='btn gold' id='startConversation' type='button'>New conversation for this company</button></div>";
+    $("startConversation").addEventListener("click", function () {
+      $("newMember").value = "";
+      $("newParty").value = c.id;
+      switchTab("inbox");
+    });
+  }
+  function loadDirectory() {
+    say("dirMsg", "Reading…");
+    var qs = new URLSearchParams();
+    if (val("dirQ")) qs.set("q", val("dirQ"));
+    if (val("dirCountry")) qs.set("country", val("dirCountry"));
+    if (val("dirCity")) qs.set("city", val("dirCity"));
+    if (val("dirRole")) qs.set("role", val("dirRole"));
+    if (val("dirLang")) qs.set("language", val("dirLang"));
+    if (val("dirStatus")) qs.set("status", val("dirStatus"));
+    if (val("dirKind")) qs.set("kind", val("dirKind"));
+    return api("/api/members" + (qs.toString() ? "?" + qs.toString() : "")).then(function (out) {
+      if (!out.body.ok) {
+        say("dirMsg", window.IRX_ERROR ? IRX_ERROR.text(out.body, "Could not read the directory") : (out.body.error || "Could not read the directory"));
+        return;
+      }
+      say("dirMsg", "Members: " + out.body.members.length + " · Companies: " + out.body.companies.length +
+        " · Open conversations: " + out.body.counts.openConversations +
+        " · Pending follow-ups: " + out.body.counts.pendingFollowUps, true);
+      S.members = out.body.members || [];
+      S.companies = out.body.companies || [];
+      renderDirectory();
+    }).catch(function () { say("dirMsg", "The server is not reachable."); });
+  }
+  $("dirLoad").addEventListener("click", loadDirectory);
+
+  function renderInbox(out) {
+    var items = out.items || [];
+    var convs = out.conversations || [];
+    S.conversations = convs;
+    var body = $("inItems");
+    if (!items.length) { body.innerHTML = "<tr><td colspan='7' class='mut'>Nothing matches these filters.</td></tr>"; }
+    else {
+      body.innerHTML = items.map(function (item, at) {
+        var who = item.memberId || item.buyer || item.to || item.supplierId || "";
+        var company = item.partyId || "";
+        var follow = item.followUp ? ((item.followUp.done ? "done" : (item.followUp.due || "pending")) +
+          (item.followUp.note ? " · " + item.followUp.note : "")) : "—";
+        var button = item.kind === "conversation"
+          ? "<button class='btn mini' type='button' data-conv='" + esc(item.id) + "'>Open</button>"
+          : "";
+        return "<tr><td>" + esc(item.kind) + "</td><td><b>" + esc(item.title || item.id) + "</b><br><small class='mut'>" + esc(item.id) + "</small></td>" +
+          "<td>" + esc(item.channel) + "</td><td><span class='tag'>" + esc(item.status) + "</span></td>" +
+          "<td>" + esc(who) + (company ? " / " + esc(company) : "") + "</td><td>" + esc(follow) + "</td>" +
+          "<td>" + esc(fmtTime(item.at)) + " " + button + "</td></tr>";
+      }).join("");
+      body.querySelectorAll("[data-conv]").forEach(function (btn) {
+        btn.addEventListener("click", function () { openConversation(btn.getAttribute("data-conv")); });
+      });
+    }
+    var cs = $("channelRows");
+    var status = out.channelStatus || {};
+    cs.innerHTML = (status.channels || []).map(function (ch) {
+      return "<tr><td><b>" + esc(ch.id) + "</b></td><td>" + (ch.implemented ? "yes" : "no") + "</td>" +
+        "<td>" + (ch.configured ? "yes" : "no") + "</td><td>" + (ch.connected ? "yes" : "no") + "</td>" +
+        "<td>" + (ch.operationallyVerified ? "yes" : "no") + "</td><td>" + (ch.disabled ? "yes" : "no") + "</td>" +
+        "<td><span class='tag'>" + esc(ch.state) + "</span><br><small class='mut'>" + esc(ch.note) + "</small></td></tr>";
+    }).join("");
+    var tr = status.translation || out.translation || {};
+    $("translationInfo").textContent = tr.note || "Translation is manual or provider-independent; no paid service is active.";
+  }
+  function loadInbox() {
+    say("inMsg", "Reading…");
+    var qs = new URLSearchParams();
+    if (val("inQ")) qs.set("q", val("inQ"));
+    if (val("inChannel")) qs.set("channel", val("inChannel"));
+    if (val("inStatus")) qs.set("status", val("inStatus"));
+    if (val("inFollow")) qs.set("followUp", val("inFollow"));
+    if (val("inMember")) qs.set("memberId", val("inMember"));
+    if (val("inParty")) qs.set("partyId", val("inParty"));
+    if (val("inAssignee")) qs.set("assignee", val("inAssignee"));
+    return api("/api/inbox" + (qs.toString() ? "?" + qs.toString() : "")).then(function (out) {
+      if (!out.body.ok) {
+        say("inMsg", window.IRX_ERROR ? IRX_ERROR.text(out.body, "Could not read the inbox") : (out.body.error || "Could not read the inbox"));
+        return;
+      }
+      say("inMsg", "Items: " + (out.body.counts ? out.body.counts.total : 0) +
+        " · Conversations: " + (out.body.conversations || []).length, true);
+      renderInbox(out.body);
+    }).catch(function () { say("inMsg", "The server is not reachable."); });
+  }
+  $("inLoad").addEventListener("click", loadInbox);
+
+  function openConversation(id) {
+    var c = S.conversations.filter(function (one) { return one.id === id; })[0];
+    if (!c) return;
+    S.selectedConversation = c;
+    var box = $("convDetail");
+    var msgs = (c.messages || []).map(function (m, at) {
+      var trans = m.translations && Object.keys(m.translations).length
+        ? "<div class='mut'>Translations: " + Object.keys(m.translations).map(function (lang) {
+          var t = m.translations[lang];
+          return lang + ": " + esc(t.text) + (t.uncertain || t.confidence === "low"
+            ? " [uncertain translation]" : "");
+        }).join(" | ") + "</div>" : "";
+      var media = (m.media || []).map(function (item) {
+        return "<div class='mut'>Media (" + esc(item.kind) + " / " + esc(item.sourceLang) +
+          ") · " + esc(item.status) + " · provider: " + esc(item.provider) +
+          (item.sourceName ? " · " + esc(item.sourceName) : "") +
+          (item.originalText ? "<div class='body' dir='auto'>" + esc(item.originalText) + "</div>" : "") +
+          (Object.keys(item.translations || {}).length ? "<div class='mut'>Media translations: " +
+            Object.keys(item.translations).map(function (l) {
+              return l + ": " + esc(item.translations[l].text) +
+                (item.translations[l].uncertain ? " [uncertain]" : "");
+            }).join(" | ") + "</div>" : "") + "</div>";
+      }).join("");
+      var langWarn = m.langConfidence === "low" ? " <span class='tag'>language uncertain</span>" : "";
+      var tform = "<div class='chips' style='margin-top:5px'>" +
+        "<input class='mini' id='trLang" + at + "' placeholder='ar/zh/ru/en/fa' style='display:inline-block;width:90px' />" +
+        "<input id='trText" + at + "' placeholder='translation text' style='display:inline-block;width:180px' />" +
+        "<select id='trConf" + at + "' style='display:inline-block;width:120px'>" +
+        "<option value='unverified'>unverified</option><option value='high'>high</option>" +
+        "<option value='medium'>medium</option><option value='low'>low</option></select>" +
+        "<button class='btn mini' type='button' data-tr='" + esc(m.id) + "' data-at='" + at + "'>Save translation</button></div>";
+      return "<div class='msg'><div class='meta'>" + esc(m.dir) + " · " + esc(m.lang) +
+        (m.detectedLang ? " (detected " + esc(m.detectedLang) + ")" : "") + langWarn + " · " +
+        esc(m.by) + " · " + esc(fmtTime(m.at)) + " · " + esc(m.delivery) + "</div>" +
+        "<div class='body' dir='auto'>" + esc(m.text) + "</div>" + trans + media + tform + "</div>";
+    }).join("") || "<p class='mut'>No message yet.</p>";
+    var notes = (c.notes || []).map(function (n) {
+      return "<div class='msg internal'><div class='meta'>internal note · " + esc(n.by) +
+        " · " + esc(fmtTime(n.at)) + "</div><div class='body'>" + esc(n.text) + "</div></div>";
+    }).join("") || "<p class='mut'>No internal note yet.</p>";
+    var f = c.followUp || {};
+    box.innerHTML = "<h2>" + esc(c.subject) + "</h2>" +
+      "<p class='mut'>" + esc(c.id) + " · member " + esc(c.memberId || "—") + " · company " + esc(c.partyId || "—") +
+      " · channel " + esc(c.channel) + " · status <span class='tag'>" + esc(c.status) + "</span></p>" +
+      "<div class='grid4'>" +
+      "<div class='field'><label>Status</label><select id='cvStatus'>" + ["open", "pending", "replied", "closed"].map(function (s) {
+        return "<option" + (s === c.status ? " selected" : "") + ">" + s + "</option>";
+      }).join("") + "</select></div>" +
+      "<div class='field'><label>Assignee</label><input id='cvAssignee' value='" + esc(c.assignee ? (c.assignee.id || c.assignee.name || "") : "") + "' /></div>" +
+      "<div class='field'><label>Follow-up due</label><input id='cvDue' value='" + esc(f.due || "") + "' placeholder='YYYY-MM-DD' /></div>" +
+      "<div class='field'><label>Follow-up note</label><input id='cvNote' value='" + esc(f.note || "") + "' /></div>" +
+      "<div class='field'><label>Case id</label><input id='cvRequest' value='" + esc((c.links && c.links.requestId) || "") + "' /></div>" +
+      "<div class='field'><label>Deal id</label><input id='cvDeal' value='" + esc((c.links && c.links.dealId) || "") + "' /></div>" +
+      "<div class='field'><label>Follow-up done</label><select id='cvDone'><option value='0'>No</option><option value='1'" + (f.done ? " selected" : "") + ">Yes</option></select></div>" +
+      "</div><div class='chips'><button class='btn' id='cvUpdate' type='button'>Update conversation</button></div>" +
+      "<h2 style='margin-top:12px'>Messages visible to member</h2>" + msgs +
+      "<div class='grid4'>" +
+      "<div class='field'><label>Direction</label><select id='mDir'><option value='out'>out</option><option value='in'>in</option></select></div>" +
+      "<div class='field'><label>Language</label><input id='mLang' list='irxLanguages' value='en' placeholder='en, fa, pt-BR…' /></div>" +
+      "<div class='field'><label>Template (optional)</label><select id='mTemplate'><option value=''>—</option>" + S.templates.map(function (t) { return "<option value='" + esc(t.id) + "'>" + esc(t.name) + "</option>"; }).join("") + "</select></div>" +
+      "<div class='field'><label>Use template preview</label><button class='btn mini' id='mUseTemplate' type='button'>Fill subject/body from template</button></div>" +
+      "</div>" +
+      "<div class='field'><label>Message text (original)</label><textarea id='mText'></textarea></div>" +
+      "<div class='field'><label>Optional translation target language</label><input id='mTrLang' list='irxLanguages' placeholder='fr, pt-BR…' /></div>" +
+      "<div class='field'><label>Optional translation text (manual; no provider called)</label><textarea id='mTrText'></textarea></div>" +
+      "<div class='field'><label>Translation confidence</label><select id='mTrConf'><option value='unverified'>unverified</option><option value='high'>high</option><option value='medium'>medium</option><option value='low'>low</option></select></div>" +
+      "<h2 style='margin-top:12px'>Media / document / audio / meeting content (provider-independent)</h2>" +
+      "<div class='grid4'>" +
+      "<div class='field'><label>Kind</label><select id='mMediaKind'><option value=''>—</option><option>audio</option><option>voice</option><option>image</option><option>document</option><option>meeting</option></select></div>" +
+      "<div class='field'><label>Source name</label><input id='mMediaName' /></div>" +
+      "<div class='field'><label>Source language (optional)</label><input id='mMediaLang' placeholder='en, fa, pt-BR…' /></div>" +
+      "</div>" +
+      "<div class='field'><label>Original transcript / OCR / extracted text (empty = pending provider)</label><textarea id='mMediaText'></textarea></div>" +
+      "<div class='chips'><button class='btn gold' id='mSend' type='button'>Record message</button></div>" +
+      "<h2 style='margin-top:12px'>Internal management notes (not shown to member)</h2>" + notes +
+      "<div class='field'><label>New internal note</label><textarea id='nText'></textarea></div>" +
+      "<div class='chips'><button class='btn' id='nAdd' type='button'>Add internal note</button></div>" +
+      "<h2 style='margin-top:12px'>History</h2><pre class='mut' style='white-space:pre-wrap'>" +
+      esc((c.history || []).map(function (h) { return fmtTime(h.at) + " " + h.by + " " + h.action + " " + (h.note || ""); }).join("\n")) + "</pre>";
+    $("cvUpdate").addEventListener("click", function () {
+      var body = { action: "update", id: c.id, status: val("cvStatus"), assignee: val("cvAssignee"),
+        followUp: { due: val("cvDue"), note: val("cvNote"), done: val("cvDone") === "1" },
+        links: { requestId: val("cvRequest"), dealId: val("cvDeal") } };
+      api("/api/inbox", { method: "POST", body: JSON.stringify(body) }).then(handleConversationResult);
+    });
+    $("mSend").addEventListener("click", function () {
+      var translations = {};
+      if (val("mTrLang") && val("mTrText")) translations[val("mTrLang")] = { text: val("mTrText"),
+        confidence: val("mTrConf") || "unverified" };
+      var body = { action: "message", id: c.id, dir: val("mDir"), lang: val("mLang"),
+        text: val("mText"), translations: translations, templateId: val("mTemplate") };
+      if (val("mMediaKind")) {
+        body.media = [{ kind: val("mMediaKind"), sourceName: val("mMediaName"),
+          sourceLang: val("mMediaLang"), originalText: val("mMediaText") }];
+      }
+      api("/api/inbox", { method: "POST", body: JSON.stringify(body) }).then(handleConversationResult);
+    });
+    $("nAdd").addEventListener("click", function () {
+      api("/api/inbox", { method: "POST", body: JSON.stringify({ action: "note", id: c.id, note: val("nText") }) })
+        .then(handleConversationResult);
+    });
+    box.querySelectorAll("[data-tr]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var at = btn.getAttribute("data-at");
+        var messageId = btn.getAttribute("data-tr");
+        var target = val("trLang" + at);
+        var text = val("trText" + at);
+        api("/api/inbox", { method: "POST", body: JSON.stringify({ action: "translate", id: c.id,
+          messageId: messageId, targetLang: target, text: text,
+          confidence: val("trConf" + at) || "unverified" }) }).then(handleConversationResult);
+      });
+    });
+    $("mUseTemplate").addEventListener("click", function () {
+      var tplId = val("mTemplate");
+      if (!tplId) return;
+      api("/api/templates", { method: "POST", body: JSON.stringify({ action: "render", id: tplId,
+        lang: val("mLang"), values: { name: c.memberId || "", company: c.partyId || "",
+          reference: (c.links && c.links.requestId) || c.id, case: (c.links && c.links.requestId) || "",
+          date: new Date().toISOString().slice(0, 10) } }) }).then(function (out) {
+        if (!out.body.ok) { say("inMsg", out.body.error || "Template could not be rendered"); return; }
+        $("mText").value = (out.body.subject ? out.body.subject + "\n\n" : "") + (out.body.body || "");
+        say("inMsg", "Template filled in the message text; review before recording.", true);
+      });
+    });
+    box.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function handleConversationResult(out) {
+    if (!out.body.ok) {
+      say("inMsg", window.IRX_ERROR ? IRX_ERROR.text(out.body, "Could not save") : (out.body.error || "Could not save"));
+      return;
+    }
+    say("inMsg", "Conversation saved (no external channel was called).", true);
+    loadInbox().then(function () {
+      if (out.body.conversation) openConversation(out.body.conversation.id);
+    });
+  }
+  $("newCreate").addEventListener("click", function () {
+    var body = { action: "create", subject: val("newSubject"), memberId: val("newMember"),
+      partyId: val("newParty"), channel: val("newChannel"), assignee: val("newAssignee"),
+      followUp: { due: val("newDue"), note: val("newFollowNote") },
+      links: { requestId: val("newRequest"), dealId: val("newDeal") } };
+    api("/api/inbox", { method: "POST", body: JSON.stringify(body) }).then(function (out) {
+      if (!out.body.ok) { say("inMsg", out.body.error || "Could not create the conversation"); return; }
+      say("inMsg", "Conversation created: " + (out.body.conversation && out.body.conversation.id || ""), true);
+      loadInbox().then(function () { if (out.body.conversation) openConversation(out.body.conversation.id); });
+    });
+  });
+
+  function loadTemplates() {
+    return api("/api/templates").then(function (out) {
+      if (!out.body.ok) { say("tplMsg", out.body.error || "Could not read templates"); return; }
+      S.templates = out.body.templates || [];
+      $("tplPick").innerHTML = S.templates.map(function (t) {
+        return "<option value='" + esc(t.id) + "'>" + esc(t.name) + " (" + esc(t.id) + ")</option>";
+      }).join("");
+      fillTemplateEditor();
+      if (out.body.translation) {
+        $("translationInfo").textContent = "Translation: " + (out.body.translation.automatic ? "automatic" : "manual") +
+          " · provider " + (out.body.translation.provider || "manual");
+      }
+    }).catch(function () { say("tplMsg", "The server is not reachable."); });
+  }
+  function selectedTemplate() {
+    var id = val("tplPick");
+    return S.templates.filter(function (t) { return t.id === id; })[0] || null;
+  }
+  function fillTemplateEditor() {
+    var t = selectedTemplate();
+    if (!t) return;
+    $("tplName").value = t.name || "";
+    $("tplCategory").value = t.category || "";
+    var lang = val("tplLang") || "en";
+    var content = (t.languages && t.languages[lang]) || { subject: "", body: "" };
+    $("tplSubject").value = content.subject || "";
+    $("tplBody").value = content.body || "";
+  }
+  $("tplPick").addEventListener("change", fillTemplateEditor);
+  $("tplLang").addEventListener("change", fillTemplateEditor);
+  $("tplLoadLang").addEventListener("click", fillTemplateEditor);
+  $("tplSave").addEventListener("click", function () {
+    var t = selectedTemplate();
+    if (!t) return;
+    var languages = {};
+    [t.languages || {}].forEach(function (base) {
+      Object.keys(base || {}).forEach(function (lang) { languages[lang] = base[lang]; });
+    });
+    languages[val("tplLang")] = { subject: val("tplSubject"), body: val("tplBody") };
+    api("/api/templates", { method: "POST", body: JSON.stringify({ id: t.id, name: val("tplName"),
+      category: val("tplCategory"), languages: languages }) }).then(function (out) {
+      if (!out.body.ok) { say("tplMsg", out.body.error || "Could not save template"); return; }
+      say("tplMsg", "Template saved.", true);
+      loadTemplates();
+    });
+  });
+  $("tplRender").addEventListener("click", function () {
+    var t = selectedTemplate();
+    if (!t) return;
+    api("/api/templates", { method: "POST", body: JSON.stringify({ action: "render", id: t.id,
+      lang: val("tplLang"), values: { name: "Sample Member", company: "Sample Company",
+        product: "Sample Product", reference: "REQ-SAMPLE", date: new Date().toISOString().slice(0, 10) } }) })
+      .then(function (out) {
+        if (!out.body.ok) { say("tplMsg", out.body.error || "Could not render"); return; }
+        $("tplPreview").textContent = (out.body.subject ? out.body.subject + "\n\n" : "") + (out.body.body || "");
+        say("tplMsg", "Rendered preview; no translation provider was called.", true);
+      });
+  });
+
+  function loadProfile() {
+    return api("/api/profile").then(function (out) {
+      if (!out.body.ok) { say("profMsg", out.body.error || "Sign in as a member to edit a profile"); return; }
+      var a = out.body.account || {};
+      var p = a.profile || {};
+      $("pName").value = a.name || "";
+      $("pEmail").value = a.email || "";
+      $("pCountry").value = p.country || "";
+      $("pCity").value = p.city || "";
+      $("pAddress").value = p.address || "";
+      $("pPostal").value = p.postalCode || "";
+      $("pPhone").value = p.phone || "";
+      $("pLang").value = p.language || "en";
+      $("pActivity").value = p.businessActivity || "";
+      $("pRole").value = p.businessRole || "";
+      var c = out.body.company || {};
+      var cp = c.profile || {};
+      $("cTrading").value = cp.tradingName || "";
+      $("cCountry").value = cp.registrationCountry || c.country || "";
+      $("cRegNo").value = cp.registrationNumber || "";
+      $("cAddress").value = cp.address || "";
+      $("cCity").value = cp.city || c.city || "";
+      $("cRegion").value = cp.region || "";
+      $("cPostal").value = cp.postalCode || "";
+      $("cWebsite").value = cp.website || c.website || "";
+      $("cRepName").value = cp.representativeName || (c.contact && c.contact.name) || "";
+      $("cRepPosition").value = cp.representativePosition || "";
+      $("cEmail").value = cp.businessEmail || (c.contact && c.contact.email) || "";
+      $("cPhone").value = cp.businessPhone || (c.contact && c.contact.phone) || "";
+      $("cLang").value = cp.preferredLanguage || "";
+      $("cActivities").value = listText(cp.businessActivities || []);
+      $("cProducts").value = listText(cp.productsServices || []);
+      say("profMsg", c.id ? "Profile loaded with company " + c.id : "Profile loaded.", true);
+    }).catch(function () { say("profMsg", "The server is not reachable."); });
+  }
+  $("profLoad").addEventListener("click", loadProfile);
+  $("profSave").addEventListener("click", function () {
+    var body = {
+      name: val("pName"),
+      profile: { fullName: val("pName"), country: val("pCountry"), city: val("pCity"),
+        address: val("pAddress"), postalCode: val("pPostal"), phone: val("pPhone"),
+        language: val("pLang"), businessActivity: val("pActivity"), businessRole: val("pRole") }
+    };
+    if (val("cTrading") || val("cRegNo") || val("cAddress") || val("cRepName") || val("cEmail") || val("cPhone")) {
+      body.company = {
+        tradingName: val("cTrading"), registrationCountry: val("cCountry"),
+        registrationNumber: val("cRegNo"), address: val("cAddress"), city: val("cCity"),
+        region: val("cRegion"), postalCode: val("cPostal"), website: val("cWebsite"),
+        representativeName: val("cRepName"), representativePosition: val("cRepPosition"),
+        businessEmail: val("cEmail"), businessPhone: val("cPhone"), preferredLanguage: val("cLang"),
+        businessActivities: splitList(val("cActivities")),
+        productsServices: splitList(val("cProducts"))
+      };
+    }
+    api("/api/profile", { method: "POST", body: JSON.stringify(body) }).then(function (out) {
+      if (!out.body.ok) { say("profMsg", out.body.error || "Could not save profile"); return; }
+      say("profMsg", "Profile saved.", true);
+      loadProfile();
+    });
+  });
+
+  loadMe().then(function () {
+    loadDirectory();
+    loadTemplates();
+  });
+
+  $("companyCreate").addEventListener("click", function () {
+    var body = { action: "create", kind: val("cNewKind"), company: val("cNewCompany"),
+      country: val("cNewCountry"), city: val("cNewCity"),
+      profile: { tradingName: val("cNewTrading"), registrationCountry: val("cNewCountry"),
+        registrationNumber: val("cNewRegNo"), city: val("cNewCity"),
+        representativeName: val("cNewRepName"), businessEmail: val("cNewEmail"),
+        businessPhone: val("cNewPhone"), website: val("cNewWebsite"),
+        businessActivities: splitList(val("cNewActivities")),
+        productsServices: splitList(val("cNewActivities")) } };
+    api("/api/parties", { method: "POST", body: JSON.stringify(body) }).then(function (out) {
+      if (!out.body.ok) {
+        say("companyMsg", window.IRX_ERROR ? IRX_ERROR.text(out.body, "Could not register company") : (out.body.error || "Could not register company"));
+        return;
+      }
+      say("companyMsg", "Company registered: " + (out.body.party && out.body.party.id || ""), true);
+      loadDirectory();
+    }).catch(function () { say("companyMsg", "The server is not reachable."); });
+  });
+
+  $("memberInvite").addEventListener("click", function () {
+    var body = { action: "invite", name: val("newMemName"), email: val("newMemEmail"),
+      role: val("newMemRole"), partyId: val("newMemParty"),
+      profile: { fullName: val("newMemName"), country: val("newMemCountry"), city: val("newMemCity"),
+        phone: val("newMemPhone"), language: val("newMemLang"),
+        businessActivity: val("newMemActivity"), businessRole: val("newMemRoleBusiness") } };
+    api("/api/accounts", { method: "POST", body: JSON.stringify(body) }).then(function (out) {
+      if (!out.body.ok) {
+        say("inviteMsg", window.IRX_ERROR ? IRX_ERROR.text(out.body, "Could not invite member") : (out.body.error || "Could not invite member"));
+        return;
+      }
+      var accountId = out.body.account && out.body.account.id || "";
+      var token = out.body.token || "";
+      say("inviteMsg", "Invitation created for " + accountId + ". Activation link: " +
+        (token ? "/irx-invite.html?token=" + token : "(token returned once; check the response)"), true);
+      loadDirectory();
+    }).catch(function () { say("inviteMsg", "The server is not reachable."); });
+  });
+})();
+</script>
+</body>
+</html>

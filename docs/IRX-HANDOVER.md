@@ -76,7 +76,7 @@ decisions taken, and the next executable step. It is not a status report; the au
 | Module | Purpose | Route |
 |---|---|---|
 | `server/collections.js` | collection ledger per deal, `due` term, events, approvals record | `/api/collections` |
-| `server/rewards.js` | reward rules 15/15, 25 % cap, service 10–15 %, 180-day protection, states | via store |
+| `server/rewards.js` | By Agreement (OD-29-03): owner-agreed amount/rate per collaboration, no fixed 15/25 or 10–15 rates; 180-day protection, collection and owner approval states | via store |
 | `server/parties.js` | buyer/supplier companies, product verification apart, link, find | `/api/parties` |
 | `server/documents.js` | private document slice in `meta`, allow-list, 256 KB cap, versions, verify | `/api/documents` |
 | `server/matching.js` | ranking with reasons (product, verified, country, capacity vs qty, incoterm, payment, docs, price) | `GET /api/matching` |
@@ -123,10 +123,10 @@ invoice register is `server/invoices.js`, `/api/invoices`.
    prefilled from the Commission truth row, issue / void); the owner's **approval shown** beside each share
    (approval date and approver, RWD-02); the **representative commission payout** register per OD-14
    (`server/payments.js`, `/api/rep-payments`, Finance payouts panel, the representative's own view in
-   `irx-reps.html`); and the **service reward path per OD-15**: `rewards.reward` for a service income no
-   longer computes a share from a rate — the 10–15 % is a suggested rate shown (`suggested.minBp/maxBp`),
-   the agreed amount is recorded after negotiation and the owner's approval (`agreedMinor`), and the real
-   payment follows OD-14. Build Verified (`selftest`, `http-test`); browser measurement of the finance
+   `irx-reps.html`); and the **reward path per OD-15/OD-29-03**: `rewards.reward` no
+   longer computes a share from a fixed rate — the Owner-agreed amount (`agreedMinor`)
+   or basis-point rate (`agreedBp`) is recorded for each collaboration before work
+   begins, and the real payment follows OD-14. Build Verified (`selftest`, `http-test`); browser measurement of the finance
    panel and the representative view is owed once the owner signs in again.
 6. **DONE (P3, round 26).** The supplier page (`irx-supplier.html`): sign-in, its own offers from the scoped
    `/api/state` (price, qty, status, specs/quality/packing/incoterm/validity), its own shipments from

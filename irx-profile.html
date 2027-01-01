@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>IRX — My Profile</title>
+<style>
+  :root { --bg:#070f1e; --panel:#0e1a2c; --line:rgba(255,255,255,.09); --text:#e9eff8;
+    --muted:#8497ae; --gold:#d8b055; --gold2:#f0cf85; --bad:#f0a0a0; }
+  * { box-sizing:border-box; }
+  html, body { overflow-x:hidden; max-width:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font-size:14px; line-height:1.5;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 14px;
+    border-bottom:1px solid var(--line); background:#08111f; }
+  header b { letter-spacing:.15em; }
+  header .sp { flex:1; }
+  main { max-width:900px; margin:0 auto; padding:12px; display:grid; gap:12px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:13px; padding:13px; }
+  h2 { margin:0 0 8px; font-size:.95rem; color:var(--gold2); }
+  .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .field { margin-bottom:6px; }
+  label { display:block; font-size:.68rem; color:var(--muted); margin-bottom:2px; }
+  input, select, textarea { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:9px;
+    background:rgba(255,255,255,.05); color:var(--text); font:inherit; font-size:.82rem; }
+  textarea { min-height:70px; resize:vertical; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; min-height:38px; padding:8px 12px;
+    border:1px solid var(--line); border-radius:9px; background:rgba(255,255,255,.04); color:var(--text);
+    font:inherit; font-size:.78rem; font-weight:600; cursor:pointer; text-decoration:none; }
+  .btn.gold { background:linear-gradient(180deg,var(--gold2),var(--gold)); color:#142038; border-color:transparent; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .mut { color:var(--muted); font-size:.75rem; }
+  .err { color:var(--bad); font-size:.78rem; min-height:18px; }
+  .ok { color:#6fe3b0; }
+  @media (max-width:640px) { .grid { grid-template-columns:minmax(0,1fr); } }
+</style>
+<script src="/irx-error.js"></script>
+</head>
+<body>
+<datalist id="irxLanguages">
+  <option value="en"></option><option value="fa"></option><option value="ar"></option>
+  <option value="zh"></option><option value="ru"></option>
+</datalist>
+<header>
+  <b>IRX</b><span class="mut" id="who">My Profile</span><span class="sp"></span>
+  <a class="btn" href="/irx-portal.html">Portal</a>
+  <a class="btn" href="/irx-command.html">Command Center</a>
+</header>
+<main>
+  <div class="panel">
+    <h2>Individual profile</h2>
+    <p class="mut">Fields are optional unless your role or workflow needs them. Your private contact details are not exposed on public pages or public APIs.</p>
+    <p class="err" id="msg"></p>
+    <div class="grid">
+      <div class="field"><label>Full name</label><input id="name" /></div>
+      <div class="field"><label>Email (sign-in)</label><input id="email" disabled /></div>
+      <div class="field"><label>Country of residence</label><input id="country" maxlength="2" placeholder="DE" /></div>
+      <div class="field"><label>City</label><input id="city" /></div>
+      <div class="field"><label>Address</label><input id="address" /></div>
+      <div class="field"><label>Postal code</label><input id="postalCode" /></div>
+      <div class="field"><label>International phone</label><input id="phone" placeholder="+49 …" /></div>
+      <div class="field"><label>Preferred language</label><input id="language" list="irxLanguages" value="en" placeholder="en, fa, pt-BR…" /></div>
+      <div class="field"><label>Business activity</label><input id="businessActivity" /></div>
+      <div class="field"><label>Role in business</label><input id="businessRole" /></div>
+    </div>
+  </div>
+  <div class="panel" id="companyPanel">
+    <h2>Company profile</h2>
+    <p class="mut">Shown when your account is linked to a company in the registry. Registration does not imply verification or endorsement.</p>
+    <div class="grid">
+      <div class="field"><label>Trading name</label><input id="cTrading" /></div>
+      <div class="field"><label>Legal registration country</label><input id="cCountry" maxlength="2" /></div>
+      <div class="field"><label>Registration number / business identifier</label><input id="cRegNo" /></div>
+      <div class="field"><label>Headquarters address</label><input id="cAddress" /></div>
+      <div class="field"><label>City</label><input id="cCity" /></div>
+      <div class="field"><label>Region</label><input id="cRegion" /></div>
+      <div class="field"><label>Postal code</label><input id="cPostal" /></div>
+      <div class="field"><label>Website</label><input id="cWebsite" /></div>
+      <div class="field"><label>Representative name</label><input id="cRepName" /></div>
+      <div class="field"><label>Representative position</label><input id="cRepPosition" /></div>
+      <div class="field"><label>Business email</label><input id="cEmail" /></div>
+      <div class="field"><label>Business phone</label><input id="cPhone" /></div>
+      <div class="field"><label>Preferred language</label><input id="cLang" list="irxLanguages" placeholder="en, fa, pt-BR…" /></div>
+    </div>
+    <div class="grid">
+      <div class="field"><label>Business activities</label><textarea id="cActivities"></textarea></div>
+      <div class="field"><label>Products or services</label><textarea id="cProducts"></textarea></div>
+    </div>
+  </div>
+  <div class="chips">
+    <button class="btn" id="load" type="button">Reload</button>
+    <button class="btn gold" id="save" type="button">Save profile</button>
+  </div>
+  <p class="mut" id="translation"></p>
+</main>
+<script>
+(function () {
+  "use strict";
+  function $(id) { return document.getElementById(id); }
+  function val(id) { var n = $(id); return n ? String(n.value || "").trim() : ""; }
+  function listText(v) { return Array.isArray(v) ? v.join(", ") : String(v || ""); }
+  function splitList(v) { return String(v || "").split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  function say(text, good) { $("msg").textContent = text || ""; $("msg").className = good ? "err ok" : "err"; }
+  function api(path, options) {
+    var opts = Object.assign({ credentials: "same-origin", headers: { "Accept": "application/json" } }, options || {});
+    opts.headers = Object.assign({}, opts.headers);
+    if (opts.method && opts.method !== "GET") opts.headers["x-irx-csrf"] = "1";
+    if (opts.body) opts.headers["content-type"] = "application/json";
+    return fetch(path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body || {} }; });
+    });
+  }
+  function load() {
+    api("/api/auth/me").then(function (me) {
+      $("who").textContent = me.body && me.body.signedIn ? ((me.body.user || "") + " · " + (me.body.role || "")) : "Not signed in";
+    });
+    return api("/api/profile").then(function (out) {
+      if (!out.body.ok) { say(out.body.error || "Sign in to read your profile."); return; }
+      var a = out.body.account || {}; var p = a.profile || {};
+      $("name").value = a.name || ""; $("email").value = a.email || "";
+      $("country").value = p.country || ""; $("city").value = p.city || "";
+      $("address").value = p.address || ""; $("postalCode").value = p.postalCode || "";
+      $("phone").value = p.phone || ""; $("language").value = p.language || "en";
+      $("businessActivity").value = p.businessActivity || ""; $("businessRole").value = p.businessRole || "";
+      var c = out.body.company || {}; var cp = c.profile || {};
+      $("companyPanel").style.display = c.id ? "" : "none";
+      $("cTrading").value = cp.tradingName || "";
+      $("cCountry").value = cp.registrationCountry || c.country || "";
+      $("cRegNo").value = cp.registrationNumber || "";
+      $("cAddress").value = cp.address || "";
+      $("cCity").value = cp.city || c.city || "";
+      $("cRegion").value = cp.region || "";
+      $("cPostal").value = cp.postalCode || "";
+      $("cWebsite").value = cp.website || c.website || "";
+      $("cRepName").value = cp.representativeName || (c.contact && c.contact.name) || "";
+      $("cRepPosition").value = cp.representativePosition || "";
+      $("cEmail").value = cp.businessEmail || (c.contact && c.contact.email) || "";
+      $("cPhone").value = cp.businessPhone || (c.contact && c.contact.phone) || "";
+      $("cLang").value = cp.preferredLanguage || "";
+      $("cActivities").value = listText(cp.businessActivities || []);
+      $("cProducts").value = listText(cp.productsServices || []);
+      $("translation").textContent = (out.body.translation && out.body.translation.note) || "";
+      say(c.id ? "Profile loaded with company " + c.id : "Profile loaded.", true);
+    }).catch(function () { say("The server is not reachable."); });
+  }
+  $("load").addEventListener("click", load);
+  $("save").addEventListener("click", function () {
+    var body = {
+      name: val("name"),
+      profile: { fullName: val("name"), country: val("country"), city: val("city"),
+        address: val("address"), postalCode: val("postalCode"), phone: val("phone"),
+        language: val("language"), businessActivity: val("businessActivity"), businessRole: val("businessRole") }
+    };
+    if ($("companyPanel").style.display !== "none") {
+      body.company = {
+        tradingName: val("cTrading"), registrationCountry: val("cCountry"),
+        registrationNumber: val("cRegNo"), address: val("cAddress"), city: val("cCity"),
+        region: val("cRegion"), postalCode: val("cPostal"), website: val("cWebsite"),
+        representativeName: val("cRepName"), representativePosition: val("cRepPosition"),
+        businessEmail: val("cEmail"), businessPhone: val("cPhone"), preferredLanguage: val("cLang"),
+        businessActivities: splitList(val("cActivities")), productsServices: splitList(val("cProducts"))
+      };
+    }
+    api("/api/profile", { method: "POST", body: JSON.stringify(body) }).then(function (out) {
+      if (!out.body.ok) { say(out.body.error || "Could not save profile"); return; }
+      say("Profile saved.", true);
+      load();
+    });
+  });
+  load();
+})();
+</script>
+</body>
+</html>

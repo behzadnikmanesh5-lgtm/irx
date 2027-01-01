@@ -32,8 +32,8 @@ const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
 const T = {
   en: {
     home: "Home", catalogue: "Catalogue", markets: "Markets", countries: "Countries",
-    contact: "Contact", brandSub: "International Trade", otherLanguage: "فارسی",
-    quote: "Request a quotation", footTrade: "International Trade",
+    contact: "Contact", brandSub: "GLOBAL B2B TRADE NETWORK", otherLanguage: "فارسی",
+    quote: "Request a quotation", footTrade: "International Trade & Business Facilitation",
     allProducts: "All products", allMarkets: "All markets", allCountries: "All countries",
     catalogueTitle: "Catalogue — IRX", catalogueH1: "The catalogue",
     catalogueBlurb: "Every product is quoted on request: send the grade, quantity " +
@@ -46,10 +46,11 @@ const T = {
       "send the grade, quantity and destination.",
     marketsMeta: "The markets of IRX: ",
     countriesTitle: "Countries — IRX", countriesH1: "Countries",
-    countriesBlurb: "IRX works from Iran. A destination is quoted on request: tell " +
+    countriesBlurb: "IRX is an international B2B trade facilitation network; products " +
+      "in this catalogue are sourced in Iran. A destination is quoted on request: tell " +
       "us the country and city of delivery with your enquiry.",
-    countriesMeta: "Countries and destinations: IRX works from Iran and quotes every " +
-      "destination on request.",
+    countriesMeta: "Countries and destinations: IRX facilitates international B2B trade " +
+      "and quotes every destination on request.",
     country: "Country", originMarket: "Origin market",
     marketProducts: "Products in this market",
     countryProducts: "Products sourced in Iran",
@@ -66,8 +67,8 @@ const T = {
   },
   fa: {
     home: "خانه", catalogue: "کاتالوگ", markets: "بازارها", countries: "کشورها",
-    contact: "تماس", brandSub: "تجارت بین‌الملل", otherLanguage: "English",
-    quote: "درخواست استعلام قیمت", footTrade: "تجارت بین‌الملل",
+    contact: "تماس", brandSub: "شبکهٔ جهانی تجارت B2B", otherLanguage: "English",
+    quote: "درخواست استعلام قیمت", footTrade: "تسهیل تجارت و کسب‌وکار بین‌الملل",
     allProducts: "همه محصولات", allMarkets: "همه بازارها", allCountries: "همه کشورها",
     catalogueTitle: "کاتالوگ — IRX", catalogueH1: "کاتالوگ",
     catalogueBlurb: "هر محصول با استعلام قیمت ارائه می‌شود: درجه، مقدار و مقصد را " +
@@ -78,9 +79,9 @@ const T = {
       "و خدمات IRX. قیمت هر محصول با استعلام اعلام می‌شود — درجه، مقدار و مقصد را بفرستید.",
     marketsMeta: "بازارهای IRX: ",
     countriesTitle: "کشورها — IRX", countriesH1: "کشورها",
-    countriesBlurb: "IRX از ایران کار می‌کند. قیمت هر مقصد با استعلام اعلام می‌شود: " +
-      "کشور و شهر تحویل را همراه درخواست بفرستید.",
-    countriesMeta: "کشورها و مقصدها: IRX از ایران کار می‌کند و قیمت هر مقصد را با استعلام اعلام می‌کند.",
+    countriesBlurb: "IRX یک شبکهٔ بین‌المللی تسهیل تجارت B2B است و محصولات این کاتالوگ از ایران " +
+      "تأمین می‌شوند. قیمت هر مقصد با استعلام اعلام می‌شود: کشور و شهر تحویل را همراه درخواست بفرستید.",
+    countriesMeta: "کشورها و مقصدها: IRX تجارت بین‌المللی B2B را تسهیل می‌کند و قیمت هر مقصد را با استعلام اعلام می‌کند.",
     country: "کشور", originMarket: "بازار خاستگاه",
     marketProducts: "محصولات این بازار",
     countryProducts: "محصولات تأمین‌شده از ایران",
@@ -748,7 +749,7 @@ function robots() {
     /* The buyer/supplier portal, the meeting room and the supplier page are
        behind a sign-in: none of them belongs in a search index. */
     "Disallow: /irx-portal.html\nDisallow: /irx-meetings.html\n" +
-    "Disallow: /irx-supplier.html\n" +
+    "Disallow: /irx-supplier.html\nDisallow: /irx-members.html\nDisallow: /irx-profile.html\n" +
     "Disallow: /Dockerfile\nDisallow: /package.json\n\n" +
     "Sitemap: " + BASE + "/sitemap.xml\n";
 }

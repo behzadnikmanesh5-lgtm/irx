@@ -34,6 +34,7 @@ const mfa = require("./mfa.js");
 const vault = require("./mfaVault.js");
 const db = require("./db.js");
 const localdemo = require("./localdemo.js");
+const members = require("./members.js");
 
 const ACCOUNT = "irx:account:";
 const SESSION = "irx:session:";
@@ -296,6 +297,8 @@ function view(record) {
     partyId: record.partyId || "",
     intakeId: record.intakeId || "",
     repId: record.repId || "",
+    profile: Object.assign({}, record.profile || {}),
+    language: (record.profile && record.profile.language) || "",
     active: Boolean(record.active),
     pending: Boolean(record.invite),
     mfa: Boolean(record.mfaSecret),
@@ -346,6 +349,9 @@ async function create(input, by) {
   if (await byEmail(email)) {
     return { ok: false, duplicate: true, error: "an account with this address already exists" };
   }
+  const cleanedProfile = members.cleanIndividualProfile(input, { fullName: name });
+  if (!cleanedProfile.ok) return { ok: false, status: 400, error: cleanedProfile.error };
+  if (!cleanedProfile.profile.fullName) cleanedProfile.profile.fullName = name;
   const token = crypto.randomBytes(24).toString("hex");
   const at = nowMs();
   const record = {
@@ -363,6 +369,9 @@ async function create(input, by) {
        id, linked by server/parties.js. The supplier id above stays the key the
        document rows use for a supplier's own offers. */
     partyId: cleanText(body.partyId, 80),
+    /* The international individual profile: generic country/address/phone/language
+       fields, never an Iran-only form; kept on the account record itself. */
+    profile: cleanedProfile.profile,
     /* Which supplier file this account reads and answers: the intake id of
        server/showcase.js. server/store.js proves the file exists before it is
        linked, so an account never points at a file nobody made. */
@@ -442,6 +451,14 @@ async function accept(input) {
     }
   }
   record.mfaSecret = sealedSecret;
+  /* The invited member may complete the profile while activating the account;
+     the existing profile (if the invite carried one) is merged, never replaced. */
+  const completedProfile = members.cleanIndividualProfile(body, record.profile || {});
+  if (!completedProfile.ok) {
+    return { ok: false, status: 400, error: completedProfile.error };
+  }
+  if (!completedProfile.profile.fullName) completedProfile.profile.fullName = record.name;
+  record.profile = completedProfile.profile;
 
   record.salt = crypto.randomBytes(16).toString("hex");
   record.hash = hash(body.password, record.salt);
@@ -562,8 +579,8 @@ async function seedOwner() {
   const envSecret = envMfaSecret();
   if (!envSecret && ownerMfaRequired()) {
     return { ok: false, created: false, code: "owner_mfa_required",
-      error: "OWNER_MFA_SECRET is required to create the owner account" +
-        " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1; production may not)" };
+      error: "OWNER_MFA_SECRET is required to create the owner account unless " +
+        "OWNER_ALLOW_NO_MFA=1 is explicitly set (owner MFA is optional under OD-29-05)" };
   }
   if (envSecret && !validMfaSecret(envSecret)) {
     return { ok: false, created: false, code: "owner_mfa_invalid",
@@ -733,6 +750,35 @@ async function confirmEnrol(id, secret, code) {
   return { ok: true, account: view(record), sessionsEnded: (ended && ended.ended ? ended.ended.length : 0),
     audit: [{ action: "account.mfa", recordTable: "accounts", recordId: record.id,
       after: { mfa: true }, note: "a second factor was proved and set; its sessions were ended" }] };
+}
+
+/* A member completes or updates their own international profile after sign-in,
+   or an authorized manager updates it through the account route. The account's
+   authentication, role and company links are unchanged: this writes only the
+   profile fields and the display name. */
+async function updateProfile(id, input, actor) {
+  const record = await find(id);
+  if (!record) return { ok: false, status: 404, error: "unknown account" };
+  const body = input && typeof input === "object" ? input : {};
+  const nested = body.profile && typeof body.profile === "object" ? body.profile : {};
+  const wantedName = cleanText(hasOwn(body, "name") ? body.name
+    : (hasOwn(nested, "fullName") ? nested.fullName : record.name), 80);
+  if (wantedName.length < 2) return { ok: false, status: 400, error: "a name is required" };
+  const cleaned = members.cleanIndividualProfile(body, record.profile || {});
+  if (!cleaned.ok) return { ok: false, status: 400, error: cleaned.error };
+  cleaned.profile.fullName = wantedName;
+  record.name = wantedName;
+  record.profile = cleaned.profile;
+  await save(record);
+  const by = cleanText(actor && actor.id, 80) || "owner";
+  return { ok: true, account: view(record),
+    audit: [{ action: "account.profile", recordTable: "accounts", recordId: record.id,
+      after: { country: record.profile.country || "", language: record.profile.language || "",
+        fullName: record.name }, note: "profile updated by " + by }] };
+}
+
+function hasOwn(object, key) {
+  return Boolean(object && Object.prototype.hasOwnProperty.call(object, key));
 }
 
 /* ---- sessions ---- */
@@ -1014,11 +1060,13 @@ function envMfaSecret() {
   return cleanText(process.env.OWNER_MFA_SECRET, 80).toUpperCase();
 }
 
-/* Production must have a valid second factor; outside production the explicit
-   opt-in OWNER_ALLOW_NO_MFA=1 is the limited preview/test exception. */
+/* The Owner rejected owner MFA as current policy (OD-29-05). Production keeps
+   the second factor required by default for safety, and an explicit
+   OWNER_ALLOW_NO_MFA=1 allows the owner to create/recover without it. An
+   existing enrolled secret is still verified on sign-in. */
 function ownerMfaPolicy() {
   const production = process.env.IRX_ENV === "production";
-  const allowNoMfa = !production && process.env.OWNER_ALLOW_NO_MFA === "1";
+  const allowNoMfa = process.env.OWNER_ALLOW_NO_MFA === "1";
   return { production: production, allowNoMfa: allowNoMfa, required: !allowNoMfa };
 }
 
@@ -1053,8 +1101,8 @@ async function storedOwnerMfaProblem(record) {
   const stored = String((record && record.mfaSecret) || "");
   if (!stored) {
     return { ok: false, missing: true, code: "owner_mfa_required",
-      error: "OWNER_MFA_SECRET is required to recover the owner account in production" +
-        " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1)" };
+      error: "OWNER_MFA_SECRET is required to recover the owner account unless " +
+        "OWNER_ALLOW_NO_MFA=1 is explicitly set (owner MFA is optional under OD-29-05)" };
   }
   let plain = stored;
   if (stored.indexOf("enc:") === 0) {
@@ -1165,8 +1213,8 @@ async function recoverOwner(input) {
     } else if (mfaMode === "clear" || mfaMode === "none") {
       if (ownerMfaRequired()) {
         return { ok: false, code: "owner_mfa_required",
-          error: "OWNER_MFA_SECRET is required to create the owner account in production" +
-            " (a preview/test may opt out explicitly with OWNER_ALLOW_NO_MFA=1)" };
+          error: "OWNER_MFA_SECRET is required to create the owner account unless " +
+            "OWNER_ALLOW_NO_MFA=1 is explicitly set (owner MFA is optional under OD-29-05)" };
       }
     }
     const at = nowMs();
@@ -1327,6 +1375,7 @@ module.exports = {
   setActive: setActive,
   remove: remove,
   changePassword: changePassword,
+  updateProfile: updateProfile,
   passwordProblem: passwordProblem,
   enrol: enrol,
   confirmEnrol: confirmEnrol,

@@ -574,7 +574,7 @@ async function collectionLedgerTest() {
     ok("a representative is registered for the commission test", aiRep.status === 200 &&
       aiRepId.indexOf("REP-") === 0, aiRep.text.slice(0, 120));
     const aiReward = await askC("/api/collections", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-000005",
         eventId: "H-1", attributions: [{ repId: aiRepId, side: "buyer",
           approvedAt: 1767225600000, evidenced: true, partyId: aiPartyId }] }) });
     ok("a company registered by AI earns no representative commission",
@@ -582,7 +582,7 @@ async function collectionLedgerTest() {
       aiReward.text.indexOf('"ok":false') >= 0, aiReward.text.slice(0, 160));
     ok("an attribution naming a company not in the registry is refused",
       (await askC("/api/collections", { method: "POST", headers: owner,
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-000005",
           eventId: "H-1", attributions: [{ repId: aiRepId, side: "buyer",
             approvedAt: 1767225600000, evidenced: true, partyId: "BUY-NOPE" }] }) })).status === 404);
 
@@ -617,11 +617,11 @@ async function collectionLedgerTest() {
           ownerApproved: true, attributions: [] }) })).status === 403);
     ok("a reward approval names the introduction it approves",
       (await askC("/api/collections", { method: "POST", headers: owner,
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-000005",
           eventId: "H-1" }) })).status === 400);
     ok("a scoped account records no reward approval",
       (await askC("/api/collections", { method: "POST", headers: salesHeaders,
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-000005",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-000005",
           eventId: "H-1", attributions: [] }) })).status === 403);
 
     /* ---- the buyer/supplier registry, the party link, and the Document Center ---- */
@@ -6042,7 +6042,7 @@ async function ownerListsTest() {
       body: JSON.stringify({ action: "collect", dealId: payDeal, id: "PC-1", amount: 600,
         ref: "R-1", currency: "USD", at: Date.now() - 5000 }) });
     const payApproved = await askL("/api/collections", { method: "POST", headers: owner,
-      body: JSON.stringify({ action: "reward-approve", dealId: payDeal, eventId: "PC-1",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: payDeal, eventId: "PC-1",
         attributions: [{ repId: repAId, side: "buyer", approvedAt: Date.now() - 9000,
           evidenced: true }] }) });
     ok("the owner's approval names the share for the representative",
@@ -14339,7 +14339,7 @@ async function repsTest() {
         amount: 2500, ref: "R-RD" }) });
     const dashApproval = await askR("/api/collections", { method: "POST",
       headers: ownerHeaders,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH",
         eventId: "RD-1", attributions: [{ repId: dashRepId, side: "buyer",
           approvedAt: Date.now() - 9000, evidenced: true }] }) });
     ok("a representative with exported reps is created active and its introduction is approved",
@@ -14423,7 +14423,7 @@ async function repsTest() {
       body: JSON.stringify({ action: "collect", dealId: "DEAL-REP-DASH", id: "RD-2",
         amount: 500, ref: "R-RD2" }) });
     const dashSameDeal = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH",
         eventId: "RD-2", attributions: [{ repId: dashRepId, side: "buyer",
           approvedAt: Date.now() - 9000, evidenced: true }] }) });
     ok("the same representative's introduction on the same deal and side twice is a conflict (409)",
@@ -14438,7 +14438,7 @@ async function repsTest() {
       body: JSON.stringify({ action: "collect", dealId: "DEAL-REP-DASH-2", id: "RD-3",
         amount: 1000, ref: "R-RD3" }) });
     const dashOtherDeal = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-2",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH-2",
         eventId: "RD-3", attributions: [{ repId: dashRepId, side: "buyer",
           approvedAt: Date.now() - 9000, evidenced: true }] }) });
     ok("the same representative on another deal is its own introduction",
@@ -14458,15 +14458,15 @@ async function repsTest() {
           amount: 800, ref: "R-" + eventName }) });
     }
     const dashOwned = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-3",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH-3",
         eventId: "RD-4", attributions: [{ repId: dashRepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
     const stolenIntro = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-4",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH-4",
         eventId: "RD-5", attributions: [{ repId: otherRepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
     const ownedAgain = await askR("/api/collections", { method: "POST", headers: ownerHeaders,
-      body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-5",
+      body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH-5",
         eventId: "RD-6", attributions: [{ repId: dashRepId, side: "supplier",
           approvedAt: Date.now() - 9000, evidenced: true, partyId: introPartyId }] }) });
     ok("a company on one side belongs to one representative: another claiming it is a conflict (409)",
@@ -14497,11 +14497,11 @@ async function repsTest() {
         amount: 1200, ref: "R-RD7" }) });
     const racing = await Promise.all([
       askR("/api/collections", { method: "POST", headers: ownerHeaders,
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-6",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH-6",
           eventId: "RD-7", attributions: [{ repId: otherRepId, side: "buyer",
             approvedAt: Date.now() - 9000, evidenced: true }] }) }),
       askR("/api/collections", { method: "POST", headers: ownerHeaders,
-        body: JSON.stringify({ action: "reward-approve", dealId: "DEAL-REP-DASH-6",
+        body: JSON.stringify({ action: "reward-approve", agreedBp: 1500, dealId: "DEAL-REP-DASH-6",
           eventId: "RD-7", attributions: [{ repId: otherRepId, side: "buyer",
             approvedAt: Date.now() - 9000, evidenced: true }] }) })]);
     const raceStatuses = racing.map(function (one) { return one.status; }).sort();

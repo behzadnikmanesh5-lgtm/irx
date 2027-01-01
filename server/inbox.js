@@ -21,6 +21,9 @@ const CHANNELS = outbox.CHANNELS;
    the read flag of a message (held while the bypass scan waits for review), and
    the open or closed state of a negotiation thread. */
 const STATUSES = ["open", "answered", "closed", "unread", "read", "held"];
+/* Conversation records carry their own four management states; the legacy
+   families keep their own list above so old filters and answers do not change. */
+const CONVERSATION_STATUSES = ["open", "pending", "replied", "closed"];
 
 function text(value, max) {
   return String(value === null || value === undefined ? "" : value).trim().slice(0, max || 200);
@@ -91,6 +94,25 @@ function negotiationItem(record) {
   };
 }
 
+function conversationItem(record) {
+  if (!record || !record.id) return null;
+  return {
+    kind: "conversation",
+    id: record.id,
+    title: text(record.subject, 200),
+    channel: knownChannel(record.channel) || "internal",
+    status: text(record.status, 20) || "open",
+    at: Number(record.updated || record.lastAt) || 0,
+    memberId: text(record.memberId, 80),
+    partyId: text(record.partyId, 80),
+    assignee: record.assignee ? text(record.assignee.name || record.assignee.id, 120)
+      : text(record.assignee, 120),
+    followUp: record.followUp && typeof record.followUp === "object" ? Object.assign({}, record.followUp) : null,
+    unanswered: record.unanswered === true,
+    ref: text(record.id, 80)
+  };
+}
+
 function read(input) {
   const body = input && typeof input === "object" ? input : {};
   const channel = text(body.channel, 20).toLowerCase();
@@ -99,9 +121,10 @@ function read(input) {
       error: "the channel is one of: " + CHANNELS.join(", ") };
   }
   const status = text(body.status, 20).toLowerCase();
-  if (status && STATUSES.indexOf(status) === -1) {
+  if (status && STATUSES.indexOf(status) === -1 && CONVERSATION_STATUSES.indexOf(status) === -1) {
     return { ok: false, status: 400,
-      error: "the status is one of: " + STATUSES.join(", ") };
+      error: "the status is one of: " + STATUSES.concat(CONVERSATION_STATUSES)
+        .filter(function (one, at, all) { return all.indexOf(one) === at; }).join(", ") };
   }
   const channelsByMessage = {};
   (Array.isArray(body.outbox) ? body.outbox : []).forEach(function (row) {
@@ -122,6 +145,10 @@ function read(input) {
     const item = negotiationItem(one);
     if (item) items.push(item);
   });
+  (Array.isArray(body.conversations) ? body.conversations : []).forEach(function (one) {
+    const item = conversationItem(one);
+    if (item) items.push(item);
+  });
   const filtered = items.filter(function (item) {
     if (channel && item.channel !== channel) return false;
     if (status && item.status !== status) return false;
@@ -129,10 +156,12 @@ function read(input) {
   }).sort(function (left, right) {
     return Number(right.at || 0) - Number(left.at || 0);
   });
-  const counts = { total: filtered.length, tickets: 0, messages: 0, negotiations: 0 };
+  const counts = { total: filtered.length, tickets: 0, messages: 0, negotiations: 0,
+    conversations: 0 };
   filtered.forEach(function (item) { counts[item.kind + "s"] += 1; });
   return { ok: true, storage: text(body.storage, 20),
     channels: CHANNELS.slice(), statuses: STATUSES.slice(),
+    conversationStatuses: CONVERSATION_STATUSES.slice(),
     filters: { channel: channel, status: status },
     counts: counts, items: filtered };
 }
@@ -140,8 +169,10 @@ function read(input) {
 module.exports = {
   CHANNELS: CHANNELS,
   STATUSES: STATUSES,
+  CONVERSATION_STATUSES: CONVERSATION_STATUSES,
   read: read,
   ticketItem: ticketItem,
   messageItem: messageItem,
-  negotiationItem: negotiationItem
+  negotiationItem: negotiationItem,
+  conversationItem: conversationItem
 };

@@ -125,6 +125,7 @@ async function main() {
   const store = require("../server/store.js");
   const db = require("../server/db.js");
   const backup = require("../server/backup.js");
+const odr = require("../server/odr.js");
 
   let maintenance = null;
 
@@ -271,6 +272,17 @@ async function main() {
     const archKey = "irx:product:PRD-ROUND43";
     const archValue = JSON.stringify({ id: "PRD-ROUND43", name: "Round 43 product",
       status: "confirmed", sources: [], history: [] });
+    const odrKey = "irx:odr:OD-29-03-TEST";
+    const odrValue = JSON.stringify({ id: "OD-29-03-TEST", topic: "identity", status: "active",
+      wording: "ODR restore test policy", approvalEvidence: "backup restore test",
+      date: "2026-12-31", supersededBy: "", version: 3, previousVersion: { version: 2,
+        wording: "old test wording" }, changeHistory: [{ at: Date.now(), by: "owner",
+        action: "odr.change", authorization: "test", note: "restore drill" }],
+      createdAt: Date.now(), updatedAt: Date.now(), updatedBy: "owner" });
+    const odrGrantKey = "irx:odrgrant:USR-READER-TEST";
+    const odrGrantValue = JSON.stringify({ accountId: "USR-READER-TEST", active: true,
+      topics: ["identity"], grantedBy: "owner", grantedAt: Date.now(), note: "restore drill",
+      history: [] });
     await dev.query(
       "insert into contacts (id, name, title, channel, at_ms) values ($1,$2,$3,$4,$5)",
       [keepId, "Kept row (not real)", "round 43", "test", Date.now()]);
@@ -278,6 +290,10 @@ async function main() {
       "on conflict (key) do update set value = excluded.value", [metaKey, metaValue]);
     await dev.query("insert into meta (key, value) values ($1,$2) " +
       "on conflict (key) do update set value = excluded.value", [archKey, archValue]);
+    await dev.query("insert into meta (key, value) values ($1,$2) " +
+      "on conflict (key) do update set value = excluded.value", [odrKey, odrValue]);
+    await dev.query("insert into meta (key, value) values ($1,$2) " +
+      "on conflict (key) do update set value = excluded.value", [odrGrantKey, odrGrantValue]);
     const before = await backup.dump(dev);
 
     await dev.query(
@@ -295,6 +311,27 @@ async function main() {
       afterPut.meta === before.counts.meta,
       JSON.stringify([put.ok, put.error || "", afterPut.contacts, before.counts.contacts,
         afterPut.meta, before.counts.meta]).slice(0, 220));
+
+    /* The Owner Decision Register reads the restored versioned decision and
+       its account grant through the same meta store after a reload. */
+    odr.forget();
+    await odr.attach(dev);
+    const restoredOdr = await odr.read({ grants: true }, { role: "owner", id: "USR-OWNER" });
+    const restoredGranted = await odr.read({}, { role: "sales", id: "USR-READER-TEST" });
+    const restoredDecision = (restoredOdr.decisions || []).filter(function (one) {
+      return one.id === "OD-29-03-TEST";
+    })[0] || null;
+    ok("ODR decision versions, grants and topic-only view survive backup, restore and reload",
+      restoredOdr.ok === true && restoredGranted.ok === true && Boolean(restoredDecision) &&
+      restoredDecision.version === 3 && restoredDecision.previousVersion &&
+      restoredDecision.previousVersion.version === 2 &&
+      restoredDecision.changeHistory.length === 1 &&
+      (restoredGranted.decisions || []).some(function (one) {
+        return one.id === "OD-29-03-TEST" && one.wording === "ODR restore test policy";
+      }) && (restoredGranted.decisions || []).every(function (one) {
+        return one.approvalEvidence === undefined && one.changeHistory === undefined;
+      }), JSON.stringify([restoredDecision && restoredDecision.version,
+        (restoredGranted.decisions || []).map(function (one) { return one.id; })]).slice(0, 220));
 
     /* A new connection, not the pool this process kept: what a restart would
        read is in the database itself. */

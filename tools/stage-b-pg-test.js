@@ -3265,7 +3265,8 @@ async function main() {
     const productionNoMfaTool = await runOwnerTool(["recover", "--confirm",
       "--expect-fingerprint", recoveryFingerprint], {
       IRX_ENV: "production", DATABASE_URL: URL_, DATABASE_URL_DEV: "",
-      OWNER_MFA_SECRET: "", IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
+      OWNER_MFA_SECRET: "", OWNER_ALLOW_NO_MFA: "0",
+      IRX_MFA_KEY: process.env.IRX_MFA_KEY || ""
     });
     const productionNoMfaBody = jsonFromTool(productionNoMfaTool.out);
     const recOwnerAfterNoMfa = await one(

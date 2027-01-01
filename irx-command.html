@@ -1796,6 +1796,7 @@
     mngCost: "Cost and price",
     mngReps: "Representatives and service requests",
     mngAccounts: "Accounts and access",
+    mngMembers: "Members and communications",
     mngPortal: "Buyer portal",
     readiness: "Pilot readiness",
     lstPathAll: "All trade paths",
@@ -1843,6 +1844,7 @@
     mngCost: "هزینه و قیمت",
     mngReps: "نمایندگان و استعلام خدمات",
     mngAccounts: "حساب‌ها و دسترسی",
+    mngMembers: "اعضا و ارتباطات",
     mngPortal: "درگاه خریدار",
     readiness: "آمادگی پایلوت",
     lstPathAll: "همهٔ مسیرهای تجاری",
@@ -3003,6 +3005,8 @@
         en: "Representatives and service requests" })) + "</a>" +
       "<a class='btn' href='/irx-accounts.html'>" +
       esc(pick({ fa: "حساب‌ها و دسترسی", en: "Accounts and access" })) + "</a>" +
+      "<a class='btn' href='/irx-members.html'>" +
+      esc(pick({ fa: "اعضا و ارتباطات", en: "Members and communications" })) + "</a>" +
       "</div></section>" +
       "<section class='panel dash-strip'><div class='head'><h2>" + icon(I_CHECK) + esc(t("pipeline")) +
       "</h2><a class='btn mini' href='#/reports'>" + esc(t("openPage")) + "</a></div>" +
@@ -3063,7 +3067,7 @@
     }).join("");
     var desks = [["/irx-trade.html", "mngTrade"], ["/irx-cost.html", "mngCost"],
       ["/irx-reps.html", "mngReps"], ["/irx-accounts.html", "mngAccounts"],
-      ["/irx-portal.html", "mngPortal"]].map(function (desk) {
+      ["/irx-members.html", "mngMembers"], ["/irx-portal.html", "mngPortal"]].map(function (desk) {
       return "<a class='btn' href='" + desk[0] + "'>" + esc(t(desk[1])) + "</a>";
     }).join("");
     return pageHead("mngTools") +
