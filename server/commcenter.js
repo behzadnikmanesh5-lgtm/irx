@@ -129,6 +129,7 @@ function detectLanguage(value) {
   const share = counts[top] / total;
   const map = { fa: "fa", ar: "ar", he: "he", ru: "ru", zh: "zh", ja: "ja", ko: "ko", el: "el", latin: "en" };
   let conf = share >= 0.8 ? (top === "ar" || top === "latin" ? "medium" : "high") : (share >= 0.55 ? "medium" : "low");
+  if (top === "fa" && counts.fa > 0) conf = counts.fa >= 2 ? "high" : "medium";
   if (top === "ar" && counts.fa > 0) { conf = "low"; }
   return { lang: map[top], confidence: conf };
 }
