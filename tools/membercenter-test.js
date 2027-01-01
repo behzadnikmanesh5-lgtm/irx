@@ -307,13 +307,15 @@ async function main() {
     lowTr.message.translations.ru.confidence === "low" &&
     lowTr.message.text === "سلام، پیشنهاد ما آماده است");
   const detected = await commcenter.conversationAction({ action: "message", id: convId,
-    dir: "in", text: "سلام، این پیام آزمایشی برای تشخیص زبان است" }, manager, context);
+    dir: "in", visibleToMember: false,
+    text: "سلام، این پیام آزمایشی برای تشخیص زبان است" }, manager, context);
   ok("message language is detected locally when not declared and marked heuristic",
     detected.ok === true && detected.message.lang === "fa" &&
     detected.message.detectedLang === "fa" &&
     detected.message.langConfidence === "high", JSON.stringify(detected.message || {}).slice(0, 180));
   const mediaMsg = await commcenter.conversationAction({ action: "message", id: convId,
-    dir: "in", lang: "fa", text: "", media: [{ kind: "image", sourceName: "invoice.jpg",
+    dir: "in", lang: "fa", text: "", visibleToMember: false,
+    media: [{ kind: "image", sourceName: "invoice.jpg",
       originalText: "فاکتور ۲۵۰ دلار", translation: { lang: "en", text: "Invoice USD 250",
         confidence: "low" } }] }, manager, context);
   ok("provider-independent image/audio/document/meeting content keeps original and translation separate",
@@ -325,7 +327,8 @@ async function main() {
     mediaMsg.message.media[0].provider === "none" &&
     mediaMsg.message.media[0].status === "provided");
   const pendingMedia = await commcenter.conversationAction({ action: "message", id: convId,
-    dir: "in", lang: "en", text: "", media: [{ kind: "voice", sourceName: "voice-note.ogg" }] }, manager, context);
+    dir: "in", lang: "en", text: "", visibleToMember: false,
+    media: [{ kind: "voice", sourceName: "voice-note.ogg" }] }, manager, context);
   ok("an audio/voice item without supplied transcript waits for an approved provider, without calling one",
     pendingMedia.ok === true && pendingMedia.message.media[0].kind === "voice" &&
     pendingMedia.message.media[0].status === "pending_provider" &&

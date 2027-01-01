@@ -123,7 +123,8 @@ function detectLanguage(value) {
   const ranked = Object.keys(counts).filter(function (k) { return counts[k] > 0; })
     .sort(function (a, b) { return counts[b] - counts[a]; });
   if (!ranked.length) return { lang: "", confidence: "unverified" };
-  const top = ranked[0];
+  let top = ranked[0];
+  if ((top === "ar" || top === "fa") && counts.fa > 0) top = "fa";
   const total = ranked.reduce(function (s, k) { return s + counts[k]; }, 0);
   const share = counts[top] / total;
   const map = { fa: "fa", ar: "ar", he: "he", ru: "ru", zh: "zh", ja: "ja", ko: "ko", el: "el", latin: "en" };
